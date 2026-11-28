@@ -294,6 +294,85 @@ def _资源行白色数字范围(img, 搜索左, 搜索右, 留白=6):
         return None
 
 
+def 估计资源数字位数(img):
+    """按白色数字连通域 + 千分位分组估计资源数字位数；不可靠时返回 None。
+
+    rc169 夜世界现场：CTC 识别模型会把相邻相同数字合并（3 644 819 →
+    364819、1 777 970 → 177970），首读和轻量复读走同一预处理所以会一致地
+    错，三次一致时甚至被写进状态。资源数字是白色描边字，每一位的白色
+    内芯是独立连通域（相同数字之间也有描边隔开），按连通域计数不受 CTC
+    合并影响。再按字间距分组（千分位空格明显更宽），要求“首组 1–3 位、
+    其余每组恰好 3 位”，分组不符合时说明遮挡/噪声，返回 None 不做约束。
+    """
+    try:
+        import numpy as np
+
+        if img is None or getattr(img, "ndim", 0) != 3 or img.size == 0:
+            return None
+        hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+        掩码 = ((hsv[:, :, 2] >= 200) & (hsv[:, :, 1] <= 70)).astype(np.uint8)
+        数量, _, 统计, _ = cv2.connectedComponentsWithStats(掩码, connectivity=8)
+        连通域 = [
+            tuple(int(v) for v in 统计[序号][:5])
+            for 序号 in range(1, 数量)
+            if 统计[序号][4] >= 4
+        ]
+        if not 连通域:
+            return None
+        最高 = max(项[3] for 项 in 连通域)
+        if 最高 < 9:
+            return None
+        高域 = [项 for 项 in 连通域 if 项[3] >= 0.85 * 最高 and 项[2] <= 最高 * 1.1]
+        if not 高域:
+            return None
+        # 数字同在一条基线上：只保留顶边与多数数字对齐的连通域，排除
+        # 数字下方/上方的图标、阴影碎块。
+        顶边 = sorted(项[1] for 项 in 高域)
+        中位顶边 = 顶边[len(顶边) // 2]
+        数字域 = sorted(
+            (项 for 项 in 高域 if abs(项[1] - 中位顶边) <= 3),
+            key=lambda 项: 项[0],
+        )
+        if not 数字域:
+            return None
+        # 只取最右侧一串连续数字（左侧船帆/图标等零星白块不计）。
+        分组阈值 = max(4, int(round(最高 * 0.30)))
+        断开阈值 = 最高 * 1.5
+        串 = [数字域[-1]]
+        for 项 in reversed(数字域[:-1]):
+            间距 = 串[0][0] - (项[0] + 项[2])
+            if 间距 > 断开阈值:
+                break
+            串.insert(0, 项)
+        分组 = [1]
+        for 前, 后 in zip(串, 串[1:]):
+            间距 = 后[0] - (前[0] + 前[2])
+            if 间距 < 0:
+                return None
+            if 间距 >= 分组阈值:
+                分组.append(1)
+            else:
+                分组[-1] += 1
+        if not (1 <= 分组[0] <= 3) or any(组 != 3 for 组 in 分组[1:]):
+            return None
+        # 少于 4 位不做约束：小数值不涉及千分位合并，且弹窗遮罩变暗时
+        # 只会剩下零星白块，宁可不校验也不能误拒正确读数。
+        if sum(分组) < 4:
+            return None
+        return sum(分组)
+    except Exception:
+        return None
+
+
+def 合并相邻重复数字(数字: str) -> str:
+    """模拟 CTC 合并：把相邻重复的数字压成一个（用于比对短读数）。"""
+    结果 = []
+    for 字符 in str(数字 or ""):
+        if not 结果 or 结果[-1] != 字符:
+            结果.append(字符)
+    return "".join(结果)
+
+
 def 单行资源识别(ocr引擎, img, 允许完整识别=False, 最大值=None, 裁到数字范围=False):
     """识别已裁剪好的单行资源数字。
 
@@ -330,6 +409,9 @@ def 单行资源识别(ocr引擎, img, 允许完整识别=False, 最大值=None,
         if 数字范围 is not None:
             左界, 右界 = 数字范围
         img = img[:, 左界:右界]
+    # 放大前按连通域估计期望位数：OCR 结果位数不符（CTC 合并相邻相同
+    # 数字或多读噪声）时不采纳，返回 0 交给调用方保留上次可信值。
+    期望位数 = 估计资源数字位数(img)
     img = cv2.resize(img, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
 
     灰度 = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
@@ -343,6 +425,23 @@ def 单行资源识别(ocr引擎, img, 允许完整识别=False, 最大值=None,
     )
 
     截断读数 = []
+
+    def 拼接检测框数字(结果):
+        """完整 OCR 可能把 “1 991 205” 拆成 “1991”“205” 两框；按 x 拼接。"""
+        框 = []
+        for 项 in 结果 or []:
+            try:
+                if len(项) >= 3:
+                    左x = min(float(点[0]) for 点 in 项[0])
+                    文本 = unicodedata.normalize("NFKC", str(项[1]))
+                    数字 = "".join(字符 for 字符 in 文本.replace("O", "0").replace("o", "0") if 字符 in "0123456789")
+                    if 数字:
+                        框.append((左x, 数字))
+            except (TypeError, ValueError, IndexError):
+                continue
+        if len(框) < 2:
+            return ""
+        return "".join(数字 for _, 数字 in sorted(框))
 
     def 提取候选数字(结果):
         if not 结果:
@@ -374,10 +473,19 @@ def 单行资源识别(ocr引擎, img, 允许完整识别=False, 最大值=None,
                 候选.append(数字)
         return 候选
 
+    位数不符读数 = []
+
     def 提取数字(结果, 只取合法=False):
         候选 = 提取候选数字(结果)
         if 只取合法 and 最大值 is not None:
             候选 = [数字 for 数字 in 候选 if int(数字) <= 最大值]
+        if 期望位数 is not None:
+            拼接 = 拼接检测框数字(结果)
+            if 拼接 and not 拼接.startswith("0") and 拼接 not in 候选:
+                候选.append(拼接)
+            不符 = [数字 for 数字 in 候选 if len(数字) != 期望位数]
+            位数不符读数.extend(不符)
+            候选 = [数字 for 数字 in 候选 if len(数字) == 期望位数]
         return max(候选, key=len) if 候选 else ""
 
     def 安全OCR(输入图, **参数):
@@ -400,11 +508,16 @@ def 单行资源识别(ocr引擎, img, 允许完整识别=False, 最大值=None,
             # 彩色输入已经得到一个短数字时，不再无条件执行第二次
             # 轻量推理；调用方若认为它是截断值，会显式开启完整 OCR。
             break
+        if 位数不符读数:
+            # 彩色轻量读数因位数不符被拒（多为 CTC 合并）：直接走完整
+            # OCR（彩色优先），不用二值图轻量读数兜底——实测二值图会把
+            # “8”读成“3”且位数恰好对上。
+            break
 
     # 仅在调用方确认轻量结果可能为 0/截断时启用检测模型。完整 OCR
     # 能处理“31 000 000”这类带空格的大数字，但不应在每一帧资源轮询中
     # 无条件执行，否则会放大 ONNX 内存峰值。
-    if 允许完整识别 or (截断读数 and not 轻量数字):
+    if 允许完整识别 or (截断读数 and not 轻量数字) or (位数不符读数 and not 轻量数字):
         完整数字 = ""
         for 输入图 in (img, 二值图):
             result = 安全OCR(输入图, use_cls=False)

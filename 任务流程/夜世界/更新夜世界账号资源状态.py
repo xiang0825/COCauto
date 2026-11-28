@@ -17,12 +17,51 @@ class 更新夜世界资源状态任务(基础任务):
         if not 资源字典.get("识别成功", False):
             # OCR 失败时不能把全 0 写入数据库；0 会被资源打满判断
             # 误认为末尾有足够多的零，进而错误结束夜世界任务。
+            上下文._夜世界资源可信 = False
+            self._标记上次资源不可信(上下文)
             上下文.置脚本状态(
-                "本次夜世界资源识别未完成，保留上一份已确认资源状态"
+                "本次夜世界资源识别未完成，保留上一份已确认资源状态并标记为未确认"
             )
             return False
-        上下文.数据库.更新状态(上下文.机器人标志, "夜世界资源", 资源字典)
+        上下文._夜世界资源可信 = True
+        上下文.数据库.更新状态(
+            上下文.机器人标志, "夜世界资源", {**资源字典, "可信": True}
+        )
         return True
+
+    @staticmethod
+    def _标记上次资源不可信(上下文) -> None:
+        """保留上一份已确认读数（数值不变），只标记本轮未能确认。
+
+        rc169 F3：读数位数校验失败（CTC 合并相邻相同数字等）时不写入
+        错误值；上一份可信值继续作为基线，但标上“可信=False”，让界面
+        和问题包能看出资源已过期。
+        """
+        数据库 = getattr(上下文, "数据库", None)
+        获取状态 = getattr(数据库, "获取最新完整状态", None)
+        if not callable(获取状态):
+            return
+        try:
+            状态 = 获取状态(上下文.机器人标志)
+            数据 = getattr(状态, "状态数据", None) or {}
+            资源 = 数据.get("夜世界资源") if isinstance(数据, dict) else None
+            if not isinstance(资源, dict) or not 资源.get("识别成功", False):
+                return
+            if 资源.get("可信") is False:
+                return
+            import time as _时间
+
+            数据库.更新状态(
+                上下文.机器人标志,
+                "夜世界资源",
+                {
+                    **资源,
+                    "可信": False,
+                    "最近识别失败时间": int(_时间.time()),
+                },
+            )
+        except Exception:
+            pass
 
     @staticmethod
     def _读取已确认资源(上下文) -> dict | None:
