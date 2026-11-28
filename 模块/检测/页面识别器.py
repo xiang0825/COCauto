@@ -16,6 +16,11 @@ _奖励候选单调时间 = time.monotonic
 from 任务流程.世界跳转.世界识别器 import 世界识别器
 
 
+# 战斗模式下无 HUD 时把画面判为“已回主页”的最低世界识别分数（rc169）。
+# 模块级常量：不进入 资源/识别/*.json 的可调参数。
+_战斗模式主页最低可信度 = 0.70
+
+
 @dataclass(frozen=True)
 class 页面识别结果:
     页面: str
@@ -32,10 +37,8 @@ class 页面识别结果:
 class 页面识别器:
     """用游戏内 UI 锚点区分主页、战斗和结算页。"""
 
-    战斗模式主页最低可信度 = 0.70
-
-    @classmethod
-    def _战斗模式下的主页结果(cls, 世界结果):
+    @staticmethod
+    def _战斗模式下的主页结果(世界结果):
         """战斗模式且无任何战斗 HUD 时，用世界识别确认是否已回主页。"""
         if 世界结果 is None:
             return None
@@ -52,7 +55,7 @@ class 页面识别器:
             )
         except (TypeError, ValueError):
             return None
-        if 分数 < cls.战斗模式主页最低可信度:
+        if 分数 < _战斗模式主页最低可信度:
             return None
         return 页面识别结果(
             页面=f"{世界}主页",
