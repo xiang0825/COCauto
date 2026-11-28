@@ -59,7 +59,7 @@ class 下兵(夜世界基础任务):
     英雄槽位 = (80, 520)
     批量下兵每批点数 = 6
     批量下兵每槽最多批次 = 4
-    批量下兵批后等待毫秒 = 150
+    批量下兵批后等待毫秒 = 250
     兵卡判定横向容差 = 10
     # 每个边缘方向的 3 个相邻落点（沿边缘切向小幅展开，仍在基地外沿）。
     方向落点偏移 = {
@@ -379,14 +379,42 @@ class 下兵(夜世界基础任务):
             return True
         return any(abs(int(x) - int(槽位x)) <= self.兵卡判定横向容差 for x, _ in 彩色)
 
-    def _批后复核(self):
-        """批次发送后用新帧识别页面。返回 (仍在战斗, 新帧)。"""
-        识别 = getattr(self.上下文, "识别点击画面", None)
+    def _强制刷新护栏截图(self) -> bool:
+        获取图像 = getattr(getattr(self.上下文, "op", None), "获取屏幕图像cv", None)
+        if not callable(获取图像):
+            return False
         try:
             try:
-                结果 = 识别(强制=True)
+                新帧 = 获取图像(0, 0, 800, 600, 强制刷新=True)
             except TypeError:
+                新帧 = 获取图像(0, 0, 800, 600)
+        except Exception:
+            return False
+        if 新帧 is None:
+            return False
+        self.上下文._点击识别截图 = 新帧
+        self.上下文._点击识别截图时间 = time.monotonic()
+        return True
+
+    def _批后复核(self):
+        """批次发送后用新帧识别页面。返回 (仍在战斗, 新帧)。
+
+        rc170 实机：战斗中 识别点击画面(强制=True) 不会强制刷新 ADB 截图
+        （战斗截图节流），拿到的是批次前的旧帧，兵卡永远显示为彩色，每格
+        都打满批次上限。这里显式强制抓一张新帧写入护栏缓存，页面识别
+        与兵卡变灰判定都基于这张批后新帧。
+        """
+        识别 = getattr(self.上下文, "识别点击画面", None)
+        已刷新 = self._强制刷新护栏截图()
+        try:
+            if 已刷新:
+                # 新帧已写入护栏缓存（0.75 秒窗口内），非强制识别直接复用它。
                 结果 = 识别()
+            else:
+                try:
+                    结果 = 识别(强制=True)
+                except TypeError:
+                    结果 = 识别()
         except Exception:
             return False, None
         页面 = str(getattr(结果, "页面", "") or "") if 结果 is not None else ""
@@ -489,7 +517,7 @@ class 下兵(夜世界基础任务):
                 self.上下文.脚本延时(self.批量下兵批后等待毫秒)
                 仍在战斗, 新帧 = self._批后复核()
                 if not 仍在战斗:
-                    self._累计夜世界投放(本槽点击, 已用完=False)
+                    self._累计夜世界投放(本槽点击, 已用完=False, 槽位x=槽位x)
                     self.上下文.置脚本状态("批量下兵后复核战斗已结束，交给回营流程")
                     return False
                 if 新帧 is not None and not self._兵卡仍可用(新帧, 槽位x):
@@ -500,7 +528,7 @@ class 下兵(夜世界基础任务):
                     方向序号 = (方向序号 + 1) % len(self.可下兵点)
             总投放点击 += 本槽点击
             有效槽位 += 1
-            self._累计夜世界投放(本槽点击, 已用完=已用完)
+            self._累计夜世界投放(本槽点击, 已用完=已用完, 槽位x=槽位x)
             self.上下文.置脚本状态(
                 f"夜世界第{槽位}格批量下兵{本槽点击}次"
                 + ("，兵卡已用完" if 已用完 else "，达到批次上限")
@@ -561,9 +589,20 @@ class 下兵(夜世界基础任务):
         清单.append({"名称": "夜世界英雄", "类别": "英雄", "数量": 1, "坐标": self.英雄槽位})
         self.上下文.当前兵栏清单 = 清单
 
-    def _累计夜世界投放(self, 点击数: int, 已用完: bool) -> None:
+    def _累计夜世界投放(self, 点击数: int, 已用完: bool, 槽位x=None) -> None:
         记录 = self._夜世界本场兵栏()
         记录["投放点击数"] = int(记录.get("投放点击数", 0)) + max(0, int(点击数))
+        已投放位置 = 记录.setdefault("已投放位置", [])
+        if 槽位x is not None and 点击数 > 0:
+            # 第二场里第一场剩下的兵卡位置不变；同一张卡不重复计投放。
+            if int(槽位x) in 已投放位置:
+                if 已用完 and int(槽位x) not in 记录.setdefault("已用完位置", []):
+                    记录["已用完位置"].append(int(槽位x))
+                    记录["已用完兵卡数"] = int(记录.get("已用完兵卡数", 0)) + 1
+                return
+            已投放位置.append(int(槽位x))
+        if 已用完 and 槽位x is not None:
+            记录.setdefault("已用完位置", []).append(int(槽位x))
         if 点击数 > 0:
             记录["已投放兵卡数"] = int(记录.get("已投放兵卡数", 0)) + 1
             self.上下文._本场已确认投放数量 = int(
