@@ -655,6 +655,39 @@ class 进入世界任务基类(基础任务):
             )
         return int(中心x) - 25, int(中心y) + 26
 
+    铸币坊排除模板 = "铸币坊_入口排除.bmp"
+    铸币坊排除最低分数 = 0.80
+    铸币坊排除比例 = (0.70, 0.80, 0.90, 1.00, 1.15, 1.30)
+    铸币坊排除外扩 = 22
+
+    def _铸币坊排除框(self, 屏幕图像) -> list:
+        """返回画面中铸币坊（橙色屋顶+锤子）的外扩框；只读，用于排除误判入口。"""
+        try:
+            import cv2
+
+            加载模板 = getattr(self.模板识别, "_安全加载模板", None)
+            模板 = 加载模板(self.铸币坊排除模板) if callable(加载模板) else None
+            if 模板 is None or 模板.size == 0:
+                return []
+            框列表 = []
+            外扩 = int(self.铸币坊排除外扩)
+            for 比例 in self.铸币坊排除比例:
+                缩放 = cv2.resize(
+                    模板, None, fx=比例, fy=比例,
+                    interpolation=cv2.INTER_AREA if 比例 < 1 else cv2.INTER_CUBIC,
+                )
+                高, 宽 = 缩放.shape[:2]
+                if 宽 >= 屏幕图像.shape[1] or 高 >= 屏幕图像.shape[0]:
+                    continue
+                匹配图 = cv2.matchTemplate(屏幕图像, 缩放, cv2.TM_CCOEFF_NORMED)
+                _, 分数, _, 位置 = cv2.minMaxLoc(匹配图)
+                if float(分数) >= self.铸币坊排除最低分数:
+                    x, y = int(位置[0]), int(位置[1])
+                    框列表.append((x - 外扩, y - 外扩, x + 宽 + 外扩, y + 高 + 外扩))
+            return 框列表
+        except Exception:
+            return []
+
     def _多尺度入口匹配(self, 屏幕图像):
         """在受限海岸带寻找缩放后的夜世界飞艇。
 
@@ -690,6 +723,7 @@ class 进入世界任务基类(基础任务):
                 else list(self.船模板路径)
             )
             hsv = cv2.cvtColor(屏幕图像, cv2.COLOR_BGR2HSV)
+            铸币坊框 = self._铸币坊排除框(屏幕图像) if 目标夜世界 else []
             最佳候选 = None
             最高分数 = 0.0
             for 路径 in 路径列表:
@@ -731,6 +765,16 @@ class 进入世界任务基类(基础任务):
                         if not 420 <= 中心y <= 500:
                             continue
                         if not self._飞艇候选颜色可信(hsv, 中心x, 中心y):
+                            continue
+                        if any(
+                            框左 <= 中心x <= 框右 and 框上 <= 中心y <= 框下
+                            for 框左, 框上, 框右, 框下 in 铸币坊框
+                        ):
+                            # rc170 实机：铸币坊橙色屋顶 + 左侧水面通过了船体颜色
+                            # 复核，点击打开了铸币坊面板（含宝石相关按钮）。
+                            self._记录入口拒绝(
+                                f"多尺度入口候选{中心x},{中心y}位于铸币坊上，拒绝点击"
+                            )
                             continue
                     else:
                         # 回主世界飞艇会随夜世界镜头出现在右侧中部、顶部
