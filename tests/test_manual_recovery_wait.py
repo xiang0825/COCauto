@@ -33,6 +33,12 @@ class 人工安全恢复等待测试(unittest.TestCase):
         )
         计时器.start()
         self.addCleanup(计时器.stop)
+        窗口时钟 = patch(
+            "线程.自动化机器人._安全待命恢复窗口时钟",
+            side_effect=lambda: 时间[0],
+        )
+        窗口时钟.start()
+        self.addCleanup(窗口时钟.stop)
         return 时间
 
     @staticmethod

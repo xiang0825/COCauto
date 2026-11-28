@@ -46,8 +46,32 @@ class 下兵(夜世界基础任务):
     第二场兵卡中心 = (152, 214, 278, 341, 404, 468, 531, 592)
     第二场兵卡y = 520
     第二场彩色饱和度阈值 = 55.0
+    兵卡最小纹理标准差 = 15.0
 
     停止并等待英雄技能线程 = staticmethod(停止并等待英雄技能线程)
+
+    # ── 高速批量下兵（rc169 F2）────────────────────────────────────
+    # 旧路径每格固定逐点 12 次、按 5 个边缘点轮换，每次点击都要两次护栏 +
+    # 一次 adb input，整场 2–3 分钟才放完 3 格、英雄最后才下。批量路径：
+    # 一次 adb shell 发一批 input tap（鼠标.连续点击多点，批前经输入护栏
+    # 确认战斗帧），每批后用新帧复核页面并检查兵卡是否变灰，变灰立刻跳下
+    # 一格；同一格集中在同一方向投放，英雄随第一格下场。
+    英雄槽位 = (80, 520)
+    批量下兵每批点数 = 6
+    批量下兵每槽最多批次 = 4
+    批量下兵批后等待毫秒 = 150
+    兵卡判定横向容差 = 10
+    # 每个边缘方向的 3 个相邻落点（沿边缘切向小幅展开，仍在基地外沿）。
+    方向落点偏移 = {
+        0: ((0, -18), (0, 0), (0, 18)),     # 左 (45,250)
+        1: ((-24, 0), (0, 0), (24, 0)),     # 上 (400,80)
+        2: ((0, -18), (0, 0), (0, 18)),     # 右 (755,250)
+        3: ((0, -14), (0, 0), (14, 8)),     # 左下 (45,500)
+        4: ((0, -14), (0, 0), (-14, 8)),    # 右下 (755,500)
+    }
+    战斗已结束页面 = frozenset({
+        "战斗结算", "战斗星级奖励", "主世界主页", "夜世界主页",
+    })
 
     def __init__(self ,上下文: '任务上下文', 第二场: bool = False):
         super().__init__(上下文)
@@ -59,8 +83,23 @@ class 下兵(夜世界基础任务):
         try:
             self.上下文._战斗中 = True
             self._战斗结算已确认 = False
+            self._英雄已随首槽下场 = False
+            # 新的一段战斗：重置“本场已见结算页”的强战斗帧复核状态，
+            # 避免第一场的结算记录拖慢第二场下兵。
+            重置复核 = getattr(self.上下文, "_重置结算后战斗复核状态", None)
+            if callable(重置复核):
+                重置复核()
+            if not getattr(self, "第二场", False):
+                self._重置夜世界本场投放记录()
             self.上下文.脚本延时(random.randint(300, 600))
             if not self._等待真实战斗画面():
+                if self._战斗结算已确认:
+                    # 战斗在下兵前已结束（结算页/已回主页）：交给回营流程，
+                    # 不把已结束的战斗记成下兵失败。
+                    self.上下文.置脚本状态(
+                        "夜世界战斗在下兵前已结束，跳过下兵并交给回营流程"
+                    )
+                    return True
                 self.上下文.页面恢复失败 = True
                 self.上下文.置脚本状态(
                     "夜世界战斗仍在过渡或已结束，禁止向非战斗画面下兵"
@@ -88,26 +127,28 @@ class 下兵(夜世界基础任务):
                 )
                 return True
 
-            # 选择英雄
-            if self.上下文.点击(80, 520) is False:
-                self.上下文.页面恢复失败 = True
-                self.上下文.置脚本状态("夜世界英雄槽点击未确认成功，停止本场操作")
-                return False
-
-            # 出英雄
-            点击序列 = [
-                (55, 299),
-                (408, 119),
-                (640, 232)
-            ]
-            random.shuffle(点击序列)
-            for 坐标 in 点击序列:
-                x, y = 坐标
-                if self.上下文.点击(x, y) is False:
+            if not getattr(self, "_英雄已随首槽下场", False):
+                # 选择英雄
+                if self.上下文.点击(80, 520) is False:
                     self.上下文.页面恢复失败 = True
-                    self.上下文.置脚本状态("夜世界英雄下兵点击未确认成功，停止本场操作")
+                    self.上下文.置脚本状态("夜世界英雄槽点击未确认成功，停止本场操作")
                     return False
-                self.上下文.脚本延时(random.randint(100, 300))
+
+                # 出英雄
+                点击序列 = [
+                    (55, 299),
+                    (408, 119),
+                    (640, 232)
+                ]
+                random.shuffle(点击序列)
+                for 坐标 in 点击序列:
+                    x, y = 坐标
+                    if self.上下文.点击(x, y) is False:
+                        self.上下文.页面恢复失败 = True
+                        self.上下文.置脚本状态("夜世界英雄下兵点击未确认成功，停止本场操作")
+                        return False
+                    self.上下文.脚本延时(random.randint(100, 300))
+                self._记录英雄已下场()
 
             # 把英雄技能提取到后台循环执行
             self.上下文.置脚本状态("后台循环释放英雄技能")
@@ -169,6 +210,10 @@ class 下兵(夜世界基础任务):
                 if 页面 == "战斗结算":
                     self._战斗结算已确认 = True
                 return False
+            if 页面 in {"主世界主页", "夜世界主页"}:
+                # 战斗模式下识别到主页：本场已结束（rc169 02:13）。
+                self._战斗结算已确认 = True
+                return False
             self.上下文.脚本延时(250)
         return False
 
@@ -227,6 +272,8 @@ class 下兵(夜世界基础任务):
         # 旧版依赖“请选择其它兵种”模板作为结束条件。测试服更新后该
         # 模板可能永远不出现，导致程序在战斗中随机点击几十秒。改为
         # 固定少量安全槽位和边缘点，点击是否被战斗护栏接受作为反馈。
+        if self._可批量下兵():
+            return self._批量下兵操作()
         总成功点击 = 0
         有效槽位 = 0
         剩余过渡重试 = [6]
@@ -282,6 +329,7 @@ class 下兵(夜世界基础任务):
             if 本槽成功:
                 有效槽位 += 1
                 总成功点击 += 本槽成功
+                self._累计夜世界投放(本槽成功, 已用完=False)
                 self.上下文.置脚本状态(
                     f"夜世界第{槽位}格完成边缘下兵{本槽成功}次"
                 )
@@ -295,6 +343,242 @@ class 下兵(夜世界基础任务):
             )
             return True
         return False
+
+    # ── 高速批量下兵实现 ──────────────────────────────────────────
+    def _可批量下兵(self) -> bool:
+        鼠标 = getattr(self.上下文, "鼠标", None)
+        if 鼠标 is None or not callable(getattr(鼠标, "连续点击多点", None)):
+            return False
+        if not callable(getattr(self.上下文, "识别点击画面", None)):
+            return False
+        设置 = getattr(self.上下文, "设置", None)
+        return bool(getattr(设置, "是否启用高速下兵", True))
+
+    def _批量下兵间隔毫秒(self) -> int:
+        设置 = getattr(self.上下文, "设置", None)
+        try:
+            间隔 = int(getattr(设置, "下兵间隔毫秒", 40) or 40)
+        except (TypeError, ValueError):
+            间隔 = 40
+        # 与主世界批量下兵一致：多点输入至少 40ms，防止模拟器丢触控。
+        return max(40, min(80, 间隔))
+
+    def _方向落点(self, 方向序号: int) -> list:
+        基点x, 基点y = self.可下兵点[方向序号 % len(self.可下兵点)]
+        偏移组 = self.方向落点偏移.get(方向序号 % len(self.可下兵点), ((0, 0),))
+        return [
+            (max(5, min(795, 基点x + dx)), max(60, min(475, 基点y + dy)))
+            for dx, dy in 偏移组
+        ]
+
+    def _兵卡仍可用(self, 图像, 槽位x: int) -> bool:
+        """新帧上该兵卡是否仍为彩色（灰色 = 本格兵已放完）。"""
+        try:
+            彩色 = self.识别彩色兵卡(图像)
+        except Exception:
+            return True
+        return any(abs(int(x) - int(槽位x)) <= self.兵卡判定横向容差 for x, _ in 彩色)
+
+    def _批后复核(self):
+        """批次发送后用新帧识别页面。返回 (仍在战斗, 新帧)。"""
+        识别 = getattr(self.上下文, "识别点击画面", None)
+        try:
+            try:
+                结果 = 识别(强制=True)
+            except TypeError:
+                结果 = 识别()
+        except Exception:
+            return False, None
+        页面 = str(getattr(结果, "页面", "") or "") if 结果 is not None else ""
+        if 页面 in self.战斗已结束页面:
+            self._战斗结算已确认 = True
+            return False, None
+        if 页面 != "战斗中":
+            # 过渡/未知帧：不判结束，但这一帧不作为“兵卡已灰”的证据。
+            return True, None
+        return True, getattr(self.上下文, "_点击识别截图", None)
+
+    def _发送下兵批次(self, 点组: list, 剩余过渡重试: list) -> bool:
+        鼠标 = self.上下文.鼠标
+        while True:
+            try:
+                成功 = bool(鼠标.连续点击多点(
+                    list(点组),
+                    间隔毫秒=self._批量下兵间隔毫秒(),
+                    是否精确点击=True,
+                ))
+            except Exception as 异常:
+                self.上下文.置脚本状态(
+                    f"夜世界批量下兵接口异常：{type(异常).__name__}"
+                )
+                成功 = False
+            if 成功:
+                return True
+            # 输入护栏拒绝了这一批（当前帧不是确认的战斗帧）。
+            if self._当前已是结算页():
+                self._战斗结算已确认 = True
+                return False
+            if 剩余过渡重试[0] <= 0 or not self._最近页面可短暂重试():
+                return False
+            剩余过渡重试[0] -= 1
+            self.上下文.脚本延时(250)
+            if not self._等待真实战斗画面(超时秒=2.5, 静默=True):
+                return False
+
+    def _英雄随首槽下场(self, 方向序号: int, 剩余过渡重试: list) -> bool:
+        英雄x, 英雄y = self.英雄槽位
+        if not self._点击并在短暂过渡后重试(
+            英雄x, 英雄y, 80, 是否精确点击=True, 剩余过渡重试=剩余过渡重试
+        ):
+            return False
+        落点 = self._方向落点(方向序号)[1]
+        if not self._点击并在短暂过渡后重试(
+            *落点, 80, 是否精确点击=True, 剩余过渡重试=剩余过渡重试
+        ):
+            return False
+        self._英雄已随首槽下场 = True
+        self._记录英雄已下场()
+        self.上下文.置脚本状态(f"夜世界英雄随第一格兵从同一方向下场：{落点[0]},{落点[1]}")
+        return True
+
+    def _批量下兵操作(self) -> bool:
+        剩余过渡重试 = [6]
+        可用兵卡 = self._第二场可用兵卡()
+        if 可用兵卡:
+            槽位列表 = list(可用兵卡)
+            self.上下文.置脚本状态(
+                f"夜世界{'第二场' if getattr(self, '第二场', False) else ''}识别到可用彩色兵卡："
+                + "、".join(f"{x},{y}" for x, y in 可用兵卡)
+            )
+        else:
+            槽位列表 = list(self.兵种槽位)
+            self.上下文.置脚本状态("夜世界未识别到彩色兵卡，按固定兵槽批量下兵")
+        self._记录夜世界兵栏(可用兵卡)
+        方向序号 = random.randrange(len(self.可下兵点))
+        总投放点击 = 0
+        有效槽位 = 0
+        for 槽位, (槽位x, 槽位y) in enumerate(槽位列表, start=1):
+            if getattr(self.上下文, "停止事件", None) is not None and self.上下文.停止事件.is_set():
+                return False
+            self._保活心跳(f"夜世界批量下兵第{槽位}格")
+            选中 = self._点击并在短暂过渡后重试(
+                槽位x, 槽位y, 80, 是否精确点击=True, 剩余过渡重试=剩余过渡重试
+            )
+            if not 选中 and not self._战斗结算已确认 and self._当前是更换部队弹窗():
+                if self._收起更换部队弹窗():
+                    选中 = self.上下文.点击(槽位x, 槽位y, 80, 是否精确点击=True) is not False
+            if not 选中:
+                if self._战斗结算已确认 or self._当前已是结算页():
+                    self._战斗结算已确认 = True
+                    self.上下文.置脚本状态("选择下一兵槽时已确认战斗结束，停止兵槽循环")
+                self.上下文.置脚本状态("夜世界兵槽选择被拒绝，中止本次下兵及后续英雄操作")
+                return False
+            本槽点击 = 0
+            已用完 = False
+            for 批次 in range(self.批量下兵每槽最多批次):
+                if getattr(self.上下文, "停止事件", None) is not None and self.上下文.停止事件.is_set():
+                    return False
+                落点 = self._方向落点(方向序号)
+                点组 = [落点[序号 % len(落点)] for 序号 in range(self.批量下兵每批点数)]
+                if not self._发送下兵批次(点组, 剩余过渡重试):
+                    if self._战斗结算已确认:
+                        self.上下文.置脚本状态("批量下兵时已确认战斗结束，停止本槽及后续兵槽")
+                    self.上下文.置脚本状态("夜世界批量下兵被输入护栏拒绝，中止本次下兵及后续英雄操作")
+                    return False
+                本槽点击 += len(点组)
+                self.上下文.脚本延时(self.批量下兵批后等待毫秒)
+                仍在战斗, 新帧 = self._批后复核()
+                if not 仍在战斗:
+                    self._累计夜世界投放(本槽点击, 已用完=False)
+                    self.上下文.置脚本状态("批量下兵后复核战斗已结束，交给回营流程")
+                    return False
+                if 新帧 is not None and not self._兵卡仍可用(新帧, 槽位x):
+                    已用完 = True
+                    break
+                if 批次 >= 1:
+                    # 连续两批兵卡仍未变灰：该方向可能在红线内被拒，换相邻方向。
+                    方向序号 = (方向序号 + 1) % len(self.可下兵点)
+            总投放点击 += 本槽点击
+            有效槽位 += 1
+            self._累计夜世界投放(本槽点击, 已用完=已用完)
+            self.上下文.置脚本状态(
+                f"夜世界第{槽位}格批量下兵{本槽点击}次"
+                + ("，兵卡已用完" if 已用完 else "，达到批次上限")
+            )
+            if 槽位 == 1 and not getattr(self, "_英雄已随首槽下场", False):
+                if not self._英雄随首槽下场(方向序号, 剩余过渡重试):
+                    if self._战斗结算已确认 or self._当前已是结算页():
+                        self._战斗结算已确认 = True
+                    self.上下文.置脚本状态("夜世界英雄随首槽下场被拒绝，中止本次下兵")
+                    return False
+        if 总投放点击:
+            self.上下文.置脚本状态(
+                f"夜世界批量下兵完成：{有效槽位}个兵种槽，共{总投放点击}次点击"
+            )
+            return True
+        return False
+
+    # ── 夜世界本场兵栏 / 投放记录（rc169 F4）──────────────────────
+    def _重置夜世界本场投放记录(self) -> None:
+        """每场夜世界战斗开始前清零，避免与主世界或上一场串数据。"""
+        self.上下文._本场已确认投放数量 = 0
+        self.上下文._本场已确认投放方向集合 = set()
+        self.上下文.当前兵栏清单 = []
+        self.上下文._夜世界本场兵栏 = {
+            "兵卡数": None,
+            "已用完兵卡数": 0,
+            "已投放兵卡数": 0,
+            "英雄已下场": False,
+            "投放点击数": 0,
+        }
+
+    def _夜世界本场兵栏(self) -> dict:
+        记录 = getattr(self.上下文, "_夜世界本场兵栏", None)
+        if not isinstance(记录, dict):
+            self._重置夜世界本场投放记录()
+            记录 = self.上下文._夜世界本场兵栏
+        return 记录
+
+    def _记录夜世界兵栏(self, 可用兵卡: list) -> None:
+        """记录本段战斗开始时的可用兵卡（每张兵卡记为一个可部署单位）。"""
+        记录 = self._夜世界本场兵栏()
+        兵卡数 = len(可用兵卡 or [])
+        if getattr(self, "第二场", False):
+            if 兵卡数 and 记录.get("兵卡数") is not None:
+                # 第二场的可用兵卡是第一场未用完的 + 援军，额外的才是新增单位。
+                新增 = max(0, 兵卡数 - max(0, int(记录["兵卡数"]) - int(记录.get("已用完兵卡数", 0))))
+                记录["兵卡数"] = int(记录["兵卡数"]) + 新增
+            return
+        if not 兵卡数:
+            记录["兵卡数"] = None
+            self.上下文.当前兵栏清单 = []
+            return
+        记录["兵卡数"] = 兵卡数
+        清单 = [
+            {"名称": f"夜世界兵卡{序号}", "类别": "兵种", "数量": 1, "坐标": (x, y)}
+            for 序号, (x, y) in enumerate(可用兵卡, start=1)
+        ]
+        清单.append({"名称": "夜世界英雄", "类别": "英雄", "数量": 1, "坐标": self.英雄槽位})
+        self.上下文.当前兵栏清单 = 清单
+
+    def _累计夜世界投放(self, 点击数: int, 已用完: bool) -> None:
+        记录 = self._夜世界本场兵栏()
+        记录["投放点击数"] = int(记录.get("投放点击数", 0)) + max(0, int(点击数))
+        if 点击数 > 0:
+            记录["已投放兵卡数"] = int(记录.get("已投放兵卡数", 0)) + 1
+            self.上下文._本场已确认投放数量 = int(
+                getattr(self.上下文, "_本场已确认投放数量", 0) or 0
+            ) + 1
+        if 已用完:
+            记录["已用完兵卡数"] = int(记录.get("已用完兵卡数", 0)) + 1
+
+    def _记录英雄已下场(self) -> None:
+        记录 = self._夜世界本场兵栏()
+        if not 记录.get("英雄已下场"):
+            记录["英雄已下场"] = True
+            self.上下文._本场已确认投放数量 = int(
+                getattr(self.上下文, "_本场已确认投放数量", 0) or 0
+            ) + 1
 
     def _第二场可用兵卡(self) -> list:
         """只读识别第二场兵栏中的彩色（可选）兵卡卡面中心。"""
@@ -321,10 +605,18 @@ class 下兵(夜世界基础任务):
         if 图像.shape[:2] != (600, 800):
             图像 = cv2.resize(图像, (800, 600), interpolation=cv2.INTER_AREA)
         饱和度 = cv2.cvtColor(图像, cv2.COLOR_BGR2HSV)[:, :, 1]
+        灰度 = cv2.cvtColor(图像, cv2.COLOR_BGR2GRAY)
         结果 = []
         for x in cls.第二场兵卡中心:
             区域 = 饱和度[505:545, max(0, x - 15):x + 15]
-            if 区域.size and float(np.mean(区域)) >= cls.第二场彩色饱和度阈值:
+            纹理 = 灰度[505:545, max(0, x - 15):x + 15]
+            # 空槽是平坦的虚线框（灰度标准差≈3），绿/蓝色背景的空槽饱和度
+            # 也可能超过阈值；真实兵卡有头像纹理（标准差≈50）。
+            if (
+                区域.size
+                and float(np.mean(区域)) >= cls.第二场彩色饱和度阈值
+                and float(np.std(纹理)) >= cls.兵卡最小纹理标准差
+            ):
                 结果.append((x, cls.第二场兵卡y))
         return 结果
 
@@ -362,7 +654,8 @@ class 下兵(夜世界基础任务):
         try:
             结果 = 识别()
             页面 = str(getattr(结果, "页面", "") or "")
-            return 页面 in {"战斗结算", "战斗星级奖励"}
+            # 战斗模式下回到主页同样说明本场已结束，应交给回营流程。
+            return 页面 in self.战斗已结束页面
         except Exception:
             return False
 
