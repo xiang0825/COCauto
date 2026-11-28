@@ -307,6 +307,51 @@ class 夜世界批量下兵测试(unittest.TestCase):
         self.assertEqual(len(英雄点击), 1)
         任务.启动后台放英雄技能.assert_called_once_with()
 
+    def test_批后用强制刷新的新帧判断兵卡变灰(self):
+        """rc170 实机：战斗中护栏截图节流，批后拿到旧帧导致兵卡永不变灰。"""
+        上下文 = self._上下文()
+        旧帧 = np.zeros((600, 800, 3), dtype=np.uint8)
+        新帧 = np.ones((600, 800, 3), dtype=np.uint8)
+        上下文._点击识别截图 = 旧帧
+        取图调用 = []
+
+        def 获取图像(*_a, **k):
+            取图调用.append(k.get("强制刷新"))
+            return 新帧
+
+        上下文.op = SimpleNamespace(获取屏幕图像cv=获取图像)
+        任务 = _下兵任务(上下文)
+        任务._第二场可用兵卡 = Mock(return_value=[(152, 520)])
+        看到的帧 = []
+
+        def 识别彩色兵卡(图像):
+            看到的帧.append(图像)
+            return []
+
+        任务.识别彩色兵卡 = 识别彩色兵卡
+        self.assertTrue(任务.执行下兵操作())
+        self.assertTrue(取图调用 and all(取图调用))
+        self.assertTrue(看到的帧 and all(帧 is 新帧 for 帧 in 看到的帧))
+        self.assertEqual(上下文.鼠标.连续点击多点.call_count, 1)
+        self.assertEqual(上下文._夜世界本场兵栏["已用完兵卡数"], 1)
+
+    def test_第二场同位置剩余兵卡不重复计投放(self):
+        上下文 = SimpleNamespace(当前兵栏清单=[], _本场已确认投放数量=0)
+        任务 = _下兵任务(上下文)
+        任务._重置夜世界本场投放记录()
+        任务._记录夜世界兵栏([(152, 520), (404, 520)])
+        任务._累计夜世界投放(12, 已用完=True, 槽位x=152)
+        任务._累计夜世界投放(24, 已用完=False, 槽位x=404)
+        任务.第二场 = True
+        任务._记录夜世界兵栏([(404, 520), (531, 520)])
+        任务._累计夜世界投放(6, 已用完=True, 槽位x=404)
+        任务._累计夜世界投放(6, 已用完=True, 槽位x=531)
+        记录 = 上下文._夜世界本场兵栏
+        self.assertEqual(记录["兵卡数"], 3)
+        self.assertEqual(记录["已投放兵卡数"], 3)
+        self.assertEqual(记录["已用完兵卡数"], 3)
+        self.assertEqual(上下文._本场已确认投放数量, 3)
+
     def test_未启用高速下兵时保留逐点路径(self):
         上下文 = self._上下文()
         上下文.设置.是否启用高速下兵 = False
