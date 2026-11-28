@@ -371,13 +371,37 @@ class 下兵(夜世界基础任务):
             for dx, dy in 偏移组
         ]
 
+    兵卡头部区域y = (499, 510)
+    兵卡头部紫色最低占比 = 0.50
+
+    @classmethod
+    def _兵卡头部为紫色(cls, hsv, 卡中心x: int) -> bool:
+        """兵卡顶部标签：紫色=可用；绿色血条（已下场存活）或灰色（阵亡）=已用。"""
+        import numpy as np
+
+        上, 下 = cls.兵卡头部区域y
+        区域 = hsv[上:下, max(0, int(卡中心x) - 6):int(卡中心x) + 22]
+        if 区域.size == 0:
+            return False
+        紫色 = (
+            (区域[:, :, 0] >= 125) & (区域[:, :, 0] <= 165) & (区域[:, :, 1] >= 100)
+        )
+        return float(np.mean(紫色)) >= cls.兵卡头部紫色最低占比
+
     def _兵卡仍可用(self, 图像, 槽位x: int) -> bool:
-        """新帧上该兵卡是否仍为彩色（灰色 = 本格兵已放完）。"""
+        """新帧上该兵卡是否仍可用（顶部标签仍为紫色）。"""
         try:
-            彩色 = self.识别彩色兵卡(图像)
+            import cv2
+
+            if 图像.shape[:2] != (600, 800):
+                图像 = cv2.resize(图像, (800, 600), interpolation=cv2.INTER_AREA)
+            hsv = cv2.cvtColor(图像, cv2.COLOR_BGR2HSV)
+            卡中心 = min(self.第二场兵卡中心, key=lambda x: abs(x - int(槽位x)))
+            if abs(卡中心 - int(槽位x)) > self.兵卡判定横向容差:
+                return True
+            return self._兵卡头部为紫色(hsv, 卡中心)
         except Exception:
             return True
-        return any(abs(int(x) - int(槽位x)) <= self.兵卡判定横向容差 for x, _ in 彩色)
 
     def _强制刷新护栏截图(self) -> bool:
         获取图像 = getattr(getattr(self.上下文, "op", None), "获取屏幕图像cv", None)
@@ -643,10 +667,15 @@ class 下兵(夜世界基础任务):
             return []
         if 图像.shape[:2] != (600, 800):
             图像 = cv2.resize(图像, (800, 600), interpolation=cv2.INTER_AREA)
-        饱和度 = cv2.cvtColor(图像, cv2.COLOR_BGR2HSV)[:, :, 1]
+        hsv = cv2.cvtColor(图像, cv2.COLOR_BGR2HSV)
+        饱和度 = hsv[:, :, 1]
         灰度 = cv2.cvtColor(图像, cv2.COLOR_BGR2GRAY)
         结果 = []
         for x in cls.第二场兵卡中心:
+            if not cls._兵卡头部为紫色(hsv, x):
+                # rc170 实机：已下场且存活的兵卡卡面仍是彩色，只是顶部紫色
+                # 标签变成绿色血条；阵亡后才整卡变灰。只认紫色标签的卡为可用。
+                continue
             区域 = 饱和度[505:545, max(0, x - 15):x + 15]
             纹理 = 灰度[505:545, max(0, x - 15):x + 15]
             # 空槽是平坦的虚线框（灰度标准差≈3），绿/蓝色背景的空槽饱和度
