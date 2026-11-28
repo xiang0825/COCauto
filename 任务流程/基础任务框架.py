@@ -324,6 +324,116 @@ class 任务上下文:
             协调器.重置计时()
         gc.collect()
 
+    # ── 结算后恢复战斗输入的强确认（rc169 02:13 现场）──────────────
+    # 结算动画上倒计时检测会误报 0.96，单帧“战斗中”就恢复下兵会把兵槽
+    # 点击 (402,520) 落到结算页回营按钮 (400,508) 上。一旦本场出现过
+    # 战斗结算 ≥0.90，必须连续 2 帧强战斗帧（放弃按钮 ≥0.85 且顶部倒计
+    # 时文字变化）才恢复输入；结算页出现后 3 秒内战斗点击禁止落在回营
+    # 按钮区域。
+    结算后战斗恢复所需连续帧 = 2
+    结算后放弃按钮最低分 = 0.85
+    结算后倒计时变化最少像素 = 30
+    结算后回营区禁点秒 = 3.0
+    回营按钮禁点区域 = (340, 480, 460, 540)  # x1, y1, x2, y2（800×600）
+
+    def _重置结算后战斗复核状态(self) -> None:
+        self._本场结算视觉时间 = 0.0
+        self._结算后强战斗帧数 = 0
+        self._结算后倒计时掩码 = None
+        self._结算后战斗复核日志 = False
+
+    @staticmethod
+    def _解析放弃按钮分数(页面结果) -> float:
+        import re
+
+        最高 = 0.0
+        for 项 in tuple(getattr(页面结果, "依据", ()) or ()):
+            匹配 = re.search(r"放弃按钮(\d+(?:\.\d+)?)", str(项))
+            if 匹配:
+                try:
+                    最高 = max(最高, float(匹配.group(1)))
+                except ValueError:
+                    pass
+        return 最高
+
+    @staticmethod
+    def _倒计时文字掩码(图像):
+        """顶部倒计时区域的白/红文字掩码，只用于比较两帧倒计时是否变化。"""
+        if not isinstance(图像, np.ndarray) or 图像.ndim != 3 or 图像.size == 0:
+            return None
+        try:
+            import cv2
+
+            高, 宽 = 图像.shape[:2]
+            区域 = 图像[0:int(高 * 0.18), int(宽 * 0.32):int(宽 * 0.72)]
+            hsv = cv2.cvtColor(区域, cv2.COLOR_BGR2HSV)
+            白色 = (hsv[:, :, 1] <= 95) & (hsv[:, :, 2] >= 165)
+            红色 = (
+                ((hsv[:, :, 0] <= 10) | (hsv[:, :, 0] >= 170))
+                & (hsv[:, :, 1] >= 120)
+                & (hsv[:, :, 2] >= 150)
+            )
+            return 白色 | 红色
+        except Exception:
+            return None
+
+    def _结算后战斗输入可放行(self, 页面结果) -> bool:
+        """本场见过结算页后，只有连续强战斗帧才恢复战斗输入。
+
+        返回 True 表示可以放行；未见过结算页时直接放行（原有逻辑）。
+        """
+        if not float(getattr(self, "_本场结算视觉时间", 0.0) or 0.0):
+            return True
+        if getattr(页面结果, "页面", "") != "战斗中":
+            self._结算后强战斗帧数 = 0
+            self._结算后倒计时掩码 = None
+            return False
+        放弃分数 = self._解析放弃按钮分数(页面结果)
+        掩码 = self._倒计时文字掩码(getattr(self, "_点击识别截图", None))
+        if 放弃分数 < float(self.结算后放弃按钮最低分) or 掩码 is None:
+            self._结算后强战斗帧数 = 0
+            self._结算后倒计时掩码 = None
+            if not getattr(self, "_结算后战斗复核日志", False):
+                self.置脚本状态(
+                    f"本场已出现战斗结算页，战斗帧放弃按钮{放弃分数:.2f}不足"
+                    f"{self.结算后放弃按钮最低分:.2f}；视为结算误报，阻止输入"
+                )
+                self._结算后战斗复核日志 = True
+            return False
+        上一掩码 = getattr(self, "_结算后倒计时掩码", None)
+        帧数 = int(getattr(self, "_结算后强战斗帧数", 0) or 0)
+        if 帧数 <= 0 or 上一掩码 is None or 上一掩码.shape != 掩码.shape:
+            self._结算后强战斗帧数 = 1
+            self._结算后倒计时掩码 = 掩码
+            return False
+        变化像素 = int(np.count_nonzero(上一掩码 ^ 掩码))
+        if 变化像素 < int(self.结算后倒计时变化最少像素):
+            # 同一秒内的两帧：保留第一帧为基准，等待倒计时跳字。
+            return False
+        帧数 += 1
+        self._结算后强战斗帧数 = 帧数
+        self._结算后倒计时掩码 = 掩码
+        if 帧数 < int(self.结算后战斗恢复所需连续帧):
+            return False
+        self._重置结算后战斗复核状态()
+        self._战斗结束已确认 = False
+        self.置脚本状态(
+            f"结算后连续{帧数}帧强战斗画面（放弃按钮{放弃分数:.2f}、倒计时变化），恢复战斗输入"
+        )
+        return True
+
+    def _结算后回营区禁点(self, x, y) -> bool:
+        if not bool(getattr(self, "_战斗中", False)):
+            return False
+        最近 = float(getattr(self, "_最近结算页时间", 0.0) or 0.0)
+        if not 最近 or time.monotonic() - 最近 >= float(self.结算后回营区禁点秒):
+            return False
+        左, 上, 右, 下 = self.回营按钮禁点区域
+        try:
+            return 左 <= float(x) <= 右 and 上 <= float(y) <= 下
+        except (TypeError, ValueError):
+            return False
+
     def 清除战斗结算保护状态(self, 来源: str = "结算回营") -> None:
         """确认回营后清除本场结算缓存，允许下一场重新识别页面。
 
@@ -343,6 +453,7 @@ class 任务上下文:
         ):
             setattr(self, 属性, False)
         self._最近结算视觉时间 = 0.0
+        self._重置结算后战斗复核状态()
         self._最近点击页面结果 = None
         self._点击识别截图 = None
         self._点击识别截图时间 = 0.0
@@ -2968,6 +3079,20 @@ class 任务上下文:
             if 页面 in {"战斗结算", "战斗奖励选择", "战斗星级奖励"}:
                 self._最近结算视觉时间 = time.monotonic()
                 self._结算视觉跨帧阻断日志 = False
+            if 页面 == "战斗结算":
+                self._最近结算页时间 = time.monotonic()
+                try:
+                    结算可信度 = float(getattr(结果, "可信度", 0.0) or 0.0)
+                except (TypeError, ValueError):
+                    结算可信度 = 0.0
+                if 结算可信度 >= 0.90:
+                    self._本场结算视觉时间 = time.monotonic()
+                    self._结算后强战斗帧数 = 0
+                    self._结算后倒计时掩码 = None
+                    self._结算后战斗复核日志 = False
+            elif 页面 in {"主世界主页", "夜世界主页"}:
+                # 已回主页：本场结束，下一场重新开始计。
+                self._本场结算视觉时间 = 0.0
             elif 页面 == "战斗中" and bool(getattr(self, "_战斗中", False)):
                 # 复核确认仍在战斗时，清除上一帧的结算候选，避免短暂
                 # 误报让后续真实下兵被无期限地交给回营流程。
@@ -3567,6 +3692,11 @@ class 任务上下文:
                 except Exception:
                     复核结果 = None
                 if 复核结果 is not None and 复核结果.页面 == "战斗中":
+                    if not self._结算后战斗输入可放行(复核结果):
+                        self.置脚本状态(
+                            "战斗结算后复核帧为战斗中，但未连续确认强战斗画面；阻止本次输入"
+                        )
+                        return True
                     self._战斗结算待确认次数 = 0
                     self._战斗结束已确认 = False
                     self._战斗过渡已阻止日志 = False
@@ -3614,6 +3744,8 @@ class 任务上下文:
                     return True
                 if 复核结果 is not None and 复核结果.页面 == "战斗中":
                     self._战斗奖励弹窗已确认 = False
+                    if not self._结算后战斗输入可放行(复核结果):
+                        return True
                     self.置脚本状态("奖励页特征复核为战斗中，判定为过渡误报，继续下兵")
                     return False
                 if 复核结果 is not None and 复核结果.页面 == "搜索对手中":
@@ -3652,6 +3784,8 @@ class 任务上下文:
                     except Exception:
                         复核结果 = None
                     if 复核结果 is not None and 复核结果.页面 == "战斗中":
+                        if not self._结算后战斗输入可放行(复核结果):
+                            return True
                         self._战斗过渡已阻止日志 = False
                         self.置脚本状态(
                             "战斗过渡单帧抖动，跨帧复核仍在战斗中，继续下兵"
@@ -3670,11 +3804,17 @@ class 任务上下文:
                     if 复核结果 is not None:
                         结果 = 复核结果
             if 结果.页面 != "战斗中":
+                if 结果.页面 in {"主世界主页", "夜世界主页"}:
+                    # 战斗中识别到已回主页：本场已结束（结算被游戏自动关闭
+                    # 或回营已完成），交给回营流程，绝不继续下兵。
+                    self._战斗结束已确认 = True
                 if not getattr(self, "_战斗过渡已阻止日志", False):
                     self.置脚本状态(
                         f"战斗护栏尚未确认战斗画面（当前={结果.页面}），阻止下兵输入"
                     )
                     self._战斗过渡已阻止日志 = True
+                return True
+            if not self._结算后战斗输入可放行(结果):
                 return True
             self._战斗过渡已阻止日志 = False
             return False
@@ -4511,6 +4651,12 @@ class 任务上下文:
         # 加随机偏移
         x = random.randint(x - 随机半径, x + 随机半径)
         y = random.randint(y - 随机半径, y + 随机半径)
+
+        if self._结算后回营区禁点(x, y):
+            self.置脚本状态(
+                f"点击护栏：结算页刚出现，禁止战斗点击落在回营按钮区域({x},{y})"
+            )
+            return False
 
         if self.鼠标 is None:
             raise RuntimeError("鼠标控制器未初始化")
