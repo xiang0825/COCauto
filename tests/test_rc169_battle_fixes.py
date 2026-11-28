@@ -104,12 +104,12 @@ class 结算后强战斗帧复核测试(unittest.TestCase):
         self.assertTrue(上下文.检查宝石商店危险页面())
         self.assertTrue(上下文._战斗结束已确认)
 
-    def test_战斗护栏识别到主页确认战斗已结束(self):
+    def test_战斗护栏识别到主页阻断输入但不置粘性结算锁(self):
         上下文 = self._护栏上下文([_页面("夜世界主页", "夜世界", 0.74)])
         上下文._本场结算视觉时间 = 0.0
         上下文._战斗结束已确认 = False
         self.assertTrue(上下文.检查宝石商店危险页面())
-        self.assertTrue(上下文._战斗结束已确认)
+        self.assertFalse(上下文._战斗结束已确认)
 
 
 class 结算后回营区禁点测试(unittest.TestCase):
