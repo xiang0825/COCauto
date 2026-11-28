@@ -3348,10 +3348,26 @@ class 自动化机器人:
                 except Exception as e:
                     _安全控制台打印(f"初始化阶段 ADB 屏幕清理失败: {e}")
 
+    def _取复核可沿用测速报告(self, 序列号: str):
+        """同一设备序列号的最近截图测速报告：机器人线程设备优先，其次上次复核。"""
+        线程设备 = getattr(self, "设备", None)
+        报告 = getattr(线程设备, "_截图测速报告", None)
+        if 报告 is not None and str(getattr(线程设备, "设备序列号", "")) == 序列号:
+            return 报告
+        if str(getattr(self, "_自动重启复核测速序列号", "")) == 序列号:
+            return getattr(self, "_自动重启复核测速报告", None)
+        return None
+
     def 只读确认主世界主页(self, 帧数: int = 2, 间隔秒: float = 2.0) -> tuple[bool, str]:
-        """自动重启前的只读复核：连续多帧新截图都识别为主世界主页才返回 True。
+        """自动重启前的只读复核：连续多帧新截图都是可安全重启的页面才返回 True。
+
+        可安全重启的页面：同一世界的安全主页（主世界主页 / 夜世界主页，
+        ≥0.70），或者断线弹窗（重启后首轮 检测登录 会安全点“重新载入”）。
+        rc169 00:06：夜世界玩家停在夜世界主页/断线弹窗时旧版只认主世界
+        主页，连续 3 次复核失败后放弃自动重启。
 
         只截图和识别，绝不发送任何输入；线程运行中调用直接拒绝。
+        复用机器人线程或上一次复核的截图测速结果，避免每次 2.4 秒测速。
         """
         if not self.停止事件.is_set():
             return False, "机器人仍在运行"
@@ -3364,13 +3380,22 @@ class 自动化机器人:
             自动检测路径=getattr(设置, "ADB自动检测路径", True),
             内存保护提交额度阈值MB=getattr(设置, "内存保护提交额度阈值MB", 1536),
         )
+        try:
+            旧报告 = self._取复核可沿用测速报告(str(设置.ADB设备序列号))
+            沿用 = getattr(设备, "沿用截图测速结果", None)
+            if 旧报告 is not None and callable(沿用):
+                沿用(旧报告)
+        except Exception:
+            pass
         屏幕 = ADB屏幕(设备, 日志回调=self.记录日志)
         try:
+            from 任务流程.基础任务框架 import 是安全主页结果
             from 模块.检测.模板匹配器 import 模板匹配引擎
             from 模块.检测.页面识别器 import 页面识别器
 
             识别器 = 页面识别器(模板匹配引擎())
             说明 = ""
+            首帧类别 = ""
             for 序号 in range(max(1, int(帧数))):
                 if 序号:
                     time.sleep(max(0.0, float(间隔秒)))
@@ -3383,12 +3408,27 @@ class 自动化机器人:
                 世界 = str(getattr(结果, "世界", "") or "")
                 可信度 = float(getattr(结果, "可信度", 0.0) or 0.0)
                 说明 = f"页面={页面 or '未知'} 世界={世界 or '未知'} 置信度={可信度:.2f}"
-                if not (页面 == "主世界主页" and 世界 == "主世界" and 可信度 >= 0.70):
+                安全世界 = 是安全主页结果(结果)
+                if 安全世界:
+                    类别 = f"{安全世界}主页"
+                elif 页面 == "断线弹窗":
+                    类别 = "断线弹窗"
+                else:
                     return False, 说明
+                if 首帧类别 and 类别 != 首帧类别:
+                    return False, f"{说明}（前后帧不一致：{首帧类别}→{类别}）"
+                首帧类别 = 类别
             return True, 说明
         except Exception as 异常:
             return False, f"截图/识别失败：{异常}"
         finally:
+            try:
+                报告 = getattr(设备, "_截图测速报告", None)
+                if 报告 is not None and getattr(设备, "_截图测速已完成", False):
+                    self._自动重启复核测速报告 = 报告
+                    self._自动重启复核测速序列号 = str(设置.ADB设备序列号)
+            except Exception:
+                pass
             try:
                 屏幕.安全清理()
             except Exception:

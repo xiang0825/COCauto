@@ -249,5 +249,75 @@ class 监控中心接线测试(unittest.TestCase):
         self.assertIn("不再自动重启", 机器人.记录日志.call_args[0][0])
 
 
+
+class 自动重启只读复核页面测试(unittest.TestCase):
+    """rc169 00:06：夜世界主页/断线弹窗时自动重启复核永远失败。"""
+
+    def _运行复核(self, 页面序列, 线程设备=None):
+        from 线程.自动化机器人 import 自动化机器人
+
+        机器人 = 自动化机器人.__new__(自动化机器人)
+        机器人.停止事件 = threading.Event()
+        机器人.停止事件.set()
+        机器人.机器人标志 = "r"
+        机器人.记录日志 = mock.Mock()
+        机器人.数据库 = SimpleNamespace(获取机器人设置=lambda _标志: SimpleNamespace(
+            ADB已确认模拟器=True, ADB设备序列号="emu-1", ADB路径="adb",
+        ))
+        if 线程设备 is not None:
+            机器人.设备 = 线程设备
+        新设备 = mock.Mock()
+        新设备._截图测速报告 = SimpleNamespace(可用后端顺序=("adb_raw_gzip",))
+        新设备._截图测速已完成 = True
+        识别器 = mock.Mock()
+        识别器.识别.side_effect = 页面序列
+        屏幕 = mock.Mock()
+        with mock.patch("线程.自动化机器人.ADB设备操作类", return_value=新设备), \
+                mock.patch("线程.自动化机器人.ADB屏幕", return_value=屏幕), \
+                mock.patch("模块.检测.页面识别器.页面识别器", return_value=识别器), \
+                mock.patch("模块.检测.模板匹配器.模板匹配引擎"), \
+                mock.patch("线程.自动化机器人.time.sleep"):
+            结果 = 机器人.只读确认主世界主页()
+        return 结果, 新设备, 机器人
+
+    def test_夜世界主页与断线弹窗允许自动重启(self):
+        for 页面 in (
+            SimpleNamespace(页面="夜世界主页", 世界="夜世界", 可信度=0.74),
+            SimpleNamespace(页面="主世界主页", 世界="主世界", 可信度=0.78),
+            SimpleNamespace(页面="断线弹窗", 世界="", 可信度=0.98),
+        ):
+            with self.subTest(页面=页面.页面):
+                (确认, _说明), _设备, _机器人 = self._运行复核([页面, 页面])
+                self.assertTrue(确认)
+
+    def test_战斗页或前后帧不一致不重启(self):
+        夜页 = SimpleNamespace(页面="夜世界主页", 世界="夜世界", 可信度=0.74)
+        for 序列 in (
+            [SimpleNamespace(页面="战斗中", 世界="", 可信度=0.96)] * 2,
+            [夜页, SimpleNamespace(页面="断线弹窗", 世界="", 可信度=0.98)],
+            [SimpleNamespace(页面="夜世界主页", 世界="主世界", 可信度=0.90)] * 2,
+        ):
+            with self.subTest(序列=[项.页面 for 项 in 序列]):
+                (确认, _说明), _设备, _机器人 = self._运行复核(序列)
+                self.assertFalse(确认)
+
+    def test_复用线程设备的截图测速结果并缓存给下次复核(self):
+        报告 = SimpleNamespace(可用后端顺序=("adb_raw",))
+        线程设备 = SimpleNamespace(设备序列号="emu-1", _截图测速报告=报告)
+        页 = SimpleNamespace(页面="断线弹窗", 世界="", 可信度=0.98)
+        _结果, 新设备, 机器人 = self._运行复核([页, 页], 线程设备)
+        新设备.沿用截图测速结果.assert_called_once_with(报告)
+        self.assertIs(机器人._自动重启复核测速报告, 新设备._截图测速报告)
+
+    def test_设备沿用测速结果后不再完整测速(self):
+        from 模块.ADB设备操作类 import ADB设备操作类
+
+        设备 = ADB设备操作类.__new__(ADB设备操作类)
+        报告 = SimpleNamespace(可用后端顺序=("adb_raw_gzip", "adb_png"), 首选后端="adb_raw_gzip")
+        self.assertTrue(设备.沿用截图测速结果(报告))
+        self.assertEqual(设备._运行截图测速(), (报告, None))
+        self.assertFalse(设备.沿用截图测速结果(SimpleNamespace(可用后端顺序=())))
+
+
 if __name__ == "__main__":
     unittest.main()

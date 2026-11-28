@@ -1508,6 +1508,41 @@ class 页面识别测试(unittest.TestCase):
         self.assertTrue(any("交给登录恢复流程" in 调用.args[0]
                             for 调用 in 上下文.置脚本状态.call_args_list))
 
+    def _卡片关闭上下文(self, 关闭后页面):
+        上下文 = 任务上下文.__new__(任务上下文)
+        上下文._战斗中 = False
+        上下文._内存保护已触发 = False
+        上下文.页面恢复失败 = False
+        上下文.op = SimpleNamespace(
+            清理截图缓存=Mock(),
+            获取屏幕图像cv=Mock(return_value=np.zeros((600, 800, 3), dtype=np.uint8)),
+        )
+        上下文.脚本延时 = Mock()
+        上下文.置脚本状态 = Mock()
+        上下文.点击已确认安全按钮 = Mock(return_value=True)
+        识别器 = Mock()
+        识别器.识别.side_effect = [SimpleNamespace(页面="选择卡片弹窗")] + 关闭后页面
+        识别器.定位选择卡片弹窗关闭按钮.return_value = (684, 58)
+        上下文._获取点击页面识别器 = Mock(return_value=识别器)
+        return 上下文
+
+    def test_选择卡片关闭后回到夜世界主页也算成功(self):
+        """rc169 02:24：重连后卡片关闭回到夜世界主页，旧版只认主世界。"""
+        上下文 = self._卡片关闭上下文([
+            SimpleNamespace(页面="夜世界主页", 世界="夜世界", 可信度=0.74),
+        ])
+        self.assertTrue(上下文.清理选择卡片弹窗(np.zeros((600, 800, 3), dtype=np.uint8)))
+        self.assertFalse(上下文.页面恢复失败)
+        self.assertTrue(any("夜世界主页" in 调用.args[0]
+                            for 调用 in 上下文.置脚本状态.call_args_list))
+
+    def test_选择卡片关闭后世界不一致或低置信夜世界不算成功(self):
+        上下文 = self._卡片关闭上下文([
+            SimpleNamespace(页面="夜世界主页", 世界="主世界", 可信度=0.90),
+        ] + [SimpleNamespace(页面="夜世界主页", 世界="夜世界", 可信度=0.55)] * 7)
+        self.assertFalse(上下文.清理选择卡片弹窗(np.zeros((600, 800, 3), dtype=np.uint8)))
+        self.assertTrue(上下文.页面恢复失败)
+
     def test_多按钮弹窗文字未确认时禁止穿透输入(self):
         for 已清理 in (False, True):
             with self.subTest(已清理=已清理):
