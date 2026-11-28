@@ -116,11 +116,59 @@ class 夜世界资源不可信标记测试(unittest.TestCase):
         任务.上下文 = 上下文
         任务.识别当前资源 = Mock(return_value={
             "金币": 2173970, "圣水": 3644819, "总资源": 5818789, "识别成功": True,
+            "位数已校验": True,
         })
         self.assertTrue(任务.执行())
         写入 = 上下文.数据库.更新状态.call_args.args[2]
         self.assertTrue(写入["可信"])
         self.assertTrue(上下文._夜世界资源可信)
+
+    def test_位数无法估计时照常写入但不标可信(self):
+        """rc169 评审 nit 1：位数未校验的读数不能标 可信=True。"""
+        上下文 = self._上下文(None)
+        任务 = 更新夜世界资源状态任务.__new__(更新夜世界资源状态任务)
+        任务.上下文 = 上下文
+        任务.识别当前资源 = Mock(return_value={
+            "金币": 3020459, "圣水": 2975754, "总资源": 5996213, "识别成功": True,
+            "位数已校验": False,
+        })
+        self.assertTrue(任务.执行())
+        写入 = 上下文.数据库.更新状态.call_args.args[2]
+        self.assertEqual(写入["金币"], 3020459)
+        self.assertTrue(写入["识别成功"])
+        self.assertFalse(写入["可信"])
+        self.assertFalse(上下文._夜世界资源可信)
+
+    def _实机识别(self, 样本名, 旧资源=None):
+        from 模块.检测.OCR识别器 import 安全OCR引擎
+
+        图像 = cv2.imdecode(np.fromfile(样本目录 / 样本名, dtype=np.uint8), cv2.IMREAD_COLOR)
+        状态 = SimpleNamespace(状态数据={"夜世界资源": 旧资源} if 旧资源 else {})
+        上下文 = SimpleNamespace(
+            op=SimpleNamespace(获取屏幕图像cv=lambda x1, y1, x2, y2, **_k: 图像[y1:y2, x1:x2]),
+            数据库=SimpleNamespace(获取最新完整状态=lambda _标志: 状态),
+            机器人标志="r", 置脚本状态=lambda *_a, **_k: None,
+        )
+        任务 = 更新夜世界资源状态任务.__new__(更新夜世界资源状态任务)
+        任务.ocr引擎 = 安全OCR引擎()
+        return 任务.识别当前资源(上下文)
+
+    def test_实机夜世界主页位数可校验时标记位数已校验(self):
+        结果 = self._实机识别(
+            "standby_night_home_20261127_220053.png",
+            {"金币": 5404459, "圣水": 6500000, "识别成功": True},
+        )
+        self.assertTrue(结果["识别成功"], 结果)
+        self.assertTrue(结果["位数已校验"], 结果)
+
+    def test_实机弹窗遮罩下位数无法估计时不标位数已校验(self):
+        结果 = self._实机识别(
+            "standby_20261126_elixir_cart.png",
+            {"金币": 3020459, "圣水": 2975754, "识别成功": True},
+        )
+        self.assertTrue(结果["识别成功"], 结果)
+        self.assertFalse(结果["位数已校验"], 结果)
+
 
     def test_没有历史可信值时失败不写库(self):
         上下文 = self._上下文(None)
@@ -129,6 +177,41 @@ class 夜世界资源不可信标记测试(unittest.TestCase):
         任务.识别当前资源 = Mock(return_value={"金币": 0, "圣水": 0, "识别成功": False})
         self.assertFalse(任务.执行())
         上下文.数据库.更新状态.assert_not_called()
+
+
+
+class 主世界与搜敌位数校验影响测试(unittest.TestCase):
+    """rc169 评审 nit 2：位数校验不能误拒主世界资源的正确读数。"""
+
+    def test_主世界结算样本三行估计位数与真实值一致或不约束(self):
+        import json
+
+        from 工具包.工具函数 import 估计资源行位数
+
+        标注 = json.loads((样本目录 / "标注.json").read_text(encoding="utf-8"))
+        样本表 = {项["id"]: 项 for 项 in 标注["样本"]}
+        for 样本ID in ("settle_20261125_061956", "settle_20261125_071950", "settle_20261125_081054"):
+            图像 = cv2.imdecode(
+                np.fromfile(样本目录 / 样本表[样本ID]["image"], dtype=np.uint8), cv2.IMREAD_COLOR
+            )
+            if 图像.shape[:2] != (600, 800):
+                图像 = cv2.resize(图像, (800, 600), interpolation=cv2.INTER_AREA)
+            区域 = 图像[0:160, 590:800]
+            行高, 步长 = round(160 * 0.35), round(160 * 0.25)
+            行列表 = [区域[i * 步长:i * 步长 + 行高] for i in range(3)]
+            预期 = 样本表[样本ID]["expected"]["resources"]
+            for 行, 字段 in zip(行列表, ("金币", "圣水", "黑油")):
+                with self.subTest(样本=样本ID, 字段=字段):
+                    估计 = 估计资源行位数(行)
+                    self.assertIn(估计, (None, len(str(预期[字段]))))
+
+    def test_敌方战利品OCR不经过资源位数校验(self):
+        import inspect
+
+        from 任务流程.主世界打鱼 import 搜索敌人
+
+        源码 = inspect.getsource(搜索敌人)
+        self.assertNotIn("单行资源识别(", 源码)
 
 
 if __name__ == "__main__":
