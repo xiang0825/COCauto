@@ -210,36 +210,76 @@ class 人工安全恢复等待测试(unittest.TestCase):
         上下文.点击已确认安全按钮.assert_not_called()
         self.assertFalse(hasattr(上下文, "_安全待命自动恢复次数"))
 
-    def test_每次机器人运行最多自动恢复一次(self):
+    def test_滑动窗口内自动恢复有上限_真持续失败仍停在只读待命(self):
         机器人 = self._创建机器人()
         虚拟时钟 = self._启用虚拟待命时钟(机器人)
         安全主页 = self._页面("主世界主页", "主世界", 0.95)
         上下文 = SimpleNamespace(
-            识别点击画面=Mock(side_effect=[安全主页] * 6),
+            识别点击画面=Mock(return_value=安全主页),
             置脚本状态=Mock(),
             脚本延时=Mock(),
         )
         等待次数 = 0
 
-        def 等待并在第二次待命时停止(timeout=None):
+        def 等待(timeout=None):
             nonlocal 等待次数
             等待次数 += 1
             虚拟时钟[0] += float(timeout or 0.0)
-            if 等待次数 >= 5:
+            # 第三次待命（额度已用完）只观察几帧后由测试停止。
+            if 等待次数 >= 9:
                 机器人.停止事件.set()
             return 机器人.停止事件.is_set()
 
-        机器人.停止事件.wait.side_effect = 等待并在第二次待命时停止
+        机器人.停止事件.wait.side_effect = 等待
+        上限 = 机器人.安全待命自动恢复窗口次数
+        self.assertEqual(上限, 2)
         self.assertTrue(机器人._等待人工恢复主世界(上下文, Mock()))
         self.assertEqual(上下文._安全待命自动恢复次数, 1)
+        self.assertTrue(机器人._等待人工恢复主世界(上下文, Mock()))
+        self.assertEqual(上下文._安全待命自动恢复次数, 2)
         self.assertFalse(机器人._等待人工恢复主世界(上下文, Mock()))
-
-        self.assertEqual(上下文.识别点击画面.call_count, 6)
-        self.assertEqual(上下文._安全待命自动恢复次数, 1)
+        self.assertEqual(上下文._安全待命自动恢复次数, 2)
         self.assertTrue(any(
             "自动恢复上限" in 调用.args[0]
             for 调用 in 上下文.置脚本状态.call_args_list
         ))
+
+    def test_相隔超过窗口的独立待命事件重新获得自动恢复额度(self):
+        机器人 = self._创建机器人()
+        虚拟时钟 = self._启用虚拟待命时钟(机器人)
+        安全主页 = self._页面("夜世界主页", "夜世界", 0.74)
+        上下文 = SimpleNamespace(
+            _待命恢复世界="夜世界",
+            识别点击画面=Mock(return_value=安全主页),
+            置脚本状态=Mock(),
+            脚本延时=Mock(),
+        )
+        for 序号 in range(4):
+            self.assertTrue(
+                机器人._等待人工恢复主世界(上下文, Mock()), f"第{序号 + 1}次待命"
+            )
+            # 两次待命之间成功打了一个多小时。
+            虚拟时钟[0] += 机器人.安全待命自动恢复窗口秒 + 1
+        self.assertEqual(len(上下文._安全待命自动恢复时间), 1)
+
+    def test_待命途中旧恢复记录过期后可以恢复(self):
+        """rc169 02:14：额度用完后一直看到夜世界主页也不恢复。"""
+        机器人 = self._创建机器人()
+        虚拟时钟 = self._启用虚拟待命时钟(机器人)
+        上下文 = SimpleNamespace(
+            _待命恢复世界="夜世界",
+            # 两次恢复都在 25 分钟前，窗口 30 分钟内仍有效。
+            _安全待命自动恢复时间=[-1500.0, -1500.0],
+            识别点击画面=Mock(
+                return_value=self._页面("夜世界主页", "夜世界", 0.74)
+            ),
+            置脚本状态=Mock(),
+            脚本延时=Mock(),
+        )
+        self.assertTrue(机器人._等待人工恢复主世界(上下文, Mock()))
+        # 约 5 分钟后旧记录过期，才确认恢复。
+        self.assertGreaterEqual(虚拟时钟[0], 300.0)
+        self.assertEqual(len(上下文._安全待命自动恢复时间), 1)
 
     def test_安全待命只读观察战后奖励并连续确认主页(self):
         机器人 = self._创建机器人()
@@ -315,6 +355,34 @@ class 人工安全恢复等待测试(unittest.TestCase):
         self.assertFalse(机器人._等待人工恢复主世界(上下文, Mock()))
 
         self.assertFalse(getattr(上下文, "_主世界战斗模式选择页", False))
+
+    def test_断线重连前清除残留页面恢复失败_登录成功即返回成功(self):
+        """rc169 23:21：外层残留 页面恢复失败=True，登录成功仍记成重连失败。"""
+        机器人 = self._创建机器人()
+        上下文 = SimpleNamespace(页面恢复失败=True, 置脚本状态=Mock())
+        观察到的标志 = []
+
+        def 执行(首次登录=False):
+            观察到的标志.append(上下文.页面恢复失败)
+            # 模拟 检测游戏登录状态.执行 末尾：标志为 True 时返回 False。
+            return not 上下文.页面恢复失败
+
+        检测登录 = SimpleNamespace(执行=Mock(side_effect=执行))
+        self.assertTrue(机器人._安全待命断线重连(上下文, 检测登录, 1, 3))
+        self.assertEqual(观察到的标志, [False])
+        self.assertFalse(上下文.页面恢复失败)
+
+    def test_断线重连登录流程内部真失败仍记失败(self):
+        机器人 = self._创建机器人()
+        上下文 = SimpleNamespace(页面恢复失败=True, 置脚本状态=Mock())
+
+        def 执行(首次登录=False):
+            上下文.页面恢复失败 = True
+            return False
+
+        检测登录 = SimpleNamespace(执行=Mock(side_effect=执行))
+        self.assertFalse(机器人._安全待命断线重连(上下文, 检测登录, 1, 3))
+        self.assertTrue(上下文.页面恢复失败)
 
     def test_安全待命遇到断线按现有重连流程恢复(self):
         机器人 = self._创建机器人()
