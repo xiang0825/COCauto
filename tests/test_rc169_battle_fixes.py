@@ -229,12 +229,8 @@ class 夜世界批量下兵测试(unittest.TestCase):
         上下文 = self._上下文()
         任务 = _下兵任务(上下文)
         任务._第二场可用兵卡 = Mock(return_value=[(152, 520), (214, 520)])
-        # 第一格两批后变灰；第二格一批后变灰。
-        任务.识别彩色兵卡 = Mock(side_effect=[
-            [(152, 520), (214, 520)],
-            [(214, 520)],
-            [],
-        ])
+        # 第一格两批后用完；第二格一批后用完。
+        任务._兵卡仍可用 = Mock(side_effect=[True, False, False])
         with patch("任务流程.夜世界.夜世界打鱼.下兵.random.randrange", return_value=0):
             self.assertTrue(任务.执行下兵操作())
 
@@ -285,7 +281,7 @@ class 夜世界批量下兵测试(unittest.TestCase):
         上下文 = self._上下文()
         任务 = _下兵任务(上下文)
         任务._第二场可用兵卡 = Mock(return_value=[(152, 520)])
-        任务.识别彩色兵卡 = Mock(return_value=[(152, 520)])
+        任务._兵卡仍可用 = Mock(return_value=True)
         with patch("任务流程.夜世界.夜世界打鱼.下兵.random.randrange", return_value=0):
             self.assertTrue(任务.执行下兵操作())
         批次 = [调用.args[0] for 调用 in 上下文.鼠标.连续点击多点.call_args_list]
@@ -297,7 +293,7 @@ class 夜世界批量下兵测试(unittest.TestCase):
         上下文 = self._上下文()
         任务 = _下兵任务(上下文)
         任务._第二场可用兵卡 = Mock(return_value=[(152, 520)])
-        任务.识别彩色兵卡 = Mock(return_value=[])
+        任务._兵卡仍可用 = Mock(return_value=False)
         任务._等待真实战斗画面 = Mock(return_value=True)
         任务.启动后台放英雄技能 = Mock()
         任务.尝试点击放兵种技能 = Mock(return_value=False)
@@ -324,11 +320,11 @@ class 夜世界批量下兵测试(unittest.TestCase):
         任务._第二场可用兵卡 = Mock(return_value=[(152, 520)])
         看到的帧 = []
 
-        def 识别彩色兵卡(图像):
+        def 兵卡仍可用(图像, _x):
             看到的帧.append(图像)
-            return []
+            return False
 
-        任务.识别彩色兵卡 = 识别彩色兵卡
+        任务._兵卡仍可用 = 兵卡仍可用
         self.assertTrue(任务.执行下兵操作())
         self.assertTrue(取图调用 and all(取图调用))
         self.assertTrue(看到的帧 and all(帧 is 新帧 for 帧 in 看到的帧))
@@ -366,7 +362,30 @@ class 夜世界批量下兵测试(unittest.TestCase):
         纹理[:, :, 0] = 200
         纹理[:, :, 2] = 30
         图像[505:545, 137:167] = 纹理
+        # 可用兵卡顶部是紫色标签。
+        图像[499:511, 140:180] = (200, 40, 160)
         self.assertEqual(下兵.识别彩色兵卡(图像), [(152, 520)])
+
+    def test_兵卡顶部紫色可用_绿色血条或灰色为已用(self):
+        """rc170 实机：已下场存活的兵卡卡面仍彩色，只是顶部标签变绿色血条。"""
+        任务 = _下兵任务(SimpleNamespace())
+        图像 = np.zeros((600, 800, 3), dtype=np.uint8)
+        图像[499:511, 146:174] = (200, 40, 160)  # 紫色标签：可用
+        图像[499:511, 208:236] = (40, 200, 60)   # 绿色血条：已下场
+        图像[499:511, 272:300] = (120, 120, 120)  # 灰色：阵亡
+        self.assertTrue(任务._兵卡仍可用(图像, 152))
+        self.assertTrue(任务._兵卡仍可用(图像, 150))
+        self.assertFalse(任务._兵卡仍可用(图像, 214))
+        self.assertFalse(任务._兵卡仍可用(图像, 278))
+
+    def test_实机下兵帧兵卡头部判定(self):
+        路径 = pathlib.Path(__file__).resolve().parent / "fixtures" / "night_deploy_hp_bar_rc170.png"
+        图像 = cv2.imread(str(路径))
+        任务 = _下兵任务(SimpleNamespace())
+        self.assertEqual(
+            [任务._兵卡仍可用(图像, x) for x in (152, 214, 278, 341, 404, 468)],
+            [False, False, True, True, True, True],
+        )
 
 
 class 夜世界学习规则测试(unittest.TestCase):
