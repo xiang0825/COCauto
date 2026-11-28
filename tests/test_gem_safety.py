@@ -154,6 +154,37 @@ class 宝石安全保护测试(unittest.TestCase):
         上下文.键盘.按字符按压.assert_not_called()
         self.assertEqual(上下文.识别点击画面.call_count, 2)
 
+    def test_安全返回键因已在夜世界主页拒绝时也视为恢复成功(self):
+        """rc169 02:24：夜世界断线重连后 ESC 复核只认主世界主页。"""
+        上下文 = 创建上下文(np.zeros((600, 800, 3), dtype=np.uint8))
+        del 上下文._宝石保护确认主页面
+        上下文.页面恢复失败 = True
+
+        def 拒绝(*_参数, **_关键字):
+            上下文.页面恢复失败 = True
+            return False
+
+        上下文.安全返回键 = Mock(side_effect=拒绝)
+        上下文.识别点击画面 = Mock(side_effect=[
+            SimpleNamespace(页面="夜世界主页", 世界="夜世界", 可信度=0.74),
+            SimpleNamespace(页面="夜世界主页", 世界="夜世界", 可信度=0.74),
+        ])
+
+        self.assertTrue(上下文._宝石保护发送ESC并确认主页面())
+        上下文.键盘.按字符按压.assert_not_called()
+        self.assertFalse(上下文.页面恢复失败)
+
+    def test_主页复核要求两帧同一世界(self):
+        上下文 = 创建上下文(np.zeros((600, 800, 3), dtype=np.uint8))
+        del 上下文._宝石保护确认主页面
+        上下文.安全返回键 = Mock(return_value=False)
+        帧 = [
+            SimpleNamespace(页面="夜世界主页", 世界="夜世界", 可信度=0.74),
+            SimpleNamespace(页面="主世界主页", 世界="主世界", 可信度=0.78),
+        ]
+        上下文.识别点击画面 = Mock(side_effect=lambda **_k: 帧[上下文.识别点击画面.call_count % 2])
+        self.assertFalse(上下文._宝石保护发送ESC并确认主页面())
+
     def test_单张局部宝石图案不会阻断正常战斗点击(self):
         模板 = 读取模板("宝石2.bmp")
         屏幕 = np.zeros((600, 800, 3), dtype=np.uint8)
