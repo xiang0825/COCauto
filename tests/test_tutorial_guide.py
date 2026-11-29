@@ -83,6 +83,24 @@ class 剧情引导识别测试(unittest.TestCase):
         self.assertEqual(结果["类型"], "引导箭头")
         self.assertLessEqual(结果["点击点"][1], 440)
 
+    def test_对话气泡点击点落到信息条或角落时不点击(self):
+        import numpy as np
+
+        原图 = 读样本("tutorial_dialog_builder_rc170")
+        # 实机气泡点击点 (283,341)；平移后中心落到 y>440 / x<130 / x>670。
+        for 名称, dx, dy in (("信息条行", 0, 110), ("左侧角落", -160, 0), ("右侧角落", 400, 0)):
+            with self.subTest(位置=名称):
+                平移 = cv2.warpAffine(
+                    原图, np.float32([[1, 0, dx], [0, 1, dy]]), (800, 600),
+                    borderMode=cv2.BORDER_REPLICATE,
+                )
+                self.assertIsNone(识别剧情引导(平移))
+        平移 = cv2.warpAffine(原图, np.float32([[1, 0, 40], [0, 1, 40]]), (800, 600),
+                            borderMode=cv2.BORDER_REPLICATE)
+        结果 = 识别剧情引导(平移)
+        self.assertEqual(结果["类型"], "剧情对话")
+        self.assertEqual(结果["点击点"], (323, 381))
+
     def test_HUD可见的主页箭头不属于引导(self):
         图像 = 读样本("tutorial_arrow_hud_visible_rc170")
         self.assertTrue(主界面HUD可见(图像))
