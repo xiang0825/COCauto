@@ -98,6 +98,31 @@ class 冷启动方向竞态测试(unittest.TestCase):
         self.assertEqual(单次.call_count, 3)
         self.assertEqual(等待.call_count, 2)
 
+    def test_等待方向稳定时收到停止请求立即放弃重测(self):
+        import threading
+
+        时钟 = 模拟Clock()
+        设备, _, _, 日志 = self._设备(时钟)
+        设备.停止事件 = threading.Event()
+        设备.停止事件.set()
+        方向未稳定报告 = SimpleNamespace(
+            可用后端顺序=(),
+            结果列表=(SimpleNamespace(原因="尺寸不一致: 期望72x128，实际128x72"),),
+        )
+        with (
+            self._内存充足(),
+            patch("模块.ADB设备操作类.time.sleep") as 睡眠,
+            patch.object(
+                ADB设备操作类, "_运行截图测速单次", autospec=True,
+                return_value=(方向未稳定报告, None),
+            ) as 单次,
+        ):
+            报告, _ = 设备._运行截图测速(返回首发帧=True)
+        self.assertIs(报告, 方向未稳定报告)
+        self.assertEqual(单次.call_count, 1)
+        睡眠.assert_not_called()
+        self.assertTrue(any("收到停止请求" in 项 for 项 in 日志))
+
     def test_仅宽高互换才视为方向切换(self):
         from types import SimpleNamespace as 项
 

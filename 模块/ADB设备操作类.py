@@ -2274,6 +2274,17 @@ class ADB设备操作类:
             有方向变化 = True
         return 有方向变化
 
+    # 机器人线程把自己的停止事件挂到设备上；方向稳定等待可被停止及时打断。
+    停止事件 = None
+
+    def _等待方向稳定(self, 秒数: float) -> bool:
+        """等待指定秒数；返回 True 表示期间收到停止请求。"""
+        停止事件 = getattr(self, "停止事件", None)
+        if 停止事件 is not None and callable(getattr(停止事件, "wait", None)):
+            return bool(停止事件.wait(timeout=max(0.0, 秒数)))
+        time.sleep(秒数)
+        return False
+
     def _运行截图测速(
             self,
             *,
@@ -2299,7 +2310,9 @@ class ADB设备操作类:
                 f"等待{self.截图方向稳定等待秒:.1f}秒后重新测速"
                 f"（{序号 + 1}/{重试上限}）"
             )
-            time.sleep(float(self.截图方向稳定等待秒))
+            if self._等待方向稳定(float(self.截图方向稳定等待秒)):
+                self._记录截图日志("[截图测速] 等待方向稳定期间收到停止请求，放弃重测")
+                return 报告, 首发帧
             # 方向切换后缓存的屏幕尺寸可能仍是旧方向，重测前清除。
             self._屏幕尺寸 = None
         return 报告, 首发帧

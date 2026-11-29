@@ -115,7 +115,12 @@ class 误确认撤销测试(unittest.TestCase):
 
         任务.尝试下兵至可用位置 = 尝试下兵
         任务.执行高速下兵批次 = lambda *_参数, **_关键字: 10
-        任务.读取槽位显示兵量 = lambda *_参数, **_关键字: 批次后数量
+        if isinstance(批次后数量, list):
+            读数 = list(批次后数量)
+            任务.读取槽位显示兵量 = Mock(side_effect=lambda *_a, **_k: 读数.pop(0) if 读数 else 0)
+        else:
+            任务.读取槽位显示兵量 = Mock(return_value=批次后数量)
+        self.任务 = 任务
         任务.执行下兵流程(上下文, [{"中心坐标": 坐标(14, 257)}])
         return 上下文, 日志, 尝试
 
@@ -129,6 +134,19 @@ class 误确认撤销测试(unittest.TestCase):
         # 撤销后不再复用该点；目标无其他可用点时停止，不死循环。
         self.assertEqual(尝试[0], (22, 248))
         self.assertIn(None, 尝试)
+
+    def test_兵栏数字刷新延迟时复读一次不误撤销(self):
+        # 120ms 首读仍是 11（动画未刷新），复读得到 1：照常累计，不撤销。
+        上下文, 日志, 尝试 = self._执行([11, 1, 0])
+        self.assertFalse(any("首次反馈为误判" in 项 for 项 in 日志))
+        self.assertGreaterEqual(上下文._本场已确认投放数量, 10)
+        self.assertNotIn((22, 248), getattr(上下文, "_本场全局被拒绝下兵点", set()))
+
+    def test_数量不变时先复读再撤销(self):
+        上下文, 日志, _ = self._执行(11)
+        # 每次撤销前都复读过一次（首读 + 复读）。
+        self.assertGreaterEqual(self.任务.读取槽位显示兵量.call_count, 2)
+        self.assertTrue(any("首次反馈为误判" in 项 for 项 in 日志))
 
     def test_批次确有消耗时照常累计(self):
         上下文, 日志, _ = self._执行(0)
