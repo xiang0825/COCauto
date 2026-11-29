@@ -780,6 +780,122 @@ class 任务上下文:
             "点击点": 点击点,
         }
 
+    # 剧情引导每 180 秒最多点击 8 次；一次完整的大本营升级引导约需
+    # 箭头 1 次 + 对话 2 次 + 关闭面板 1 次。超出说明画面没有按预期推进，
+    # 回到安全待命而不是反复点击。
+    剧情引导点击窗口秒 = 180.0
+    剧情引导窗口最多点击 = 8
+
+    def _剧情引导新帧(self):
+        try:
+            return self.op.获取屏幕图像cv(0, 0, 800, 600, 强制刷新=True)
+        except TypeError:
+            return self.op.获取屏幕图像cv(0, 0, 800, 600)
+
+    def _OCR确认大本营升级标题(self, 屏幕图像, 标题区域) -> bool:
+        """升级完成面板必须由标题文字确认；OCR 不可用时不点击。"""
+        try:
+            import cv2
+
+            if 屏幕图像.shape[:2] != (600, 800):
+                屏幕图像 = cv2.resize(屏幕图像, (800, 600), interpolation=cv2.INTER_AREA)
+            x, y, 宽, 高 = (int(值) for 值 in 标题区域)
+            区域 = 屏幕图像[max(0, y): y + 高, max(0, x): x + 宽]
+            OCR返回 = self.获取OCR引擎()(区域)
+            OCR结果 = OCR返回[0] if isinstance(OCR返回, tuple) else OCR返回
+            文本 = "".join(
+                str(项[1]) for 项 in (OCR结果 or [])
+                if isinstance(项, (list, tuple)) and len(项) > 1
+            )
+        except Exception as 异常:
+            if self.是否内存异常(异常):
+                self.触发内存保护("剧情引导OCR", 异常)
+            return False
+        文本 = 文本.replace(" ", "")
+        return "升级" in 文本 and any(词 in 文本 for 词 in ("大本营", "大本營", "本营", "本營"))
+
+    def 推进剧情引导(self, 屏幕图像=None) -> bool:
+        """识别大本营升级后的剧情引导并点击唯一安全的推进点。
+
+        只点击：HUD 隐藏时引导箭头指向的建筑、白色剧情对话气泡、
+        “大本营已升级！”面板右上角红色 X。过场动画只等待，不点跳过；
+        从不点击购买、宝石、跳过或加速按钮。识别需两张新帧一致，
+        证据不足时返回 False，由调用方保持现有安全待命。
+        """
+        if bool(getattr(self, "_战斗中", False)):
+            return False
+        停止事件 = getattr(self, "停止事件", None)
+        if 停止事件 is not None and 停止事件.is_set():
+            return False
+        from 任务流程.剧情引导识别 import 识别剧情引导
+
+        try:
+            if 屏幕图像 is None:
+                屏幕图像 = self._剧情引导新帧()
+            候选 = 识别剧情引导(屏幕图像)
+        except Exception:
+            return False
+        if not 候选:
+            return False
+        if 候选.get("点击点") is None:
+            现在 = time.monotonic()
+            if 现在 - float(getattr(self, "_剧情过场上次日志", 0.0) or 0.0) >= 30.0:
+                self._剧情过场上次日志 = 现在
+                self.置脚本状态("检测到剧情过场动画；不点击跳过，等待动画自然结束")
+            return False
+
+        现在 = time.monotonic()
+        记录 = [
+            时间 for 时间 in (getattr(self, "_剧情引导点击记录", None) or [])
+            if 现在 - 时间 < self.剧情引导点击窗口秒
+        ]
+        self._剧情引导点击记录 = 记录
+        if len(记录) >= self.剧情引导窗口最多点击:
+            if 现在 - float(getattr(self, "_剧情引导限流日志", 0.0) or 0.0) >= 60.0:
+                self._剧情引导限流日志 = 现在
+                self.置脚本状态(
+                    f"剧情引导{int(self.剧情引导点击窗口秒)}秒内已点击{len(记录)}次仍未结束；"
+                    "停止自动推进，保持安全待命"
+                )
+            return False
+
+        # 第二张新帧必须给出同类型、同位置的点击点，排除转场残帧。
+        self.脚本延时(400)
+        try:
+            复核图像 = self._剧情引导新帧()
+            复核 = 识别剧情引导(复核图像)
+        except Exception:
+            return False
+        if (
+            not 复核
+            or 复核.get("类型") != 候选.get("类型")
+            or 复核.get("点击点") is None
+        ):
+            return False
+        x1, y1 = 候选["点击点"]
+        x2, y2 = 复核["点击点"]
+        if abs(x1 - x2) > 12 or abs(y1 - y2) > 12:
+            return False
+        if 复核["类型"] == "大本营升级完成" and not self._OCR确认大本营升级标题(
+            复核图像, 复核.get("标题区域", (0, 0, 0, 0))
+        ):
+            self.置脚本状态("疑似大本营升级完成面板，但标题文字未确认；不点击，保持安全待命")
+            return False
+
+        x, y = 复核["点击点"]
+        self.置脚本状态(
+            f"检测到剧情引导【{复核['类型']}】：{复核.get('依据', '')}；"
+            f"点击{x},{y}推进（不点购买/宝石/跳过/加速）"
+        )
+        if not self.点击已确认安全按钮(x, y, 延时=800):
+            self.置脚本状态("剧情引导点击未被执行，保持安全待命")
+            return False
+        记录.append(time.monotonic())
+        self._剧情引导点击记录 = 记录
+        self._点击识别截图 = None
+        self._点击识别截图时间 = 0.0
+        return True
+
     def 清理中央游戏提示(self, 屏幕图像=None) -> bool:
         """点击一页已确认的中央提示，返回是否确实处理了提示。"""
         if bool(getattr(self, "_战斗中", False)):
