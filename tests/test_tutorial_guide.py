@@ -65,6 +65,24 @@ class 剧情引导识别测试(unittest.TestCase):
         结果 = 识别剧情引导(原图)
         self.assertEqual(结果["类型"], "剧情对话")
 
+    def test_箭头指向底部信息条或角落时不点击(self):
+        import numpy as np
+
+        原图 = 读样本("tutorial_arrow_hud_hidden_rc170")
+        # 原箭头尖端约 (400,271)。整体下移 180px：尖端约 y=451，落到
+        # HUD 隐藏时建筑信息条（升级/加速/宝石按钮）所在行。
+        for 名称, dx, dy in (("信息条行", 0, 180), ("左下角", -290, 120), ("右侧角落", 300, 0)):
+            with self.subTest(位置=名称):
+                矩阵 = np.float32([[1, 0, dx], [0, 1, dy]])
+                平移 = cv2.warpAffine(原图, 矩阵, (800, 600), borderMode=cv2.BORDER_REPLICATE)
+                self.assertIsNone(识别剧情引导(平移))
+        # 仍在战场中部的轻微平移照常识别，且点击点受限。
+        平移 = cv2.warpAffine(原图, np.float32([[1, 0, 0], [0, 1, 60]]), (800, 600),
+                            borderMode=cv2.BORDER_REPLICATE)
+        结果 = 识别剧情引导(平移)
+        self.assertEqual(结果["类型"], "引导箭头")
+        self.assertLessEqual(结果["点击点"][1], 440)
+
     def test_HUD可见的主页箭头不属于引导(self):
         图像 = 读样本("tutorial_arrow_hud_visible_rc170")
         self.assertTrue(主界面HUD可见(图像))
@@ -106,7 +124,7 @@ class 推进剧情引导测试(unittest.TestCase):
         上下文.置脚本状态 = lambda 文本, *_a, **_k: 上下文.日志.append(文本)
         上下文.脚本延时 = Mock()
         上下文.点击已确认安全按钮 = Mock(return_value=True)
-        上下文.点击 = Mock(side_effect=AssertionError("剧情引导不得走普通点击"))
+        上下文.点击 = Mock(return_value=True)
         上下文.停止事件 = threading.Event()
         上下文._战斗中 = False
         if isinstance(OCR文本, Exception):
@@ -123,8 +141,11 @@ class 推进剧情引导测试(unittest.TestCase):
         箭头 = 读样本("tutorial_arrow_hud_hidden_rc170")
         上下文 = self._上下文([箭头, 箭头])
         self.assertIs(上下文.推进剧情引导(), True)
-        上下文.点击已确认安全按钮.assert_called_once()
-        x, y = 上下文.点击已确认安全按钮.call_args.args[:2]
+        # 箭头走带宝石保护的普通点击，不绕过鼠标层安全回调。
+        上下文.点击已确认安全按钮.assert_not_called()
+        上下文.点击.assert_called_once()
+        self.assertTrue(上下文.点击.call_args.kwargs.get("是否精确点击"))
+        x, y = 上下文.点击.call_args.args[:2]
         self.assertLessEqual(abs(x - 400), 6)
         self.assertTrue(any("引导箭头" in 项 for 项 in 上下文.日志))
 
@@ -135,24 +156,28 @@ class 推进剧情引导测试(unittest.TestCase):
         ])
         self.assertFalse(上下文.推进剧情引导())
         上下文.点击已确认安全按钮.assert_not_called()
+        上下文.点击.assert_not_called()
 
     def test_对话框点击气泡(self):
         对话 = 读样本("tutorial_dialog_builder_rc170")
         上下文 = self._上下文([对话, 对话])
         self.assertIs(上下文.推进剧情引导(), True)
-        self.assertEqual(上下文.点击已确认安全按钮.call_args.args[:2], (283, 341))
+        上下文.点击已确认安全按钮.assert_not_called()
+        self.assertEqual(上下文.点击.call_args.args[:2], (283, 341))
 
     def test_过场动画只等待不点击(self):
         过场 = 读样本("tutorial_cutscene_rc170")
         上下文 = self._上下文([过场, 过场])
         self.assertFalse(上下文.推进剧情引导())
         上下文.点击已确认安全按钮.assert_not_called()
+        上下文.点击.assert_not_called()
         self.assertTrue(any("不点击跳过" in 项 for 项 in 上下文.日志))
 
     def test_升级完成面板需标题文字确认后只点X(self):
         面板 = 读样本("th_upgraded_panel_rc170")
         上下文 = self._上下文([面板, 面板])
         self.assertIs(上下文.推进剧情引导(), True)
+        上下文.点击.assert_not_called()
         x, y = 上下文.点击已确认安全按钮.call_args.args[:2]
         self.assertLessEqual(abs(x - 607), 6)
         self.assertLessEqual(abs(y - 253), 6)
@@ -162,6 +187,7 @@ class 推进剧情引导测试(unittest.TestCase):
                 上下文 = self._上下文([面板, 面板], OCR文本=文本)
                 self.assertFalse(上下文.推进剧情引导())
                 上下文.点击已确认安全按钮.assert_not_called()
+                上下文.点击.assert_not_called()
 
     def test_普通主页与战斗中都不点击(self):
         主页 = 读样本("tutorial_arrow_hud_visible_rc170")
@@ -175,6 +201,17 @@ class 推进剧情引导测试(unittest.TestCase):
         上下文._战斗中 = False
         self.assertFalse(上下文.推进剧情引导())
         上下文.点击已确认安全按钮.assert_not_called()
+        上下文.点击.assert_not_called()
+
+    def test_点击被宝石保护层拒绝时不计为推进(self):
+        对话 = 读样本("tutorial_dialog_builder_rc170")
+        上下文 = self._上下文([对话, 对话])
+        上下文.点击 = Mock(return_value=False)
+        self.assertFalse(上下文.推进剧情引导())
+        上下文.点击.assert_called_once()
+        上下文.点击已确认安全按钮.assert_not_called()
+        self.assertTrue(any("未被执行" in 项 for 项 in 上下文.日志))
+        self.assertEqual(getattr(上下文, "_剧情引导点击记录", []), [])
 
     def test_点击次数受时间窗口限流(self):
         对话 = 读样本("tutorial_dialog_sound_rc170")
