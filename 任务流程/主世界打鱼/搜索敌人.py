@@ -5,6 +5,7 @@ from collections import Counter
 from pathlib import Path
 
 import cv2
+import numpy as np
 
 from 任务流程.基础任务框架 import 任务上下文, 基础任务
 from 任务流程.主世界打鱼.进攻坐标逻辑计算 import (
@@ -13,7 +14,7 @@ from 任务流程.主世界打鱼.进攻坐标逻辑计算 import (
     取目标点到可进攻边缘最小距离,
     判断目标点到可进攻边缘距离是否小于设定值,
 )
-from 工具包.工具函数 import 打印运行耗时, 单行资源识别
+from 工具包.工具函数 import 打印运行耗时, 单行资源识别, 估计资源数字位数
 from 模块.检测.OCR识别器 import 安全OCR引擎
 from 模块.检测.YOLO检测器 import 线程安全YOLO检测器
 from 模块.检测.模板匹配器 import 模板匹配引擎
@@ -276,7 +277,7 @@ class 搜索目标敌人任务(基础任务):
         资源数据 = self.识别当前资源(上下文, 屏幕图像)
         if 资源数据.get("资源识别异常"):
             上下文.置脚本状态(
-                f"搜索次数[{搜索次数}] 敌方资源OCR复读仍超过合理上限，按安全方向跳过当前阵营"
+                f"搜索次数[{搜索次数}] 敌方资源OCR复读仍超过合理上限或位数不可信，按安全方向跳过当前阵营"
             )
             if not self.点击下一个按钮(上下文):
                 if self.等待搜索失效后自然回营(上下文):
@@ -985,9 +986,17 @@ class 搜索目标敌人任务(基础任务):
 
     @classmethod
     def _选择合理资源读数(
-        cls, 样本列表: list[tuple[int, int, int]]
+        cls,
+        样本列表: list[tuple[int, int, int]],
+        校验列表: list[tuple] | None = None,
     ) -> tuple[int | None, int | None, int | None]:
-        """从多次 OCR 样本中按字段取上限内的多数/保守合理值，仍全超限则返回 None。"""
+        """从多次 OCR 样本中按字段取上限内的多数/保守合理值，仍全超限则返回 None。
+
+        ``校验列表`` 与样本一一对应，记录每个字段的千分位位数校验结果：
+        True=位数一致，None=画面无法估计位数（不约束），False=位数不一致。
+        位数明确不一致的读数（如 7 013 853 / 43 对应画面 6 位数字）不可信，
+        不参与选值；同时存在已校验一致的读数时优先使用它们。
+        """
         结果 = []
         字段上限 = (
             int(cls.敌方单场金币上限),
@@ -995,7 +1004,22 @@ class 搜索目标敌人任务(基础任务):
             int(cls.敌方单场黑油上限),
         )
         for 索引, 上限 in enumerate(字段上限):
-            合理值 = [int(样本[索引]) for 样本 in 样本列表 if 0 <= int(样本[索引]) <= 上限]
+            候选 = []
+            for 序号, 样本 in enumerate(样本列表):
+                值 = int(样本[索引])
+                if not 0 <= 值 <= 上限:
+                    continue
+                校验 = None
+                if 校验列表 is not None and 序号 < len(校验列表):
+                    try:
+                        校验 = 校验列表[序号][索引]
+                    except (TypeError, IndexError):
+                        校验 = None
+                if 校验 is False:
+                    continue
+                候选.append((值, 校验))
+            已校验 = [值 for 值, 校验 in 候选 if 校验 is True]
+            合理值 = 已校验 or [值 for 值, _ in 候选]
             if not 合理值:
                 结果.append(None)
                 continue
@@ -1005,10 +1029,49 @@ class 搜索目标敌人任务(基础任务):
             结果.append(min(高频候选))
         return 结果[0], 结果[1], 结果[2]
 
+    # 敌方战利品栏裁剪图（14,67)-(151,190）中三行的纵向分界，与
+    # _提取资源行文本 的行锚点一致。
+    敌方资源行纵向分界 = ((0, 35), (35, 68), (68, 123))
+
+    @classmethod
+    def 校验敌方资源位数(cls, 资源图像, 数值列表) -> tuple:
+        """按白色数字连通域 + 千分位分组（F3）校验每行 OCR 位数。
+
+        返回每个字段 True（位数一致）/None（无法估计，不约束）/False（不一致）。
+        CTC 合并相邻相同数字、切页动画残帧都会让 OCR 位数与画面不符，
+        这类读数不能用于挑选目标。
+        """
+        结果 = []
+        for 索引, 值 in enumerate(数值列表):
+            try:
+                上, 下 = cls.敌方资源行纵向分界[索引]
+                行图 = 资源图像[上:下]
+                期望位数 = 估计资源数字位数(行图)
+            except Exception:
+                期望位数 = None
+            if 期望位数 is None:
+                结果.append(None)
+                continue
+            try:
+                实际位数 = len(str(int(值))) if int(值) > 0 else 0
+            except (TypeError, ValueError):
+                实际位数 = 0
+            结果.append(实际位数 == int(期望位数))
+        return tuple(结果)
+
     def _读取单帧资源数值(
         self, 上下文, 屏幕图像=None, *, 强制刷新: bool = False
     ) -> tuple[int, int, int]:
         """截取资源栏并执行单次 OCR，返回 (金币, 圣水, 黑油)。"""
+        数值, _ = self._读取单帧资源与位数校验(
+            上下文, 屏幕图像, 强制刷新=强制刷新
+        )
+        return 数值
+
+    def _读取单帧资源与位数校验(
+        self, 上下文, 屏幕图像=None, *, 强制刷新: bool = False
+    ) -> tuple[tuple[int, int, int], tuple]:
+        """截取资源栏执行单次 OCR，并对每行做千分位位数校验。"""
         if 屏幕图像 is None:
             if 强制刷新:
                 try:
@@ -1039,23 +1102,44 @@ class 搜索目标敌人任务(基础任务):
         金币文本 = 资源文本[0] if len(资源文本) > 0 else "0"
         圣水文本 = 资源文本[1] if len(资源文本) > 1 else "0"
         黑油文本 = 资源文本[2] if len(资源文本) > 2 else "0"
-        return (
+        数值 = (
             self.文本转数值(金币文本),
             self.文本转数值(圣水文本),
             self.文本转数值(黑油文本),
         )
+        校验 = (None, None, None)
+        if isinstance(资源图像, np.ndarray) and 资源图像.ndim == 3:
+            校验 = self.校验敌方资源位数(资源图像, 数值)
+        return 数值, 校验
 
     @打印运行耗时
     def 识别当前资源(self, 上下文, 屏幕图像=None) -> dict:
         """识别敌方资源；缺失补 0，超上限疑为 10 倍误读时复读确认或安全跳过。"""
         try:
-            金币, 圣水, 黑油 = self._读取单帧资源数值(上下文, 屏幕图像)
-            if self.是否存在资源异常上限(金币, 圣水, 黑油):
-                上下文.置脚本状态(
-                    f"[警告] 敌方资源OCR异常偏高(金币={金币:,}, 圣水={圣水:,}, 黑油={黑油:,})，"
-                    f"延时复读最多{self.资源异常复读最大次数}次确认"
-                )
+            (金币, 圣水, 黑油), 位数校验 = self._读取单帧资源与位数校验(
+                上下文, 屏幕图像
+            )
+            超上限 = self.是否存在资源异常上限(金币, 圣水, 黑油)
+            位数不一致 = any(项 is False for 项 in 位数校验)
+            if 超上限 or 位数不一致:
+                if 超上限:
+                    上下文.置脚本状态(
+                        f"[警告] 敌方资源OCR异常偏高(金币={金币:,}, 圣水={圣水:,}, 黑油={黑油:,})，"
+                        f"延时复读最多{self.资源异常复读最大次数}次确认"
+                    )
+                else:
+                    不一致字段 = "、".join(
+                        名称
+                        for 名称, 项 in zip(("金币", "圣水", "黑油"), 位数校验)
+                        if 项 is False
+                    )
+                    上下文.置脚本状态(
+                        f"[警告] 敌方资源OCR位数与画面千分位分组不一致({不一致字段}；"
+                        f"金币={金币:,}, 圣水={圣水:,}, 黑油={黑油:,})，"
+                        f"延时复读最多{self.资源异常复读最大次数}次确认"
+                    )
                 样本列表 = [(金币, 圣水, 黑油)]
+                校验列表 = [位数校验]
                 op = getattr(上下文, "op", None)
                 可重新截图 = op is not None and callable(getattr(op, "获取屏幕图像cv", None))
                 for 复读序号 in range(int(self.资源异常复读最大次数)):
@@ -1076,13 +1160,18 @@ class 搜索目标敌人任务(基础任务):
                             复读屏幕 = op.获取屏幕图像cv(0, 0, 800, 600, 强制刷新=True)
                         except TypeError:
                             复读屏幕 = op.获取屏幕图像cv(0, 0, 800, 600)
-                    样本列表.append(
-                        self._读取单帧资源数值(上下文, 复读屏幕, 强制刷新=True)
+                    复读数值, 复读校验 = self._读取单帧资源与位数校验(
+                        上下文, 复读屏幕, 强制刷新=True
                     )
-                精选金, 精选水, 精选油 = self._选择合理资源读数(样本列表)
+                    样本列表.append(复读数值)
+                    校验列表.append(复读校验)
+                精选金, 精选水, 精选油 = self._选择合理资源读数(
+                    样本列表, 校验列表
+                )
                 if 精选金 is None or 精选水 is None or 精选油 is None:
                     上下文.置脚本状态(
-                        f"[警告] 敌方资源OCR复读{len(样本列表)}次后仍超过合理上限，按安全方向跳过"
+                        f"[警告] 敌方资源OCR复读{len(样本列表)}次后仍超过合理上限"
+                        "或位数校验不一致，读数不可信，按安全方向跳过"
                     )
                     return {
                         "金币": 0,
