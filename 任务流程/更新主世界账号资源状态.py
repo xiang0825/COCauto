@@ -581,6 +581,66 @@ class 更新家乡资源状态任务(基础任务):
         上下文.数据库.更新状态(上下文.机器人标志,"家乡资源",资源字典)
         return True
 
+    @staticmethod
+    def _提取黑油高对比图像(黑油图):
+        """针对深紫底色满仓黑油条，提取高亮白色数字掩码与 CLAHE 增强图。"""
+        if 黑油图 is None or not hasattr(黑油图, "shape") or 黑油图.size == 0:
+            return []
+        try:
+            高, 宽 = 黑油图.shape[:2]
+            if 宽 >= 160:
+                黑油图 = 黑油图[:, int(round(宽 * 0.25)):int(round(宽 * 0.87))]
+            if 黑油图.size == 0:
+                return []
+            放大 = cv2.resize(黑油图, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+            候选图 = []
+            if 放大.ndim == 3 and 放大.shape[2] >= 3:
+                hsv = cv2.cvtColor(放大, cv2.COLOR_BGR2HSV)
+                # 深紫满仓条背景高饱和低亮，数字本体为低饱和高亮白色；
+                # 反色成白底黑字供 OCR 读取。
+                白字掩码 = ((hsv[:, :, 1] <= 95) & (hsv[:, :, 2] >= 145)).astype("uint8") * 255
+                反色白底 = cv2.bitwise_not(白字掩码)
+                候选图.append(反色白底)
+                灰度 = cv2.cvtColor(放大, cv2.COLOR_BGR2GRAY)
+            else:
+                灰度 = 放大
+            clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
+            增强灰度 = clahe.apply(灰度)
+            _, 大津图 = cv2.threshold(
+                增强灰度, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU
+            )
+            候选图.append(增强灰度)
+            候选图.append(大津图)
+            return 候选图
+        except Exception:
+            return []
+
+    def _识别黑油增强(self, 黑油图) -> int:
+        """常规黑油 OCR 读 0 时，用深紫背景白字增强预处理再识别一次。"""
+        最佳值 = 0
+        for 候选图 in self._提取黑油高对比图像(黑油图):
+            for 参数 in ({"use_det": False, "use_cls": False}, {"use_cls": False}):
+                try:
+                    返回 = self.ocr引擎(候选图, **参数)
+                    结果 = 返回[0] if isinstance(返回, tuple) else (返回 or [])
+                except Exception:
+                    continue
+                for 项 in (结果 or []):
+                    if not isinstance(项, (list, tuple)) or len(项) < 2:
+                        continue
+                    原文 = 项[1] if len(项) >= 3 else 项[0]
+                    文本 = unicodedata.normalize("NFKC", str(原文))
+                    文本 = 文本.replace("O", "0").replace("o", "0").replace(" ", "")
+                    数字 = "".join(ch for ch in 文本 if ch in "0123456789")
+                    if not 数字 or (len(数字) > 1 and 数字.startswith("0")):
+                        continue
+                    数值 = int(数字)
+                    if 0 < 数值 <= 1_000_000 and 数值 > 最佳值:
+                        最佳值 = 数值
+                if 最佳值 >= 100_000:
+                    return 最佳值
+        return 最佳值
+
     def 识别当前资源(self, 上下文) -> dict:
         """从主城右上角读取金币、圣水和黑水。
 
@@ -680,6 +740,10 @@ class 更新家乡资源状态任务(基础任务):
                         self.ocr引擎, 资源行图像[2],
                         允许完整识别=True, 最大值=1_000_000
                     )
+                if 黑油文本 == 0 and max(金币文本, 圣水文本) >= 1_000_000:
+                    增强黑油 = self._识别黑油增强(资源行图像[2])
+                    if 增强黑油 > 0:
+                        黑油文本 = 增强黑油
 
                 # 金币和圣水不应同时识别为 0；出现这种情况通常是界面仍在
                 # 切换或截图被遮挡，换用更紧的右侧区域重试一次。

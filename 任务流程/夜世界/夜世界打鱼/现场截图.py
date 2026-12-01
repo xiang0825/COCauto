@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Optional
 
 夜世界现场截图上限 = 50
+待命现场目录上限 = 100
 
 
 def _清理文件名片段(文本: str) -> str:
@@ -53,8 +54,11 @@ def 保存夜世界现场截图(
         目标目录 = Path(目录) if 目录 else 解析数据子路径("数据集", "待命现场")
         目标目录.mkdir(parents=True, exist_ok=True)
         上限 = max(1, int(最大留图数))
-        if sum(1 for _ in 目标目录.glob("night_*.png")) >= 上限:
-            _记录(上下文, f"夜世界现场截图已达上限{上限}张，本次不再保存（不会自动删除旧图）")
+        if (
+            sum(1 for _ in 目标目录.glob("night_*.png")) >= 上限
+            or sum(1 for _ in 目标目录.glob("*.png")) >= 待命现场目录上限
+        ):
+            _记录(上下文, f"待命现场截图已达上限（单类{上限}/目录{待命现场目录上限}张），本次不再保存（不会自动删除旧图）")
             return None
 
         import cv2

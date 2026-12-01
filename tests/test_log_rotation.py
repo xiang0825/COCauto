@@ -50,7 +50,10 @@ class 日志轮转测试(unittest.TestCase):
         self.库.记录日志("robot_1", "新会话", 0)
         self.assertEqual(导出并清空任务日志(self.路径), 1)
         self.assertEqual(len((self.目录 / "上次日志.bak.jsonl").read_text(encoding="utf-8").splitlines()), 1)
-        self.assertEqual(sorted(p.name for p in self.目录.glob("上次日志*")), ["上次日志.bak.jsonl"])
+        self.assertEqual(
+            sorted(p.name for p in self.目录.glob("上次日志*")),
+            ["上次日志.bak.jsonl", "上次日志.bak2.jsonl"],
+        )
 
     def test_导出失败时清理残留临时文件且不删日志不动旧备份(self):
         备份 = self.目录 / "上次日志.bak.jsonl"

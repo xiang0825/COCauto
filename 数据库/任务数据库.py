@@ -70,6 +70,8 @@ class 任务计划定义:
 仅保留最新快照的状态类型 = frozenset({
     "战斗学习",
     "战斗胜率",
+    "夜世界战斗学习",
+    "夜世界战斗胜率",
     "战斗资源分析",
     "阵容学习",
     "今日统计",
@@ -86,6 +88,12 @@ class 任务计划定义:
     "战宠升级失败记录",
     "城墙识别",
 })
+
+# 资源历史表仅用于峰值识别与趋势查询，插入新记录时维护上限防止表无限膨胀。
+历史状态最大保留条数: dict[str, int] = {
+    "家乡资源": 500,
+    "夜世界资源": 500,
+}
 
 
 def 规范化任务计划顺序(任务顺序) -> list[str]:
@@ -1074,9 +1082,10 @@ class 任务数据库:
         self._执行数据迁移()
 
     def _按需初始化WAL(self, conn: sqlite3.Connection) -> None:
-        """同一数据库路径仅在首次初始化时执行一次 WAL/synchronous/autocheckpoint 设置。"""
-        # synchronous 是连接级设置，每个新连接都必须设；只有持久化到
-        # 文件的 journal_mode=WAL 才需要每个路径执行一次。
+        """同一数据库路径确保可靠启用 WAL/synchronous/autocheckpoint 设置。"""
+        # synchronous 与 busy_timeout 是连接级设置，每个新连接都必须设；
+        # 只有确认 journal_mode 实际切入 WAL 后才缓存该路径。
+        conn.execute("PRAGMA busy_timeout=15000")
         conn.execute("PRAGMA synchronous=NORMAL")
         路径文本 = str(self.文件路径)
         if 路径文本 == ":memory:":
@@ -1087,9 +1096,11 @@ class 任务数据库:
         with self._WAL初始化锁:
             if 键 in self._已初始化WAL路径集合:
                 return
-            conn.execute("PRAGMA journal_mode=WAL")
+            模式行 = conn.execute("PRAGMA journal_mode=WAL").fetchone()
             conn.execute("PRAGMA wal_autocheckpoint=1000")
-            self._已初始化WAL路径集合.add(键)
+            实际模式 = str(模式行[0]).strip().lower() if 模式行 else ""
+            if 实际模式 == "wal":
+                self._已初始化WAL路径集合.add(键)
 
     @contextmanager
     def _获取连接(self):
@@ -1344,6 +1355,18 @@ class 任务数据库:
                        VALUES (?, ?, ?, ?)""",
                     (机器人标志, 记录时间, 状态类型, 状态值),
                 )
+                保留上限 = 历史状态最大保留条数.get(状态类型)
+                if 保留上限 and 保留上限 > 0:
+                    conn.execute(
+                        """DELETE FROM 运行时状态
+                           WHERE 机器人标志 = ? AND 状态类型 = ?
+                             AND 记录ID NOT IN (
+                                 SELECT 记录ID FROM 运行时状态
+                                 WHERE 机器人标志 = ? AND 状态类型 = ?
+                                 ORDER BY 记录ID DESC LIMIT ?
+                             )""",
+                        (机器人标志, 状态类型, 机器人标志, 状态类型, int(保留上限)),
+                    )
             conn.commit()
 
     def 获取所有状态类型(self, 机器人标志: str = None) -> List[str]:

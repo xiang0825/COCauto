@@ -787,8 +787,34 @@ class 下兵(夜世界基础任务):
         标志 = self.上下文.英雄技能标志 = threading.Event()
 
         def _工作线程():
+            非战斗页面 = {
+                "战斗结算",
+                "战斗星级奖励",
+                "战斗奖励选择",
+                "夜世界主页",
+                "主世界主页",
+                "断线弹窗",
+                "系统维护",
+            }
             while not 标志.wait(random.randint(8, 15)):
                 try:
+                    停止事件 = getattr(self.上下文, "停止事件", None)
+                    最近页面 = str(
+                        getattr(
+                            getattr(self.上下文, "_最近点击页面结果", None),
+                            "页面",
+                            "",
+                        )
+                        or ""
+                    )
+                    if (
+                        getattr(self.上下文, "_战斗结束已确认", False)
+                        or not getattr(self.上下文, "_战斗中", True)
+                        or (停止事件 is not None and 停止事件.is_set())
+                        or 最近页面 in 非战斗页面
+                    ):
+                        标志.set()
+                        break
                     if self.上下文.点击(42, 554) is False:
                         self.上下文.置脚本状态(
                             "夜世界英雄技能点击被安全输入层拒绝，停止后台技能线程"

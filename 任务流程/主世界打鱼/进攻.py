@@ -364,6 +364,20 @@ class 进攻任务(基础任务):
         super().__init__(上下文)
         self.模板识别 = 模板匹配引擎()
 
+    @staticmethod
+    def _保活心跳(上下文, 说明: str, 超时秒: float = 60.0) -> None:
+        保活 = getattr(上下文, "保活心跳", None)
+        if callable(保活):
+            try:
+                保活(说明, 超时秒=超时秒)
+            except TypeError:
+                保活(说明)
+
+    @staticmethod
+    def _已停止(上下文) -> bool:
+        停止事件 = getattr(上下文, "停止事件", None)
+        return bool(停止事件 is not None and 停止事件.is_set())
+
     def 执行(self) -> bool:
         """主执行流程：检测目标 -> 下兵 -> 下法术"""
         try:
@@ -376,6 +390,11 @@ class 进攻任务(基础任务):
             上下文._战斗结束截图 = None
             上下文._战斗奖励弹窗已确认 = False
             上下文._战斗奖励弹窗已记录 = False
+            重置复核 = getattr(上下文, "_重置结算后战斗复核状态", None)
+            if callable(重置复核):
+                重置复核()
+            else:
+                上下文._本场结算视觉时间 = 0.0
             # 入口复核发现已有战斗时，进攻流程接管后清除一次性标志；
             # 它只用于跳过搜索页，不能污染下一场战斗。
             上下文._入口已进入战斗 = False
@@ -562,6 +581,7 @@ class 进攻任务(基础任务):
         while time.monotonic() < 截止时间:
             if 上下文.停止事件.is_set():
                 return "已停止"
+            self._保活心跳(上下文, "等待确认主世界战斗画面")
             try:
                 结果 = 上下文.识别点击画面(强制=False)
             except Exception:
@@ -2803,11 +2823,21 @@ class 进攻任务(基础任务):
                     # 战斗中反复误停。等待期间一律不点击，仍须有明确的
                     # 战斗/连续结算证据才能继续下兵或进入回营。
                     for _ in range(36):
-                        if 上下文.停止事件.is_set():
+                        if self._已停止(上下文):
                             return False
                         if time.monotonic() - 复核开始时间 >= 20.0:
                             break
-                        time.sleep(0.35)
+                        self._保活心跳(上下文, "主世界战斗状态复核")
+                        延时 = getattr(上下文, "脚本延时", None)
+                        停止事件 = getattr(上下文, "停止事件", None)
+                        if callable(延时):
+                            延时(350)
+                        elif 停止事件 is not None and callable(getattr(停止事件, "wait", None)):
+                            停止事件.wait(0.35)
+                        else:
+                            time.sleep(0.35)
+                        if self._已停止(上下文):
+                            return False
                         新截图 = 上下文.op.获取屏幕图像cv(0, 0, 800, 600)
                         if self._画面有强战斗证据(识别器, 新截图):
                             self._清除奖励页误报标记(上下文)
@@ -3385,6 +3415,9 @@ class 进攻任务(基础任务):
             剩余数量 = 最大次数
             循环次数 = 0
             while 剩余数量 > 0:
+                if self._已停止(上下文):
+                    return 最后下兵坐标列表
+                self._保活心跳(上下文, f"主世界下兵：{格子名称}")
                 循环次数 += 1
                 if 循环次数 > self.单兵种最大循环次数:
                     raise RuntimeError(f"{格子名称}下兵流程疑似死循环，循环{循环次数}次")
@@ -3730,6 +3763,9 @@ class 进攻任务(基础任务):
         )
         已用, 上一批 = 0, 0
         for 项, 落点, 批 in 计划:
+            if self._已停止(上下文):
+                break
+            self._保活心跳(上下文, "主世界跟随与控制法术")
             if not self.战斗是否仍在进行(上下文):
                 break
             # 同一批内连续施放；换批时等部队推进
@@ -3765,6 +3801,9 @@ class 进攻任务(基础任务):
         法术失败次数 = 0
         循环次数 = 0
         while True:
+            if self._已停止(上下文):
+                break
+            self._保活心跳(上下文, "主世界镜像法术")
             if not self.战斗是否仍在进行(上下文):
                 self._记录已确认战斗结束(上下文, "检测到战斗结束，停止镜像法术")
                 break
@@ -3913,6 +3952,9 @@ class 进攻任务(基础任务):
             循环次数 = 0
 
             while True:
+                if self._已停止(上下文):
+                    return
+                self._保活心跳(上下文, f"主世界法术：{法术模板}")
                 if not self.战斗是否仍在进行(上下文):
                     self._记录已确认战斗结束(上下文, f"检测到战斗结束，停止{法术模板}")
                     return
@@ -4287,6 +4329,9 @@ class 进攻任务(基础任务):
         目标索引 = 0
 
         for 格子名称, 默认格子区域 in 兵种所在格子映射:
+            if self._已停止(上下文):
+                return
+            self._保活心跳(上下文, f"主世界漏兵复核：{格子名称}")
             槽位序号 = int(格子名称.removeprefix("第").removesuffix("格"))
             原兵栏项 = 当前兵栏按槽位.get(槽位序号, {})
             格子区域 = tuple(原兵栏项.get("区域") or 默认格子区域)
@@ -4328,6 +4373,9 @@ class 进攻任务(基础任务):
             循环次数 = 0
             连续失败次数 = 0
             while True:
+                if self._已停止(上下文):
+                    return
+                self._保活心跳(上下文, f"主世界法术：{法术模板}")
                 if not self.战斗是否仍在进行(上下文):
                     self._记录已确认战斗结束(上下文, f"检测到战斗结束，停止{格子名称}补下")
                     return

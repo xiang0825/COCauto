@@ -338,10 +338,15 @@ class 都城突袭任务(都城导航):
                     return False
                 return self.点击(*按钮[1], "结算回营")
             延时 = getattr(self.上下文, "脚本延时", None)
+            停止事件 = getattr(self.上下文, "停止事件", None)
             if callable(延时):
                 延时(轮询)
+            elif 停止事件 is not None and callable(getattr(停止事件, "wait", None)):
+                停止事件.wait(轮询 / 1000)
             else:
                 time.sleep(轮询 / 1000)
+            if self.已停止():
+                return True
         self.日志(f"等待结算超过 {self.参数['战斗最长秒']} 秒，保留画面")
         return False
 

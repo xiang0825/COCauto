@@ -15,6 +15,7 @@ class 等待回营或第二次战斗(夜世界基础任务):
         # 此模式在结算前绝不点换兵种箭头、兵槽或执行下兵，只等本场
         # 结束后经新截图复核结算页再安全回营。
         self.只等待回营 = bool(只等待回营)
+        self.允许单帧战斗信号 = False
 
     def _获取缓存帧状态(self) -> tuple[tuple[int, float] | None, bool]:
         """返回 (帧标识, 缓存帧是否仍在有效期内)；无缓存能力时返回 (None, False)。"""
@@ -369,6 +370,85 @@ class 等待回营或第二次战斗(夜世界基础任务):
             self.上下文.置脚本状态(f"夜世界回营复核失败，保留当前画面：{异常}")
             return False
 
+    def _动态定位结算回营按钮(self, 屏幕图像, 识别器):
+        """视觉主定位未命中时，仅在已确认结算页通过模板/OCR 动态定位回营按钮。"""
+        try:
+            放弃分数 = getattr(识别器, "_红色放弃按钮分数", None)
+            if callable(放弃分数) and float(放弃分数(屏幕图像) or 0.0) >= 0.90:
+                return None
+            星级分数 = getattr(识别器, "_战斗星级奖励视觉分数", None)
+            if callable(星级分数) and float(星级分数(屏幕图像) or 0.0) >= 0.90:
+                return None
+        except Exception:
+            return None
+
+        模板引擎 = getattr(self, "模板识别", None)
+        执行匹配 = getattr(模板引擎, "执行匹配", None)
+        if callable(执行匹配):
+            try:
+                是否匹配, 坐标, _ = 执行匹配(
+                    屏幕图像,
+                    "回营.bmp|回营1.bmp|回营2.bmp|回营3.bmp|领取奖励.bmp|回营_领取奖励.bmp",
+                    相似度阈值=0.80,
+                    搜索区域=(0, 420, 800, 600),
+                )
+                if 是否匹配 and 坐标 is not None:
+                    return (int(坐标[0]), int(坐标[1]))
+            except TypeError:
+                try:
+                    是否匹配, 坐标, _ = 执行匹配(
+                        屏幕图像,
+                        "回营.bmp|回营1.bmp|回营2.bmp|回营3.bmp|领取奖励.bmp|回营_领取奖励.bmp",
+                        相似度阈值=0.80,
+                    )
+                    if 是否匹配 and 坐标 is not None and int(坐标[1]) >= 420:
+                        return (int(坐标[0]), int(坐标[1]))
+                except Exception:
+                    pass
+            except Exception:
+                pass
+
+        ocr引擎 = getattr(self, "ocr引擎", None)
+        if callable(ocr引擎) and hasattr(屏幕图像, "shape") and len(屏幕图像.shape) >= 2:
+            高, 宽 = 屏幕图像.shape[:2]
+            危险词 = ("宝石", "寶石", "商店", "购买", "購買", "加速", "特惠")
+            候选区域列表 = (
+                (0, int(高 * 0.72), int(宽 * 0.28), 高),
+                (int(宽 * 0.30), int(高 * 0.74), int(宽 * 0.70), 高),
+            )
+            for 左, 上, 右, 下 in 候选区域列表:
+                区域图 = 屏幕图像[上:下, 左:右]
+                if 区域图.size == 0:
+                    continue
+                try:
+                    返回 = ocr引擎(区域图, use_cls=False)
+                    结果 = 返回[0] if isinstance(返回, tuple) else 返回
+                except Exception:
+                    continue
+                合并文本 = "".join(
+                    str(项[1]) for 项 in (结果 or [])
+                    if isinstance(项, (list, tuple)) and len(项) >= 2
+                )
+                if any(词 in 合并文本 for 词 in 危险词):
+                    continue
+                for 项 in (结果 or []):
+                    if not isinstance(项, (list, tuple)) or len(项) < 2:
+                        continue
+                    文本 = str(项[1] or "").replace(" ", "")
+                    if "回营" not in 文本 and "回營" not in 文本:
+                        continue
+                    框 = 项[0]
+                    try:
+                        点列表 = [(float(p[0]), float(p[1])) for p in 框 if len(p) >= 2]
+                    except Exception:
+                        点列表 = []
+                    if 点列表:
+                        cx = 左 + int(round(sum(p[0] for p in 点列表) / len(点列表)))
+                        cy = 上 + int(round(sum(p[1] for p in 点列表) / len(点列表)))
+                        return (cx, cy)
+                    return ((左 + 右) // 2, (上 + 下) // 2)
+        return None
+
     def _捕获已确认结算画面(self):
         """强制抓取当前屏幕，仅在页面识别和按钮定位都通过时返回。"""
         try:
@@ -388,7 +468,13 @@ class 等待回营或第二次战斗(夜世界基础任务):
             页面结果 = 识别器.识别(屏幕图像, 战斗中=True)
             if getattr(页面结果, "页面", "") != "战斗结算":
                 return None
-            坐标 = 识别器.定位结算回营按钮(屏幕图像)
+            允许单帧 = bool(getattr(self, "允许单帧战斗信号", False))
+            try:
+                坐标 = 识别器.定位结算回营按钮(屏幕图像, 允许单帧战斗信号=允许单帧)
+            except TypeError:
+                坐标 = 识别器.定位结算回营按钮(屏幕图像)
+            if 坐标 is None:
+                坐标 = self._动态定位结算回营按钮(屏幕图像, 识别器)
             if 坐标 is None:
                 return None
             return 屏幕图像, 坐标

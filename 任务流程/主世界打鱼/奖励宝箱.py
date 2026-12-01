@@ -78,17 +78,27 @@ def 识别宝箱页(图像) -> int | None:
     return len(命中槽位)
 
 
-def _保存截图(图像, 步骤: str) -> None:
+奖励宝箱截图上限 = 80
+
+
+def _保存截图(图像, 步骤: str, *, 目录=None, 最大留图数: int = 奖励宝箱截图上限) -> bool:
+    """保存奖励宝箱现场图；达到数量上限后停写新图，绝不删除已有历史图。"""
     try:
+        from pathlib import Path
         from 工具包.运行路径 import 解析数据子路径
 
-        目录 = 解析数据子路径("数据集", "奖励宝箱")
-        目录.mkdir(parents=True, exist_ok=True)
+        目标目录 = Path(目录) if 目录 else 解析数据子路径("数据集", "奖励宝箱")
+        目标目录.mkdir(parents=True, exist_ok=True)
+        上限 = max(1, int(最大留图数))
+        if sum(1 for _ in 目标目录.glob("*.png")) >= 上限:
+            return False
         成功, 数据 = cv2.imencode(".png", 图像)
         if 成功:
-            (目录 / f"{int(time.time() * 1000)}_{步骤}.png").write_bytes(数据.tobytes())
+            (目标目录 / f"{int(time.time() * 1000)}_{步骤}.png").write_bytes(数据.tobytes())
+            return True
+        return False
     except Exception:
-        pass
+        return False
 
 
 def _OCR(上下文, 图像) -> list:

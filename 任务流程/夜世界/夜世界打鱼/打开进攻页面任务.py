@@ -12,14 +12,53 @@ class 打开进攻页面(夜世界基础任务):
         super().__init__(上下文)
 
 
+    def _读取当前页面名称(self) -> str:
+        识别 = getattr(self.上下文, "识别点击画面", None)
+        if not callable(识别):
+            return ""
+        try:
+            结果 = 识别(强制=True)
+            return str(getattr(结果, "页面", "") or "")
+        except Exception:
+            return ""
+
     def 执行(self) -> bool:
 
         try:
+            入口页面 = self._读取当前页面名称()
+            if 入口页面 in {"断线弹窗", "系统维护"}:
+                self.上下文.页面恢复失败 = True
+                self.上下文.置脚本状态(f"夜世界打开进攻页面前检测到{入口页面}，停止继续点击")
+                return False
+            if 入口页面 in {"战斗中", "战斗过渡"}:
+                self.上下文.置脚本状态(f"夜世界打开进攻页面前已处于{入口页面}，直接进入后续战斗流程")
+                return True
+
             if self.上下文.点击(58, 536, 700) is False:  # 点击进攻
                 self.上下文.置脚本状态("夜世界进攻入口点击未被接受，停止后续页面操作")
                 return False
             if not self.是否出现开始进攻():
-                raise RuntimeError("打开进攻页面失败")
+                点击后页面 = self._读取当前页面名称()
+                if 点击后页面 in {"断线弹窗", "系统维护"}:
+                    self.上下文.页面恢复失败 = True
+                    self.上下文.置脚本状态(f"夜世界进攻入口点击后检测到{点击后页面}，停止继续点击")
+                    return False
+                if 点击后页面 in {"战斗中", "战斗过渡"}:
+                    self.上下文.置脚本状态(f"夜世界进攻入口点击后已直接进入{点击后页面}")
+                    return True
+                # 若选中了城墙/建筑或动画有短暂延迟，等待并最多补点一次进攻按钮。
+                self.上下文.脚本延时(400)
+                if not self.是否出现开始进攻():
+                    if 点击后页面 in {"", "夜世界主页"}:
+                        if self.上下文.点击(58, 536, 700) is False:
+                            self.上下文.置脚本状态("夜世界进攻入口重试点击未被接受，停止后续页面操作")
+                            return False
+                    if not self.是否出现开始进攻():
+                        重试后页面 = self._读取当前页面名称()
+                        if 重试后页面 in {"战斗中", "战斗过渡"}:
+                            self.上下文.置脚本状态(f"夜世界进攻入口重试后已进入{重试后页面}")
+                            return True
+                        raise RuntimeError("打开进攻页面失败")
 
             等待开始时间 = time.monotonic()
             while self.是否出现进攻需要等待():
