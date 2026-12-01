@@ -7,7 +7,7 @@ from __future__ import annotations
 import time
 import webbrowser
 
-from PySide6.QtCore import QObject, QSettings, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QProgressBar, QPushButton,
@@ -721,6 +721,34 @@ class 主窗口(QMainWindow):
         self.showNormal()
         self.raise_()
         self.activateWindow()
+        self._同步后台节流状态()
+
+    def _同步后台节流状态(self):
+        """窗口隐藏或最小化时暂停无限动画并放慢定时器，降低后台功耗。"""
+        后台 = (not self.isVisible()) or self.isMinimized()
+        if hasattr(self, "_刷新计时"):
+            self._刷新计时.setInterval(3000 if 后台 else 1000)
+        if hasattr(self, "_日志计时"):
+            self._日志计时.setInterval(2000 if 后台 else 500)
+        if hasattr(self, "_历史计时"):
+            self._历史计时.setInterval(6000 if 后台 else 3000)
+        for 部件 in (getattr(self, "光条", None), getattr(self, "指示灯", None)):
+            同步 = getattr(部件, "同步动画可见状态", None)
+            if callable(同步):
+                同步(强制不可见=后台)
+
+    def hideEvent(self, 事件):
+        super().hideEvent(事件)
+        self._同步后台节流状态()
+
+    def showEvent(self, 事件):
+        super().showEvent(事件)
+        self._同步后台节流状态()
+
+    def changeEvent(self, 事件):
+        super().changeEvent(事件)
+        if 事件.type() == QEvent.WindowStateChange:
+            self._同步后台节流状态()
 
     def closeEvent(self, 事件):
         if self._关闭中:

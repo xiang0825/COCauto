@@ -628,12 +628,15 @@ class 呼吸状态指示灯(QWidget):
     """运行态 2 秒周期柔和呼吸光晕，待机/暂停/异常态稳定纯色。"""
 
     呼吸周期毫秒 = 2000
+    # 节流重绘（~12 FPS）并在隐藏/最小化时暂停，避免后台常驻 60 FPS 空转。
+    最小重绘间隔秒 = 0.08
 
     def __init__(self, 状态: str = "待机", 尺寸: int = 14, 父: QWidget | None = None):
         super().__init__(父)
         self._状态 = ""
         self._尺寸 = max(8, int(尺寸))
         self._相位 = 0.0
+        self._上次重绘时间 = 0.0
 
         self._动画 = QVariantAnimation(self)
         self._动画.setStartValue(0.0)
@@ -657,23 +660,52 @@ class 呼吸状态指示灯(QWidget):
     def _是否运行态(self, 状态: str) -> bool:
         return 状态 in ("运行中", "运行")
 
+    def _窗口可见(self) -> bool:
+        if not self.isVisible():
+            return False
+        顶窗 = self.window()
+        if 顶窗 is not None and 顶窗.isMinimized():
+            return False
+        return True
+
+    def 同步动画可见状态(self, 强制不可见: bool | None = None) -> None:
+        可见 = (not 强制不可见) if 强制不可见 is not None else self._窗口可见()
+        if self._是否运行态(self._状态) and 可见:
+            if self._动画.state() != QAbstractAnimation.Running:
+                self._动画.start()
+        else:
+            self._动画.stop()
+            if not self._是否运行态(self._状态):
+                self._相位 = 0.0
+
     def 设置状态(self, 状态: str) -> None:
         新状态 = str(状态 or "待机")
         if 新状态 == self._状态:
             return
         self._状态 = 新状态
-        if self._是否运行态(新状态):
-            if self._动画.state() != QAbstractAnimation.Running:
-                self._动画.start()
-        else:
-            self._动画.stop()
-            self._相位 = 0.0
+        self.同步动画可见状态()
         self.update()
 
     def _更新相位(self, 值: float) -> None:
         # 正弦平滑呼吸曲线：0 -> 1 -> 0
         self._相位 = 0.5 - 0.5 * math.cos(float(值) * 2.0 * math.pi)
+        if not self._窗口可见():
+            self._动画.stop()
+            return
+        import time
+        现在 = time.monotonic()
+        if 现在 - self._上次重绘时间 < self.最小重绘间隔秒:
+            return
+        self._上次重绘时间 = 现在
         self.update()
+
+    def hideEvent(self, 事件) -> None:
+        self._动画.stop()
+        super().hideEvent(事件)
+
+    def showEvent(self, 事件) -> None:
+        super().showEvent(事件)
+        self.同步动画可见状态()
 
     def closeEvent(self, 事件) -> None:
         self._动画.stop()

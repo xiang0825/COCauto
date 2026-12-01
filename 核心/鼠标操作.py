@@ -91,6 +91,17 @@ class 鼠标控制器:
                 return False
             return self._左键点击内部()
 
+    def 点击已确认坐标(self, x, y):
+        """在锁内原子点击已由专用视觉确认的坐标，跳过安全回调但仍受停止事件约束。
+
+        不修改共享属性 `_安全点击检查回调`，避免跨延时或多线程竞态绕过护栏。
+        """
+        with self._获取锁():
+            if self._已请求停止():
+                return False
+            self._x, self._y = int(x), int(y)
+            return bool(self._左键点击内部())
+
     def 连续点击(self, x, y, 次数=1, 间隔毫秒=0, 是否精确点击=True):
         """连续点击同一点；优先复用设备的一次 shell 会话。"""
         次数 = max(0, min(32, int(次数)))

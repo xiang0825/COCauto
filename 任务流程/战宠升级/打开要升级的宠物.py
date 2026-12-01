@@ -50,7 +50,8 @@ class 打开要升级的宠物任务(基础任务):
             #     return False
 
             ocr结果=self.执行OCR识别((566,139,753,296))
-            if "完成升级" in ocr结果.__str__() or "级" in ocr结果.__str__():
+            ocr文本 = str(ocr结果)
+            if any(词 in ocr文本 for 词 in ("完成升级", "完成升級", "级", "級")):
                 self.上下文.置脚本状态("战宠升级：当前有宠物正在升级中")
 
                 self.关闭战宠小屋页面()
@@ -134,7 +135,7 @@ class 打开要升级的宠物任务(基础任务):
 
         #判断是否最高等级
         ocr结果=self.执行OCR识别((x1,y1,x2,y2))
-        if "最高等级" in ocr结果.__str__():
+        if any(词 in str(ocr结果) for 词 in ("最高等级", "最高等級")):
             self.上下文.置脚本状态(f"战宠升级：{self.欲打开的宠物} 已满级")
             self.关闭战宠小屋页面()
             return False

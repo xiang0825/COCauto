@@ -425,7 +425,11 @@ class 研究面板OCR护栏测试(unittest.TestCase):
             点击=Mock(return_value=False),
             安全返回键=Mock(return_value=True),
         )
-        任务.执行OCR识别 = Mock(return_value=[([], "确认", 0.99)])
+        任务.执行OCR识别 = Mock(return_value=[
+            ([[520, 420], [560, 420], [560, 444], [520, 444]], "圣水", 0.99),
+            ([[565, 420], [635, 420], [635, 444], [565, 444]], "5000000", 0.99),
+            ([[550, 480], [610, 480], [610, 504], [550, 504]], "确认", 0.99),
+        ])
 
         with patch(
             "任务流程.兵种或法术升级.完成兵种或法术升级.是否包含指定颜色_HSV",
@@ -433,7 +437,7 @@ class 研究面板OCR护栏测试(unittest.TestCase):
         ):
             self.assertFalse(任务.执行())
 
-        任务.上下文.点击.assert_called_once_with(*任务.确认按钮点击坐标)
+        任务.上下文.点击.assert_called_once_with(580, 492)
         self.assertTrue(any(
             "未能安全点击" in 调用.args[0]
             for 调用 in 任务.上下文.置脚本状态.call_args_list
@@ -447,7 +451,11 @@ class 研究面板OCR护栏测试(unittest.TestCase):
             点击=Mock(return_value=False),
             安全返回键=Mock(return_value=True),
         )
-        任务.执行OCR识别 = Mock(return_value=[([], "确认", 0.99)])
+        任务.执行OCR识别 = Mock(return_value=[
+            ([[520, 420], [570, 420], [570, 444], [520, 444]], "暗黑重油", 0.99),
+            ([[575, 420], [635, 420], [635, 444], [575, 444]], "180000", 0.99),
+            ([[550, 480], [610, 480], [610, 504], [550, 504]], "确认", 0.99),
+        ])
 
         with patch(
             "任务流程.战宠升级.完成宠物升级.是否包含指定颜色_HSV",
@@ -455,7 +463,7 @@ class 研究面板OCR护栏测试(unittest.TestCase):
         ):
             self.assertFalse(任务.执行())
 
-        任务.上下文.点击.assert_called_once_with(577, 492)
+        任务.上下文.点击.assert_called_once_with(580, 492)
         self.assertTrue(any(
             "未能安全点击" in 调用.args[0]
             for 调用 in 任务.上下文.置脚本状态.call_args_list

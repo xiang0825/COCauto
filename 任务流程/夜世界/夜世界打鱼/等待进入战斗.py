@@ -9,22 +9,56 @@ class 等待进入战斗(夜世界基础任务):
     首兵槽最大尝试次数 = 4
     # 与 基础任务框架.检查宝石商店危险页面 的结算视觉跨帧保护秒数一致。
     结算视觉保护秒数 = 2.5
+    轮询间隔毫秒 = 800
+
     def __init__(self,上下文: 任务上下文):
         super().__init__(上下文)
 
+    def _获取缓存帧状态(self) -> tuple[tuple[int, float] | None, bool]:
+        op = getattr(self.上下文, "op", None)
+        if op is None:
+            return None, False
+        取标识 = getattr(op, "获取帧标识", None)
+        查有效 = getattr(op, "缓存帧仍有效", None)
+        if callable(取标识) and callable(查有效):
+            try:
+                return 取标识(), bool(查有效())
+            except Exception:
+                return None, False
+        return None, False
+
+    def _切换节流场景(self, 场景: str) -> None:
+        设置场景 = getattr(self.上下文, "设置运行节流场景", None)
+        if callable(设置场景):
+            try:
+                设置场景(场景)
+            except Exception:
+                pass
 
     def 执行(self) -> bool:
         """执行进入夜世界的主逻辑"""
+        self._切换节流场景("战斗等待")
         try:
             超时时间 = 200  # 秒
             开始时间 = time.time()
             首兵槽被拒次数 = 0
             self.上下文._夜世界首兵槽未选中 = False
+            上次处理帧标识 = None
 
             while time.time() - 开始时间 < 超时时间:
                 保活 = getattr(self.上下文, "保活心跳", None)
                 if callable(保活):
                     保活("等待进入夜世界战斗")
+                当前帧标识, 缓存有效 = self._获取缓存帧状态()
+                if (
+                    当前帧标识 is not None
+                    and 上次处理帧标识 is not None
+                    and 当前帧标识 == 上次处理帧标识
+                    and 缓存有效
+                ):
+                    self.上下文.脚本延时(self.轮询间隔毫秒)
+                    continue
+
                 页面结果, 有页面识别 = self._读取页面状态()
                 页面 = str(getattr(页面结果, "页面", "") or "")
 
@@ -43,6 +77,7 @@ class 等待进入战斗(夜世界基础任务):
                     self.上下文.置脚本状态(
                         "进入夜世界战斗时识别到星级奖励过渡，已阻止下兵并重新确认战斗页"
                     )
+                    上次处理帧标识 = None
                     self.上下文.脚本延时(350)
                     continue
 
@@ -55,7 +90,8 @@ class 等待进入战斗(夜世界基础任务):
                             "游戏端正在搜索对手（匹配页），不发送输入，继续等待进入战斗"
                         )
                         self._匹配等待已记录 = True
-                    self.上下文.脚本延时(500)
+                    上次处理帧标识, _ = self._获取缓存帧状态()
+                    self.上下文.脚本延时(self.轮询间隔毫秒)
                     continue
 
                 if 页面 in {"战斗结算", "断线弹窗", "系统维护"}:
@@ -78,6 +114,7 @@ class 等待进入战斗(夜世界基础任务):
                 if 战斗页已确认 or (
                     not 有页面识别 and self.是否出现换兵种箭头()
                 ):
+                    self._切换节流场景("活跃")
                     # 当前测试服的箭头素材在自适应画布中会降到约 0.57，
                     # 但顶部倒计时和左下“放弃”按钮是稳定的战斗证据。
                     # 选中第一个普通兵槽后再交给下兵流程，避免在真实
@@ -106,6 +143,8 @@ class 等待进入战斗(夜世界基础任务):
                             f"首个兵槽输入被安全护栏暂时拒绝（第{首兵槽被拒次数}次），"
                             f"等待{等待秒:.1f}秒后用新帧复核战斗再重试"
                         )
+                        上次处理帧标识 = None
+                        self._切换节流场景("战斗等待")
                         self.上下文.脚本延时(int(等待秒 * 1000))
                         continue
                     self.上下文._战斗中 = True
@@ -113,12 +152,15 @@ class 等待进入战斗(夜世界基础任务):
                         "已通过战斗倒计时和放弃按钮确认夜世界战斗，选中首个普通兵槽"
                     )
                     return True
-                self.上下文.脚本延时(50)
+                上次处理帧标识, _ = self._获取缓存帧状态()
+                self.上下文.脚本延时(self.轮询间隔毫秒)
 
             raise RuntimeError(f"操作超时：一直卡白云或者某处,导致一直没能进入战斗！已经等待了{超时时间}")
         except Exception as e:
             self.异常处理(e)
             return False
+        finally:
+            self._切换节流场景("活跃")
 
     def _结算视觉保护剩余秒(self) -> float:
         """返回结算跨帧保护还需等待的秒数（含少量余量，限制在 0.6~3.0 秒）。"""

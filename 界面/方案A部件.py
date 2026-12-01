@@ -4,9 +4,10 @@
 """
 from __future__ import annotations
 
+import time
 from typing import Callable
 
-from PySide6.QtCore import QRectF, Qt, QVariantAnimation
+from PySide6.QtCore import QAbstractAnimation, QRectF, Qt, QVariantAnimation
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QHeaderView,
@@ -21,6 +22,9 @@ from 界面.组件 import 后台执行, 标签, 横排
 class 运行光条(QWidget):
     """状态栏下方 3px 光条：运行中暖金光带循环扫过，暂停时静止半亮，停止时只剩底线。"""
 
+    # 限制重绘帧率（~12 FPS）并在窗口隐藏/最小化时暂停动画，显著降低 macOS Retina 功耗。
+    最小重绘间隔秒 = 0.08
+
     def __init__(self, 强调色: str = "#F59E0B", 父=None):
         super().__init__(父)
         self.setFixedHeight(3)
@@ -29,6 +33,7 @@ class 运行光条(QWidget):
         self._底色 = QColor(255, 255, 255, 14)
         self._状态 = "已停止"
         self._位置 = 0.0
+        self._上次重绘时间 = 0.0
         self._动画 = QVariantAnimation(self)
         self._动画.setStartValue(-0.3)
         self._动画.setEndValue(1.3)
@@ -45,19 +50,52 @@ class 运行光条(QWidget):
         self._底色 = QColor(底色)
         self.update()
 
+    def _窗口可见(self) -> bool:
+        if not self.isVisible():
+            return False
+        顶窗 = self.window()
+        if 顶窗 is not None and 顶窗.isMinimized():
+            return False
+        return True
+
+    def 同步动画可见状态(self, 强制不可见: bool | None = None) -> None:
+        可见 = (not 强制不可见) if 强制不可见 is not None else self._窗口可见()
+        if self._状态 == "运行中" and 可见:
+            if self._动画.state() != QAbstractAnimation.Running:
+                self._动画.start()
+        else:
+            if self._动画.state() != QAbstractAnimation.Stopped:
+                self._动画.stop()
+
     def 设置状态(self, 状态: str):
         if 状态 == self._状态:
             return
         self._状态 = 状态
-        if 状态 == "运行中":
-            self._动画.start()
-        else:
-            self._动画.stop()
+        self.同步动画可见状态()
         self.update()
 
     def _更新位置(self, 值):
         self._位置 = float(值)
+        if not self._窗口可见():
+            self._动画.stop()
+            return
+        现在 = time.monotonic()
+        if 现在 - self._上次重绘时间 < self.最小重绘间隔秒:
+            return
+        self._上次重绘时间 = 现在
         self.update()
+
+    def hideEvent(self, 事件):
+        self._动画.stop()
+        super().hideEvent(事件)
+
+    def showEvent(self, 事件):
+        super().showEvent(事件)
+        self.同步动画可见状态()
+
+    def closeEvent(self, 事件):
+        self._动画.stop()
+        super().closeEvent(事件)
 
     def paintEvent(self, _事件):
         画笔 = QPainter(self)

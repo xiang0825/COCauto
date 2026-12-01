@@ -4833,19 +4833,29 @@ class 任务上下文:
         if self.鼠标 is None:
             self.置脚本状态("恢复按钮点击失败：鼠标控制器未初始化")
             return False
-        原安全回调 = getattr(self.鼠标, "_安全点击检查回调", None)
-        try:
-            # 鼠标底层也有同一保护回调；临时绕过只为已确认的恢复按钮，
-            # 防止同一张弹窗被保护层重复判定而无法恢复。
-            if hasattr(self.鼠标, "_安全点击检查回调"):
-                self.鼠标._安全点击检查回调 = None
-            self.鼠标.移动到(int(x), int(y))
-            结果 = self.鼠标.左键点击()
-            self.脚本延时(max(0, int(延时 or 0)))
-            return bool(结果)
-        finally:
-            if hasattr(self.鼠标, "_安全点击检查回调"):
-                self.鼠标._安全点击检查回调 = 原安全回调
+        原子点击 = getattr(self.鼠标, "点击已确认坐标", None)
+        if callable(原子点击):
+            结果 = 原子点击(int(x), int(y))
+        else:
+            获取锁 = getattr(self.鼠标, "_获取锁", None)
+            锁 = 获取锁() if callable(获取锁) else None
+            if 锁 is not None:
+                锁.acquire()
+            try:
+                原安全回调 = getattr(self.鼠标, "_安全点击检查回调", None)
+                try:
+                    if hasattr(self.鼠标, "_安全点击检查回调"):
+                        self.鼠标._安全点击检查回调 = None
+                    self.鼠标.移动到(int(x), int(y))
+                    结果 = self.鼠标.左键点击()
+                finally:
+                    if hasattr(self.鼠标, "_安全点击检查回调"):
+                        self.鼠标._安全点击检查回调 = 原安全回调
+            finally:
+                if 锁 is not None:
+                    锁.release()
+        self.脚本延时(max(0, int(延时 or 0)))
+        return bool(结果)
 
     def 点击已确认搜索按钮(self, x, y) -> bool:
         """仅在两张新帧均确认搜索页右下按钮时绕过误报的结算锁。"""

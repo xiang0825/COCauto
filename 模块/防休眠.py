@@ -1,8 +1,11 @@
-"""Windows 防系统自动休眠控制器（跨平台与单测安全）。"""
+"""跨平台防系统自动休眠控制器（Windows SetThreadExecutionState / macOS caffeinate）。"""
 
 from __future__ import annotations
 
 import ctypes
+import os
+import shutil
+import subprocess
 import sys
 import threading
 from typing import Any, Callable
@@ -27,7 +30,7 @@ def _获取Windows执行状态API(平台名称: str | None = None) -> Callable[[
 
 
 class 防休眠控制器:
-    """封装 ``SetThreadExecutionState``，保证运行期间防系统休眠、暂停或退出时恢复。"""
+    """封装系统防休眠（Windows ``SetThreadExecutionState`` / macOS ``caffeinate``）。"""
 
     def __init__(
         self,
@@ -35,10 +38,13 @@ class 防休眠控制器:
         *,
         平台名称: str | None = None,
         日志回调: Callable[[str], Any] | None = None,
+        进程启动器: Callable[..., Any] | None = None,
     ) -> None:
         self._自定义执行函数 = 执行状态函数
         self._平台名称 = sys.platform if 平台名称 is None else str(平台名称)
         self._日志回调 = 日志回调
+        self._进程启动器 = 进程启动器
+        self._caffeinate进程: Any = None
         self._锁 = threading.RLock()
         self._活跃线程集合: set[int] = set()
         self._绑定线程ID: int | None = None
@@ -77,14 +83,63 @@ class 防休眠控制器:
         with self._锁:
             self._绑定线程ID = None
 
+    def _使用macOS模式(self) -> bool:
+        return self._自定义执行函数 is None and self._平台名称 == "darwin"
+
     @property
     def 平台支持(self) -> bool:
+        if self._使用macOS模式():
+            return self._进程启动器 is not None or shutil.which("caffeinate") is not None
         return self._解析后端() is not None
 
     def _解析后端(self) -> Callable[[int], Any] | None:
         if self._自定义执行函数 is not None:
             return self._自定义执行函数
         return _获取Windows执行状态API(self._平台名称)
+
+    def _启动macOS防休眠进程(self) -> bool:
+        现有 = self._caffeinate进程
+        if 现有 is not None:
+            try:
+                if 现有.poll() is None:
+                    return True
+            except Exception:
+                pass
+            self._caffeinate进程 = None
+        启动器 = self._进程启动器 if self._进程启动器 is not None else subprocess.Popen
+        命令 = ["caffeinate", "-i", "-w", str(os.getpid())]
+        try:
+            self._caffeinate进程 = 启动器(
+                命令,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return True
+        except Exception as 异常:
+            self._记录日志(f"启动 macOS caffeinate 防休眠失败（忽略并继续运行）：{异常}")
+            self._caffeinate进程 = None
+            return False
+
+    def _停止macOS防休眠进程(self) -> bool:
+        进程 = self._caffeinate进程
+        self._caffeinate进程 = None
+        if 进程 is None:
+            return True
+        try:
+            if 进程.poll() is None:
+                进程.terminate()
+                try:
+                    进程.wait(timeout=2.0)
+                except Exception:
+                    kill = getattr(进程, "kill", None)
+                    if callable(kill):
+                        kill()
+                    进程.wait(timeout=1.0)
+            return True
+        except Exception as 异常:
+            self._记录日志(f"停止 macOS caffeinate 防休眠进程失败（忽略并继续运行）：{异常}")
+            return False
 
     def _记录日志(self, 消息: str) -> None:
         回调 = self._日志回调
@@ -125,6 +180,11 @@ class 防休眠控制器:
                 return False
             if 当前线程 in self._活跃线程集合:
                 return True
+            if self._使用macOS模式():
+                成功 = self._启动macOS防休眠进程()
+                if 成功:
+                    self._活跃线程集合.add(当前线程)
+                return 成功
             成功 = self._安全调用(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
             if 成功:
                 self._活跃线程集合.add(当前线程)
@@ -140,6 +200,11 @@ class 防休眠控制器:
                 )
                 return False
             if 当前线程 not in self._活跃线程集合:
+                return True
+            if self._使用macOS模式():
+                self._活跃线程集合.discard(当前线程)
+                if not self._活跃线程集合:
+                    return self._停止macOS防休眠进程()
                 return True
             成功 = self._安全调用(ES_CONTINUOUS)
             self._活跃线程集合.discard(当前线程)
