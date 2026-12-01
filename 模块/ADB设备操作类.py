@@ -385,6 +385,12 @@ class ADB设备操作类:
         self._前台包名缓存 = ""
         self._前台包名缓存时间 = 0.0
         self._前台包名缓存有效秒数 = 1.0
+        self._当前节流场景 = "活跃"
+        self._在线状态缓存有效秒数 = 0.0
+        self._最近在线确认设备: ADB设备信息 | None = None
+        self._最近在线确认时间 = 0.0
+        self._最近成功截图时间 = 0.0
+        self._主机内存检查间隔秒 = 2.0
         self._连续传输失败次数 = 0
         self._ADB熔断截止时间 = 0.0
         self._最近恢复时间 = 0.0
@@ -1294,9 +1300,45 @@ class ADB设备操作类:
             raise ADB错误(文本 or "ADB 网络连接失败。")
         return 文本 or f"已连接 {地址}"
 
-    def 确认在线(self) -> ADB设备信息:
+    def 设置节流场景(self, 场景: str) -> str:
+        """按运行场景调整前台包名、在线确认与主机内存检查缓存窗口。
+
+        低频等待态（如 ``战斗等待`` / ``满仓待机`` / ``安全待命`` / ``自动休息``）
+        适当拉长只读缓存，减少 ``hd-adb`` / ``dumpsys`` / ``devices`` 子进程启停；
+        切回活跃场景时立即失效旧缓存，保障下兵与宝石护栏实时性。
+        """
+        from 模块.运行节流与复盘 import 场景_活跃, 解析ADB节流配置
+
+        原场景 = str(getattr(self, "_当前节流场景", 场景_活跃) or 场景_活跃)
+        规范场景, 前台缓存秒, 在线缓存秒, 内存间隔秒 = 解析ADB节流配置(场景)
+        self._当前节流场景 = 规范场景
+        self._前台包名缓存有效秒数 = 前台缓存秒
+        self._在线状态缓存有效秒数 = 在线缓存秒
+        self._主机内存检查间隔秒 = 内存间隔秒
+        if 原场景 != 场景_活跃 and 规范场景 == 场景_活跃:
+            self._前台包名缓存时间 = 0.0
+            self._最近在线确认时间 = 0.0
+            self._主机内存检查时间 = 0.0
+        return 规范场景
+
+    def 确认在线(self, *, 强制刷新: bool = False) -> ADB设备信息:
         if not self.设备序列号:
             raise ADB错误("尚未选择设备序列号。")
+        if not 强制刷新 and self._目标已验证:
+            在线缓存秒 = float(getattr(self, "_在线状态缓存有效秒数", 0.0) or 0.0)
+            已确认设备 = getattr(self, "_最近在线确认设备", None)
+            if (
+                在线缓存秒 > 0.0
+                and 已确认设备 is not None
+                and 已确认设备.序列号 == self.设备序列号
+                and 已确认设备.状态 == "device"
+            ):
+                最近有效时间 = max(
+                    float(getattr(self, "_最近在线确认时间", 0.0) or 0.0),
+                    float(getattr(self, "_最近成功截图时间", 0.0) or 0.0),
+                )
+                if 最近有效时间 > 0.0 and (time.monotonic() - 最近有效时间) <= 在线缓存秒:
+                    return 已确认设备
         # 每次重新确认都从当前 ADB 列表开始，不能沿用上一次成功的
         # transport 状态；模拟器重启后旧 serial 可能已经失效。
         self._标记目标未验证()
@@ -1380,6 +1422,8 @@ class ADB设备操作类:
                 "为避免触碰真实手机，已阻止截图和控制。请连接 MuMu、雷电或 BlueStacks 模拟器。"
             )
         self._目标已验证 = True
+        self._最近在线确认设备 = 当前设备
+        self._最近在线确认时间 = time.monotonic()
         return 当前设备
 
     def _标记目标未验证(self) -> None:
@@ -1389,6 +1433,8 @@ class ADB设备操作类:
         重连或命中截图缓存后退回竖屏 ``wm size`` 导致点击映射错位。
         """
         self._目标已验证 = False
+        self._最近在线确认设备 = None
+        self._最近在线确认时间 = 0.0
         self._屏幕尺寸 = None
         self._截图显示ID = None
         self._截图显示ID更新时间 = 0.0
@@ -2743,6 +2789,7 @@ class ADB设备操作类:
 
         if 图像 is None:
             raise 最后错误 or ADB错误("ADB 截图失败。")
+        self._最近成功截图时间 = time.monotonic()
         高, 宽 = 图像.shape[:2]
         self.记录截图尺寸(宽, 高)
         from 模块.画面几何 import 记录设备尺寸
@@ -2802,7 +2849,8 @@ class ADB设备操作类:
         停止本次自动化，不关闭 Android、CoC 或模拟器。
         """
         当前时间 = time.monotonic()
-        if 当前时间 - self._主机内存检查时间 >= 2.0:
+        检查间隔 = float(getattr(self, "_主机内存检查间隔秒", 2.0) or 2.0)
+        if 当前时间 - self._主机内存检查时间 >= 检查间隔:
             self._主机内存状态缓存 = self._获取主机内存状态()
             self._主机内存检查时间 = 当前时间
         状态 = self._主机内存状态缓存
@@ -3235,12 +3283,21 @@ class ADB设备操作类:
             "-c", "android.intent.category.LAUNCHER", "-p", 包名
         ], timeout=20)
 
-    def 获取当前前台包名(self) -> str:
+    def 获取当前前台包名(self, *, 强制刷新: bool = False) -> str:
         """读取当前前台 Activity 所属包名，不执行任何切换操作。"""
         if self._是MuMu连接():
             MuMu前台 = self._获取MuMu焦点包名()
             # MuMu 查询不明确时 fail closed；不能回退到后台历史 Activity。
             return MuMu前台 or ""
+        当前时间 = time.monotonic()
+        if (
+            not 强制刷新
+            and str(getattr(self, "_当前节流场景", "活跃")) == "低频"
+            and getattr(self, "_前台包名缓存", "")
+            and (当前时间 - float(getattr(self, "_前台包名缓存时间", 0.0) or 0.0))
+            <= float(getattr(self, "_前台包名缓存有效秒数", 1.0) or 1.0)
+        ):
+            return self._前台包名缓存
         当前前台 = self.执行(
             ["shell", "dumpsys", "activity", "top-resumed"], timeout=8
         )
@@ -3250,8 +3307,13 @@ class ADB设备操作类:
         # 多显示下优先返回当前任务的目标包名，避免把 MuMu 启动器的
         # 辅助显示层当成真实前台，进而误拒绝 CoC 输入。
         if self._目标包名 and self._目标包名 in 前台包名列表:
-            return self._目标包名
-        return 前台包名列表[0] if 前台包名列表 else ""
+            结果 = self._目标包名
+        else:
+            结果 = 前台包名列表[0] if 前台包名列表 else ""
+        if 结果:
+            self._前台包名缓存 = 结果
+            self._前台包名缓存时间 = 当前时间
+        return 结果
 
     def _获取MuMu焦点包名(self) -> str | None:
         """从 MuMu 输入服务的 FocusedWindows 读取真实焦点包名。"""

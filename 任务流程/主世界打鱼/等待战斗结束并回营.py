@@ -158,6 +158,53 @@ class 等待战斗结束并回营任务(基础任务):
 
     结算动画补拍次数 = 3
     结算动画补拍间隔毫秒 = 1500
+    _战斗等待轮询间隔毫秒 = 2000
+    _同帧跳过轮询间隔毫秒 = 800
+    _安全观察轮询间隔毫秒 = 2500
+
+    @staticmethod
+    def _解析有效帧标识(原始标识) -> tuple[int, float] | None:
+        if (
+            isinstance(原始标识, tuple)
+            and len(原始标识) == 2
+            and isinstance(原始标识[0], int)
+            and not isinstance(原始标识[0], bool)
+            and isinstance(原始标识[1], (int, float))
+            and not isinstance(原始标识[1], bool)
+        ):
+            return (int(原始标识[0]), float(原始标识[1]))
+        return None
+
+    @classmethod
+    def _获取缓存帧状态(cls, 上下文) -> tuple[tuple[int, float] | None, bool]:
+        """返回 (帧标识, 缓存帧是否仍在有效期内)；无缓存能力时返回 (None, False)。"""
+        op = getattr(上下文, "op", None)
+        if op is None:
+            return None, False
+        取标识 = getattr(op, "获取帧标识", None)
+        查有效 = getattr(op, "缓存帧仍有效", None)
+        if callable(取标识) and callable(查有效):
+            try:
+                帧标识 = cls._解析有效帧标识(取标识())
+                有效 = 查有效()
+                if 帧标识 is not None and isinstance(有效, bool):
+                    return 帧标识, 有效
+            except Exception:
+                return None, False
+        return None, False
+
+    @classmethod
+    def _获取帧标识(cls, 上下文) -> tuple[int, float] | None:
+        op = getattr(上下文, "op", None)
+        if op is None:
+            return None
+        取标识 = getattr(op, "获取帧标识", None)
+        if callable(取标识):
+            try:
+                return cls._解析有效帧标识(取标识())
+            except Exception:
+                return None
+        return None
 
     def _结算动画后补记或安全回营(self, 上下文, 候选点, 按钮区域, 结算页已复核) -> bool:
         """结果页动画（摧毁率从 0% 递增、星星逐个点亮）期间读到的字段常常
@@ -594,6 +641,7 @@ class 等待战斗结束并回营任务(基础任务):
         回营确认失败次数 = 0
         结果已记录 = False
         屏幕图像 = None
+        上次处理帧标识 = None
         节流设置 = getattr(上下文, "设置运行节流场景", None)
         原节流场景 = getattr(上下文, "_运行节流场景", "活跃")
         if callable(节流设置):
@@ -631,12 +679,38 @@ class 等待战斗结束并回营任务(基础任务):
             # 上层监控按最后一条日志的过期时间判断“无心跳”。结算动画
             # 或 OCR 等待期间即使线程仍在正常轮询，也可能整分钟没有
             # 状态变化；定期续报，避免误停后把游戏闲置到断线。
+            保活 = getattr(上下文, "保活心跳", None)
+            if callable(保活):
+                保活("等待主世界战斗结束与回营")
             当前单调时间 = time.monotonic()
             if 当前单调时间 - 上次等待心跳 >= 20:
                 上下文.置脚本状态("仍在等待战斗结算及回营按钮", 75)
                 上次等待心跳 = 当前单调时间
+            当前帧标识, 缓存有效 = self._获取缓存帧状态(上下文)
+            if (
+                当前帧标识 is not None
+                and 上次处理帧标识 is not None
+                and 当前帧标识 == 上次处理帧标识
+                and 缓存有效
+            ):
+                # 同一张缓存帧绝不重复做页面识别、模板匹配或 OCR。
+                上下文.脚本延时(
+                    self._安全观察轮询间隔毫秒 if 安全观察模式 else self._同帧跳过轮询间隔毫秒
+                )
+                continue
             # 获取按钮区域图像
             屏幕图像 = 上下文.op.获取屏幕图像cv(*按钮区域)
+            新帧标识 = self._获取帧标识(上下文)
+            if (
+                新帧标识 is not None
+                and 上次处理帧标识 is not None
+                and 新帧标识 == 上次处理帧标识
+            ):
+                上下文.脚本延时(
+                    self._安全观察轮询间隔毫秒 if 安全观察模式 else self._同帧跳过轮询间隔毫秒
+                )
+                continue
+            上次处理帧标识 = 新帧标识
             # 断线遮罩会露出底层战斗倒计时和放弃按钮。先以独立的弹窗
             # 几何/文字证据复核，再判断底层战斗 HUD；正常战斗每2秒才
             # 检测一次，避免高频整屏分配增加内存与截图延迟。
@@ -677,6 +751,7 @@ class 等待战斗结束并回营任务(基础任务):
                         # 给前者完整结算时间，后者下轮只在双帧主页确认后放行。
                         开始时间 = time.time()
                         上次断线检查 = time.monotonic()
+                        上次处理帧标识 = None
                         continue
                     # 候选只持续一帧时也不能继续使用旧帧判断结算按钮。
                     屏幕图像 = 复核画面
@@ -730,7 +805,9 @@ class 等待战斗结束并回营任务(基础任务):
                 ):
                     上次实时摧毁率复核 = 当前单调时间
                     self._等待中更新实时摧毁率(上下文, 屏幕图像)
-                上下文.脚本延时(2500 if 安全观察模式 else 500)
+                上下文.脚本延时(
+                    self._安全观察轮询间隔毫秒 if 安全观察模式 else self._战斗等待轮询间隔毫秒
+                )
                 continue
             # 执行模板匹配
             是否匹配, (x, y), _ = self.模板识别.执行匹配(
@@ -909,6 +986,7 @@ class 等待战斗结束并回营任务(基础任务):
                     # 期间误报结算。重新走外层页面和按钮复核，只有再次
                     # 确认回营按钮才允许第二次点击；不盲点旧坐标。
                     是否已点击回营 = False
+                    上次处理帧标识 = None
                     上下文.置脚本状态(
                         "首次回营点击后未确认主世界，重新识别结算页和回营按钮"
                     )
@@ -926,11 +1004,14 @@ class 等待战斗结束并回营任务(基础任务):
                         已推进 = False
                         上下文.置脚本状态(f"剧情引导识别异常，保持安全等待：{异常}")
                     if 已推进:
+                        上次处理帧标识 = None
                         上下文.脚本延时(600)
                         continue
 
             # 间隔检测
-            上下文.脚本延时(2500 if 安全观察模式 else 500)
+            上下文.脚本延时(
+                self._安全观察轮询间隔毫秒 if 安全观察模式 else self._战斗等待轮询间隔毫秒
+            )
         finally:
             if callable(节流设置):
                 节流设置(原节流场景)

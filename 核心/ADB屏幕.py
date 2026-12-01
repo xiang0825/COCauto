@@ -41,11 +41,21 @@ class ADB屏幕:
 
     def 设置截图节流场景(self, 场景: str, *, 间隔秒: float | None = None) -> float:
         """按运行场景动态调整最小截图间隔，默认保持 0.50 秒活跃采样。"""
-        from 模块.运行节流与复盘 import 解析截图节流配置
+        from 模块.运行节流与复盘 import 场景_活跃, 解析截图节流配置
 
+        原场景 = str(getattr(self, "_当前节流场景", 场景_活跃) or 场景_活跃)
         规范场景, 目标间隔, _ = 解析截图节流配置(场景, 间隔秒=间隔秒)
         self._当前节流场景 = 规范场景
         self._最短截图间隔秒 = 目标间隔
+        if 原场景 != 场景_活跃 and 规范场景 == 场景_活跃:
+            # 切回活跃/下兵/确认点击场景时立即失效旧的低频截图缓存，保证实时性。
+            self._原始截图缓存时间 = 0.0
+        设备设置 = getattr(self.设备, "设置节流场景", None)
+        if callable(设备设置):
+            try:
+                设备设置(场景)
+            except Exception:
+                pass
         return self._最短截图间隔秒
 
     def 获取最短截图间隔秒(self) -> float:
