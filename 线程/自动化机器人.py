@@ -12,6 +12,8 @@ import time
 _安全待命单调时间 = time.monotonic
 # 自动恢复滑动窗口单独用一个时钟入口，便于测试替换且不影响待命循环计时。
 _安全待命恢复窗口时钟 = time.monotonic
+# 自动休息窗口单独使用时钟入口，便于单元测试精确控制连续运行与休息计时。
+_自动休息单调时间 = time.monotonic
 
 from 数据库.任务数据库 import (
     任务数据库,
@@ -232,6 +234,7 @@ class 自动化机器人:
         self.停止事件.set()  # 目前未启动线程,处于停止状态
         self.停止原因 = "未启动"
         self._最近心跳续期: tuple[float, float, str] | None = None
+        self._自动休息连续工作起始时间: float = 0.0
 
         self.op: ADB屏幕
 
@@ -1176,6 +1179,9 @@ class 自动化机器人:
                         )
                         return True
                     上下文.置脚本状态("进攻完毕，资源未确认，回到循环头重试")
+                    self._检查并执行自动休息(上下文, 来源="主世界战局间隙")
+                    if self.停止事件.is_set():
+                        return False
                     continue
                 净变化 = {
                     资源: int(战后资源.get(资源, 0) or 0) - int(战前资源.get(资源, 0) or 0)
@@ -1216,6 +1222,9 @@ class 自动化机器人:
                 )
                 return True
             上下文.置脚本状态("进攻完毕,到循环头")
+            self._检查并执行自动休息(上下文, 来源="主世界战局间隙")
+            if self.停止事件.is_set():
+                return False
         return False
 
     def _存在已到检查点的外层任务(self, 上下文) -> str | None:
@@ -1435,6 +1444,9 @@ class 自动化机器人:
             if not 检测登录.执行():
                 return False
             夜世界成功进攻次数 += 1
+            self._检查并执行自动休息(上下文, 来源="夜世界战局间隙")
+            if self.停止事件.is_set():
+                return False
         return False
 
     @staticmethod
@@ -3162,6 +3174,129 @@ class 自动化机器人:
 
         return False
 
+    _自动休息等待步长秒 = 5.0
+
+    def _检查并执行自动休息(self, 上下文, *, 来源: str = "任务间隙") -> bool:
+        """仅在任务/战局之间的安全间隙检查并执行自动休息窗口。
+
+        - 默认关闭（``启用自动休息=False``）；绝不在战斗中途打断。
+        - 休息期间进入 ``自动休息`` 低频待机、释放识别模型、定期续心跳并清晰播报剩余分钟。
+        - 收到 ``停止事件`` 立即退出；休息结束自动重置连续工作计时并恢复运行。
+        - 返回 True 表示本次确实执行并完成了自动休息，False 表示未触发或被停止中断。
+        """
+        if self.停止事件.is_set():
+            return False
+        if bool(getattr(上下文, "_战斗中", False)) or bool(
+            getattr(上下文, "_已确认进入战斗", False)
+        ):
+            return False
+        try:
+            设置 = self.设置
+        except Exception:
+            设置 = getattr(上下文, "设置", None)
+        if not bool(getattr(设置, "启用自动休息", False)):
+            return False
+
+        try:
+            连续分钟 = max(1, int(getattr(设置, "连续运行休息分钟", 90) or 90))
+        except (TypeError, ValueError):
+            连续分钟 = 90
+        try:
+            休息分钟 = max(1, int(getattr(设置, "单次休息分钟", 10) or 10))
+        except (TypeError, ValueError):
+            休息分钟 = 10
+
+        现在 = _自动休息单调时间()
+        起始时间 = float(getattr(self, "_自动休息连续工作起始时间", 0.0) or 0.0)
+        if 起始时间 <= 0.0:
+            self._自动休息连续工作起始时间 = 现在
+            return False
+
+        已连续运行秒 = max(0.0, 现在 - 起始时间)
+        if 已连续运行秒 < 连续分钟 * 60.0:
+            return False
+
+        总休息秒 = 休息分钟 * 60.0
+        休息截止 = 现在 + 总休息秒
+        步长秒 = max(0.05, float(getattr(self, "_自动休息等待步长秒", 5.0) or 5.0))
+        节流设置 = getattr(上下文, "设置运行节流场景", None)
+        原节流场景 = getattr(上下文, "_运行节流场景", "活跃")
+        原长时等待 = bool(getattr(上下文, "_任务计划长时间等待", False))
+        原等待说明 = str(getattr(上下文, "_长时等待说明", "") or "")
+
+        if callable(节流设置):
+            try:
+                节流设置("自动休息")
+            except Exception:
+                pass
+        上下文._任务计划长时间等待 = True
+        上下文._长时等待说明 = "自动休息窗口"
+
+        释放模型 = getattr(上下文, "释放识别模型", None)
+        if callable(释放模型):
+            try:
+                释放模型()
+                gc.collect()
+            except Exception:
+                pass
+
+        置状态 = getattr(上下文, "置脚本状态", None)
+        保活心跳 = getattr(上下文, "保活心跳", None)
+
+        def _写状态(文本: str, 超时秒: float = 120.0) -> None:
+            if callable(置状态):
+                try:
+                    置状态(文本, 超时秒)
+                except TypeError:
+                    置状态(文本)
+                except Exception:
+                    pass
+
+        上次播报分钟 = 休息分钟
+        _写状态(
+            f"已连续运行 {int(已连续运行秒 // 60)} 分钟，进入自动休息窗口（{来源}）："
+            f"自动休息中，剩余 {休息分钟} 分钟",
+            120,
+        )
+        try:
+            while True:
+                if self.停止事件.is_set():
+                    _写状态("自动休息收到停止请求，立即退出休息窗口", 60)
+                    return False
+                当前 = _自动休息单调时间()
+                剩余秒 = 休息截止 - 当前
+                if 剩余秒 <= 0.0:
+                    break
+                self.续期心跳(90.0, "自动休息中")
+                if callable(保活心跳):
+                    try:
+                        保活心跳("自动休息中")
+                    except Exception:
+                        pass
+                剩余分钟 = max(1, int((剩余秒 + 59.999) // 60))
+                if 剩余分钟 != 上次播报分钟:
+                    上次播报分钟 = 剩余分钟
+                    _写状态(f"自动休息中，剩余 {剩余分钟} 分钟", 120)
+                睡眠秒 = min(步长秒, 剩余秒)
+                if self.停止事件.wait(timeout=睡眠秒):
+                    _写状态("自动休息收到停止请求，立即退出休息窗口", 60)
+                    return False
+        finally:
+            上下文._任务计划长时间等待 = 原长时等待
+            上下文._长时等待说明 = 原等待说明
+            if callable(节流设置):
+                try:
+                    节流设置(原节流场景)
+                except Exception:
+                    pass
+
+        self._自动休息连续工作起始时间 = _自动休息单调时间()
+        _写状态(
+            f"自动休息结束（共休息 {休息分钟} 分钟），已重置连续运行计时并恢复任务",
+            90,
+        )
+        return True
+
     def _任务流程(self):
         """主任务逻辑；初始化失败也必须留下可诊断的停止状态。"""
         上下文 = None
@@ -3238,6 +3373,7 @@ class 自动化机器人:
             if not 任务顺序:
                 上下文.置脚本状态("没有启用任务，结束本次运行")
             else:
+                self._自动休息连续工作起始时间 = _自动休息单调时间()
                 任务轮次 = 0
                 while not self.停止事件.is_set():
                     是否有资源打满 = False
@@ -3342,6 +3478,12 @@ class 自动化机器人:
                     if 重新开始本轮:
                         continue
                     if getattr(上下文, "页面恢复失败", False):
+                        break
+                    if not 是否有资源打满 and self._检查并执行自动休息(上下文, 来源="任务轮次间隙"):
+                        if self.停止事件.is_set():
+                            break
+                        continue
+                    if self.停止事件.is_set():
                         break
                     if 是否有资源打满:
                         try:
