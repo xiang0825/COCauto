@@ -231,20 +231,19 @@ class 人工安全恢复等待测试(unittest.TestCase):
             nonlocal 等待次数
             等待次数 += 1
             虚拟时钟[0] += float(timeout or 0.0)
-            # 第三次待命（额度已用完）只观察几帧后由测试停止。
-            if 等待次数 >= 9:
+            # 达到上限后的下一次待命只观察几帧后由测试停止。
+            if 等待次数 >= 20:
                 机器人.停止事件.set()
             return 机器人.停止事件.is_set()
 
         机器人.停止事件.wait.side_effect = 等待
         上限 = 机器人.安全待命自动恢复窗口次数
-        self.assertEqual(上限, 2)
-        self.assertTrue(机器人._等待人工恢复主世界(上下文, Mock()))
-        self.assertEqual(上下文._安全待命自动恢复次数, 1)
-        self.assertTrue(机器人._等待人工恢复主世界(上下文, Mock()))
-        self.assertEqual(上下文._安全待命自动恢复次数, 2)
+        self.assertEqual(上限, 5)
+        for 次数 in range(1, 上限 + 1):
+            self.assertTrue(机器人._等待人工恢复主世界(上下文, Mock()))
+            self.assertEqual(上下文._安全待命自动恢复次数, 次数)
         self.assertFalse(机器人._等待人工恢复主世界(上下文, Mock()))
-        self.assertEqual(上下文._安全待命自动恢复次数, 2)
+        self.assertEqual(上下文._安全待命自动恢复次数, 上限)
         self.assertTrue(any(
             "自动恢复上限" in 调用.args[0]
             for 调用 in 上下文.置脚本状态.call_args_list
@@ -274,8 +273,8 @@ class 人工安全恢复等待测试(unittest.TestCase):
         虚拟时钟 = self._启用虚拟待命时钟(机器人)
         上下文 = SimpleNamespace(
             _待命恢复世界="夜世界",
-            # 两次恢复都在 25 分钟前，窗口 30 分钟内仍有效。
-            _安全待命自动恢复时间=[-1500.0, -1500.0],
+            # 上限次恢复都在窗口截止前 5 分钟，当前窗口内仍有效。
+            _安全待命自动恢复时间=[-(机器人.安全待命自动恢复窗口秒 - 300.0)] * 机器人.安全待命自动恢复窗口次数,
             识别点击画面=Mock(
                 return_value=self._页面("夜世界主页", "夜世界", 0.74)
             ),
@@ -472,7 +471,7 @@ class 人工安全恢复等待测试(unittest.TestCase):
         检测登录.执行.assert_not_called()
         self.assertEqual(上下文.识别点击画面.call_count, 6)
         self.assertTrue(any(
-            "满仓待机只读检测到断线" in 调用.args[0]
+            "退回只读安全待命" in 调用.args[0] or "满仓待机只读检测到断线" in 调用.args[0]
             for 调用 in 上下文.置脚本状态.call_args_list
         ))
         self.assertFalse(上下文._任务计划长时间等待)

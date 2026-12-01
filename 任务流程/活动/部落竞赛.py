@@ -1375,8 +1375,12 @@ class 部落竞赛任务(基础任务):
             目录 = Path(getattr(self.上下文, "待命现场目录", None) or 解析数据子路径("数据集", "待命现场"))
             目录.mkdir(parents=True, exist_ok=True)
             上限 = int(self.配置.get("入口现场最多张数", 30))
-            if sum(1 for _ in 目录.glob("clan_entry_*.png")) >= 上限:
-                self._日志(f"入口现场截图已达上限{上限}张，本次不保存（不会删除旧图）")
+            目录总上限 = int(self.配置.get("待命现场目录最多张数", 100))
+            if (
+                sum(1 for _ in 目录.glob("clan_entry_*.png")) >= 上限
+                or sum(1 for _ in 目录.glob("*.png")) >= 目录总上限
+            ):
+                self._日志(f"待命现场截图已达上限（入口{上限}/目录{目录总上限}张），本次不保存（不会删除旧图）")
                 return
             时间戳 = self._现在().strftime("%Y%m%d_%H%M%S")
             路径 = 目录 / f"clan_entry_{时间戳}_{int(time.time() * 1000) % 1000:03d}_{原因}.png"

@@ -488,7 +488,7 @@ class 搜索目标敌人任务(基础任务):
 
     @staticmethod
     def 等待搜索失效后自然回营(上下文, 最长等待秒: float = 210.0) -> bool:
-        """搜索按钮消失时不猜坐标，等待未下兵的战斗自行结束。"""
+        """搜索按钮消失时不猜坐标，先核查回营/弹窗/引导，再等待自然回营。"""
         截止 = time.monotonic() + 最长等待秒
         连续主页 = 0
         下次日志 = 0.0
@@ -496,15 +496,23 @@ class 搜索目标敌人任务(基础任务):
             停止事件 = getattr(上下文, "停止事件", None)
             if 停止事件 is not None and 停止事件.is_set():
                 return False
+            保活 = getattr(上下文, "保活心跳", None)
+            if callable(保活):
+                try:
+                    保活("等待搜索失效后自然回营", 超时秒=60.0)
+                except TypeError:
+                    保活("等待搜索失效后自然回营")
             try:
                 结果 = 上下文.识别点击画面(强制=True)
             except Exception:
                 结果 = None
-            if (
-                getattr(结果, "页面", "") == "主世界主页"
-                and getattr(结果, "世界", "") == "主世界"
-                and float(getattr(结果, "可信度", 0.0) or 0.0) >= 0.70
-            ):
+            页面 = str(getattr(结果, "页面", "") or "")
+            世界 = str(getattr(结果, "世界", "") or "")
+            try:
+                可信度 = float(getattr(结果, "可信度", 0.0) or 0.0)
+            except (TypeError, ValueError):
+                可信度 = 0.0
+            if 页面 == "主世界主页" and 世界 == "主世界" and 可信度 >= 0.70:
                 连续主页 += 1
                 if 连续主页 >= 3:
                     上下文.置脚本状态(
@@ -513,12 +521,24 @@ class 搜索目标敌人任务(基础任务):
                     return True
             else:
                 连续主页 = 0
+                if 页面 in {"断线弹窗", "系统维护"}:
+                    上下文.置脚本状态(
+                        f"搜索按钮失效等待期间检测到{页面}，提前退出回营等待交由恢复流程处理"
+                    )
+                    return False
+                if 页面 in {"未知", "多按钮弹窗"}:
+                    推进剧情 = getattr(上下文, "推进剧情引导", None)
+                    if callable(推进剧情):
+                        try:
+                            推进剧情()
+                        except Exception:
+                            pass
             if time.monotonic() >= 下次日志:
                 上下文.置脚本状态(
-                    "搜索按钮不可用，暂停所有输入并等待游戏自然回营", 超时的时间=45
+                    "搜索按钮不可用，暂停所有输入并等待游戏自然回营", 超时的时间=60
                 )
                 下次日志 = time.monotonic() + 15.0
-            上下文.脚本延时(2000)
+            上下文.脚本延时(1500)
         上下文.置脚本状态("搜索按钮失效后仍未确认主世界，停止后续输入")
         return False
 
@@ -1144,6 +1164,9 @@ class 搜索目标敌人任务(基础任务):
                 op = getattr(上下文, "op", None)
                 可重新截图 = op is not None and callable(getattr(op, "获取屏幕图像cv", None))
                 for 复读序号 in range(int(self.资源异常复读最大次数)):
+                    停止事件 = getattr(上下文, "停止事件", None)
+                    if 停止事件 is not None and 停止事件.is_set():
+                        break
                     保活 = getattr(上下文, "保活心跳", None)
                     if callable(保活):
                         保活(f"敌方资源OCR异常复读({复读序号 + 1}/{int(self.资源异常复读最大次数)})")
@@ -1152,8 +1175,13 @@ class 搜索目标敌人任务(基础任务):
                     延时函数 = getattr(上下文, "脚本延时", None)
                     if callable(延时函数):
                         延时函数(self.资源异常复读延时毫秒)
+                    elif 停止事件 is not None and callable(getattr(停止事件, "wait", None)):
+                        if 停止事件.wait(self.资源异常复读延时毫秒 / 1000.0):
+                            break
                     else:
                         time.sleep(self.资源异常复读延时毫秒 / 1000.0)
+                    if 停止事件 is not None and 停止事件.is_set():
+                        break
                     if 屏幕图像 is None:
                         复读屏幕 = None
                     else:
@@ -1401,8 +1429,14 @@ class 搜索目标敌人任务(基础任务):
                         wait_fn = getattr(继续事件, "wait", None)
                         if callable(wait_fn):
                             wait_fn(0.2)
+                        elif 停止事件 is not None and callable(getattr(停止事件, "wait", None)):
+                            停止事件.wait(0.2)
                         else:
-                            time.sleep(0.2)
+                            延时函数 = getattr(上下文, "脚本延时", None)
+                            if callable(延时函数):
+                                延时函数(200)
+                            else:
+                                time.sleep(0.2)
                     if not (停止事件 is not None and 停止事件.is_set()):
                         if 防休眠 is not None and callable(getattr(防休眠, "保持唤醒", None)):
                             防休眠.保持唤醒()
@@ -1436,10 +1470,18 @@ class 搜索目标敌人任务(基础任务):
     def 点击下一个按钮(self, 上下文) -> bool:
         """再次确认搜索页后，动态点击“下一個/下一个”按钮。"""
         # 资源 OCR 完成时画面可能仍在入场过渡。旧版只试一次，低分
-        # 绿色地图区域被拒后立即停掉机器人；有限重试等待真按钮稳定。
+        # 绿色地图区域被拒后立即停掉机器人；有限重试等待真按钮稳定，
+        # 同时通过两帧页面复核与剧情引导核查区分真回营/弹窗遮挡与瞬态延迟。
+        连续主页 = 0
+        已尝试引导 = False
+        停止事件 = getattr(上下文, "停止事件", None)
         for 尝试 in range(8):
+            if 停止事件 is not None and 停止事件.is_set():
+                return False
             if 尝试:
                 上下文.脚本延时(600)
+                if 停止事件 is not None and 停止事件.is_set():
+                    return False
             try:
                 屏幕图像 = 上下文.op.获取屏幕图像cv(
                     0, 0, 800, 600, 强制刷新=True
@@ -1458,7 +1500,42 @@ class 搜索目标敌人任务(基础任务):
                     f"搜索页按钮尚未可靠出现（第{尝试 + 1}/8次）："
                     f"{依据}，评分{分数:.2f}，位置{中心[0]},{中心[1]}"
                 )
+                识别页面 = getattr(上下文, "识别点击画面", None)
+                if callable(识别页面):
+                    try:
+                        页面结果 = 识别页面(强制=False)
+                    except Exception:
+                        页面结果 = None
+                    页面 = str(getattr(页面结果, "页面", "") or "")
+                    世界 = str(getattr(页面结果, "世界", "") or "")
+                    try:
+                        可信度 = float(getattr(页面结果, "可信度", 0.0) or 0.0)
+                    except (TypeError, ValueError):
+                        可信度 = 0.0
+                    if 页面 == "主世界主页" and 世界 == "主世界" and 可信度 >= 0.70:
+                        连续主页 += 1
+                        if 连续主页 >= 2:
+                            上下文.置脚本状态(
+                                "搜索页两帧确认已回到主世界主页，提前结束下一场重试"
+                            )
+                            return False
+                    else:
+                        连续主页 = 0
+                        if 页面 in {"断线弹窗", "系统维护"}:
+                            上下文.置脚本状态(
+                                f"搜索页检测到{页面}，停止盲点下一场"
+                            )
+                            return False
+                        if not 已尝试引导 and 页面 in {"未知", "多按钮弹窗"}:
+                            推进剧情 = getattr(上下文, "推进剧情引导", None)
+                            if callable(推进剧情):
+                                已尝试引导 = True
+                                try:
+                                    推进剧情()
+                                except Exception:
+                                    pass
                 continue
+            连续主页 = 0
             上下文.置脚本状态(
                 f"确认搜索页按钮后点击下一场：{中心[0]},{中心[1]}"
                 f"（{依据}，评分{分数:.2f}）"

@@ -24,7 +24,31 @@ import time
 from pathlib import Path
 
 备份文件名 = "上次日志.bak.jsonl"
+备份保留份数 = 3
 VACUUM标记键 = "日志清空后VACUUM完成"
+
+
+def _历史备份路径(备份路径: Path, 序号: int) -> Path:
+    """返回第 序号 份历史备份路径（1 为最新 备份路径，2/3 为 .bak2/.bak3）。"""
+    if 序号 <= 1:
+        return 备份路径
+    名称 = 备份路径.name
+    if ".bak." in 名称:
+        前缀, 后缀 = 名称.split(".bak.", 1)
+        return 备份路径.with_name(f"{前缀}.bak{序号}.{后缀}")
+    return 备份路径.with_name(f"{名称}.bak{序号}")
+
+
+def _轮转历史备份(备份路径: Path, 保留份数: int = 备份保留份数) -> None:
+    """将已有备份顺次移至 .bak2 / .bak3，保留最近多份会话日志。"""
+    上限 = max(1, int(保留份数))
+    if 上限 <= 1 or not 备份路径.is_file():
+        return
+    for 序号 in range(上限 - 1, 0, -1):
+        源 = _历史备份路径(备份路径, 序号)
+        目标 = _历史备份路径(备份路径, 序号 + 1)
+        if 源.is_file():
+            os.replace(源, 目标)
 
 
 def _连接(数据库路径) -> sqlite3.Connection:
@@ -54,6 +78,7 @@ def 导出并清空任务日志(数据库路径, 备份路径=None) -> int:
         临时路径 = 备份路径.with_name(备份路径.name + ".tmp")
         try:
             条数 = _写出临时备份(连接, 临时路径, 最大ID)
+            _轮转历史备份(备份路径)
             os.replace(临时路径, 备份路径)
         except BaseException:
             # 导出失败：只清理本次写了一半的临时文件，旧备份和表内容都不动。
@@ -196,6 +221,7 @@ def 压缩数据库一次(数据库路径) -> bool:
     try:
         连接.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         连接.execute("VACUUM")
+        连接.execute("PRAGMA journal_mode=WAL")
         连接.execute(
             "INSERT OR REPLACE INTO 系统配置 (配置键, 配置值, 更新时间) VALUES (?, '1', ?)",
             (VACUUM标记键, time.time()),
