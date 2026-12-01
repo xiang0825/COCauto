@@ -7,6 +7,8 @@ from 任务流程.夜世界.夜世界打鱼.夜世界基础任务类 import 夜�
 
 class 等待回营或第二次战斗(夜世界基础任务):
     """注释字符"""
+    轮询间隔毫秒 = 800
+
     def __init__(self,上下文: 任务上下文, 只等待回营: bool = False):
         super().__init__(上下文)
         # 只等待回营：本场首兵槽已多次被安全护栏拒绝、重试已用尽。
@@ -14,10 +16,31 @@ class 等待回营或第二次战斗(夜世界基础任务):
         # 结束后经新截图复核结算页再安全回营。
         self.只等待回营 = bool(只等待回营)
 
+    def _获取缓存帧状态(self) -> tuple[tuple[int, float] | None, bool]:
+        """返回 (帧标识, 缓存帧是否仍在有效期内)；无缓存能力时返回 (None, False)。"""
+        op = getattr(self.上下文, "op", None)
+        if op is None:
+            return None, False
+        取标识 = getattr(op, "获取帧标识", None)
+        查有效 = getattr(op, "缓存帧仍有效", None)
+        if callable(取标识) and callable(查有效):
+            try:
+                return 取标识(), bool(查有效())
+            except Exception:
+                return None, False
+        return None, False
 
+    def _切换节流场景(self, 场景: str) -> None:
+        设置场景 = getattr(self.上下文, "设置运行节流场景", None)
+        if callable(设置场景):
+            try:
+                设置场景(场景)
+            except Exception:
+                pass
 
     def 执行(self) -> bool:
         """执行进入夜世界的主逻辑"""
+        self._切换节流场景("战斗等待")
         try:
             # 测试服夜世界即使已经 100%/3 星，也可能继续播放到倒计时
             # 结束；实测曾在 180 秒时仍剩 15 秒，过短会把正常结算误报
@@ -28,10 +51,22 @@ class 等待回营或第二次战斗(夜世界基础任务):
 
             连续主页帧 = 0
             上次主页 = ""
+            上次处理帧标识 = None
             while time.time() - 开始时间 < 超时时间:
                 保活 = getattr(self.上下文, "保活心跳", None)
                 if callable(保活):
                     保活("等待夜世界战斗结束与回营")
+                当前帧标识, 缓存有效 = self._获取缓存帧状态()
+                if (
+                    当前帧标识 is not None
+                    and 上次处理帧标识 is not None
+                    and 当前帧标识 == 上次处理帧标识
+                    and 缓存有效
+                ):
+                    # 同一缓存帧绝不重复执行模板匹配与 OCR，降低等待态 CPU 占用。
+                    self.上下文.脚本延时(self.轮询间隔毫秒)
+                    continue
+
                 页面结果, 有页面识别 = self._读取页面状态()
                 页面 = str(getattr(页面结果, "页面", "") or "")
 
@@ -55,6 +90,7 @@ class 等待回营或第二次战斗(夜世界基础任务):
                             f"夜世界回营阶段连续确认已回到{页面}；本场结算未能记录，继续任务"
                         )
                         return True
+                    上次处理帧标识 = None
                     self.上下文.脚本延时(400)
                     continue
                 连续主页帧 = 0
@@ -78,6 +114,7 @@ class 等待回营或第二次战斗(夜世界基础任务):
                     self.上下文.置脚本状态(
                         "夜世界回营阶段识别到星级奖励过渡，已阻止第二场下兵"
                     )
+                    上次处理帧标识 = None
                     self.上下文.脚本延时(350)
                     continue
 
@@ -97,6 +134,7 @@ class 等待回营或第二次战斗(夜世界基础任务):
                             "夜世界第二场前更换部队弹窗未能收起，停止继续点击"
                         )
                         return False
+                    上次处理帧标识 = None
                     continue
 
                 if not getattr(self, "只等待回营", False) and (
@@ -117,17 +155,23 @@ class 等待回营或第二次战斗(夜世界基础任务):
                     self.上下文.置脚本状态("第二次战斗")
                     self.上下文.置脚本状态("开始下兵逻辑",3*60)
                     self._夜世界结算统计已记录 = False
-                    if not 下兵(self.上下文, 第二场=True).执行():
-                        self.上下文.页面恢复失败 = True
-                        self.上下文.置脚本状态(
-                            "夜世界第二场下兵未完成，停止继续等待或点击"
-                        )
-                        return False
-
-                self.上下文.脚本延时(50)
+                    self._切换节流场景("活跃")
+                    try:
+                        if not 下兵(self.上下文, 第二场=True).执行():
+                            self.上下文.页面恢复失败 = True
+                            self.上下文.置脚本状态(
+                                "夜世界第二场下兵未完成，停止继续等待或点击"
+                            )
+                            return False
+                    finally:
+                        self._切换节流场景("战斗等待")
+                    上次处理帧标识 = None
 
                 if self.尝试点击回营按钮():
                     return True
+
+                上次处理帧标识, _ = self._获取缓存帧状态()
+                self.上下文.脚本延时(self.轮询间隔毫秒)
 
             self.上下文.置脚本状态(
                 f"夜世界回营等待超时{超时时间}秒；保留当前游戏画面并结束本轮，不触发关机异常"
@@ -137,6 +181,7 @@ class 等待回营或第二次战斗(夜世界基础任务):
             self.异常处理(e)
             return False
         finally:
+            self._切换节流场景("活跃")
             停止并等待英雄技能线程(self.上下文, 超时秒=5.0)
 
     def _读取页面状态(self):

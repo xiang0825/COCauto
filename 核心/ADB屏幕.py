@@ -25,6 +25,7 @@ class ADB屏幕:
         self.是否已绑定 = True
         self._原始截图缓存 = None
         self._原始截图缓存时间 = 0.0
+        self._帧序号 = 0
         self._日志回调 = 日志回调
         self._已告警分辨率: set[tuple[int, int]] = set()
         # 一张逻辑画面足以覆盖同一批点击护栏检测。限制为每秒
@@ -52,6 +53,24 @@ class ADB屏幕:
 
     def 获取当前节流场景(self) -> str:
         return str(getattr(self, "_当前节流场景", "活跃"))
+
+    def 获取帧标识(self) -> tuple[int, float] | None:
+        """返回当前缓存帧的版本号与采集时间戳，用于上层避免同帧重复匹配/OCR。"""
+        帧序号 = int(getattr(self, "_帧序号", 0) or 0)
+        缓存时间 = float(getattr(self, "_原始截图缓存时间", 0.0) or 0.0)
+        if 帧序号 <= 0 and 缓存时间 <= 0.0:
+            return None
+        return (帧序号, 缓存时间)
+
+    def 缓存帧仍有效(self) -> bool:
+        """当前缓存帧是否仍在最短截图间隔内，无需重新拉取新帧。"""
+        if getattr(self, "_原始截图缓存", None) is None:
+            return False
+        缓存时间 = float(getattr(self, "_原始截图缓存时间", 0.0) or 0.0)
+        if 缓存时间 <= 0.0:
+            return False
+        import time
+        return (time.monotonic() - 缓存时间) <= self.获取最短截图间隔秒()
 
     def 测速选择截图后端(self, *, 采样帧数: int = 2, 强制重测: bool = False):
         """转发底层设备的截图后端自动测速入口。"""
@@ -115,6 +134,7 @@ class ADB屏幕:
                 原图 = self.设备.获取屏幕图像cv(0, 0, 2000, 2000)
                 self._原始截图缓存 = 原图
                 self._原始截图缓存时间 = 当前时间
+                self._帧序号 = int(getattr(self, "_帧序号", 0) or 0) + 1
                 新帧回调 = getattr(self, "_新帧回调", None)
                 if callable(新帧回调):
                     # 异常留证的近期帧缓存（自身节流）；失败绝不影响截图。

@@ -1,13 +1,37 @@
 # 模板匹配器.py
+import os
 import sys
 
 import cv2
 from pathlib import Path
 import numpy as np
 import threading
-from pathlib import Path
 from collections import OrderedDict
 from typing import Tuple, Optional, Union
+
+
+def 配置OpenCV线程上限(默认线程数: int = 2) -> int | None:
+    """限制 OpenCV 线程池规模，避免 macOS 多核高频唤醒与高耗电。
+
+    可通过环境变量 ``COCAUTO_CV2_THREADS`` 覆盖默认上限（非负整数）。
+    """
+    环境变量 = os.environ.get("COCAUTO_CV2_THREADS", "").strip()
+    目标线程数 = int(默认线程数)
+    if 环境变量:
+        try:
+            解析值 = int(环境变量)
+            if 解析值 >= 0:
+                目标线程数 = 解析值
+        except ValueError:
+            pass
+    try:
+        cv2.setNumThreads(目标线程数)
+        return 目标线程数
+    except Exception:
+        return None
+
+
+配置OpenCV线程上限()
 
 
 class 模板匹配引擎:
