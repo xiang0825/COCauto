@@ -525,14 +525,27 @@ class 收集圣水车任务(夜世界基础任务):
             )
             点击安全 = getattr(self.上下文, "点击已确认安全按钮", None)
             if callable(点击安全):
-                成功 = 点击安全(*关闭点, 延时=180)
+                成功 = 点击安全(*关闭点, 延时=350)
             else:
-                成功 = self.上下文.点击(*关闭点, 延时=180, 是否精确点击=True)
+                成功 = self.上下文.点击(*关闭点, 延时=350, 是否精确点击=True)
             if 成功 is False:
                 self._输入已拒绝 = True
                 self.上下文.置脚本状态("候选详情面板关闭被拒绝，停止剩余候选点击")
                 return False
-            return True
+            # 等待关闭动画完成并确认右上角关闭 X 消失，避免下一候选点在弹窗
+            # 尚未收起时点击导致护栏拒绝并触发连续安全待命。
+            for _ in range(3):
+                复核屏幕 = self.上下文.op.获取屏幕图像cv(0, 0, 800, 600)
+                if self._检测详情面板关闭点(复核屏幕) is None:
+                    return True
+                self.上下文.脚本延时(300)
+            # 弹窗仍未消失时不再继续把候选点击打到弹窗上。
+            self._输入已拒绝 = True
+            self.上下文.置脚本状态(
+                "候选详情面板点击关闭后仍可见，停止剩余候选点击以避免误触弹窗",
+                级别="警告",
+            )
+            return False
         except (AttributeError, TypeError, ValueError, cv2.error) as 异常:
             self.上下文.置脚本状态(f"详情面板关闭预检失败，停止候选尝试：{异常}")
             return False

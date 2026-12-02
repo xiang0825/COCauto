@@ -22,10 +22,24 @@ class 打开进攻页面(夜世界基础任务):
         except Exception:
             return ""
 
+    def _尝试关闭星级奖励弹窗(self, 场景: str) -> bool:
+        处理 = getattr(self.上下文, "处理战斗星级奖励弹窗", None)
+        if not callable(处理):
+            return False
+        self.上下文.置脚本状态(f"夜世界{场景}检测到战斗星级奖励弹窗，尝试安全确认后继续")
+        if not 处理(强制=True):
+            return False
+        self.上下文.脚本延时(500)
+        return True
+
     def 执行(self) -> bool:
 
         try:
             入口页面 = self._读取当前页面名称()
+            if 入口页面 == "战斗星级奖励":
+                if not self._尝试关闭星级奖励弹窗("打开进攻页面前"):
+                    return False
+                入口页面 = self._读取当前页面名称()
             if 入口页面 in {"断线弹窗", "系统维护"}:
                 self.上下文.页面恢复失败 = True
                 self.上下文.置脚本状态(f"夜世界打开进攻页面前检测到{入口页面}，停止继续点击")
@@ -35,10 +49,20 @@ class 打开进攻页面(夜世界基础任务):
                 return True
 
             if self.上下文.点击(58, 536, 700) is False:  # 点击进攻
-                self.上下文.置脚本状态("夜世界进攻入口点击未被接受，停止后续页面操作")
-                return False
+                if self._读取当前页面名称() == "战斗星级奖励" and self._尝试关闭星级奖励弹窗("点击进攻入口时"):
+                    if self.上下文.点击(58, 536, 700) is False:
+                        self.上下文.置脚本状态("夜世界进攻入口重试点击未被接受，停止后续页面操作")
+                        return False
+                else:
+                    self.上下文.置脚本状态("夜世界进攻入口点击未被接受，停止后续页面操作")
+                    return False
             if not self.是否出现开始进攻():
                 点击后页面 = self._读取当前页面名称()
+                if 点击后页面 == "战斗星级奖励" and self._尝试关闭星级奖励弹窗("进攻入口点击后"):
+                    if self.上下文.点击(58, 536, 700) is False:
+                        self.上下文.置脚本状态("夜世界进攻入口重试点击未被接受，停止后续页面操作")
+                        return False
+                    点击后页面 = self._读取当前页面名称()
                 if 点击后页面 in {"断线弹窗", "系统维护"}:
                     self.上下文.页面恢复失败 = True
                     self.上下文.置脚本状态(f"夜世界进攻入口点击后检测到{点击后页面}，停止继续点击")
@@ -89,8 +113,20 @@ class 打开进攻页面(夜世界基础任务):
                     f"OCR定位立即寻找按钮：{立即寻找点[0]},{立即寻找点[1]}"
                 )
             if self.上下文.点击(*立即寻找点, 延时=700, 是否精确点击=True) is False:
-                self.上下文.置脚本状态("夜世界立即寻找按钮点击未被接受，停止本场任务")
-                return False
+                if self._读取当前页面名称() == "战斗星级奖励" and self._尝试关闭星级奖励弹窗("点击立即寻找前"):
+                    if self.上下文.点击(58, 536, 700) is False:
+                        self.上下文.置脚本状态("夜世界星级奖励关闭后重开进攻入口未被接受，停止本场任务")
+                        return False
+                    if not self.是否出现开始进攻():
+                        self.上下文.置脚本状态("夜世界星级奖励关闭后未重新确认开始进攻面板，停止本场任务")
+                        return False
+                    重试寻找点 = self._查找立即寻找按钮中心() or 立即寻找点
+                    if self.上下文.点击(*重试寻找点, 延时=700, 是否精确点击=True) is False:
+                        self.上下文.置脚本状态("夜世界立即寻找按钮重试点击未被接受，停止本场任务")
+                        return False
+                else:
+                    self.上下文.置脚本状态("夜世界立即寻找按钮点击未被接受，停止本场任务")
+                    return False
 
             return True
 
