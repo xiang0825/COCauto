@@ -59,6 +59,7 @@ class 下兵(夜世界基础任务):
     英雄槽位 = (80, 520)
     批量下兵每批点数 = 6
     批量下兵每槽最多批次 = 4
+    批量下兵补下最多批次 = 2
     批量下兵批后等待毫秒 = 250
     兵卡判定横向容差 = 10
     # 每个边缘方向的 3 个相邻落点（沿边缘切向小幅展开，仍在基地外沿）。
@@ -509,6 +510,8 @@ class 下兵(夜世界基础任务):
         方向序号 = random.randrange(len(self.可下兵点))
         总投放点击 = 0
         有效槽位 = 0
+        未用完槽位 = []
+        已确认方向序号 = None
         for 槽位, (槽位x, 槽位y) in enumerate(槽位列表, start=1):
             if getattr(self.上下文, "停止事件", None) is not None and self.上下文.停止事件.is_set():
                 return False
@@ -546,6 +549,7 @@ class 下兵(夜世界基础任务):
                     return False
                 if 新帧 is not None and not self._兵卡仍可用(新帧, 槽位x):
                     已用完 = True
+                    已确认方向序号 = 方向序号
                     break
                 if 批次 >= 1:
                     # 连续两批兵卡仍未变灰：该方向可能在红线内被拒，换相邻方向。
@@ -553,6 +557,8 @@ class 下兵(夜世界基础任务):
             总投放点击 += 本槽点击
             有效槽位 += 1
             self._累计夜世界投放(本槽点击, 已用完=已用完, 槽位x=槽位x)
+            if not 已用完:
+                未用完槽位.append((槽位, 槽位x, 槽位y))
             self.上下文.置脚本状态(
                 f"夜世界第{槽位}格批量下兵{本槽点击}次"
                 + ("，兵卡已用完" if 已用完 else "，达到批次上限")
@@ -563,6 +569,48 @@ class 下兵(夜世界基础任务):
                         self._战斗结算已确认 = True
                     self.上下文.置脚本状态("夜世界英雄随首槽下场被拒绝，中止本次下兵")
                     return False
+        if 未用完槽位 and 已确认方向序号 is not None:
+            补下方向 = 已确认方向序号
+            for 槽位, 槽位x, 槽位y in 未用完槽位:
+                if getattr(self.上下文, "停止事件", None) is not None and self.上下文.停止事件.is_set():
+                    return False
+                self._保活心跳(f"夜世界收尾补下第{槽位}格")
+                选中 = self._点击并在短暂过渡后重试(
+                    槽位x, 槽位y, 80, 是否精确点击=True, 剩余过渡重试=剩余过渡重试
+                )
+                if not 选中:
+                    if self._战斗结算已确认 or self._当前已是结算页():
+                        self._战斗结算已确认 = True
+                        return False
+                    continue
+                补下点击 = 0
+                补下已用完 = False
+                for 补下批次 in range(max(1, int(getattr(self, "批量下兵补下最多批次", 2)))):
+                    if getattr(self.上下文, "停止事件", None) is not None and self.上下文.停止事件.is_set():
+                        return False
+                    当前方向 = (补下方向 + 补下批次) % len(self.可下兵点)
+                    落点 = self._方向落点(当前方向)
+                    点组 = [落点[序号 % len(落点)] for 序号 in range(self.批量下兵每批点数)]
+                    if not self._发送下兵批次(点组, 剩余过渡重试):
+                        if self._战斗结算已确认:
+                            return False
+                        break
+                    补下点击 += len(点组)
+                    self.上下文.脚本延时(self.批量下兵批后等待毫秒)
+                    仍在战斗, 新帧 = self._批后复核()
+                    if not 仍在战斗:
+                        self._累计夜世界投放(补下点击, 已用完=False, 槽位x=槽位x)
+                        return False
+                    if 新帧 is not None and not self._兵卡仍可用(新帧, 槽位x):
+                        补下已用完 = True
+                        break
+                总投放点击 += 补下点击
+                if 补下点击 > 0 or 补下已用完:
+                    self._累计夜世界投放(补下点击, 已用完=补下已用完, 槽位x=槽位x)
+                    self.上下文.置脚本状态(
+                        f"夜世界第{槽位}格收尾补下{补下点击}次"
+                        + ("，兵卡已用完" if 补下已用完 else "，仍达补下上限")
+                    )
         if 总投放点击:
             self.上下文.置脚本状态(
                 f"夜世界批量下兵完成：{有效槽位}个兵种槽，共{总投放点击}次点击"
