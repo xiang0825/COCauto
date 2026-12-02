@@ -870,6 +870,24 @@ class 机器人设置:
         }
     )
 
+    夜世界满仓自动刷墙: bool = field(
+        default=True,
+        metadata={
+            "显示名称": "夜世界满仓自动刷墙",
+            "描述": "开启后，夜世界金币或圣水满仓且存在空闲建筑大师时，自动通过建造菜单升级夜世界城墙消耗溢出资源",
+            "UI类型": "checkbox",
+        }
+    )
+
+    夜世界满仓防空跑: bool = field(
+        default=True,
+        metadata={
+            "显示名称": "夜世界满仓防空跑",
+            "描述": "开启后，夜世界金币和圣水双满仓且刷墙后仍无法消耗时，自动跳过本轮夜世界进攻，避免资源满仓继续空跑",
+            "UI类型": "checkbox",
+        }
+    )
+
     刷墙资源阈值比例: int = field(
         default=90,
         metadata={
@@ -971,6 +989,8 @@ class 机器人设置:
         self.部落竞赛检查间隔分钟 = max(10, min(240, self._安全整型(self.部落竞赛检查间隔分钟, 30)))
         self.部落竞赛个人积分上限 = max(0, self._安全整型(self.部落竞赛个人积分上限, 0))
         self.满仓自动顺手刷墙 = bool(self.满仓自动顺手刷墙)
+        self.夜世界满仓自动刷墙 = bool(self.夜世界满仓自动刷墙)
+        self.夜世界满仓防空跑 = bool(self.夜世界满仓防空跑)
         self.启用自动休息 = bool(self.启用自动休息)
         for 字段名 in ("不闲研究优先级", "不闲建筑优先级"):
             原值 = getattr(self, 字段名)
@@ -1469,6 +1489,31 @@ class 任务数据库:
                     continue
                 for 类型 in 峰值:
                     峰值[类型] = max(峰值[类型], int(资源.get(类型, 0)))
+            except (TypeError, ValueError, OverflowError, json.JSONDecodeError):
+                continue
+        return 峰值
+
+    def 获取近期夜世界资源峰值(self, 机器人标志: str, 条数: int = 500) -> dict:
+        """读取近期已确认的夜世界资源峰值，过滤超上限 OCR 误读。"""
+        from 工具包.工具函数 import 夜世界单项资源合理上限
+
+        峰值 = {"金币": 0, "圣水": 0}
+        with self._获取连接() as conn:
+            记录 = conn.execute(
+                """SELECT 状态值 FROM 运行时状态
+                WHERE 机器人标志 = ? AND 状态类型 = '夜世界资源'
+                ORDER BY 记录ID DESC LIMIT ?""",
+                (机器人标志, 条数),
+            ).fetchall()
+        for (状态值,) in 记录:
+            try:
+                资源 = json.loads(状态值)
+                if not isinstance(资源, dict) or 资源.get("识别成功") is False:
+                    continue
+                for 类型 in 峰值:
+                    数值 = int(资源.get(类型, 0))
+                    if 0 < 数值 <= 夜世界单项资源合理上限:
+                        峰值[类型] = max(峰值[类型], 数值)
             except (TypeError, ValueError, OverflowError, json.JSONDecodeError):
                 continue
         return 峰值
