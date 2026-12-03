@@ -14,6 +14,43 @@ from 界面.页面基类 import 页面基类
 from 界面.组件 import 卡片, 标签, 横排
 
 
+def 格式化夜世界刷墙防空跑状态(状态数据: dict | None, 设置=None) -> str:
+    """格式化夜世界满仓自动刷墙与防空跑开关、当前状态及最近一次结果。"""
+    信息 = 状态数据 if isinstance(状态数据, dict) else {}
+    if "夜世界满仓自动刷墙" in 信息:
+        刷墙开 = bool(信息.get("夜世界满仓自动刷墙"))
+    else:
+        刷墙开 = bool(getattr(设置, "夜世界满仓自动刷墙", False))
+    if "夜世界满仓防空跑" in 信息:
+        防空跑开 = bool(信息.get("夜世界满仓防空跑"))
+    else:
+        防空跑开 = bool(getattr(设置, "夜世界满仓防空跑", True))
+    当前状态 = str(信息.get("当前状态") or "待命")
+    最近结果 = str(信息.get("最近结果") or "暂无记录")
+    return (
+        f"夜世界满仓刷墙：{'开' if 刷墙开 else '关'} · "
+        f"防空跑：{'开' if 防空跑开 else '关'}（{当前状态}） · "
+        f"最近：{最近结果}"
+    )
+
+
+def 格式化过夜运行看板(看板数据: dict | None) -> str:
+    """格式化过夜运行看板：待命次数、恢复已用/剩余额度、OCR 失败率、平均下兵耗时。"""
+    信息 = 看板数据 if isinstance(看板数据, dict) else {}
+    待命次数 = int(信息.get("待命次数", 0) or 0)
+    恢复已用 = int(信息.get("恢复已用", 0) or 0)
+    恢复上限 = int(信息.get("恢复上限", 5) or 5)
+    恢复剩余 = int(信息.get("恢复剩余", max(0, 恢复上限 - 恢复已用)) or 0)
+    ocr失败率 = float(信息.get("OCR失败率", 0.0) or 0.0)
+    平均下兵秒 = float(信息.get("平均下兵耗时秒", 0.0) or 0.0)
+    return (
+        f"过夜看板：待命 {待命次数} 次 · "
+        f"恢复额度 {恢复已用}/{恢复上限}（剩 {恢复剩余}） · "
+        f"OCR 失败率 {ocr失败率:.1f}% · "
+        f"平均下兵 {平均下兵秒:.1f}s"
+    )
+
+
 class 运行页(页面基类):
     标题 = "一键运行"
     说明 = "勾选任务并排好顺序，点击“开始”。只运行你勾选的任务。"
@@ -64,24 +101,52 @@ class 运行页(页面基类):
             self.现场图 = None
         self.视图.请求现场图.connect(self.打开现场图)
         self._现场图数量 = 0
+        self.夜世界状态标签 = 标签(格式化夜世界刷墙防空跑状态(None), "次要")
+        self.夜世界状态标签.setWordWrap(True)
+        self.过夜看板标签 = 标签(格式化过夜运行看板(None), "次要")
+        self.过夜看板标签.setWordWrap(True)
+        self.合盖提示标签 = 标签("提示：合盖会停止运行（熄屏/锁屏可继续）", "弱")
+        self.合盖提示标签.setWordWrap(True)
+        日志卡.布局.addWidget(self.夜世界状态标签)
+        日志卡.布局.addWidget(self.过夜看板标签)
         日志卡.布局.addWidget(self.视图, 1)
+        日志卡.布局.addWidget(self.合盖提示标签)
         主体.addWidget(日志卡, 5)
         self.布局.addLayout(主体, 1)
 
     # ------------------------------------------------------------ 生命周期
     def 载入(self):
         self.计划.载入()
+        self.刷新运行看板()
         self.刷新日志(强制=True)
 
     def 页面显示(self):
         if not self.计划.有未保存修改:
             self.计划.载入()
+        self.刷新运行看板()
         self.刷新日志(强制=True)
 
     def 应用配色(self, 色):
         self.视图.应用配色(色)
         self.计划._刷新运行标记()
         self.刷新日志(强制=True)
+
+    def 刷新运行看板(self):
+        """从数据库运行时状态刷新夜世界刷墙/防空跑状态与过夜运行看板。"""
+        try:
+            控制器 = self.上下文.控制器
+            数据库 = 控制器.数据库
+            实例 = 控制器.实例ID
+            设置 = 数据库.获取机器人设置(实例)
+            状态 = 数据库.获取最新完整状态(实例)
+            数据 = getattr(状态, "状态数据", None)
+            数据 = 数据 if isinstance(数据, dict) else {}
+            夜世界信息 = 数据.get("夜世界刷墙防空跑状态")
+            看板信息 = 数据.get("过夜运行看板")
+            self.夜世界状态标签.setText(格式化夜世界刷墙防空跑状态(夜世界信息, 设置))
+            self.过夜看板标签.setText(格式化过夜运行看板(看板信息))
+        except Exception:
+            pass
 
     def 定时刷新(self):
         if self.现场图 is not None:
@@ -90,6 +155,7 @@ class 运行页(页面基类):
             if 数量 != self._现场图数量:
                 self._现场图数量 = 数量
                 self.视图.现场图版本 += 1
+        self.刷新运行看板()
         self.刷新日志()
 
     def 打开现场图(self, 时间戳: float, 日志文本: str):

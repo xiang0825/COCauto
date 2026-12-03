@@ -46,7 +46,8 @@ _身份键片段 = ("标签", "名字", "昵称", "玩家", "部落名", "序列
 导出状态类型 = frozenset({
     "家乡资源", "夜世界资源", "工人状态", "部落竞赛检查记录",
     "研究升级失败记录", "建筑升级失败记录", "战宠升级失败记录",
-    "战斗胜率", "今日统计",
+    "战斗胜率", "夜世界战斗胜率", "今日统计",
+    "版本战斗统计", "夜世界刷墙防空跑状态", "夜世界满墙记忆", "过夜运行看板",
 })
 
 _规则脱敏 = (
@@ -61,6 +62,7 @@ _规则脱敏 = (
     # 用户目录里的用户名
     (re.compile(r"(?i)([a-z]:[\\/]+(?:users|documents and settings)[\\/]+)[^\\/\s\"'<>|]+"), r"\1<用户>"),
     (re.compile(r"(/home/)[^/\s\"']+"), r"\1<用户>"),
+    (re.compile(r"(/Users/)[^/\s\"']+"), r"\1<用户>"),
 )
 
 
@@ -159,18 +161,87 @@ def _转字典(对象: Any) -> dict:
     return dict(getattr(对象, "__dict__", {}) or {})
 
 
+def 默认输出目录(根目录: Optional[Path] = None) -> Path:
+    """确定问题包导出目录；macOS 打包版默认放入 Application Support/COCauto/问题包/。"""
+    if 根目录 is not None:
+        目录 = Path(根目录)
+    elif sys.platform == "darwin" and bool(getattr(sys, "frozen", False)):
+        目录 = Path.home() / "Library" / "Application Support" / "COCauto" / "问题包"
+    else:
+        目录 = Path(异常留证.程序目录()) / "问题包"
+    目录.mkdir(parents=True, exist_ok=True)
+    return 目录
+
+
+def _提取前后日志窗口(
+    数据库,
+    设置表: dict,
+    数据库目录: Optional[Path],
+    中心时间: float,
+    窗口秒: float = 120.0,
+) -> list[str]:
+    """抽取中心时间前后 2 分钟内的运行日志（含 DB 任务日志与备份 jsonl 日志）。"""
+    起始 = 中心时间 - max(1.0, float(窗口秒))
+    截止 = 中心时间 + max(1.0, float(窗口秒))
+    条目: list[tuple[float, str]] = []
+
+    for 标志 in 设置表:
+        try:
+            for 日志 in 数据库.查询日志历史(标志, 最大条数=最近日志条数):
+                ts = float(getattr(日志, "记录时间", 0.0) or 0.0)
+                if 起始 <= ts <= 截止:
+                    时间串 = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts))
+                    条目.append((ts, f"{时间串} [DB/{标志}] {getattr(日志, '日志内容', '')}"))
+        except Exception:
+            continue
+
+    if 数据库目录 is not None and 数据库目录.is_dir():
+        bak = 数据库目录 / "上次日志.bak.jsonl"
+        if bak.is_file():
+            try:
+                原始 = _读取尾部(bak).decode("utf-8", errors="replace")
+                for 行 in 原始.splitlines():
+                    行 = 行.strip()
+                    if not 行:
+                        continue
+                    try:
+                        obj = json.loads(行)
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(obj, dict):
+                        continue
+                    ts = obj.get("记录时间") or obj.get("timestamp") or obj.get("ts")
+                    try:
+                        ts_f = float(ts)
+                    except (TypeError, ValueError):
+                        continue
+                    if 起始 <= ts_f <= 截止:
+                        时间串 = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts_f))
+                        标志 = obj.get("机器人标志") or obj.get("robot") or "bak"
+                        内容 = obj.get("日志内容") or obj.get("message") or obj.get("msg") or ""
+                        条目.append((ts_f, f"{时间串} [BAK/{标志}] {内容}"))
+            except OSError:
+                pass
+
+    条目.sort(key=lambda item: item[0])
+    return [行 for _, 行 in 条目]
+
+
 def 导出问题包(
     数据库,
     根目录: Optional[Path] = None,
     现在: Optional[float] = None,
     *,
     包含截图: bool = False,
+    当前截图: Any = None,
+    日志窗口秒: float = 120.0,
 ) -> Path:
     """生成问题包 zip 并返回路径；失败抛异常交给界面提示。"""
+    输出目录 = 默认输出目录(根目录)
     根 = Path(根目录 or 异常留证.程序目录())
     现在 = float(time.time() if 现在 is None else 现在)
     名称 = f"问题包_{time.strftime('%Y%m%d_%H%M%S', time.localtime(现在))}.zip"
-    目标 = 根 / 名称
+    目标 = 输出目录 / 名称
     临时 = 目标.with_suffix(".zip.tmp")
     数据库路径 = Path(getattr(数据库, "文件路径", "") or "")
     数据库目录 = 数据库路径.parent if str(数据库路径) else None
@@ -192,7 +263,20 @@ def 导出问题包(
     脱敏 = 脱敏器(收集身份值(设置表, 状态表) | 本机身份值())
 
     try:
-        _写入问题包(临时, 数据库, 根, 现在, 设置表, 设置异常, 状态表, 数据库目录, 脱敏, 包含截图)
+        _写入问题包(
+            临时,
+            数据库,
+            根,
+            现在,
+            设置表,
+            设置异常,
+            状态表,
+            数据库目录,
+            脱敏,
+            包含截图,
+            当前截图=当前截图,
+            日志窗口秒=日志窗口秒,
+        )
     except BaseException:
         # 只清理本次自己写了一半的临时文件。
         try:
@@ -204,8 +288,21 @@ def 导出问题包(
     return 目标
 
 
-def _写入问题包(临时: Path, 数据库, 根: Path, 现在: float, 设置表: dict, 设置异常: str,
-               状态表: dict, 数据库目录: Optional[Path], 脱敏: 脱敏器, 包含截图: bool) -> None:
+def _写入问题包(
+    临时: Path,
+    数据库,
+    根: Path,
+    现在: float,
+    设置表: dict,
+    设置异常: str,
+    状态表: dict,
+    数据库目录: Optional[Path],
+    脱敏: 脱敏器,
+    包含截图: bool,
+    *,
+    当前截图: Any = None,
+    日志窗口秒: float = 120.0,
+) -> None:
     清单: list[str] = []
     省略截图 = 0
 
@@ -231,18 +328,45 @@ def _写入问题包(临时: Path, 数据库, 根: Path, 现在: float, 设置�
 
         状态导出: dict[str, Any] = {}
         日志行: list[str] = []
+        db日志片段: dict[str, list[dict[str, Any]]] = {}
         for 标志, 状态 in 状态表.items():
             保留 = {类型: 值 for 类型, 值 in 状态.items() if 类型 in 导出状态类型 or 类型 == "_读取失败"}
             省略 = sorted(类型 for 类型 in 状态 if 类型 not in 保留)
             状态导出[标志] = {**脱敏.数据(保留), "_未导出的状态类型": 省略}
             try:
-                for 日志 in reversed(数据库.查询日志历史(标志, 最大条数=最近日志条数)):
+                历史 = list(reversed(数据库.查询日志历史(标志, 最大条数=最近日志条数)))
+                for 日志 in 历史:
                     时间 = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(日志.记录时间)))
                     日志行.append(f"{时间} [{标志}] {日志.日志内容}")
+                db日志片段[标志] = [
+                    {
+                        "记录时间": float(getattr(日志, "记录时间", 0.0) or 0.0),
+                        "日志内容": 脱敏.文本(str(getattr(日志, "日志内容", "") or "")),
+                    }
+                    for 日志 in 历史[-200:]
+                ]
             except Exception as 异常:
                 日志行.append(f"[{标志}] 读取日志失败：{异常}")
+                db日志片段[标志] = []
         写文本(包, "运行时状态.json", json.dumps(状态导出, ensure_ascii=False, indent=2, default=str))
         写文本(包, "日志/最近日志.txt", "\n".join(日志行) + "\n")
+
+        窗口日志 = _提取前后日志窗口(数据库, 设置表, 数据库目录, 现在, 窗口秒=日志窗口秒)
+        写文本(
+            包,
+            "日志/前后2分钟日志.txt",
+            ("\n".join(窗口日志) + "\n") if 窗口日志 else "（前后 2 分钟内无日志记录）\n",
+        )
+        db片段 = {
+            "机器人设置": 配置,
+            "运行时状态": 状态导出,
+            "任务日志最近片段": db日志片段,
+        }
+        写文本(
+            包,
+            "db片段/数据库关键表片段.json",
+            json.dumps(db片段, ensure_ascii=False, indent=2, default=str),
+        )
 
         if 数据库目录 is not None and 数据库目录.is_dir():
             候选 = [数据库目录 / "上次日志.bak.jsonl", 数据库目录 / "robot-error.log",
@@ -255,6 +379,20 @@ def _写入问题包(临时: Path, 数据库, 根: Path, 现在: float, 设置�
                         清单.append(路径.name)
                 except OSError:
                     continue
+
+        if 包含截图 and 当前截图 is not None:
+            try:
+                if isinstance(当前截图, (str, Path)) and Path(当前截图).is_file():
+                    包.write(Path(当前截图), f"异常现场/当前截图{Path(当前截图).suffix or '.png'}")
+                elif isinstance(当前截图, (bytes, bytearray)):
+                    包.writestr("异常现场/当前截图.png", bytes(当前截图))
+                else:
+                    import cv2
+                    ok, buf = cv2.imencode(".png", 当前截图)
+                    if ok:
+                        包.writestr("异常现场/当前截图.png", buf.tobytes())
+            except Exception:
+                pass
 
         for 目录 in 异常留证.列出留证目录(根):
             for 文件 in sorted(目录.iterdir()):
