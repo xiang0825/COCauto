@@ -270,5 +270,89 @@ class TestRc178MainWallMenuOffset(unittest.TestCase):
         )
 
 
+class TestRc178PlanBBuildMenuPanelGuard(unittest.TestCase):
+    @staticmethod
+    def _读菜单展开图():
+        路径 = FIXTURES_DIR / "night_wall_build_menu_open_rc178.png"
+        图 = cv2.imdecode(np.fromfile(str(路径), np.uint8), cv2.IMREAD_COLOR)
+        assert 图 is not None
+        return cv2.resize(图, (800, 600), interpolation=cv2.INTER_AREA)
+
+    def test_建造菜单展开需双重特征且两帧一致才确认单帧与缺特征均拒判(self):
+        from 模块.检测.模板匹配器 import 模板匹配引擎
+        from 模块.检测.页面识别器 import 页面识别器
+
+        识别器 = 页面识别器(模板匹配引擎())
+        帧1 = self._读菜单展开图()
+        帧2 = 帧1.copy()
+
+        # 1. 第 1 帧单帧绝不放行
+        r1 = 识别器.识别(帧1)
+        self.assertEqual(r1.页面, "未知")
+        # 同一帧对象重复调用也不算两帧
+        r1_dup = 识别器.识别(帧1)
+        self.assertEqual(r1_dup.页面, "未知")
+
+        # 2. 第二张新帧一致 -> 确认为已确认可关闭的“建造菜单展开”面板
+        r2 = 识别器.识别(帧2)
+        self.assertEqual(r2.页面, "建造菜单展开")
+        self.assertGreaterEqual(r2.可信度, 0.95)
+
+        # 3. 抹掉右上角红色关闭 X -> 缺失关闭 X 特征，两帧均严格判为未知
+        无X1 = 帧1.copy()
+        无X1[0:40, 765:800] = (60, 60, 60)
+        无X2 = 无X1.copy()
+        self.assertIsNone(页面识别器.定位建造菜单关闭按钮(无X1))
+        self.assertEqual(识别器.识别(无X1).页面, "未知")
+        self.assertEqual(识别器.识别(无X2).页面, "未知")
+
+        # 4. 抹掉右侧抽屉列表 -> 缺失标题/列表特征，两帧均严格判为未知
+        无列表1 = 帧1.copy()
+        无列表1[44:530, 586:796] = (40, 120, 40)
+        无列表2 = 无列表1.copy()
+        self.assertIsNone(页面识别器.定位建造菜单关闭按钮(无列表1))
+        self.assertEqual(识别器.识别(无列表1).页面, "未知")
+        self.assertEqual(识别器.识别(无列表2).页面, "未知")
+
+        # 5. 普通未知黑图仍严格判为未知
+        黑1 = np.zeros((600, 800, 3), dtype=np.uint8)
+        黑2 = np.zeros((600, 800, 3), dtype=np.uint8)
+        self.assertEqual(识别器.识别(黑1).页面, "未知")
+        self.assertEqual(识别器.识别(黑2).页面, "未知")
+
+    def test_建造菜单展开输入前安全检查仅放行右上角关闭X其余坐标严格阻断(self):
+        from 任务流程.基础任务框架 import 任务上下文
+        from 模块.检测.模板匹配器 import 模板匹配引擎
+        from 模块.检测.页面识别器 import 页面识别器, 页面识别结果
+
+        菜单图 = self._读菜单展开图()
+        识别器 = 页面识别器(模板匹配引擎())
+        关闭框 = 页面识别器.定位建造菜单关闭按钮(菜单图)
+        self.assertIsNotNone(关闭框)
+        cx = round((关闭框[0] + 关闭框[2]) / 2)
+        cy = round((关闭框[1] + 关闭框[3]) / 2)
+
+        ctx = 任务上下文.__new__(任务上下文)
+        ctx.停止事件 = threading.Event()
+        ctx._内存保护已触发 = False
+        ctx._正在开启奖励宝箱 = False
+        ctx._战斗中 = False
+        ctx._点击识别截图 = 菜单图
+        ctx._最近点击页面结果 = 页面识别结果(页面="建造菜单展开", 世界=None, 可信度=0.96, 依据=("测试",))
+        ctx.检查宝石商店危险页面 = lambda *a, **kw: False
+        ctx._获取点击页面识别器 = lambda: 识别器
+        ctx.置脚本状态 = lambda *a, **kw: None
+
+        # 点击右上角关闭 X -> 返回 False（不阻断，放行！）
+        ctx.鼠标 = SimpleNamespace(_x=cx, _y=cy)
+        self.assertFalse(ctx.输入前安全检查())
+
+        # 点击菜单内条目或左侧 2x2 面板 -> 返回 True（严格阻断！）
+        ctx.鼠标 = SimpleNamespace(_x=650, _y=380)
+        self.assertTrue(ctx.输入前安全检查())
+        ctx.鼠标 = SimpleNamespace(_x=336, _y=556)
+        self.assertTrue(ctx.输入前安全检查())
+
+
 if __name__ == "__main__":
     unittest.main()

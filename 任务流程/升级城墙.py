@@ -1586,16 +1586,48 @@ class 城墙升级任务(基础任务):
             当前条目 = self.解析建造菜单城墙条目(新结果)
         return 当前条目
 
+    def _定位建造菜单关闭点(self, 上下文, ocr结果) -> tuple[int, int] | None:
+        关闭点 = self._查找建造菜单关闭X(ocr结果)
+        if 关闭点 is not None:
+            return 关闭点
+        获取识别器 = getattr(上下文, "_获取点击页面识别器", None)
+        if not callable(获取识别器):
+            return None
+        try:
+            图像 = self._获取建造菜单最新画面(上下文)
+            if 图像 is None:
+                return None
+            框 = 获取识别器().定位建造菜单关闭按钮(图像)
+            if 框 is None:
+                return None
+            高, 宽 = 图像.shape[:2]
+            cx = int(round((框[0] + 框[2]) / 2.0 * 800.0 / 宽))
+            cy = int(round((框[1] + 框[3]) / 2.0 * 600.0 / 高))
+            if cx >= 740 and cy <= 60:
+                return cx, cy
+        except Exception:
+            return None
+        return None
+
     def _关闭建造菜单(self, 上下文) -> None:
-        """关闭前先用新帧复核菜单是否仍开着，绝不绕过护栏盲点 (786, 18)。"""
+        """关闭前先用新帧复核菜单是否仍开着，走正常带护栏点击关闭 X，失败再走安全 ESC。"""
         try:
             结果 = self._识别建造菜单(上下文)
         except Exception:
             return
         if not self.建造菜单已确认打开(结果):
             return
-        关闭点 = self._查找建造菜单关闭X(结果)
+        关闭点 = self._定位建造菜单关闭点(上下文, 结果)
         if 关闭点 is not None:
+            识别 = getattr(上下文, "识别点击画面", None)
+            if callable(识别):
+                for _ in range(2):
+                    try:
+                        页面 = 识别(强制=True)
+                    except Exception:
+                        break
+                    if getattr(页面, "页面", "") == "建造菜单展开":
+                        break
             if 上下文.点击(关闭点[0], 关闭点[1], 延时=700, 是否精确点击=True) is not False:
                 return
         安全返回键 = getattr(上下文, "安全返回键", None)
