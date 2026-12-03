@@ -39,17 +39,32 @@ class 防休眠控制器:
         平台名称: str | None = None,
         日志回调: Callable[[str], Any] | None = None,
         进程启动器: Callable[..., Any] | None = None,
+        AppNap后端: Any = None,
     ) -> None:
         self._自定义执行函数 = 执行状态函数
         self._平台名称 = sys.platform if 平台名称 is None else str(平台名称)
         self._日志回调 = 日志回调
         self._进程启动器 = 进程启动器
+        # rc180 P6：运行期间同时关闭 App Nap。未注入后端时，只有生产路径
+        # （未注入进程启动器的真实 macOS）才使用系统 NSProcessInfo；测试注入
+        # 进程启动器时保持纯模拟，不触碰系统。
+        self._AppNap = None
+        if AppNap后端 is not None or 进程启动器 is None:
+            from 模块.AppNap import AppNap控制器
+
+            self._AppNap = AppNap控制器(
+                "默认" if AppNap后端 is None else AppNap后端, 日志回调=日志回调
+            )
         self._caffeinate进程: Any = None
         self._锁 = threading.RLock()
         self._活跃线程集合: set[int] = set()
         self._绑定线程ID: int | None = None
         self._调用记录: list[int] = []
         self._线程调用记录: list[tuple[int, int]] = []
+
+    @property
+    def 已禁用AppNap(self) -> bool:
+        return bool(self._AppNap is not None and self._AppNap.已禁用AppNap)
 
     @property
     def 当前已阻止休眠(self) -> bool:
@@ -184,6 +199,8 @@ class 防休眠控制器:
                 成功 = self._启动macOS防休眠进程()
                 if 成功:
                     self._活跃线程集合.add(当前线程)
+                if self._AppNap is not None:
+                    self._AppNap.禁用()
                 return 成功
             成功 = self._安全调用(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
             if 成功:
@@ -204,6 +221,8 @@ class 防休眠控制器:
             if self._使用macOS模式():
                 self._活跃线程集合.discard(当前线程)
                 if not self._活跃线程集合:
+                    if self._AppNap is not None:
+                        self._AppNap.恢复()
                     return self._停止macOS防休眠进程()
                 return True
             成功 = self._安全调用(ES_CONTINUOUS)
