@@ -910,6 +910,10 @@ class 任务上下文:
                 延时(3000)
             except Exception:
                 pass
+        # 游戏重新拉起后不会保留建筑选中状态。
+        from 任务流程.建造菜单公共 import 清除城墙选中标记
+
+        清除城墙选中标记(self, "游戏已安全重新拉起")
         return True
 
     def 防闲置安全缩放(self, 页面结果=None) -> bool:

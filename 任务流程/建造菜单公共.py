@@ -145,6 +145,43 @@ _复位可ESC关闭面板 = frozenset({
 })
 
 
+_操作条关键词 = ("信息", "資訊", "选择整行", "選擇整行", "升级更多", "升級更多")
+# 选中建筑后底部操作条（信息/选择整行/升级更多/升级）所在横条，800×600 逻辑坐标。
+_操作条区域 = (150, 400, 650, 540)
+
+
+def 存在建筑选中操作条(上下文, 图像=None) -> bool | None:
+    """新帧 OCR 底部横条：True=有选中建筑操作条，False=确认没有，None=无法判断。"""
+    if 图像 is None:
+        图像 = _取复位新帧(上下文)
+    if not isinstance(图像, np.ndarray) or 图像.ndim != 3:
+        return None
+    获取引擎 = getattr(上下文, "获取OCR引擎", None)
+    if not callable(获取引擎):
+        return None
+    try:
+        图 = cv2.resize(图像, (800, 600), interpolation=cv2.INTER_AREA)
+        x1, y1, x2, y2 = _操作条区域
+        结果 = 获取引擎()(np.ascontiguousarray(图[y1:y2, x1:x2]))
+        结果 = 结果[0] if isinstance(结果, tuple) else 结果
+    except Exception:
+        return None
+    for 项 in 结果 or []:
+        if isinstance(项, (list, tuple)) and len(项) >= 2:
+            文本 = str(项[1] or "").replace(" ", "")
+            if any(词 in 文本 for 词 in _操作条关键词):
+                return True
+    return False
+
+
+def 清除城墙选中标记(上下文, 原因: str) -> None:
+    if bool(getattr(上下文, "_城墙选中未取消", False)):
+        上下文._城墙选中未取消 = False
+        置状态 = getattr(上下文, "置脚本状态", None)
+        if callable(置状态):
+            置状态(f"已清除城墙选中未取消标记（{原因}）")
+
+
 def _取复位新帧(上下文):
     获取图 = getattr(getattr(上下文, "op", None), "获取屏幕图像cv", None)
     if not callable(获取图):
@@ -233,15 +270,19 @@ def 选墙后复位视距并取消选中(
         elif bool(getattr(上下文, "页面恢复失败", False)):
             中止原因 = "页面恢复失败"
     if 中止原因:
+        # 墙已选中但本次不复位：标记选中未取消，世界跳转前必须先确认/取消。
+        上下文._城墙选中未取消 = True
         日志(f"{场景}后不做视距复位：{中止原因}，不发送任何手势，交给恢复流程")
         return False
     停止 = getattr(上下文, "停止事件", None)
     try:
         if 停止 is not None and 停止.is_set():
+            上下文._城墙选中未取消 = True
             return False
     except Exception:
         pass
     if not _复位前确认主页(上下文, 场景, 日志):
+        上下文._城墙选中未取消 = True
         return False
     拉远 = getattr(上下文, "游戏内拉远视距", None)
     if not callable(拉远):
