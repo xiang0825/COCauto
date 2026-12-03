@@ -107,12 +107,12 @@ class TestNightWorldCapacityAndDB(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db = 任务数据库(str(Path(tmp) / "test.db"))
             默认 = 机器人设置()
-            self.assertTrue(默认.夜世界满仓自动刷墙)
+            self.assertFalse(默认.夜世界满仓自动刷墙)
             self.assertTrue(默认.夜世界满仓防空跑)
 
             db.保存机器人设置("robot_1", 默认)
             读取 = db.获取机器人设置("robot_1")
-            self.assertTrue(读取.夜世界满仓自动刷墙)
+            self.assertFalse(读取.夜世界满仓自动刷墙)
             self.assertTrue(读取.夜世界满仓防空跑)
 
             db.更新状态(
@@ -156,8 +156,11 @@ class TestNightWorldWallUpgrade(unittest.TestCase):
             _ocr项(545, 420, 645, 450, "圣水 4000000"),
             _ocr项(565, 495, 635, 525, "升级"),
         ]
-        # 第一次返回墙体面板，第二次确认弹窗已无（直接扣费升级完成）
-        任务.执行OCR识别 = MagicMock(side_effect=[面板OCR, []])
+        # 第一次返回墙体面板，第二次返回已升级后的墙体面板（9级->10级）
+        升级后OCR = [
+            _ocr项(320, 360, 460, 390, "城墙（10级）"),
+        ]
+        任务.执行OCR识别 = MagicMock(side_effect=[面板OCR, 升级后OCR])
         self.assertTrue(任务._升级已选中夜世界城墙(优先货币="圣水"))
         # 应优先点击右侧圣水升级按钮 (600, 510)
         self.assertEqual(len(ctx.点击记录), 1)
@@ -173,7 +176,7 @@ class TestNightWorldWallUpgrade(unittest.TestCase):
             _ocr项(620, 220, 720, 250, "城墙 ×20"),
             _ocr项(620, 252, 720, 275, "2000000"),
         ]
-        任务._识别建造菜单 = MagicMock(side_effect=[菜单页1, 菜单页2, 菜单页3])
+        任务._识别建造菜单 = MagicMock(side_effect=[菜单页1, 菜单页2, 菜单页3, []])
         self.assertTrue(任务.通过建造菜单选中夜世界城墙())
         # 3 轮迭代应至少保活 3 次心跳，并滑动 2 次
         self.assertGreaterEqual(len(ctx.心跳记录), 3)

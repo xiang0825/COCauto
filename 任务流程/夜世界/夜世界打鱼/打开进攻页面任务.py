@@ -30,6 +30,10 @@ class 打开进攻页面(夜世界基础任务):
         if not 处理(强制=True):
             return False
         self.上下文.脚本延时(500)
+        当前页面 = self._读取当前页面名称()
+        if 当前页面 == "战斗星级奖励":
+            self.上下文.置脚本状态(f"夜世界{场景}战斗星级奖励弹窗确认后仍未关闭，停止继续点击")
+            return False
         return True
 
     def 执行(self) -> bool:

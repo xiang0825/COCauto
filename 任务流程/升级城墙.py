@@ -49,7 +49,11 @@ class 城墙升级任务(基础任务):
     建造菜单确认标题词 = ("建筑和英雄", "建築和英雄")
     建造菜单确认词 = ("升级", "升級", "建筑", "建築", "金", "圣水", "聖水", "x", "×")
     建造菜单城墙排除词 = ("城墙炮", "城牆炮", "城墙破坏者", "城牆破壞者")
-    建造菜单危险词 = ("宝石", "寶石", "购买", "購買", "立即", "礼包", "禮包", "特惠")
+    建造菜单危险词 = (
+        "宝石", "寶石", "补足", "補足", "不足", "缺少", "重置",
+        "购买", "購買", "立即", "礼包", "禮包", "特惠",
+        "reset", "boost", "gem", "gems", "skip", "finish",
+    )
     # 候选扫描时绝不点击的 HUD 区域：战斗按钮、底部工具栏、右下工人/建造。
     墙体搜索禁区 = (
         (0, 430, 130, 600),
@@ -1285,9 +1289,12 @@ class 城墙升级任务(基础任务):
             except (TypeError, ValueError, ZeroDivisionError, IndexError):
                 continue
             文本项.append((str(项[1] or "").replace(" ", ""), 中心x, 中心y))
+        from 任务流程.建筑升级.升级安全识别 import _规范文本
+        规范危险词 = tuple(_规范文本(词) for 词 in cls.建造菜单危险词)
         条目 = []
         for 文本, x, y in 文本项:
-            if any(词 in 文本 for 词 in cls.建造菜单危险词):
+            规范文本 = _规范文本(文本)
+            if any(词 and 词 in 规范文本 for 词 in 规范危险词):
                 continue
             清洗文本 = 文本
             for 排除词 in cls.建造菜单城墙排除词:
@@ -1354,8 +1361,31 @@ class 城墙升级任务(基础任务):
             for 关键词 in cls.建造菜单确认词
         )
 
+    @staticmethod
+    def _查找建造菜单关闭X(ocr结果) -> tuple[int, int] | None:
+        """从建造菜单右上角 OCR 结果中定位关闭 X 按钮。"""
+        for 项 in ocr结果 or []:
+            if not isinstance(项, (list, tuple)) or len(项) < 2:
+                continue
+            文本 = str(项[1] or "").replace(" ", "").strip().lower()
+            if 文本 not in {"x", "×", "✕", "✖", "关闭", "關閉"}:
+                continue
+            try:
+                框 = 项[0]
+                xs = [float(点[0]) for 点 in 框]
+                ys = [float(点[1]) for 点 in 框]
+                if not xs or not ys:
+                    continue
+                cx = round((min(xs) + max(xs)) / 2)
+                cy = round((min(ys) + max(ys)) / 2)
+            except (TypeError, ValueError, IndexError):
+                continue
+            if cx >= 740 and cy <= 60:
+                return cx, cy
+        return None
+
     def _点击建造菜单安全点(self, 上下文, x: int, y: int, 延时: int = 700) -> bool:
-        """在已确认的建造菜单内点击城墙条目或关闭按钮 X，避免未知页误拦拖慢。"""
+        """仅用于点击经 OCR 明确确认的城墙条目，禁止用于关闭菜单盲点。"""
         安全点击 = getattr(上下文, "点击已确认安全按钮", None)
         if callable(安全点击):
             return bool(安全点击(int(x), int(y), 延时=延时))
@@ -1397,7 +1427,22 @@ class 城墙升级任务(基础任务):
         上下文.滑动屏幕(起点坐标, 终点坐标)
 
     def _关闭建造菜单(self, 上下文) -> None:
-        self._点击建造菜单安全点(上下文, *self.建造菜单关闭按钮, 延时=700)
+        """关闭前先用新帧复核菜单是否仍开着，绝不绕过护栏盲点 (786, 18)。"""
+        try:
+            结果 = self._识别建造菜单(上下文)
+        except Exception:
+            return
+        if not self.建造菜单已确认打开(结果):
+            return
+        关闭点 = self._查找建造菜单关闭X(结果)
+        if 关闭点 is not None:
+            上下文.点击(关闭点[0], 关闭点[1], 延时=700, 是否精确点击=True)
+            return
+        安全返回键 = getattr(上下文, "安全返回键", None)
+        if callable(安全返回键):
+            安全返回键("关闭主世界建造菜单", 已确认可关闭面板=True)
+            return
+        上下文.点击(*self.建造菜单关闭按钮, 延时=700, 是否精确点击=True)
 
     def 通过建造菜单选中城墙(self, 上下文) -> bool:
         """MAA 式：右下“建造”→列表里找城墙分组→点击后游戏自动选中一段墙。
@@ -1430,7 +1475,9 @@ class 城墙升级任务(基础任务):
                     结果 = self._识别建造菜单(上下文)
                     条目 = self.解析建造菜单城墙条目(结果) or 条目
                 目标 = 条目[0]
-                if any(词 in str(目标.get("文本", "")) for 词 in self.建造菜单危险词):
+                from 任务流程.建筑升级.升级安全识别 import _规范文本
+                目标规范文本 = _规范文本(目标.get("文本", ""))
+                if any(_规范文本(词) in 目标规范文本 for 词 in self.建造菜单危险词 if _规范文本(词)):
                     上下文.置脚本状态("建造菜单候选命中危险词，取消点击")
                     self._关闭建造菜单(上下文)
                     return False
