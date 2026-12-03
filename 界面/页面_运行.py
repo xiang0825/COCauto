@@ -4,6 +4,8 @@
 """
 from __future__ import annotations
 
+import sys
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QPushButton
 
@@ -107,6 +109,7 @@ class 运行页(页面基类):
         self.过夜看板标签.setWordWrap(True)
         self.合盖提示标签 = 标签("提示：合盖会停止运行（熄屏/锁屏可继续）", "弱")
         self.合盖提示标签.setWordWrap(True)
+        self.合盖提示标签.setVisible(sys.platform == "darwin")
         日志卡.布局.addWidget(self.夜世界状态标签)
         日志卡.布局.addWidget(self.过夜看板标签)
         日志卡.布局.addWidget(self.视图, 1)
