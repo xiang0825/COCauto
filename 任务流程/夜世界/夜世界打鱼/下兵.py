@@ -1,3 +1,4 @@
+from 模块 import 性能计数器 as _性能
 from 任务流程.基础任务框架 import 任务上下文
 from 任务流程.夜世界.夜世界打鱼.夜世界基础任务类 import 夜世界基础任务
 import random
@@ -641,6 +642,7 @@ class 下兵(夜世界基础任务):
     def _记录本次下兵耗时(self, 起始单调时间: float) -> None:
         try:
             耗时 = max(0.0, float(time.monotonic() - 起始单调时间))
+            _性能.记录("下兵", 耗时 * 1000.0)
             列表 = getattr(self.上下文, "_会话下兵耗时列表", None)
             if not isinstance(列表, list):
                 列表 = []
