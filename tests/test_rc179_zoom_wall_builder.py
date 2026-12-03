@@ -151,6 +151,9 @@ def _墙上下文():
     )
     ctx.置脚本状态 = lambda msg, *a, **kw: ctx.状态日志.append(str(msg))
     ctx.脚本延时 = lambda ms: None
+    ctx.识别点击画面 = Mock(return_value=SimpleNamespace(页面="主世界主页", 世界="主世界", 可信度=0.9))
+    ctx.安全返回键 = Mock(return_value=False)
+    ctx.检查宝石商店危险页面 = Mock(return_value=True)
     return ctx
 
 
@@ -242,6 +245,7 @@ class Test3建造菜单选墙后复位视距(unittest.TestCase):
         任务.获取当前墙体资源 = Mock(return_value=(5_000_000, 5_000_000))
         任务.通过建造菜单选中城墙 = Mock(return_value=True)
         任务._升级已选中城墙 = Mock(return_value=升级结果)
+        任务._安全关闭非城墙选中面板 = Mock(return_value=True)
         任务.生成城墙候选点 = Mock(return_value=[])
         任务.滑动屏幕 = Mock()
         with patch("任务流程.升级城墙.更新家乡资源状态任务") as 资源任务:
@@ -292,9 +296,136 @@ class Test3建造菜单选墙后复位视距(unittest.TestCase):
         任务._建造菜单选墙后复位视距(ctx)
         ctx.点击.assert_not_called()
 
+    def test_非城墙面板关闭失败时不缩放(self):
+        ctx = _墙上下文()
+        任务 = 城墙升级任务(ctx)
+        任务.进入城墙界面 = Mock(return_value=True)
+        任务._检查主世界建筑工人空闲 = Mock(return_value=True)
+        任务.获取当前墙体资源 = Mock(return_value=(5_000_000, 5_000_000))
+        任务.通过建造菜单选中城墙 = Mock(return_value=True)
+        任务._升级已选中城墙 = Mock(return_value=None)
+
+        def 关闭失败(c):
+            c.页面恢复失败 = True
+            return False
+
+        任务._安全关闭非城墙选中面板 = Mock(side_effect=关闭失败)
+        with patch("任务流程.升级城墙.更新家乡资源状态任务") as 资源任务:
+            资源任务.return_value.执行.return_value = True
+            self.assertFalse(任务.刷一次墙())
+        ctx.游戏内拉远视距.assert_not_called()
+
     def test_宝石保护已触发时不做任何手势(self):
         ctx, _ = self._跑一次(False, _宝石保护已触发=True)
         ctx.游戏内拉远视距.assert_not_called()
+
+
+class Test4复位前安全门(unittest.TestCase):
+    """复审 must-fix：sendevent 捏合不经过点击护栏，复位前必须确认干净主页。"""
+
+    def _任务(self, ctx):
+        任务 = 城墙升级任务(ctx)
+        任务.进入城墙界面 = Mock(return_value=True)
+        任务._检查主世界建筑工人空闲 = Mock(return_value=True)
+        任务.获取当前墙体资源 = Mock(return_value=(5_000_000, 5_000_000))
+        任务.通过建造菜单选中城墙 = Mock(return_value=True)
+        任务.生成城墙候选点 = Mock(return_value=[])
+        任务.滑动屏幕 = Mock()
+        return 任务
+
+    def _刷一次(self, 任务):
+        with patch("任务流程.升级城墙.更新家乡资源状态任务") as 资源任务:
+            资源任务.return_value.执行.return_value = True
+            return 任务.刷一次墙()
+
+    def test_确认后出现12宝石提示置刷墙安全中止时不缩放不点击(self):
+        ctx = _墙上下文()
+        ctx.点击 = Mock(return_value=True)
+        任务 = self._任务(ctx)
+
+        def 宝石提示后中止(*_a, **_k):
+            ctx.刷墙安全中止 = True  # 升级城墙.py 确认后建筑工人宝石提示分支
+            return False
+
+        任务._升级已选中城墙 = Mock(side_effect=宝石提示后中止)
+        self.assertFalse(self._刷一次(任务))
+        ctx.游戏内拉远视距.assert_not_called()
+        ctx.点击.assert_not_called()
+        self.assertTrue(any("刷墙已安全中止" in m for m in ctx.状态日志), ctx.状态日志)
+
+    def test_页面恢复失败时不缩放(self):
+        ctx = _墙上下文()
+        ctx.页面恢复失败 = True
+        self.assertFalse(城墙升级任务(ctx)._建造菜单选墙后复位视距(ctx))
+        ctx.游戏内拉远视距.assert_not_called()
+
+    def test_新帧是弹窗时只做受限ESC不缩放(self):
+        ctx = _墙上下文()
+        ctx.识别点击画面 = Mock(return_value=SimpleNamespace(页面="升级详情弹窗", 世界=None, 可信度=0.96))
+        self.assertFalse(城墙升级任务(ctx)._建造菜单选墙后复位视距(ctx))
+        ctx.游戏内拉远视距.assert_not_called()
+        ctx.安全返回键.assert_called_once()
+        self.assertTrue(ctx.安全返回键.call_args.kwargs.get("已确认可关闭面板"))
+        self.assertTrue(ctx.页面恢复失败)
+
+    def test_主页上叠加中央宝石模板时走宝石护栏不缩放(self):
+        ctx = _墙上下文()
+        ctx._存在中央宝石危险模板 = Mock(return_value=(True, "宝石1.bmp"))
+        self.assertFalse(城墙升级任务(ctx)._建造菜单选墙后复位视距(ctx))
+        ctx.游戏内拉远视距.assert_not_called()
+        ctx.检查宝石商店危险页面.assert_called_once_with(强制=True)
+        ctx.安全返回键.assert_not_called()
+
+    def test_未知页面不发ESC也不缩放(self):
+        ctx = _墙上下文()
+        ctx.识别点击画面 = Mock(return_value=SimpleNamespace(页面="未知", 世界=None, 可信度=0.0))
+        self.assertFalse(城墙升级任务(ctx)._建造菜单选墙后复位视距(ctx))
+        ctx.游戏内拉远视距.assert_not_called()
+        ctx.安全返回键.assert_not_called()
+        ctx.检查宝石商店危险页面.assert_not_called()
+        self.assertTrue(ctx.页面恢复失败)
+
+    def test_找不到外围地形取消选中时ESC复核并阻止世界跳转(self):
+        ctx = _墙上下文()
+        ctx.op = SimpleNamespace(获取屏幕图像cv=lambda *a, **k: _图("home_zoomed_wall.jpg"))
+        ctx.点击 = Mock(return_value=True)
+        self.assertTrue(城墙升级任务(ctx)._建造菜单选墙后复位视距(ctx))
+        ctx.点击.assert_not_called()
+        ctx.安全返回键.assert_called_once()
+        self.assertTrue(ctx._城墙选中未取消)
+        self.assertGreaterEqual(ctx.识别点击画面.call_count, 2)  # ESC 后再次复核主页
+
+        from 任务流程.世界跳转.到夜世界任务 import 到夜世界任务
+
+        跳转 = 到夜世界任务.__new__(到夜世界任务)
+        跳转.上下文 = ctx
+        跳转.状态文本 = "夜世界"
+        跳转.是否在目标世界 = Mock(return_value=False)
+        ctx.清理主世界活动弹窗 = Mock(return_value=False)
+        ctx.关闭升级详情弹窗 = Mock(return_value=False)
+        self.assertFalse(跳转.执行())
+        跳转.是否在目标世界.assert_not_called()
+        ctx.点击.assert_not_called()
+        self.assertTrue(ctx._夜世界入口暂不可用)
+        self.assertTrue(any("本轮不点击世界入口" in m for m in ctx.状态日志), ctx.状态日志)
+
+    def test_世界跳转前重试取消选中成功后继续(self):
+        ctx = _墙上下文()
+        ctx._城墙选中未取消 = True
+        ctx.刷墙安全中止 = True  # 刷墙残留标志不应阻止世界跳转前的取消选中
+        ctx.op = SimpleNamespace(获取屏幕图像cv=lambda *a, **k: _图("home_max_panned_wall_selected.jpg"))
+        ctx.点击 = Mock(return_value=True)
+        ctx.清理主世界活动弹窗 = Mock(return_value=False)
+        ctx.关闭升级详情弹窗 = Mock(return_value=False)
+        from 任务流程.世界跳转.到夜世界任务 import 到夜世界任务
+
+        跳转 = 到夜世界任务.__new__(到夜世界任务)
+        跳转.上下文 = ctx
+        跳转.状态文本 = "夜世界"
+        跳转.是否在目标世界 = Mock(return_value=True)
+        self.assertTrue(跳转.执行())
+        self.assertFalse(ctx._城墙选中未取消)
+        ctx.点击.assert_called_once()
 
 
 # ---------------------------------------------------------------- 夜世界
@@ -324,6 +455,37 @@ class Test夜世界刷墙预检与复位(unittest.TestCase):
         任务.通过建造菜单选中夜世界城墙.assert_called_once()
         ctx.游戏内拉远视距.assert_called_once_with(次数=5)
         self.assertTrue(any("夜世界刷墙后已拉回最远视距" in m for m in ctx.状态日志), ctx.状态日志)
+
+    def test_夜世界任务安全中止时不缩放(self):
+        ctx, 任务 = self._任务([_ocr项(12, 40, 42, 56, "1/2")])
+
+        def 危险弹窗后中止(*_a, **_k):
+            任务.安全中止 = True  # 升级夜世界城墙.py 危险词/货币不一致分支
+            return False
+
+        任务._升级已选中夜世界城墙 = Mock(side_effect=危险弹窗后中止)
+        任务.执行()
+        ctx.游戏内拉远视距.assert_not_called()
+
+    def test_夜世界刷墙安全中止或页面非主页时不缩放(self):
+        ctx, 任务 = self._任务([_ocr项(12, 40, 42, 56, "1/2")])
+
+        def 上下文中止(*_a, **_k):
+            ctx.刷墙安全中止 = True
+            return False
+
+        任务._升级已选中夜世界城墙 = Mock(side_effect=上下文中止)
+        任务.执行()
+        ctx.游戏内拉远视距.assert_not_called()
+
+        ctx2, 任务2 = self._任务([_ocr项(12, 40, 42, 56, "1/2")])
+        ctx2.识别点击画面 = Mock(side_effect=[
+            SimpleNamespace(页面="夜世界主页", 世界="夜世界", 可信度=0.97),  # 刷墙前确认夜世界主页
+            SimpleNamespace(页面="多按钮弹窗", 世界=None, 可信度=0.9),  # 复位前新帧
+        ])
+        任务2.执行()
+        ctx2.游戏内拉远视距.assert_not_called()
+        ctx2.安全返回键.assert_called_once()
 
     def test_未选中墙时不做多余手势(self):
         ctx, 任务 = self._任务([_ocr项(12, 40, 42, 56, "1/2")])
