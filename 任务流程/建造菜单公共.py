@@ -228,6 +228,73 @@ class 建造菜单公共Mixin:
             )
         return 页面
 
+    def _公共_选墙后复位视距(self, 上下文, 场景: str = "刷墙") -> bool:
+        """从建造菜单选墙后游戏会把镜头拉近到该墙；结束后拉回最远视距并用新帧确认。
+
+        宝石保护或断线/维护中断时不做任何手势，交给恢复流程。
+        """
+        置状态 = getattr(上下文, "置脚本状态", None)
+        日志 = 置状态 if callable(置状态) else (lambda *_a, **_k: None)
+        if bool(getattr(上下文, "_宝石保护已触发", False)) or getattr(
+            self, "_建造菜单中断原因", ""
+        ):
+            日志(f"{场景}后不做视距复位：宝石保护或断线中断已触发，交给恢复流程")
+            return False
+        停止 = getattr(上下文, "停止事件", None)
+        try:
+            if 停止 is not None and 停止.is_set():
+                return False
+        except Exception:
+            pass
+        拉远 = getattr(上下文, "游戏内拉远视距", None)
+        if not callable(拉远):
+            return False
+        try:
+            已复位 = bool(拉远(次数=5))
+        except Exception as 异常:
+            日志(f"{场景}后视距复位失败：{异常}")
+            return False
+        日志(
+            f"{场景}后已拉回最远视距（新帧确认）" if 已复位
+            else f"{场景}后视距复位未确认（游戏内拉远视距未确认生效）"
+        )
+        if 已复位:
+            # 选中墙后底部的“信息/升级”操作条一直留着，会盖住船/世界入口；
+            # 实机 r3 中世界跳转点到了操作条上的“升级”，打开了升级详情窗。
+            # 拉远后点一块外围纯地形（森林/洞穴）取消选中，点击仍走输入护栏。
+            self._公共_点外围地形取消选中(上下文, 场景, 日志)
+        return 已复位
+
+    def _公共_点外围地形取消选中(self, 上下文, 场景: str, 日志) -> bool:
+        获取图 = getattr(getattr(上下文, "op", None), "获取屏幕图像cv", None)
+        点击 = getattr(上下文, "点击", None)
+        if not callable(获取图) or not callable(点击):
+            return False
+        try:
+            try:
+                图像 = 获取图(0, 0, 800, 600, 强制刷新=True)
+            except TypeError:
+                图像 = 获取图(0, 0, 800, 600)
+        except Exception:
+            return False
+        from 任务流程.基础任务框架 import 任务上下文
+
+        已达最远, 地形详情 = 任务上下文.评估最远视距外围地形(图像)
+        点 = 任务上下文.查找外围地形空白点(图像) if 已达最远 else None
+        if 点 is None:
+            日志(f"{场景}后未找到确认是外围地形的空白点，不发送取消选中点击")
+            return False
+        try:
+            结果 = 点击(点[0], 点[1], 延时=300, 是否精确点击=True)
+        except Exception as 异常:
+            日志(f"{场景}后取消选中点击失败：{异常}")
+            return False
+        if 结果 is False:
+            日志(f"{场景}后取消选中点击未被输入护栏接受")
+            return False
+        日志(f"{场景}后已点外围地形{点}取消城墙选中，避免操作条遮挡世界入口")
+        return True
+
     def _公共_获取建造菜单最新画面(self, 上下文):
         op = getattr(上下文, "op", None)
         获取图 = getattr(op, "获取屏幕图像cv", None)

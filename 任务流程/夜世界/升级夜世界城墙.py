@@ -827,22 +827,9 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
         except Exception:
             return None
 
-    def 执行(self) -> bool:
-        self.已升级块数 = 0
-        self.无可用建筑大师 = False
-        self.未找到城墙 = False
-        self.安全中止 = False
-        if hasattr(self.上下文, "刷墙安全中止"):
-            self.上下文.刷墙安全中止 = False
+    _已通过建造菜单选墙 = False
 
-        if self._是否已停止():
-            return False
-        if not self._确认夜世界主页():
-            return False
-        if self._检查建筑大师空闲() is False:
-            return False
-
-        当前优先货币 = self.优先货币
+    def _刷墙循环(self, 当前优先货币) -> None:
         for _轮次 in range(self.最大升级块数):
             if (
                 self._是否已停止()
@@ -853,6 +840,7 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
             self._保活("夜世界满仓刷墙循环")
             if not self.通过建造菜单选中夜世界城墙():
                 break
+            self._已通过建造菜单选墙 = True
             if not self._升级已选中夜世界城墙(优先货币=当前优先货币):
                 break
 
@@ -883,6 +871,30 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
             当前优先货币 = self._选择本轮优先货币(满仓状态)
             if self._检查建筑大师空闲() is False:
                 break
+
+    def 执行(self) -> bool:
+        self.已升级块数 = 0
+        self.无可用建筑大师 = False
+        self.未找到城墙 = False
+        self.安全中止 = False
+        self._已通过建造菜单选墙 = False
+        if hasattr(self.上下文, "刷墙安全中止"):
+            self.上下文.刷墙安全中止 = False
+
+        if self._是否已停止():
+            return False
+        if not self._确认夜世界主页():
+            return False
+        if self._检查建筑大师空闲() is False:
+            return False
+
+        当前优先货币 = self.优先货币
+        try:
+            self._刷墙循环(当前优先货币)
+        finally:
+            if self._已通过建造菜单选墙:
+                # 选墙后镜头被拉近到墙上：不复位会导致随后找不到船/下兵坐标偏移。
+                self._公共_选墙后复位视距(self.上下文, "夜世界刷墙")
 
         数据库 = getattr(self.上下文, "数据库", None)
         if self.已升级块数 > 0 and 数据库 is not None:
