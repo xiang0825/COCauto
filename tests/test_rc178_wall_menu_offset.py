@@ -1,0 +1,236 @@
+"""rc178 回归测试：夜世界与主世界建造菜单城墙定位防偏移、等惯性静止与严禁沿用旧坐标。"""
+
+from __future__ import annotations
+
+import threading
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import cv2
+import numpy as np
+
+from 任务流程.升级城墙 import 城墙升级任务
+from 任务流程.夜世界.升级夜世界城墙 import 升级夜世界城墙任务
+
+
+FIXTURES_DIR = Path(__file__).with_name("fixtures")
+
+
+def _ocr项(x1, y1, x2, y2, 文本, 置信度=0.95):
+    return [[[x1, y1], [x2, y1], [x2, y2], [x1, y2]], 文本, 置信度]
+
+
+def _造纯色帧(值: int) -> np.ndarray:
+    return np.full((600, 800, 3), int(值), dtype=np.uint8)
+
+
+def _造夜世界上下文(帧序列=None):
+    帧索引 = {"i": 0}
+    帧列表 = list(帧序列) if 帧序列 else [_造纯色帧(0)]
+
+    def 获取画面(l=0, t=0, r=800, b=600, *, 强制刷新=False):
+        idx = min(帧索引["i"], len(帧列表) - 1)
+        帧索引["i"] += 1
+        return 帧列表[idx].copy()
+
+    ctx = SimpleNamespace(
+        机器人标志="robot_rc178",
+        停止事件=threading.Event(),
+        数据库=MagicMock(),
+        op=SimpleNamespace(获取屏幕图像cv=获取画面),
+        ocr引擎=MagicMock(),
+        模板识别=MagicMock(),
+        鼠标=None,
+        点击记录=[],
+        安全点击记录=[],
+        滑动记录=[],
+        状态日志=[],
+        心跳记录=[],
+        延时记录=[],
+        页面恢复失败=False,
+    )
+    ctx.置脚本状态 = lambda msg, *a, **kw: ctx.状态日志.append(str(msg))
+    ctx.脚本延时 = lambda ms: ctx.延时记录.append(int(ms))
+    ctx.保活心跳 = lambda reason="": ctx.心跳记录.append(str(reason))
+    ctx.点击 = lambda x, y, 延时=0, 是否精确点击=False: (
+        ctx.点击记录.append((int(x), int(y))) or True
+    )
+    ctx.点击已确认安全按钮 = lambda x, y, 延时=0: (
+        ctx.安全点击记录.append((int(x), int(y))) or True
+    )
+    ctx.滑动屏幕 = lambda p1, p2: ctx.滑动记录.append((p1, p2))
+    ctx.识别点击画面 = lambda 强制=True: SimpleNamespace(
+        页面="夜世界主页", 世界="夜世界", 可信度=0.95
+    )
+    return ctx
+
+
+class TestRc178NightWallMenuOffset(unittest.TestCase):
+    def test_现场fixture存在且误点弹射陷阱弹窗不会被当成城墙(self):
+        before_path = FIXTURES_DIR / "phase4_wall_before.png"
+        after_path = FIXTURES_DIR / "phase4_wall_after.png"
+        self.assertTrue(before_path.exists())
+        self.assertTrue(after_path.exists())
+
+        before_img = cv2.imdecode(np.fromfile(str(before_path), np.uint8), cv2.IMREAD_COLOR)
+        after_img = cv2.imdecode(np.fromfile(str(after_path), np.uint8), cv2.IMREAD_COLOR)
+        self.assertIsNotNone(before_img)
+        self.assertIsNotNone(after_img)
+        self.assertEqual(before_img.shape[:2], (1080, 1920))
+        self.assertEqual(after_img.shape[:2], (1080, 1920))
+
+        # 还原 phase4_wall_after.png 的弹窗文本：确定升至10级吗？/ 弹射陷阱 / 500 000
+        误点弹窗OCR = [
+            _ocr项(310, 20, 490, 55, "确定升至10级吗？"),
+            _ocr项(200, 90, 290, 125, "弹射陷阱"),
+            _ocr项(165, 240, 230, 290, "2天"),
+            _ocr项(340, 490, 460, 540, "500000"),
+        ]
+        # 绝不能被解析为城墙条目
+        self.assertEqual(升级夜世界城墙任务._解析夜世界城墙条目(误点弹窗OCR), [])
+
+        # 且在 _升级已选中夜世界城墙 中必须拒绝点击升级
+        ctx = _造夜世界上下文()
+        任务 = 升级夜世界城墙任务(ctx, 最大升级块数=1, 优先货币="金币")
+        任务.执行OCR识别 = MagicMock(return_value=误点弹窗OCR)
+        self.assertFalse(任务._升级已选中夜世界城墙(优先货币="金币"))
+        self.assertEqual(ctx.点击记录, [])
+        self.assertEqual(ctx.安全点击记录, [])
+
+    def test_夜世界仅命中明确城墙条目并按自身文本框精确中心点击不误点弹射陷阱(self):
+        ctx = _造夜世界上下文()
+        任务 = 升级夜世界城墙任务(ctx, 最大升级块数=1)
+        # 列表同时出现“城墙×5 (50000)”和紧邻下方的“弹射陷阱 (500000)”及伪造高数量非城墙项
+        菜单OCR = [
+            _ocr项(610, 12, 735, 36, "建筑和英雄"),
+            _ocr项(612, 340, 704, 366, "城墙×5"),
+            _ocr项(710, 362, 782, 380, "50000"),
+            _ocr项(612, 392, 718, 418, "弹射陷阱×20"),
+            _ocr项(710, 414, 782, 432, "500000"),
+        ]
+        任务._识别建造菜单 = MagicMock(side_effect=[菜单OCR, []])
+
+        self.assertTrue(任务.通过建造菜单选中夜世界城墙())
+        # 必须精确命中“城墙×5”自身文本框中心 ((612+704)/2=658, (340+366)/2=353)
+        self.assertEqual(ctx.安全点击记录, [(658, 353)])
+        # 确认绝未点到下方弹射陷阱 y=405
+        self.assertLess(ctx.安全点击记录[0][1], 380)
+
+    def test_微调滚动后新帧无城墙绝不沿用滚动前旧坐标(self):
+        ctx = _造夜世界上下文()
+        任务 = 升级夜世界城墙任务(ctx, 最大升级块数=1)
+        # 第1帧：城墙出现在底部 y=488（触发 >470 微调上滑）
+        底部旧帧OCR = [
+            _ocr项(610, 12, 735, 36, "建筑和英雄"),
+            _ocr项(614, 476, 706, 500, "城墙×5"),
+            _ocr项(710, 498, 780, 514, "50000"),
+        ]
+        # 微调滚动后第2帧：旧位置 y=488 已变成“弹射陷阱”，城墙滑出或暂未识别到
+        微调后无城墙OCR = [
+            _ocr项(610, 12, 735, 36, "建筑和英雄"),
+            _ocr项(614, 476, 714, 500, "弹射陷阱"),
+            _ocr项(710, 498, 780, 514, "500000"),
+        ]
+        # 继续下一轮（同内容停手）+ 关闭菜单检查
+        任务._识别建造菜单 = MagicMock(
+            side_effect=[底部旧帧OCR, 微调后无城墙OCR, 微调后无城墙OCR, []]
+        )
+
+        self.assertFalse(任务.通过建造菜单选中夜世界城墙())
+        # 绝不能沿用滚动前旧坐标 (660, 488) 去点弹射陷阱！
+        self.assertEqual(ctx.安全点击记录, [])
+
+    def test_滚动后等待惯性停止再OCR且点击前位移自动用新帧重定位(self):
+        # 帧序列说明：
+        # 1) 打开菜单时 _识别建造菜单 取帧0 (值10) -> 未见城墙 -> 触发滑动
+        # 2) 滑动后 _等待建造菜单静止：
+        #    初帧1 (值20) -> 复检帧2 (值50，仍在滑) -> 复检帧3 (值80，仍在滑) -> 复检帧4 (值80，已静止!)
+        # 3) 滑动后 _识别建造菜单 取帧5 (值80) -> 识别到城墙在旧坐标 y=380
+        # 4) 点击前 _确认建造菜单条目稳定 取帧6 (值120，OCR期间列表又回弹位移!)
+        #    -> 触发重新 _等待建造菜单静止：帧7 (值120) -> 帧8 (值120，静止)
+        #    -> 重新 _识别建造菜单 取帧9 (值120) -> 识别到城墙在新坐标 y=320
+        # 5) 点击前再次核验帧10 (值120，与帧9一致 -> 静止通过!)
+        # 6) 关闭菜单 _识别建造菜单 取帧11 (值120) -> OCR 返回 []
+        帧序列 = [
+            _造纯色帧(10),
+            _造纯色帧(20),
+            _造纯色帧(50),
+            _造纯色帧(80),
+            _造纯色帧(80),
+            _造纯色帧(80),
+            _造纯色帧(120),
+            _造纯色帧(120),
+            _造纯色帧(120),
+            _造纯色帧(120),
+            _造纯色帧(120),
+            _造纯色帧(120),
+        ]
+        ctx = _造夜世界上下文(帧序列=帧序列)
+        任务 = 升级夜世界城墙任务(ctx, 最大升级块数=1)
+
+        # 注意：ocr引擎接收的是裁剪后的 ROI（相对坐标，需加上 建造菜单区域 左=585, 上=0）
+        def _roi项(x1, y1, x2, y2, 文本):
+            return _ocr项(x1 - 585, y1, x2 - 585, y2, 文本)
+
+        ocr返回值 = [
+            ([_roi项(610, 12, 735, 36, "建筑和英雄"), _roi项(612, 160, 710, 186, "双管加农炮")], None),
+            ([_roi项(610, 12, 735, 36, "建筑和英雄"), _roi项(616, 368, 704, 392, "城墙×5"), _roi项(710, 390, 780, 406, "50000")], None),
+            ([_roi项(610, 12, 735, 36, "建筑和英雄"), _roi项(616, 308, 704, 332, "城墙×5"), _roi项(710, 330, 780, 346, "50000")], None),
+            ([], None),
+        ]
+        mock_ocr = MagicMock(side_effect=ocr返回值)
+        任务.__dict__["ocr引擎"] = mock_ocr
+
+        self.assertTrue(任务.通过建造菜单选中夜世界城墙())
+        # 必须点击最新鲜稳定帧的精确中心 (660, 320)，而不是漂移前的 (660, 380)！
+        self.assertEqual(ctx.安全点击记录, [(660, 320)])
+        self.assertEqual(mock_ocr.call_count, 4)
+
+
+class TestRc178MainWallMenuOffset(unittest.TestCase):
+    def test_主世界建造菜单微调后新帧无城墙不沿用旧坐标且位移后用新帧重定位(self):
+        # 场景1：微调后新帧无城墙，绝不沿用滚动前旧坐标
+        ctx1 = _造夜世界上下文()
+        任务1 = 城墙升级任务(ctx1)
+        旧帧 = [
+            _ocr项(610, 12, 735, 36, "建筑和英雄"),
+            _ocr项(614, 476, 706, 500, "城墙×20"),
+            _ocr项(710, 498, 780, 514, "1000000"),
+        ]
+        微调后无城墙 = [
+            _ocr项(610, 12, 735, 36, "建筑和英雄"),
+            _ocr项(614, 476, 714, 500, "迫击炮"),
+        ]
+        任务1._识别建造菜单 = MagicMock(side_effect=[旧帧, 微调后无城墙, 微调后无城墙, []])
+        self.assertFalse(任务1.通过建造菜单选中城墙(ctx1))
+        self.assertEqual(ctx1.安全点击记录, [])
+
+        # 场景2：OCR 期间列表位移，点击前用最新鲜一帧重新 OCR 并按新帧坐标点击
+        帧序列 = [
+            _造纯色帧(30),  # 初次 OCR 帧
+            _造纯色帧(90),  # 点击前复核发现位移！
+            _造纯色帧(90),  # 等待静止初帧
+            _造纯色帧(90),  # 等待静止复检帧（已静止）
+            _造纯色帧(90),  # 重 OCR 帧
+            _造纯色帧(90),  # 再次复核（静止通过）
+            _造纯色帧(90),  # 关闭菜单检查
+        ]
+        ctx2 = _造夜世界上下文(帧序列=帧序列)
+        任务2 = 城墙升级任务(ctx2)
+
+        def _roi项(x1, y1, x2, y2, 文本):
+            return _ocr项(x1 - 585, y1, x2 - 585, y2, 文本)
+
+        任务2.__dict__["ocr引擎"] = MagicMock(side_effect=[
+            ([_roi项(610, 12, 735, 36, "建筑和英雄"), _roi项(616, 368, 704, 392, "城墙×20"), _roi项(710, 390, 780, 406, "1000000")], None),
+            ([_roi项(610, 12, 735, 36, "建筑和英雄"), _roi项(616, 288, 704, 312, "城墙×20"), _roi项(710, 310, 780, 326, "1000000")], None),
+            ([], None),
+        ])
+        self.assertTrue(任务2.通过建造菜单选中城墙(ctx2))
+        self.assertEqual(ctx2.安全点击记录, [(660, 300)])
+
+
+if __name__ == "__main__":
+    unittest.main()
