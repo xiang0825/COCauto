@@ -32,11 +32,17 @@ import numpy as np
 继续按钮区域 = (280, 460, 520, 570)       # 800×600 下奖励页底部居中绿色“繼續”按钮范围（实测约 327..458, 487..543）
 继续按钮等待秒 = 10.0
 回主世界等待秒 = 15.0
-危险文字 = (
+from 工具包.商店安全词 import (
+    _规范文本 as _规范危险文本,
+    匹配商店付费危险词,
+    商店付费危险词_规范,
+)
+
+危险文字 = tuple(dict.fromkeys((
     "寶石", "宝石", "購買", "购买", "商店", "立即完成",
     "充值", "儲值", "特惠", "禮包", "礼包",
     "gem", "gems", "shop", "buy", "store",
-)
+) + 商店付费危险词_规范))
 
 
 def 识别宝箱页(图像) -> int | None:
@@ -168,7 +174,11 @@ def 定位继续按钮(OCR结果) -> tuple[int, int] | None:
         项 for 项 in (OCR结果 or [])
         if isinstance(项, (list, tuple)) and len(项) >= 2
     ]
-    if any(字 in str(项[1]).lower() for 项 in 有效项 for 字 in 危险文字):
+    if any(
+        any(字 in _规范危险文本(项[1]) for 字 in 危险文字)
+        or 匹配商店付费危险词(项[1]) is not None
+        for 项 in 有效项
+    ):
         return None
     for 项 in 有效项:
         if any(字 in str(项[1]) for 字 in 继续按钮文字):

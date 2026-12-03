@@ -5,6 +5,7 @@ import importlib
 import os
 import queue
 import random
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -145,6 +146,19 @@ class 任务上下文:
     宝箱领奖危险词 = (
         "宝石", "购买", "商店", "立即完成", "充值",
         "特惠", "礼包", "gem", "gems", "shop", "buy", "store",
+    )
+    商店危险页关键词 = (
+        "商店", "声望商店", "聲望商店", "排位声望", "超级奖牌", "超級獎牌",
+        "奖牌兑换", "獎牌兌換", "制作通行证", "製作通行證", "craftpass",
+        "黄金令牌", "黃金令牌", "goldpass", "限时特惠", "限時特惠",
+        "矿石礼包", "礦石禮包", "礼包", "禮包", "特惠", "充值", "儲值",
+        "免费", "免費", "free", "store", "shop", "bundle", "offer",
+        "medal", "trader", "usd",
+    )
+    _商店法币价格正则 = re.compile(
+        r"(?:[$¥￥€£]|usd|rmb|cny|hkd|twd)\s*\d+(?:[.,]\d+)?"
+        r"|\d+(?:[.,]\d+)?\s*(?:usd|美元|人民币)",
+        re.IGNORECASE,
     )
 
     def 请求任务计划等待(self, 秒数: float, 原因: str = "") -> None:
@@ -675,6 +689,101 @@ class 任务上下文:
     最远视距右侧地形最低占比 = 0.18
     最远视距左侧地形最低占比 = 0.10
     最远视距无变化最低相关 = 0.85
+    _默认最远视距外围地形参数 = {
+        "绿草外围地形": {
+            "启用": True,
+            "森林": {"H": [44, 75], "S": [145, 255], "V": [0, 175]},
+            "海水": {"H": [85, 104], "S": [130, 255], "V": [110, 255]},
+            "洞穴": {"H": [100, 125], "S": [120, 255], "V": [0, 140]},
+            "松林": {"H": [60, 95], "S": [85, 160], "V": [30, 85]},
+        },
+        "雪景外围地形": {
+            "启用": False,
+            "雪地": {"H": [0, 179], "S": [0, 65], "V": [165, 255]},
+            "冰面": {"H": [88, 125], "S": [18, 95], "V": [145, 255]},
+            "礼物高饱和阈值": 110,
+            "空白块高饱和最大占比": 0.02,
+        },
+    }
+    最远视距外围地形参数 = {
+        "绿草外围地形": {
+            "启用": True,
+            "森林": {"H": [44, 75], "S": [145, 255], "V": [0, 175]},
+            "海水": {"H": [85, 104], "S": [130, 255], "V": [110, 255]},
+            "洞穴": {"H": [100, 125], "S": [120, 255], "V": [0, 140]},
+            "松林": {"H": [60, 95], "S": [85, 160], "V": [30, 85]},
+        },
+        "雪景外围地形": {
+            "启用": False,
+            "雪地": {"H": [0, 179], "S": [0, 65], "V": [165, 255]},
+            "冰面": {"H": [88, 125], "S": [18, 95], "V": [145, 255]},
+            "礼物高饱和阈值": 110,
+            "空白块高饱和最大占比": 0.02,
+        },
+    }
+
+    @classmethod
+    def _读取外围地形配置(cls) -> dict:
+        """读取外置外围地形参数；结构缺失或损坏时安全回退内置默认值。"""
+        默认 = cls._默认最远视距外围地形参数
+        原始 = getattr(cls, "最远视距外围地形参数", None)
+        if not isinstance(原始, dict):
+            原始 = {}
+
+        def _取区间(组: dict, 默组: dict, 键: str) -> tuple[int, int, int, int, int, int]:
+            默项 = 默组[键]
+            项 = 组.get(键) if isinstance(组.get(键), dict) else {}
+
+            def _对(通道: str) -> tuple[int, int]:
+                默对 = 默项[通道]
+                值 = 项.get(通道)
+                if (
+                    isinstance(值, (list, tuple))
+                    and len(值) == 2
+                    and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in 值)
+                ):
+                    return int(值[0]), int(值[1])
+                return int(默对[0]), int(默对[1])
+
+            h0, h1 = _对("H")
+            s0, s1 = _对("S")
+            v0, v1 = _对("V")
+            return h0, h1, s0, s1, v0, v1
+
+        绿草原始 = 原始.get("绿草外围地形") if isinstance(原始.get("绿草外围地形"), dict) else {}
+        绿草默 = 默认["绿草外围地形"]
+        雪景原始 = 原始.get("雪景外围地形") if isinstance(原始.get("雪景外围地形"), dict) else {}
+        雪景默 = 默认["雪景外围地形"]
+
+        def _取数(字典: dict, 键: str, 默值: float) -> float:
+            值 = 字典.get(键)
+            if isinstance(值, (int, float)) and not isinstance(值, bool):
+                return float(值)
+            return float(默值)
+
+        return {
+            "绿草启用": bool(绿草原始.get("启用", 绿草默["启用"])),
+            "森林": _取区间(绿草原始, 绿草默, "森林"),
+            "海水": _取区间(绿草原始, 绿草默, "海水"),
+            "洞穴": _取区间(绿草原始, 绿草默, "洞穴"),
+            "松林": _取区间(绿草原始, 绿草默, "松林"),
+            "雪景启用": bool(雪景原始.get("启用", 雪景默["启用"])),
+            "雪地": _取区间(雪景原始, 雪景默, "雪地"),
+            "冰面": _取区间(雪景原始, 雪景默, "冰面"),
+            "礼物高饱和阈值": int(_取数(雪景原始, "礼物高饱和阈值", 雪景默["礼物高饱和阈值"])),
+            "空白块高饱和最大占比": _取数(
+                雪景原始, "空白块高饱和最大占比", 雪景默["空白块高饱和最大占比"]
+            ),
+        }
+
+    @staticmethod
+    def _区间掩码(色相, 饱和, 明度, 区间: tuple[int, int, int, int, int, int]):
+        h0, h1, s0, s1, v0, v1 = 区间
+        return (
+            (色相 >= h0) & (色相 <= h1)
+            & (饱和 >= s0) & (饱和 <= s1)
+            & (明度 >= v0) & (明度 <= v1)
+        )
 
     @classmethod
     def _最远视距外围地形掩码(cls, 屏幕图像):
@@ -684,12 +793,21 @@ class 任务上下文:
         色相 = hsv[..., 0].astype(np.int16)
         饱和 = hsv[..., 1].astype(np.int16)
         明度 = hsv[..., 2].astype(np.int16)
-        森林 = (色相 >= 44) & (色相 <= 75) & (饱和 >= 145) & (明度 <= 175)
-        海水 = (色相 >= 85) & (色相 <= 104) & (饱和 >= 130) & (明度 >= 110)
-        洞穴 = (色相 >= 100) & (色相 <= 125) & (饱和 >= 120) & (明度 <= 140)
-        # 夜世界另一种场景（实机 rc179 重连后）：暗色松林，色相偏青、饱和与明度都低。
-        松林 = (色相 >= 60) & (色相 <= 95) & (饱和 >= 85) & (饱和 <= 160) & (明度 >= 30) & (明度 <= 85)
-        地形 = (森林 | 海水 | 洞穴 | 松林).astype(np.uint8)
+        配置 = cls._读取外围地形配置()
+        地形布尔 = np.zeros(色相.shape, dtype=bool)
+        if 配置["绿草启用"]:
+            森林 = cls._区间掩码(色相, 饱和, 明度, 配置["森林"])
+            海水 = cls._区间掩码(色相, 饱和, 明度, 配置["海水"])
+            洞穴 = cls._区间掩码(色相, 饱和, 明度, 配置["洞穴"])
+            # 夜世界另一种场景（实机 rc179 重连后）：暗色松林，色相偏青、饱和与明度都低。
+            松林 = cls._区间掩码(色相, 饱和, 明度, 配置["松林"])
+            地形布尔 |= 森林 | 海水 | 洞穴 | 松林
+        if 配置["雪景启用"]:
+            雪地 = cls._区间掩码(色相, 饱和, 明度, 配置["雪地"])
+            冰面 = cls._区间掩码(色相, 饱和, 明度, 配置["冰面"])
+            # 雪地掩码严格排除高饱和彩点（Winter Hunt 礼物/彩带装饰）。
+            地形布尔 |= (雪地 | 冰面) & (饱和 < 配置["礼物高饱和阈值"])
+        地形 = 地形布尔.astype(np.uint8)
         有效 = np.ones_like(地形)
         for x1, y1, x2, y2 in cls._最远视距HUD区域:
             有效[y1:y2, x1:x2] = 0
@@ -726,6 +844,13 @@ class 任务上下文:
             return None
         try:
             地形, 有效 = cls._最远视距外围地形掩码(屏幕图像)
+            配置 = cls._读取外围地形配置()
+            高饱和图 = None
+            高饱和上限 = float(配置["空白块高饱和最大占比"])
+            if 配置["雪景启用"]:
+                缩图 = cv2.resize(屏幕图像, (800, 600), interpolation=cv2.INTER_AREA)
+                原饱和 = cv2.cvtColor(缩图, cv2.COLOR_BGR2HSV)[..., 1]
+                高饱和图 = (原饱和 >= int(配置["礼物高饱和阈值"])).astype(np.uint8)
         except Exception:
             return None
         for 窗口名, 最低纯度 in (("上", 0.98), ("右", 0.98), ("上", 0.93), ("右", 0.93)):
@@ -737,6 +862,10 @@ class 任务上下文:
                     块有效 = 有效[y - 18:y + 18, x - 18:x + 18]
                     if 块有效.min() == 0 or 块.mean() < 最低纯度:
                         continue
+                    if 高饱和图 is not None:
+                        彩点占比 = float(高饱和图[y - 18:y + 18, x - 18:x + 18].mean())
+                        if 彩点占比 > 高饱和上限:
+                            continue
                     评分 = float(块.std()) * 100 + abs(x - 400) / 50
                     if 最佳 is None or 评分 < 最佳[0]:
                         最佳 = (评分, x, y)
@@ -1448,11 +1577,12 @@ class 任务上下文:
         全部文本 = "".join(文本 for 文本, _ in 规范项)
         # “立即完成/使用宝石/商店”优先级最高，哪怕 OCR 同时误识别出
         # “升级完成”，也绝不能自动点击。
-        危险词 = (
+        危险词 = tuple(dict.fromkeys((
             "宝石", "商店", "购买", "补充", "使用宝石", "花费宝石",
             "立即完成", "立即升级", "gems", "shop", "buy", "finishnow",
-        )
-        if any(词 in 全部文本 for 词 in 危险词):
+        ) + 商店付费危险词_规范))
+        规范全部文本 = _规范商店危险文本(全部文本)
+        if any(词 in 规范全部文本 for 词 in 危险词) or 匹配商店付费危险词(全部文本) is not None:
             return None
 
         完成词 = (
@@ -1731,12 +1861,21 @@ class 任务上下文:
                 return False
             OCR返回 = self.获取OCR引擎()(屏幕)
             OCR结果 = OCR返回[0] if isinstance(OCR返回, tuple) else OCR返回
-            文本 = "".join(
-                str(项[1])
-                for 项 in (OCR结果 or [])
+            有效OCR项 = [
+                项 for 项 in (OCR结果 or [])
                 if isinstance(项, (list, tuple)) and len(项) > 1
+            ]
+            文本 = "".join(str(项[1]) for 项 in 有效OCR项).replace(" ", "").replace("\n", "")
+            # 排除背景主页右侧常驻“商店”按钮文字（仅限精确“商店”二字落于右侧 HUD 区），
+            # 防止夜世界胜利之星弹窗背景露出右侧“商店”图标时被误拦。
+            去HUD文本 = "".join(
+                str(项[1]) for 项 in 有效OCR项 if not 是否右侧常驻商店HUD项(项)
             ).replace(" ", "").replace("\n", "")
-            危险词 = next((词 for 词 in self.星级奖励危险词 if 词 in 文本), None)
+            规范文本 = _规范商店危险文本(去HUD文本)
+            危险词 = next(
+                (词 for 词 in self.星级奖励危险词 if _规范商店危险文本(词) in 规范文本),
+                None,
+            ) or 匹配商店付费危险词(去HUD文本)
             if 危险词 is not None:
                 self.页面恢复失败 = True
                 self.置脚本状态(
@@ -2489,8 +2628,11 @@ class 任务上下文:
         for 项 in 项目:
             规范文本 = cls._规范宝箱领奖OCR文本(项[1])
             for 危险词 in cls.宝箱领奖危险词:
-                if 危险词 in 规范文本:
+                if _规范商店危险文本(危险词) in _规范商店危险文本(项[1]) or 危险词 in 规范文本:
                     return False, f"命中危险词:{危险词}"
+            商店命中 = 匹配商店付费危险词(项[1])
+            if 商店命中 is not None:
+                return False, f"命中危险词:{商店命中}"
 
         for 项 in 项目:
             规范文本 = cls._规范宝箱领奖OCR文本(项[1])
@@ -4504,6 +4646,28 @@ class 任务上下文:
                     命中坐标 = 参考坐标
                     break
             else:
+                if 页面名称 in {"未知", "多按钮弹窗", "活动弹窗", ""}:
+                    命中商店页, 商店原因 = self._检测无宝石商店危险页(屏幕图像)
+                    if 命中商店页:
+                        self._宝石保护已触发 = True
+                        self.置脚本状态(
+                            f"[安全拦截] 识别到无宝石图标商店/礼包危险页面（{商店原因}），"
+                            "禁止点击页面内任何按钮，仅尝试安全退出"
+                        )
+                        已回主页面 = self._宝石保护发送ESC并确认主页面()
+                        if 已回主页面:
+                            self._宝石保护已触发 = False
+                            self.页面恢复失败 = False
+                            self.置脚本状态(
+                                "[安全拦截] 已退出商店/礼包危险页面并确认回到主世界主页；"
+                                "取消本次点击，继续后续任务"
+                            )
+                        else:
+                            self.页面恢复失败 = True
+                            self.置脚本状态(
+                                "[安全拦截] ESC后未确认主世界主页，禁止后续点击，等待人工检查"
+                            )
+                        return True
                 return False
 
             if not 命中模板 or 命中坐标 is None:
@@ -4538,6 +4702,75 @@ class 任务上下文:
             # 点击会按节流窗口再次检查。真正命中模板时仍然是强制拦截。
             self.置脚本状态(f"[安全拦截] 宝石页面识别暂时失败：{异常}")
             return False
+
+    def _检测无宝石商店危险页(self, 屏幕图像) -> tuple[bool, str]:
+        """宝石模板未命中时的商店/礼包/通行证/兑换页 OCR 兜底识别。"""
+        if (
+            getattr(self, "_战斗中", False)
+            or 屏幕图像 is None
+            or not hasattr(屏幕图像, "shape")
+            or getattr(屏幕图像, "size", 0) == 0
+        ):
+            return False, ""
+        获取OCR = getattr(self, "获取OCR引擎", None)
+        if not callable(获取OCR):
+            return False, ""
+        try:
+            引擎 = 获取OCR()
+            if 引擎 is None:
+                return False, ""
+            try:
+                返回 = 引擎(屏幕图像, use_cls=False)
+            except TypeError:
+                返回 = 引擎(屏幕图像)
+            结果 = 返回[0] if isinstance(返回, tuple) else 返回
+        except Exception:
+            return False, ""
+
+        关键词_规范 = tuple(
+            dict.fromkeys(
+                _规范商店危险文本(词)
+                for 词 in (getattr(self, "商店危险页关键词", ()) or ())
+                if _规范商店危险文本(词)
+            )
+        )
+        for 项 in 结果 or []:
+            if not isinstance(项, (list, tuple)) or len(项) < 2:
+                continue
+            if 是否右侧常驻商店HUD项(项):
+                continue
+            原始 = str(项[1] or "")
+            if not 原始.strip():
+                continue
+            法币命中 = self._商店法币价格正则.search(原始)
+            if 法币命中:
+                return True, f"法币价格:{法币命中.group(0)}"
+            规范 = _规范商店危险文本(原始)
+            for 词 in 关键词_规范:
+                if 词 in 规范:
+                    return True, f"商店关键词:{词}"
+            付费命中 = 匹配商店付费危险词(原始)
+            if 付费命中 is not None:
+                return True, f"商店危险词:{付费命中}"
+        return False, ""
+
+    def _主世界商店入口禁点(self, x: int, y: int, *, 允许菜单内点击: bool = False) -> bool:
+        """主世界主页下禁止点击右侧商店入口与 FREE 红点禁区。"""
+        if (
+            允许菜单内点击
+            or getattr(self, "_战斗中", False)
+            or getattr(self, "_建造菜单内安全点击中", False)
+            or getattr(self, "_部落竞赛面板已确认", False)
+            or getattr(self, "_军队编辑中", False)
+        ):
+            return False
+        页面结果 = getattr(self, "_最近点击页面结果", None)
+        if 页面结果 is None or getattr(页面结果, "页面", "") != "主世界主页":
+            return False
+        from 任务流程.世界跳转.新版界面坐标 import 主世界商店入口禁区, 锚定
+
+        x1, y1, x2, y2 = 锚定(主世界商店入口禁区)
+        return x1 <= int(x) <= x2 and y1 <= int(y) <= y2
 
     @staticmethod
     def _多尺度匹配宝石图标(
@@ -5130,7 +5363,7 @@ class 任务上下文:
             if 等待秒数 > 0:
                 self.停止事件.wait(timeout=等待秒数)
 
-    def 点击(self,x,y,延时=None,是否精确点击=False):
+    def 点击(self,x,y,延时=None,是否精确点击=False,允许菜单内点击=False):
         停止事件 = getattr(self, "停止事件", None)
         if 停止事件 is not None and 停止事件.is_set():
             return False
@@ -5189,6 +5422,12 @@ class 任务上下文:
         # 加随机偏移
         x = random.randint(x - 随机半径, x + 随机半径)
         y = random.randint(y - 随机半径, y + 随机半径)
+
+        if self._主世界商店入口禁点(x, y, 允许菜单内点击=允许菜单内点击):
+            self.置脚本状态(
+                f"[安全拦截] 主世界主页禁止点击右侧商店/FREE红点禁区({x},{y})"
+            )
+            return False
 
         if self._结算后回营区禁点(x, y):
             self.置脚本状态(
@@ -5544,6 +5783,17 @@ class 基础任务(ABC):
             return []
 
 
+from 工具包.商店安全词 import (
+    _规范文本 as _规范商店危险文本,
+    匹配商店付费危险词,
+    商店付费危险词_规范,
+    是否右侧常驻商店HUD项,
+)
+
+任务上下文.宝箱领奖危险词 = tuple(dict.fromkeys(任务上下文.宝箱领奖危险词 + 商店付费危险词_规范))
+任务上下文.星级奖励危险词 = tuple(dict.fromkeys(任务上下文.星级奖励危险词 + 商店付费危险词_规范))
+
 from 工具包.识别参数 import 应用识别参数 as _应用识别参数
 
 _应用识别参数(任务上下文, "弹窗")
+_应用识别参数(任务上下文, "主页")

@@ -15,6 +15,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 
+from 工具包.商店安全词 import (
+    _规范文本 as _规范危险文本,
+    匹配商店付费危险词,
+    商店付费危险词_规范,
+)
 from 工具包.识别参数 import 资源候选目录
 
 资源子目录 = Path("资源") / "日常"
@@ -23,11 +28,11 @@ from 工具包.识别参数 import 资源候选目录
 # 日常点击临时替换鼠标安全回调时使用；可重入，保证“换→点→还原”整段串行。
 _鼠标回调替换锁 = threading.RLock()
 
-# 任何日常任务都绝不点击含这些字的按钮：花宝石、购买、跳过、重置、加速。
-危险词 = (
+# 任何日常任务都绝不点击含这些字的按钮：花宝石、购买、跳过、重置、加速、商店付费/通行证/兑换。
+危险词 = tuple(dict.fromkeys((
     "宝石", "寶石", "购买", "購買", "跳过", "跳過", "重置", "加速",
     "立即完成", "商店", "充值", "gem", "buy", "skip", "boost",
-)
+) + 商店付费危险词_规范))
 
 
 def 查找日常参数文件(名称: str, 候选目录: Iterable[Path] | None = None) -> Path | None:
@@ -86,8 +91,11 @@ def 已校准(参数: dict) -> bool:
 
 
 def 含危险词(文本: Any) -> bool:
-    规范 = str(文本 or "").replace(" ", "").lower()
-    return any(词.lower() in 规范 for 词 in 危险词)
+    原始 = str(文本 or "")
+    规范 = _规范危险文本(原始)
+    if any(_规范危险文本(词) in 规范 for 词 in 危险词):
+        return True
+    return 匹配商店付费危险词(原始) is not None
 
 
 def 今天(现在: float | None = None) -> str:
