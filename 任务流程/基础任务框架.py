@@ -292,6 +292,16 @@ class 任务上下文:
 
             检测器 = 线程安全YOLO检测器()
             self._共享YOLO检测器 = 检测器
+            # rc180 P1：记录本次实际使用的执行后端（CoreML 自检结果或 CPU 回退原因）。
+            说明 = str(getattr(type(检测器), "最近后端说明", "") or "")
+            if 说明 and 说明 != getattr(self, "_上次YOLO后端说明", None):
+                self._上次YOLO后端说明 = 说明
+                日志 = getattr(self, "置脚本状态", None)
+                if callable(日志):
+                    try:
+                        日志(f"[性能] {说明}")
+                    except Exception:
+                        pass
         self.标记模型使用("YOLO")
         return 检测器
 

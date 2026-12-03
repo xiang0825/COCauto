@@ -61,7 +61,7 @@ def 收集数据文件(目录, 扩展名=None):
 数据文件 += 收集数据文件("资源", 扩展名={".json", ".png", ".bmp"})
 数据文件 += 收集数据文件(
     "模块",
-    扩展名={".yaml", ".yml", ".json", ".onnx", ".png", ".bmp", ".txt", ".dict"},
+    扩展名={".yaml", ".yml", ".json", ".onnx", ".png", ".jpg", ".bmp", ".txt", ".dict"},
 )
 数据文件 += collect_data_files("certifi")
 

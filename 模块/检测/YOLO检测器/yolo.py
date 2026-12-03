@@ -1,3 +1,5 @@
+import logging
+import os
 import threading
 import time
 from pathlib import Path
@@ -7,6 +9,8 @@ import numpy as np
 from io import BytesIO
 import onnxruntime
 from PIL import Image
+
+from 模块 import 性能计数器 as _性能
 
 np.set_printoptions(precision=4)
 
@@ -173,6 +177,17 @@ class ONNX推理模型:
 
     def __init__(self, 模型路径):
         self.模型路径 = str(模型路径)
+        self.执行后端 = "CPU"
+        self.推理会话 = onnxruntime.InferenceSession(
+            self.模型路径,
+            sess_options=self._创建会话选项(),
+            providers=["CPUExecutionProvider"],
+        )
+        self.输入名称 = self.获取输入名称()
+        self.输出名称 = self.获取输出名称()
+
+    @staticmethod
+    def _创建会话选项():
         # ONNX Runtime 默认会按 CPU 核数创建线程池并启用内存 arena。
         # 长时间运行的模拟器通常只需要一张 800×600 截图的单次检测，
         # 默认配置会造成不必要的 CPU 抢占、线程栈和 native 内存常驻。
@@ -186,13 +201,7 @@ class ONNX推理模型:
         会话选项.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_ENABLE_ALL
         会话选项.intra_op_num_threads = 1
         会话选项.inter_op_num_threads = 1
-        self.推理会话 = onnxruntime.InferenceSession(
-            self.模型路径,
-            sess_options=会话选项,
-            providers=["CPUExecutionProvider"],
-        )
-        self.输入名称 = self.获取输入名称()
-        self.输出名称 = self.获取输出名称()
+        return 会话选项
 
     def 获取输入名称(self):
         return [输入节点.name for 输入节点 in self.推理会话.get_inputs()]
@@ -369,7 +378,166 @@ class 线程安全YOLO检测器(ONNX推理模型):
             self.模型尺寸 = 640
             self.类别列表 = 类别列表
             self.类别数量 = len(类别列表)
+            self._尝试启用CoreML()
+            _性能.全局计数器.设置附加("YOLO", "后端", self.执行后端)
             self._已初始化 = True
+
+    # ------------------------------------------------------------------ rc180 P1
+    # CoreML 执行后端：只在 macOS arm64 上尝试；MLProgram + ALL 在 196 张实机截图上
+    # 与 CPU 的框完全一致（NeuralNetwork/ANE、CPUAndGPU 有差异，不采用）。启动时用
+    # 随包附带的真实截图做一致性自检，不一致或任何异常都保持 CPU。Windows 不变。
+    自检坐标容差像素 = 2
+    自检置信度容差 = 0.01
+    _CoreML自检缓存: dict = {}  # (模型路径, 模型摘要) -> (是否通过, 说明)
+    最近后端说明 = ""
+
+    @staticmethod
+    def _CoreML可用() -> bool:
+        import platform
+        import sys
+
+        if sys.platform != "darwin" or platform.machine() != "arm64":
+            return False
+        if os.environ.get("COCAUTO_YOLO_EP", "").strip().lower() == "cpu":
+            return False
+        try:
+            return "CoreMLExecutionProvider" in onnxruntime.get_available_providers()
+        except Exception:
+            return False
+
+    @staticmethod
+    def _模型摘要(模型路径: str) -> str:
+        import hashlib
+
+        摘要 = hashlib.sha256()
+        with open(模型路径, "rb") as 文件:
+            for 块 in iter(lambda: 文件.read(1 << 20), b""):
+                摘要.update(块)
+        return 摘要.hexdigest()[:16]
+
+    @staticmethod
+    def _CoreML缓存目录(模型摘要: str) -> str | None:
+        """编译缓存按模型摘要分目录：模型更新后不会误用旧编译结果。"""
+        try:
+            from 工具包.运行路径 import 获取macOS数据根目录
+
+            目录 = 获取macOS数据根目录(创建=True) / "模型缓存" / f"yolo-coreml-{模型摘要}"
+            目录.mkdir(parents=True, exist_ok=True)
+            return str(目录)
+        except Exception:
+            return None
+
+    @staticmethod
+    def 自检帧路径列表() -> list[Path]:
+        目录 = Path(__file__).parent / "自检帧"
+        return sorted(目录.glob("*.jpg")) + sorted(目录.glob("*.png"))
+
+    def _创建CoreML会话(self, 缓存目录: str | None):
+        选项 = {"ModelFormat": "MLProgram", "MLComputeUnits": "ALL"}
+        if 缓存目录:
+            选项["ModelCacheDirectory"] = 缓存目录
+        会话选项 = self._创建会话选项()
+        # CoreML 不支持的个别算子（Reshape 大维度）会回落 CPU 分区，这是预期行为；
+        # 屏蔽 onnxruntime 的逐算子警告，避免每次启动刷屏。
+        会话选项.log_severity_level = 3
+        return onnxruntime.InferenceSession(
+            self.模型路径,
+            sess_options=会话选项,
+            providers=[("CoreMLExecutionProvider", 选项), "CPUExecutionProvider"],
+        )
+
+    @classmethod
+    def 比较检测结果(cls, 基准: list, 候选: list) -> tuple[bool, str]:
+        """同类别、同数量、坐标差 ≤2px、置信度差 ≤0.01 视为一致。"""
+        if len(基准) != len(候选):
+            return False, f"框数不同 {len(基准)}≠{len(候选)}"
+
+        def 键(项):
+            return (str(项["类别名称"]), *[int(v) for v in 项["裁剪坐标"]])
+
+        甲 = sorted(基准, key=键)
+        乙 = sorted(候选, key=键)
+        for 项甲, 项乙 in zip(甲, 乙):
+            if 项甲["类别名称"] != 项乙["类别名称"]:
+                return False, f"类别不同 {项甲['类别名称']}≠{项乙['类别名称']}"
+            坐标差 = max(abs(int(a) - int(b)) for a, b in zip(项甲["裁剪坐标"], 项乙["裁剪坐标"]))
+            if 坐标差 > cls.自检坐标容差像素:
+                return False, f"坐标差 {坐标差}px"
+            置信差 = abs(float(项甲["置信度"]) - float(项乙["置信度"]))
+            if 置信差 > cls.自检置信度容差:
+                return False, f"置信度差 {置信差:.3f}"
+        return True, "一致"
+
+    def _一致性自检(self, CPU会话, CoreML会话) -> tuple[bool, str]:
+        帧列表 = self.自检帧路径列表()
+        if not 帧列表:
+            return False, "缺少自检帧"
+        总框数 = 0
+        for 路径 in 帧列表:
+            图像 = cv2.imdecode(np.fromfile(str(路径), dtype=np.uint8), cv2.IMREAD_COLOR)
+            if 图像 is None:
+                return False, f"自检帧无法读取：{路径.name}"
+            self.推理会话 = CPU会话
+            基准 = self._检测_已加锁(图像)
+            self.推理会话 = CoreML会话
+            候选 = self._检测_已加锁(图像)
+            一致, 原因 = self.比较检测结果(基准, 候选)
+            if not 一致:
+                return False, f"{路径.name}：{原因}"
+            总框数 += len(基准)
+        if 总框数 <= 0:
+            return False, "自检帧没有检出任何框，无法证明一致"
+        return True, f"{len(帧列表)} 张实机帧 {总框数} 个框与 CPU 一致"
+
+    def _尝试启用CoreML(self) -> None:
+        if not self._CoreML可用():
+            self.执行后端 = "CPU"
+            type(self).最近后端说明 = "YOLO 使用 CPU（非 macOS arm64 或已设置 COCAUTO_YOLO_EP=cpu）"
+            return
+        CPU会话 = self.推理会话
+        try:
+            摘要 = self._模型摘要(self.模型路径)
+            缓存键 = (self.模型路径, 摘要)
+            已知 = self._CoreML自检缓存.get(缓存键)
+            if 已知 is not None and not 已知[0]:
+                type(self).最近后端说明 = f"YOLO 使用 CPU（CoreML 自检未通过：{已知[1]}）"
+                return
+            CoreML会话 = self._创建CoreML会话(self._CoreML缓存目录(摘要))
+            if 已知 is None:
+                通过, 说明 = self._一致性自检(CPU会话, CoreML会话)
+                self._CoreML自检缓存[缓存键] = (通过, 说明)
+            else:
+                通过, 说明 = 已知
+            if not 通过:
+                self.推理会话 = CPU会话
+                self.执行后端 = "CPU"
+                type(self).最近后端说明 = f"YOLO 使用 CPU（CoreML 自检未通过：{说明}）"
+                logging.getLogger(__name__).warning(type(self).最近后端说明)
+                return
+            self.推理会话 = CoreML会话
+            self.执行后端 = "CoreML"
+            type(self).最近后端说明 = f"YOLO 使用 CoreML（MLProgram/ALL；自检：{说明}）"
+        except Exception as 异常:
+            self.推理会话 = CPU会话
+            self.执行后端 = "CPU"
+            type(self).最近后端说明 = f"YOLO 使用 CPU（CoreML 初始化失败：{异常}）"
+            logging.getLogger(__name__).warning(type(self).最近后端说明)
+
+    def _回退CPU(self, 原因: str) -> None:
+        """运行期 CoreML 异常：重建 CPU 会话并在本进程内不再尝试 CoreML。"""
+        self.推理会话 = onnxruntime.InferenceSession(
+            self.模型路径,
+            sess_options=self._创建会话选项(),
+            providers=["CPUExecutionProvider"],
+        )
+        self.执行后端 = "CPU"
+        try:
+            self._CoreML自检缓存[(self.模型路径, self._模型摘要(self.模型路径))] = (False, 原因)
+        except Exception:
+            pass
+        type(self).最近后端说明 = f"YOLO 已回退 CPU（{原因}）"
+        _性能.全局计数器.设置附加("YOLO", "后端", "CPU")
+        logging.getLogger(__name__).warning(type(self).最近后端说明)
 
     @staticmethod
     def _计算框IOU(框A, 框B) -> float:
@@ -468,12 +636,28 @@ class 线程安全YOLO检测器(ONNX推理模型):
 
     def 检测(self, 输入源):
         with self._实例锁:
+            开始 = time.perf_counter()
+            try:
+                return self._检测_已加锁(输入源)
+            finally:
+                _性能.记录("YOLO", (time.perf_counter() - 开始) * 1000.0)
+
+    def _检测_已加锁(self, 输入源):
+        if True:
             # 预处理图像
             输入张量 = self.预处理图像(输入源)
 
             # 运行推理
             输入字典 = self.构造输入字典(输入张量)
-            原始输出 = self.推理会话.run(self.输出名称, 输入字典)[0]
+            try:
+                原始输出 = self.推理会话.run(self.输出名称, 输入字典)[0]
+            except Exception as 异常:
+                if getattr(self, "执行后端", "CPU") != "CoreML":
+                    raise
+                # CoreML 运行期异常（系统升级、GPU 被占用等）：立即回退 CPU，
+                # 本次用 CPU 重算；之后本进程不再尝试 CoreML。
+                self._回退CPU(f"CoreML 推理异常：{异常}")
+                原始输出 = self.推理会话.run(self.输出名称, 输入字典)[0]
 
             # 后处理
             检测结果 = 非极大抑制处理(原始输出, 置信度阈值=self.默认置信度阈值)
