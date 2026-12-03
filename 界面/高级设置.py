@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import sys
+
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QFrame, QHBoxLayout, QListWidget, QListWidgetItem, QPushButton,
@@ -162,6 +164,7 @@ class 高级设置窗口(QDialog):
         常规布局.addLayout(横排(标签("排查问题", "次要"), self.问题包按钮, None))
         self.合盖提示标签 = 标签("防休眠提示：合盖会停止运行（熄屏/锁屏可继续）", "弱")
         self.合盖提示标签.setWordWrap(True)
+        self.合盖提示标签.setVisible(sys.platform == "darwin")
         常规布局.addWidget(self.合盖提示标签)
         附加 = {"adv_general": [常规附加]}
         for 键 in 页顺序[1:]:

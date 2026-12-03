@@ -133,6 +133,59 @@ class TestItem3And12BuildMenuAndWallUpgrade(unittest.TestCase):
             有效5, _ = 满墙记忆是否有效(读取满墙记忆(db, "robot_1"), 大厅等级=9, 当前时间=t0 + 60)
             self.assertFalse(有效5)
 
+    def test_3_夜世界刷墙OCR为空或异常不写24h记忆_有效扫完无墙才写(self):
+        菜单页 = [
+            ([[610, 80], [720, 80], [720, 105], [610, 105]], "升级建筑", 0.99),
+            ([[610, 150], [720, 150], [720, 175], [610, 175]], "双管加农炮", 0.98),
+        ]
+
+        # 1) 滚动后 OCR 返回空 -> 不写入 24h 无墙记忆
+        with tempfile.TemporaryDirectory() as d:
+            db = 任务数据库(os.path.join(d, "t1.db"))
+            ctx = _造最小上下文(db)
+            任务 = 升级夜世界城墙任务(ctx, 优先货币="金币")
+            with mock.patch.object(任务, "_确认夜世界主页", return_value=True), \
+                 mock.patch.object(任务, "_检查建筑大师空闲", return_value=True), \
+                 mock.patch.object(任务, "建造菜单已确认打开", return_value=True), \
+                 mock.patch.object(任务, "_快速滑动建造菜单"), \
+                 mock.patch.object(任务, "_关闭建造菜单"), \
+                 mock.patch.object(任务, "_识别建造菜单", side_effect=[菜单页, []]):
+                self.assertFalse(任务.执行())
+            self.assertFalse(任务.未找到城墙)
+            self.assertIsNone(读取满墙记忆(db, "robot_1", 状态键="夜世界满墙记忆"))
+
+        # 2) 滚动后 OCR 抛异常 -> 不写入 24h 无墙记忆
+        with tempfile.TemporaryDirectory() as d:
+            db = 任务数据库(os.path.join(d, "t2.db"))
+            ctx = _造最小上下文(db)
+            任务 = 升级夜世界城墙任务(ctx, 优先货币="金币")
+            with mock.patch.object(任务, "_确认夜世界主页", return_value=True), \
+                 mock.patch.object(任务, "_检查建筑大师空闲", return_value=True), \
+                 mock.patch.object(任务, "建造菜单已确认打开", return_value=True), \
+                 mock.patch.object(任务, "_快速滑动建造菜单"), \
+                 mock.patch.object(任务, "_关闭建造菜单"), \
+                 mock.patch.object(任务, "_识别建造菜单", side_effect=[菜单页, RuntimeError("ocr boom")]):
+                self.assertFalse(任务.执行())
+            self.assertFalse(任务.未找到城墙)
+            self.assertIsNone(读取满墙记忆(db, "robot_1", 状态键="夜世界满墙记忆"))
+
+        # 3) OCR 非空且扫到底（内容不再变化）无城墙 -> 写入 24h 无墙记忆
+        with tempfile.TemporaryDirectory() as d:
+            db = 任务数据库(os.path.join(d, "t3.db"))
+            ctx = _造最小上下文(db)
+            任务 = 升级夜世界城墙任务(ctx, 优先货币="金币", 大厅等级=9)
+            with mock.patch.object(任务, "_确认夜世界主页", return_value=True), \
+                 mock.patch.object(任务, "_检查建筑大师空闲", return_value=True), \
+                 mock.patch.object(任务, "建造菜单已确认打开", return_value=True), \
+                 mock.patch.object(任务, "_快速滑动建造菜单"), \
+                 mock.patch.object(任务, "_关闭建造菜单"), \
+                 mock.patch.object(任务, "_识别建造菜单", side_effect=[菜单页, 菜单页]):
+                self.assertFalse(任务.执行())
+            self.assertTrue(任务.未找到城墙)
+            记忆 = 读取满墙记忆(db, "robot_1", 状态键="夜世界满墙记忆")
+            self.assertIsNotNone(记忆)
+            self.assertEqual(记忆.get("大厅等级"), 9)
+
 
 class TestItem4And5WaitAndRest(unittest.TestCase):
     def test_4_防空跑等待自适应区间与满仓待机节流(self):
@@ -344,6 +397,25 @@ class TestItemF10SafeRestartAndF7Keepalive(unittest.TestCase):
         设备.打开应用.assert_called_once_with("com.supercell.clashofclans")
         设备.关闭模拟器中的应用.assert_not_called()
 
+    def test_F10_ADB安全拉起前台查询失败或空串返回False且不am_start(self):
+        设备 = ADB设备操作类.__new__(ADB设备操作类)
+        设备._目标包名 = "com.supercell.clashofclans"
+        设备._验证目标 = mock.Mock()
+        设备.打开应用 = mock.Mock()
+
+        for 假返回 in ("", "   ", None):
+            设备.获取当前前台包名 = mock.Mock(return_value=假返回)
+            ok, 原因 = 设备.安全拉起游戏应用()
+            self.assertFalse(ok)
+            self.assertIn("为空", 原因)
+            设备.打开应用.assert_not_called()
+
+        设备.获取当前前台包名 = mock.Mock(side_effect=RuntimeError("adb timeout"))
+        ok_err, 原因_err = 设备.安全拉起游戏应用()
+        self.assertFalse(ok_err)
+        self.assertIn("查询失败", 原因_err)
+        设备.打开应用.assert_not_called()
+
     def test_F10_上下文安全重启游戏应用受保护锁拦截(self):
         ctx = 任务上下文.__new__(任务上下文)
         ctx._宝石保护已触发 = True
@@ -382,6 +454,23 @@ class TestItemF10SafeRestartAndF7Keepalive(unittest.TestCase):
             ctx.防闲置安全缩放(SimpleNamespace(页面="夜世界主页", 世界="夜世界", 可信度=0.88))
         )
         ctx.设备.游戏内拉远视距.assert_called_once_with(次数=1)
+
+    def test_F7_防闲置安全缩放绝不触发单指拖动兜底(self):
+        安全主页 = SimpleNamespace(页面="主世界主页", 世界="主世界", 可信度=0.92)
+        for 设备替身 in (
+            SimpleNamespace(游戏内拉远视距=mock.Mock(return_value=False)),
+            SimpleNamespace(游戏内拉远视距=mock.Mock(side_effect=RuntimeError("zoom failed"))),
+            None,
+        ):
+            ctx = 任务上下文.__new__(任务上下文)
+            ctx._宝石保护已触发 = False
+            ctx._内存保护已触发 = False
+            ctx.停止事件 = threading.Event()
+            ctx.设备 = 设备替身
+            ctx.op = None
+            ctx.鼠标 = SimpleNamespace(拖动=mock.Mock(return_value=True))
+            self.assertFalse(ctx.防闲置安全缩放(安全主页))
+            ctx.鼠标.拖动.assert_not_called()
 
 
 class TestItem9And10AndF9UiAndDashboard(unittest.TestCase):
@@ -487,6 +576,58 @@ class TestItem9And10AndF9UiAndDashboard(unittest.TestCase):
                         窗口._高级设置.close()
                     窗口.close()
                     app.processEvents()
+
+    def test_9_合盖提示仅在macOS显示_非Mac平台隐藏(self):
+        try:
+            from PySide6.QtCore import QSettings
+            from PySide6.QtWidgets import QApplication
+        except ImportError:
+            self.skipTest("未安装 PySide6")
+        app = QApplication.instance() or QApplication([])
+        from 应用.控制器 import 应用控制器
+        from 界面.主窗口 import 主窗口
+
+        for 平台, 期望隐藏 in (("darwin", False), ("win32", True), ("linux", True)):
+            with tempfile.TemporaryDirectory() as d:
+                ini = os.path.join(d, "ui.ini")
+                db = 任务数据库(os.path.join(d, "t.db"))
+                池 = {}
+
+                def 创建(机器人标志, 初始设置=None):
+                    池[机器人标志] = SimpleNamespace(
+                        机器人标志=机器人标志, 当前状态="已停止", 停止原因="未启动",
+                        停止=mock.Mock(), 暂停=mock.Mock(), 继续=mock.Mock(),
+                    )
+
+                监控 = SimpleNamespace(
+                    机器人池=池, 数据库=db, 创建机器人=创建,
+                    启动机器人=mock.Mock(), 关闭=mock.Mock(), 运行标志=True,
+                )
+                控制器 = 应用控制器(监控)
+                with mock.patch("界面.页面_运行.sys.platform", 平台), \
+                     mock.patch("界面.高级设置.sys.platform", 平台), \
+                     mock.patch("界面.主窗口.界面设置", lambda: QSettings(ini, QSettings.IniFormat)), \
+                     mock.patch("界面.主窗口.全局快捷键"), \
+                     mock.patch("PySide6.QtWidgets.QMessageBox.critical", side_effect=AssertionError), \
+                     mock.patch("PySide6.QtWidgets.QMessageBox.warning", side_effect=AssertionError):
+                    窗口 = 主窗口(控制器, queue.Queue(), "rc179-test")
+                    with mock.patch.object(窗口, "_检查更新"):
+                        窗口.show()
+                        窗口.载入()
+                        窗口.打开高级设置("adv_general")
+                    app.processEvents()
+                    try:
+                        self.assertEqual(窗口.运行页.合盖提示标签.isHidden(), 期望隐藏, f"平台={平台}")
+                        self.assertEqual(窗口._高级设置.合盖提示标签.isHidden(), 期望隐藏, f"平台={平台}")
+                    finally:
+                        窗口._关闭中 = True
+                        窗口._刷新计时.stop()
+                        窗口._日志计时.stop()
+                        窗口._历史计时.stop()
+                        if 窗口._高级设置 is not None:
+                            窗口._高级设置.close()
+                        窗口.close()
+                        app.processEvents()
 
 
 if __name__ == "__main__":

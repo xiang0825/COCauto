@@ -214,35 +214,57 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
         按钮点 = 锚定(self.建造按钮)
         if self.上下文.点击(按钮点[0], 按钮点[1], 延时=900, 是否精确点击=True) is False:
             return False
-        结果 = self._识别建造菜单()
+        try:
+            结果 = self._识别建造菜单()
+        except Exception as 异常:
+            self.上下文.置脚本状态(f"夜世界建造菜单识别异常，取消写入满墙记忆：{异常}")
+            self._关闭建造菜单()
+            return False
         if not self.建造菜单已确认打开(结果):
             self.上下文.置脚本状态("夜世界建造菜单未确认打开，安全停止刷墙")
             return False
 
         上次文本 = None
+        已扫完列表 = False
         for _ in range(self.建造菜单最大滑动次数 + 1):
             if self._是否已停止():
                 self._关闭建造菜单()
                 return False
             self._保活("夜世界刷墙建造菜单搜索")
+            当前文本 = tuple(
+                str(项[1]).strip()
+                for 项 in (结果 or [])
+                if isinstance(项, (list, tuple)) and len(项) >= 2 and str(项[1] or "").strip()
+            )
+            if not 当前文本:
+                self.上下文.置脚本状态("夜世界建造菜单 OCR 结果为空，中止扫描且不写入满墙记忆")
+                break
             条目 = self._解析夜世界城墙条目(结果)
             if 条目:
                 if max(项["坐标"][1] for 项 in 条目) > 470:
                     self._快速滑动建造菜单((692, 420), (692, 280), 时长毫秒=350)
                     self._保活("夜世界刷墙建造菜单微调")
-                    结果 = self._识别建造菜单()
+                    try:
+                        结果 = self._识别建造菜单()
+                    except Exception as 异常:
+                        self.上下文.置脚本状态(f"夜世界建造菜单微调后识别异常，中止扫描：{异常}")
+                        break
                     条目 = self._解析夜世界城墙条目(结果)
                     if not 条目:
                         # 严禁沿用滚动前的旧坐标（旧坐标此时可能已对应下方建筑如弹射陷阱）
-                        上次文本 = tuple(
-                            str(项[1]) for 项 in 结果 if isinstance(项, (list, tuple)) and len(项) >= 2
+                        当前文本 = tuple(
+                            str(项[1]).strip()
+                            for 项 in (结果 or [])
+                            if isinstance(项, (list, tuple)) and len(项) >= 2 and str(项[1] or "").strip()
                         )
+                        if not 当前文本:
+                            self.上下文.置脚本状态("夜世界建造菜单微调后 OCR 为空，中止扫描且不写入满墙记忆")
+                            break
+                        上次文本 = 当前文本
                         continue
                 条目 = self._确认建造菜单条目稳定(条目)
                 if not 条目:
-                    上次文本 = tuple(
-                        str(项[1]) for 项 in 结果 if isinstance(项, (list, tuple)) and len(项) >= 2
-                    )
+                    上次文本 = 当前文本
                     continue
                 目标 = 条目[0]
                 目标文本 = str(目标.get("文本", ""))
@@ -257,15 +279,20 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
                     return False
                 self._关闭建造菜单()
                 return True
-            当前文本 = tuple(str(项[1]) for 项 in 结果 if isinstance(项, (list, tuple)) and len(项) >= 2)
             if 当前文本 == 上次文本:
+                已扫完列表 = True
                 break
             上次文本 = 当前文本
             self._快速滑动建造菜单((692, 500), (692, 140), 时长毫秒=420)
-            结果 = self._识别建造菜单()
+            try:
+                结果 = self._识别建造菜单()
+            except Exception as 异常:
+                self.上下文.置脚本状态(f"夜世界建造菜单滚动后识别异常，中止扫描且不写入满墙记忆：{异常}")
+                break
 
-        self.上下文.置脚本状态("夜世界建造菜单中未找到可升级城墙（可能已全部满级）")
-        self.未找到城墙 = True
+        if 已扫完列表:
+            self.上下文.置脚本状态("夜世界建造菜单中未找到可升级城墙（可能已全部满级）")
+            self.未找到城墙 = True
         self._关闭建造菜单()
         return False
 

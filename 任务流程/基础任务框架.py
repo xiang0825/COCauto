@@ -624,15 +624,22 @@ class 任务上下文:
                 self.置脚本状态("安全拉起游戏应用不可用：设备缺少前台检测或 am start 接口")
                 return False
             try:
-                当前前台 = str(获取前台(强制刷新=True) or "").strip()
-            except TypeError:
-                当前前台 = str(获取前台() or "").strip()
+                try:
+                    当前前台 = str(获取前台(强制刷新=True) or "").strip()
+                except TypeError:
+                    当前前台 = str(获取前台() or "").strip()
+            except Exception as 异常:
+                self.置脚本状态(f"安全拉起游戏应用跳过：前台包名查询失败（{异常}）")
+                return False
+            if not 当前前台:
+                self.置脚本状态("安全拉起游戏应用跳过：前台包名查询为空，无法确认游戏不在前台")
+                return False
             if 当前前台 == 目标包名:
                 self.置脚本状态(f"安全拉起游戏应用跳过：游戏（{目标包名}）已在前台")
                 return False
             打开应用(目标包名)
             self.置脚本状态(
-                f"安全拉起游戏应用：已通过 am start 拉回前台（原前台：{当前前台 or '未知'}）"
+                f"安全拉起游戏应用：已通过 am start 拉回前台（原前台：{当前前台}）"
             )
 
         延时 = getattr(self, "脚本延时", None)
@@ -684,16 +691,7 @@ class 任务上下文:
         缩放 = getattr(设备, "游戏内拉远视距", None)
         if callable(缩放):
             try:
-                if bool(缩放(次数=1)):
-                    return True
-            except Exception:
-                pass
-
-        鼠标 = getattr(self, "鼠标", None)
-        拖动 = getattr(鼠标, "拖动", None)
-        if callable(拖动):
-            try:
-                return bool(拖动((420, 310), (390, 295), 耗时秒=0.18))
+                return bool(缩放(次数=1))
             except Exception:
                 return False
         return False

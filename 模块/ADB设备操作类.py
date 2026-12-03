@@ -3502,11 +3502,16 @@ class ADB设备操作类:
         目标包名 = str(包名 or self._目标包名 or "").strip()
         if not 目标包名:
             return False, "游戏包名为空，无法拉起"
-        当前前台 = str(self.获取当前前台包名(强制刷新=True) or "").strip()
+        try:
+            当前前台 = str(self.获取当前前台包名(强制刷新=True) or "").strip()
+        except Exception as 异常:
+            return False, f"前台包名查询失败，跳过 am start：{异常}"
+        if not 当前前台:
+            return False, "前台包名查询为空，无法确认游戏不在前台，跳过 am start"
         if 当前前台 == 目标包名:
             return False, f"游戏（{目标包名}）已在前台，无需重新拉起"
         self.打开应用(目标包名)
-        return True, f"已通过 am start 将 {目标包名} 拉回前台（原前台：{当前前台 or '未知'}）"
+        return True, f"已通过 am start 将 {目标包名} 拉回前台（原前台：{当前前台}）"
 
     def 关闭模拟器中的应用(self, 包名: str) -> None:
         raise ADB错误(
