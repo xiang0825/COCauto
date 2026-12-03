@@ -544,6 +544,19 @@ class 升级夜世界城墙任务(基础任务):
                 continue
             命中 = cls._文本包含危险词(项[1])
             if 命中 is not None:
+                # 排除主/夜世界主页最右侧常驻的“商店”HUD 入口按钮（位于中央弹窗之外），
+                # 弹窗内部或任何位置出现的宝石/补足/购买/加速等危险词仍一律严格拦截。
+                if _规范文本(项[1]) == "商店":
+                    try:
+                        框 = 项[0]
+                        xs = [float(点[0]) for 点 in 框]
+                        ys = [float(点[1]) for 点 in 框]
+                        cx = (min(xs) + max(xs)) / 2.0
+                        cy = (min(ys) + max(ys)) / 2.0
+                        if cx >= 715 and 280 <= cy <= 365:
+                            continue
+                    except (TypeError, ValueError, IndexError):
+                        pass
                 return 命中
         return None
 
@@ -597,10 +610,9 @@ class 升级夜世界城墙任务(基础任务):
             for 项 in (ocr结果 or [])
             if isinstance(项, (list, tuple)) and len(项) >= 2
         )
-        return any(
-            词 in 合并文本
-            for 词 in ("将城墙升至", "城墙升至", "upgradewall")
-        )
+        if any(词 in 合并文本 for 词 in ("将城墙升至", "城墙升至", "upgradewall")):
+            return True
+        return "确定升至" in 合并文本 and ("城墙" in 合并文本 or "围墙" in 合并文本 or "wall" in 合并文本)
 
     @staticmethod
     def _解析费用区域货币与金额(
@@ -694,22 +706,22 @@ class 升级夜世界城墙任务(基础任务):
             return None
         _x1, y1, x2, y2 = 数字框
         rx1 = max(0, min(宽 - 1, round(x2 - 4)))
-        rx2 = max(rx1 + 1, min(宽, round(x2 + 30)))
-        ry1 = max(0, min(高 - 1, round(y1 - 6)))
-        ry2 = max(ry1 + 1, min(高, round(y2 + 6)))
+        rx2 = max(rx1 + 1, min(宽, round(x2 + 24)))
+        ry1 = max(0, min(高 - 1, round(y1 - 4)))
+        ry2 = max(ry1 + 1, min(高, round(y2 + 4)))
         roi = 屏幕图像[ry1:ry2, rx1:rx2]
         if roi.size == 0:
             return None
         hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
         h, s, v = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
         宝石占比 = float(((h >= 42) & (h <= 85) & (s >= 100) & (v >= 110)).mean())
-        if 宝石占比 >= 0.08:
+        if 宝石占比 >= 0.06:
             return None
         金币占比 = float(((h >= 15) & (h <= 38) & (s >= 110) & (v >= 140)).mean())
         圣水占比 = float(((h >= 130) & (h <= 170) & (s >= 90) & (v >= 100)).mean())
-        if 金币占比 >= 0.10 and 圣水占比 < 0.06:
+        if 金币占比 >= 0.08 and 圣水占比 < 0.05:
             return "金币"
-        if 圣水占比 >= 0.10 and 金币占比 < 0.06:
+        if 圣水占比 >= 0.08 and 金币占比 < 0.05:
             return "圣水"
         return None
 
@@ -832,6 +844,57 @@ class 升级夜世界城墙任务(基础任务):
             return 坐标, (目标货币 or 货币名)
         return None
 
+    def _定位二次确认图标按钮(
+        self,
+        ocr结果,
+        屏幕图像,
+        *,
+        当前资源: dict | None = None,
+    ) -> tuple[int, int] | None:
+        """二次确认框底部中央绿色大按钮仅含金额数字+货币图标时，经 HSV 图标鉴定安全定位。"""
+        if not isinstance(屏幕图像, np.ndarray) or 屏幕图像.ndim != 3:
+            return None
+        按钮区 = (280, 450, 520, 580)
+        金额候选 = []
+        for 项 in ocr结果 or []:
+            if not isinstance(项, (list, tuple)) or len(项) < 2:
+                continue
+            try:
+                框 = 项[0]
+                xs = [float(点[0]) for 点 in 框]
+                ys = [float(点[1]) for 点 in 框]
+                if not xs or not ys:
+                    continue
+                x1, x2 = min(xs), max(xs)
+                y1, y2 = min(ys), max(ys)
+                cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+            except (TypeError, ValueError, IndexError):
+                continue
+            if not (按钮区[0] <= cx <= 按钮区[2] and 按钮区[1] <= cy <= 按钮区[3]):
+                continue
+            if self._文本包含危险词(项[1]) is not None:
+                return None
+            数字 = re.sub(r"\D", "", _规范文本(项[1]))
+            if len(数字) >= 4:
+                try:
+                    金额候选.append((cx, cy, int(数字), (x1, y1, x2, y2)))
+                except ValueError:
+                    pass
+        if len(金额候选) != 1:
+            return None
+        cx, cy, 费用金额, 数字框 = 金额候选[0]
+        图标货币 = self._鉴定费用图标货币(屏幕图像, 数字框)
+        if 图标货币 not in ("金币", "圣水"):
+            return None
+        if isinstance(当前资源, dict):
+            余额 = 当前资源.get(图标货币)
+            if isinstance(余额, (int, float)) and 余额 > 0 and 费用金额 > 余额:
+                self.上下文.置脚本状态(
+                    f"夜世界城墙二次确认{图标货币}费用（{费用金额}）高于当前余额（{int(余额)}），拒绝点击"
+                )
+                return None
+        return round(cx), round(cy)
+
     def _处理二次确认弹窗(
         self,
         升级前等级: int | None = None,
@@ -839,6 +902,7 @@ class 升级夜世界城墙任务(基础任务):
     ) -> bool:
         """若点击升级按钮后弹出二次确认框，经安全识别校验并确认升级生效后才返回 True。"""
         self._保活("夜世界刷墙二次确认OCR")
+        确认图像 = self._获取建造菜单最新画面()
         确认OCR = self.执行OCR识别((0, 0, 800, 600))
         if not 确认OCR:
             self.上下文.置脚本状态("夜世界刷墙二次确认OCR为空，未确认升级成功")
@@ -872,14 +936,26 @@ class 升级夜世界城墙任务(基础任务):
             按钮标签=self.确认按钮标签,
         )
         if 确认点 is None:
+            确认点 = self._定位二次确认图标按钮(
+                确认OCR,
+                确认图像,
+                当前资源=升级前资源,
+            )
+        if 确认点 is None:
             self._触发安全中止并退出危险弹窗(
                 "[安全拦截] 夜世界城墙二次确认框未通过安全按钮校验，禁止点击并安全退出"
             )
             return False
 
         self.上下文.置脚本状态(f"夜世界城墙二次确认通过安全校验，点击 {确认点[0]},{确认点[1]}")
-        if self.上下文.点击(确认点[0], 确认点[1], 延时=650, 是否精确点击=True) is False:
-            return False
+        原确认中 = getattr(self.上下文, "_城墙升级确认中", False)
+        try:
+            self.上下文._城墙升级确认中 = True
+            self.上下文._城墙升级确认放行日志 = False
+            if self.上下文.点击(确认点[0], 确认点[1], 延时=650, 是否精确点击=True) is False:
+                return False
+        finally:
+            self.上下文._城墙升级确认中 = 原确认中
 
         self._保活("夜世界刷墙确认后复核")
         验证OCR = self.执行OCR识别((0, 0, 800, 600))
