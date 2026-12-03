@@ -496,3 +496,90 @@ class Test夜世界刷墙预检与复位(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------------------------------------------------------- 复审追加：_城墙选中未取消 的置位与清除
+class Test5城墙选中标记(unittest.TestCase):
+    def test_中止分支跳过复位时置选中未取消(self):
+        ctx = _墙上下文()
+        ctx.刷墙安全中止 = True
+        self.assertFalse(城墙升级任务(ctx)._建造菜单选墙后复位视距(ctx))
+        ctx.游戏内拉远视距.assert_not_called()
+        self.assertTrue(ctx._城墙选中未取消)
+
+    def test_复位前新帧不是主页时置选中未取消(self):
+        ctx = _墙上下文()
+        ctx.识别点击画面 = Mock(return_value=SimpleNamespace(页面="未知", 世界=None, 可信度=0.0))
+        城墙升级任务(ctx)._建造菜单选墙后复位视距(ctx)
+        self.assertTrue(ctx._城墙选中未取消)
+
+    def test_登录检测成功清除标记失败保留(self):
+        from 任务流程.检测游戏登录状态 import 检测游戏登录状态任务
+
+        for 结果, 期望 in ((True, False), (False, True)):
+            with self.subTest(结果=结果):
+                ctx = _墙上下文()
+                ctx._城墙选中未取消 = True
+                任务 = 检测游戏登录状态任务.__new__(检测游戏登录状态任务)
+                任务.上下文 = ctx
+                with patch.object(检测游戏登录状态任务, "_执行登录检测", return_value=结果):
+                    self.assertIs(任务.执行(首次登录=False), 结果)
+                self.assertIs(ctx._城墙选中未取消, 期望)
+
+    def test_安全重新拉起游戏后清除标记(self):
+        ctx = 任务上下文.__new__(任务上下文)
+        日志 = []
+        ctx.置脚本状态 = lambda s, *a, **k: 日志.append(str(s))
+        ctx.脚本延时 = Mock()
+        ctx.设备 = SimpleNamespace(
+            _目标包名="com.supercell.clashofclans",
+            安全拉起游戏应用=Mock(return_value=(True, "已通过 am start 拉回前台")),
+        )
+        ctx._城墙选中未取消 = True
+        self.assertTrue(ctx.安全重启游戏应用())
+        self.assertFalse(ctx._城墙选中未取消)
+
+    def _跳转(self, ctx):
+        from 任务流程.世界跳转.到夜世界任务 import 到夜世界任务
+
+        跳转 = 到夜世界任务.__new__(到夜世界任务)
+        跳转.上下文 = ctx
+        跳转.状态文本 = "夜世界"
+        跳转.是否在目标世界 = Mock(return_value=True)
+        ctx.清理主世界活动弹窗 = Mock(return_value=False)
+        ctx.关闭升级详情弹窗 = Mock(return_value=False)
+        return 跳转
+
+    def test_新帧无操作条时清除标记且不做手势(self):
+        ctx = _墙上下文()
+        ctx._城墙选中未取消 = True
+        ctx.获取OCR引擎 = lambda: (lambda 图: ([[[[0, 0], [1, 0], [1, 1], [0, 1]], "建造", 0.9]], 0.1))
+        ctx.点击 = Mock(return_value=True)
+        self.assertTrue(self._跳转(ctx).执行())
+        self.assertFalse(ctx._城墙选中未取消)
+        ctx.游戏内拉远视距.assert_not_called()
+        ctx.点击.assert_not_called()
+
+    def test_新帧仍有操作条时先重试取消选中(self):
+        ctx = _墙上下文()
+        ctx._城墙选中未取消 = True
+        ctx.获取OCR引擎 = lambda: (lambda 图: ([[[[0, 0], [1, 0], [1, 1], [0, 1]], "信息", 0.9]], 0.1))
+        ctx.op = SimpleNamespace(获取屏幕图像cv=lambda *a, **k: _图("home_max_panned_wall_selected.jpg"))
+        ctx.点击 = Mock(return_value=True)
+        self.assertTrue(self._跳转(ctx).执行())
+        ctx.游戏内拉远视距.assert_called_once_with(次数=5)
+        ctx.点击.assert_called_once()
+        self.assertFalse(ctx._城墙选中未取消)
+
+    def test_真实OCR识别实机选中操作条(self):
+        try:
+            from 模块.检测.OCR识别器 import 安全OCR引擎
+
+            引擎 = 安全OCR引擎()
+        except Exception as 异常:  # pragma: no cover - 环境缺 OCR 模型
+            self.skipTest(f"OCR 不可用：{异常}")
+        from 任务流程.建造菜单公共 import 存在建筑选中操作条
+
+        ctx = SimpleNamespace(获取OCR引擎=lambda: 引擎)
+        self.assertTrue(存在建筑选中操作条(ctx, _图("home_max_panned_wall_selected.jpg")))
+        self.assertFalse(存在建筑选中操作条(ctx, _图("home_max_deselected.jpg")))
