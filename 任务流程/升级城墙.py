@@ -1270,12 +1270,20 @@ class 城墙升级任务(基础任务):
         return 结果
 
     @classmethod
-    def 解析建造菜单城墙条目(cls, ocr结果, 偏移=(0, 0)) -> list[dict]:
+    def 解析建造菜单城墙条目(
+        cls,
+        ocr结果,
+        偏移=(0, 0),
+        *,
+        仅限明确城墙词: bool = False,
+    ) -> list[dict]:
         """从“建筑和英雄”列表 OCR 中找出城墙分组条目。
 
-        城墙名称常被 OCR 读成“城X207”“诚×108”，首字不可靠；城墙是唯一
-        以几十上百个为一组出现的建筑，因此以“×数量≥15”为准，费用取条目
-        下方同一行的数字。返回按费用从低到高排序的条目。
+        城墙名称常被 OCR 读成“城X207”“诚×108”，首字不可靠；主世界城墙是唯一
+        以几十上百个为一组出现的建筑，因此默认可用“×数量≥15”兜底。当
+        ``仅限明确城墙词=True`` 时，必须由 OCR 明确识别出城墙关键词（城墙/城牆/
+        围墙/wall），避免误命中邻近建筑条目。点击坐标严格取该条目自身 OCR
+        文本框的精确几何中心，费用取条目下方同一行的数字，按费用从低到高排序。
         """
         偏移x, 偏移y = 偏移
         文本项 = []
@@ -1284,15 +1292,28 @@ class 城墙升级任务(基础任务):
                 continue
             try:
                 框 = 项[0]
-                中心x = sum(float(点[0]) for 点 in 框) / len(框) + 偏移x
-                中心y = sum(float(点[1]) for 点 in 框) / len(框) + 偏移y
+                xs = [float(点[0]) for 点 in 框]
+                ys = [float(点[1]) for 点 in 框]
+                if not xs or not ys:
+                    continue
+                min_x, max_x = min(xs) + 偏移x, max(xs) + 偏移x
+                min_y, max_y = min(ys) + 偏移y, max(ys) + 偏移y
+                中心x = (min_x + max_x) / 2.0
+                中心y = (min_y + max_y) / 2.0
             except (TypeError, ValueError, ZeroDivisionError, IndexError):
                 continue
-            文本项.append((str(项[1] or "").replace(" ", ""), 中心x, 中心y))
+            文本项.append(
+                (
+                    str(项[1] or "").replace(" ", ""),
+                    中心x,
+                    中心y,
+                    (round(min_x), round(min_y), round(max_x), round(max_y)),
+                )
+            )
         from 任务流程.建筑升级.升级安全识别 import _规范文本
         规范危险词 = tuple(_规范文本(词) for 词 in cls.建造菜单危险词)
         条目 = []
-        for 文本, x, y in 文本项:
+        for 文本, x, y, 边界框 in 文本项:
             规范文本 = _规范文本(文本)
             if any(词 and 词 in 规范文本 for 词 in 规范危险词):
                 continue
@@ -1304,28 +1325,107 @@ class 城墙升级任务(基础任务):
             匹配 = re.search(r"[×xX]\s*(\d{1,4})$", 文本)
             数量 = int(匹配.group(1)) if 匹配 else None
             # 1. 名称明确包含“城墙/城牆/围墙/wall”时，解除残墙 < 15 块的硬门槛；
-            # 2. OCR 把“城墙”错读成“驰/诚”等时，仍可用“×数量 ≥ 15”兜底识别。
+            # 2. 非严格模式下 OCR 把“城墙”错读成“驰/诚”等时，仍可用“×数量 ≥ 15”兜底识别。
             if not 命中城墙关键词:
-                if 数量 is None or 数量 < cls.建造菜单城墙最少数量:
+                if 仅限明确城墙词 or 数量 is None or 数量 < cls.建造菜单城墙最少数量:
                     continue
             费用 = None
-            for 其它文本, _其它x, 其它y in 文本项:
+            for 其它文本, _其它x, 其它y, _其它框 in 文本项:
                 if 0 < 其它y - y <= 40:
                     数值 = cls.OCR文本数字(其它文本)
                     if 数值 is not None and 数值 >= 1000:
                         费用 = 数值
                         break
             条目.append({
-                "文本": 文本, "数量": 数量 if 数量 is not None else 1,
-                "坐标": (round(x), round(y)), "费用": 费用,
+                "文本": 文本,
+                "数量": 数量 if 数量 is not None else 1,
+                "坐标": (round(x), round(y)),
+                "框": 边界框,
+                "费用": 费用,
             })
         return sorted(条目, key=lambda 项: (项["费用"] is None, 项["费用"] or 0))
 
-    def _识别建造菜单(self, 上下文) -> list:
-        左, 上, 右, 下 = self.建造菜单区域
-        图像 = 上下文.op.获取屏幕图像cv(0, 0, 800, 600)
+    def _获取建造菜单最新画面(self, 上下文):
+        op = getattr(上下文, "op", None)
+        获取图 = getattr(op, "获取屏幕图像cv", None)
+        if not callable(获取图):
+            return None
         try:
-            结果, _ = self.ocr引擎(np.ascontiguousarray(图像[上:下, 左:右]))
+            return 获取图(0, 0, 800, 600, 强制刷新=True)
+        except TypeError:
+            return 获取图(0, 0, 800, 600)
+
+    def _提取建造菜单ROI(self, 图像):
+        if not isinstance(图像, np.ndarray) or 图像.ndim < 2:
+            return None
+        左, 上, 右, 下 = self.建造菜单区域
+        高, 宽 = 图像.shape[:2]
+        if 高 < 下 or 宽 < 右:
+            return None
+        return np.ascontiguousarray(图像[上:下, 左:右])
+
+    @staticmethod
+    def _建造菜单ROI帧差(帧1, 帧2) -> float:
+        if (
+            not isinstance(帧1, np.ndarray)
+            or not isinstance(帧2, np.ndarray)
+            or 帧1.shape != 帧2.shape
+            or 帧1.size == 0
+        ):
+            return 0.0
+        return float(np.mean(cv2.absdiff(帧1, 帧2)))
+
+    def _等待建造菜单静止(
+        self,
+        上下文,
+        *,
+        初始等待毫秒: int = 350,
+        最大复检次数: int = 4,
+        复检间隔毫秒: int = 180,
+        静止阈值: float = 1.5,
+    ) -> bool:
+        """等待建造菜单滚动惯性完全停止，避免在列表滑行期间 OCR 拿到漂移坐标。"""
+        延时函数 = getattr(上下文, "脚本延时", None)
+        停止事件 = getattr(上下文, "停止事件", None)
+        保活 = getattr(上下文, "保活心跳", None)
+        if callable(延时函数) and 初始等待毫秒 > 0:
+            延时函数(int(初始等待毫秒))
+        try:
+            上一帧ROI = self._提取建造菜单ROI(self._获取建造菜单最新画面(上下文))
+        except Exception:
+            return True
+        if 上一帧ROI is None:
+            return True
+        for _ in range(max(1, int(最大复检次数))):
+            if 停止事件 is not None and 停止事件.is_set():
+                return False
+            if callable(延时函数) and 复检间隔毫秒 > 0:
+                延时函数(int(复检间隔毫秒))
+            if callable(保活):
+                保活("刷墙建造菜单等待静止")
+            try:
+                当前帧ROI = self._提取建造菜单ROI(self._获取建造菜单最新画面(上下文))
+            except Exception:
+                return True
+            if 当前帧ROI is None:
+                return True
+            if self._建造菜单ROI帧差(上一帧ROI, 当前帧ROI) <= 静止阈值:
+                return True
+            上一帧ROI = 当前帧ROI
+        return False
+
+    def _识别建造菜单(self, 上下文, *, 屏幕图像=None) -> list:
+        左, 上, 右, 下 = self.建造菜单区域
+        图像 = 屏幕图像 if 屏幕图像 is not None else self._获取建造菜单最新画面(上下文)
+        if 图像 is None:
+            self._最近建造菜单帧ROI = None
+            return []
+        roi = self._提取建造菜单ROI(图像)
+        if roi is None:
+            roi = np.ascontiguousarray(图像[上:下, 左:右])
+        self._最近建造菜单帧ROI = roi.copy()
+        try:
+            结果, _ = self.ocr引擎(roi)
         except Exception as 异常:
             上下文.置脚本状态(f"建造菜单OCR失败：{异常}")
             return []
@@ -1396,9 +1496,9 @@ class 城墙升级任务(基础任务):
         上下文,
         起点坐标: tuple[int, int],
         终点坐标: tuple[int, int],
-        时长毫秒: int = 250,
+        时长毫秒: int = 420,
     ) -> None:
-        """建造菜单长距快速滑动，减少每轮耗时避免触及 60 秒心跳上限。"""
+        """建造菜单滑动并等待惯性完全停止，避免因列表滑行导致点击偏移。"""
         停止事件 = getattr(上下文, "停止事件", None)
         if 停止事件 is not None and 停止事件.is_set():
             return
@@ -1420,11 +1520,40 @@ class 城墙升级任务(基础任务):
             finally:
                 if 锁 is not None:
                     锁.release()
-            延时函数 = getattr(上下文, "脚本延时", None)
-            if callable(延时函数):
-                延时函数(220)
+            self._等待建造菜单静止(上下文, 初始等待毫秒=350)
             return
         上下文.滑动屏幕(起点坐标, 终点坐标)
+        self._等待建造菜单静止(上下文, 初始等待毫秒=350)
+
+    def _确认建造菜单条目稳定(
+        self,
+        上下文,
+        条目列表: list[dict],
+        *,
+        静止阈值: float = 1.5,
+    ) -> list[dict]:
+        """点击前复核建造菜单是否仍与 OCR 帧一致；若仍在移动则等静止后重 OCR。"""
+        当前条目 = list(条目列表 or [])
+        for _ in range(2):
+            if not 当前条目:
+                return []
+            参考ROI = getattr(self, "_最近建造菜单帧ROI", None)
+            if 参考ROI is None:
+                return 当前条目
+            try:
+                最新帧 = self._获取建造菜单最新画面(上下文)
+                最新ROI = self._提取建造菜单ROI(最新帧)
+            except Exception:
+                return 当前条目
+            if 最新ROI is None:
+                return 当前条目
+            if self._建造菜单ROI帧差(参考ROI, 最新ROI) <= 静止阈值:
+                return 当前条目
+            # OCR 推理期间列表仍有惯性位移，必须等静止后用最新鲜一帧重新定位，绝不沿用旧坐标
+            self._等待建造菜单静止(上下文, 初始等待毫秒=220)
+            新结果 = self._识别建造菜单(上下文)
+            当前条目 = self.解析建造菜单城墙条目(新结果)
+        return 当前条目
 
     def _关闭建造菜单(self, 上下文) -> None:
         """关闭前先用新帧复核菜单是否仍开着，绝不绕过护栏盲点 (786, 18)。"""
@@ -1470,10 +1599,18 @@ class 城墙升级任务(基础任务):
             if 条目:
                 # 低等级墙通常紧跟在后面；城墙条目贴近列表底部时再小幅
                 # 上移一次，确保同时看到所有城墙分组后再选最便宜的。
+                # 滑动后必须用最新鲜一帧重新 OCR，绝不沿用滚动前的旧坐标。
                 if max(项["坐标"][1] for 项 in 条目) > 470:
-                    self._快速滑动建造菜单(上下文, (692, 420), (692, 280), 时长毫秒=220)
+                    self._快速滑动建造菜单(上下文, (692, 420), (692, 280), 时长毫秒=350)
                     结果 = self._识别建造菜单(上下文)
-                    条目 = self.解析建造菜单城墙条目(结果) or 条目
+                    条目 = self.解析建造菜单城墙条目(结果)
+                    if not 条目:
+                        上次文本 = tuple(str(项[1]) for 项 in 结果)
+                        continue
+                条目 = self._确认建造菜单条目稳定(上下文, 条目)
+                if not 条目:
+                    上次文本 = tuple(str(项[1]) for 项 in 结果)
+                    continue
                 目标 = 条目[0]
                 from 任务流程.建筑升级.升级安全识别 import _规范文本
                 目标规范文本 = _规范文本(目标.get("文本", ""))
@@ -1483,7 +1620,7 @@ class 城墙升级任务(基础任务):
                     return False
                 上下文.置脚本状态(
                     f"建造菜单找到城墙分组：{'、'.join(项['文本'] for 项 in 条目)}；"
-                    f"选择费用最低的 {目标['文本']}（{目标['费用'] or '费用未知'}）"
+                    f"选择费用最低的 {目标['文本']}（{目标['费用'] or '费用未知'}，坐标={目标['坐标']}）"
                 )
                 if not self._点击建造菜单安全点(上下文, *目标["坐标"], 延时=1200):
                     return False
@@ -1493,7 +1630,7 @@ class 城墙升级任务(基础任务):
             if 当前文本 == 上次文本:
                 break
             上次文本 = 当前文本
-            self._快速滑动建造菜单(上下文, (692, 500), (692, 140), 时长毫秒=250)
+            self._快速滑动建造菜单(上下文, (692, 500), (692, 140), 时长毫秒=420)
             结果 = self._识别建造菜单(上下文)
         上下文.置脚本状态("建造菜单中没有找到城墙分组（可能已全部满级），改用地图扫描")
         self._关闭建造菜单(上下文)
