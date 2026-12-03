@@ -1162,9 +1162,39 @@ class 任务数据库:
             if 实际模式 == "wal":
                 self._已初始化WAL路径集合.add(键)
 
-    @contextmanager
-    def _获取连接(self):
-        """获取线程安全连接，并在每次数据库操作结束后关闭它。"""
+    # rc180 P8：每个线程复用一条长连接（按数据库文件区分）。旧实现每次操作
+    # connect → PRAGMA → close，WAL 下最后一个连接关闭会触发 checkpoint + fsync，
+    # 等于每条日志都刷一次主库。语义保持不变：
+    # - 每次操作结束时若调用方没有 commit，照旧回滚（等同旧版 close 丢弃未提交事务）；
+    # - 文件被删除/替换（inode 变化）时自动重连，不会写到旧文件；
+    # - ``:memory:`` 仍然每次新建连接（旧行为）；
+    # - 线程结束时 threading.local 回收连接；``关闭本线程连接()`` 可显式关闭。
+    _线程连接 = threading.local()
+
+    def _文件标识(self):
+        try:
+            信息 = os.stat(self.文件路径)
+            return (信息.st_dev, 信息.st_ino)
+        except OSError:
+            return None
+
+    def _取线程连接(self) -> tuple[sqlite3.Connection, bool]:
+        连接表 = getattr(self._线程连接, "表", None)
+        if 连接表 is None:
+            连接表 = {}
+            self._线程连接.表 = 连接表
+        键 = self._缓存键
+        现有 = 连接表.get(键)
+        标识 = self._文件标识()
+        if 现有 is not None:
+            conn, 旧标识 = 现有
+            if 标识 is not None and 标识 == 旧标识:
+                return conn, False
+            连接表.pop(键, None)
+            try:
+                conn.close()
+            except Exception:
+                pass
         conn = sqlite3.connect(
             self.文件路径,
             check_same_thread=False,
@@ -1172,9 +1202,57 @@ class 任务数据库:
         )
         try:
             self._按需初始化WAL(conn)
-            yield conn
-        finally:
+        except Exception:
             conn.close()
+            raise
+        标识 = self._文件标识()
+        if 标识 is not None:
+            连接表[键] = (conn, 标识)
+            return conn, False
+        # 拿不到文件标识（极少见）：不缓存，按旧方式用完即关。
+        return conn, True
+
+    def 关闭本线程连接(self) -> None:
+        连接表 = getattr(self._线程连接, "表", None) or {}
+        现有 = 连接表.pop(self._缓存键, None)
+        if 现有 is not None:
+            try:
+                现有[0].close()
+            except Exception:
+                pass
+
+    @contextmanager
+    def _获取连接(self):
+        """获取当前线程的长连接；操作结束时回滚未提交的事务（与旧版 close 等价）。"""
+        if str(self.文件路径) == ":memory:":
+            conn = sqlite3.connect(self.文件路径, check_same_thread=False, timeout=15)
+            try:
+                self._按需初始化WAL(conn)
+                yield conn
+            finally:
+                conn.close()
+            return
+        conn, 一次性 = self._取线程连接()
+        正常结束 = False
+        try:
+            yield conn
+            正常结束 = True
+        finally:
+            try:
+                if conn.in_transaction:
+                    conn.rollback()
+            except Exception:
+                正常结束 = False
+            if 一次性 or not 正常结束:
+                # 出错后不复用这条连接，下次重新打开，避免残留状态。
+                if not 一次性:
+                    连接表 = getattr(self._线程连接, "表", None) or {}
+                    if 连接表.get(self._缓存键, (None,))[0] is conn:
+                        连接表.pop(self._缓存键, None)
+                try:
+                    conn.close()
+                except Exception:
+                    pass
 
     def _初始化表结构(self):
         """初始化所有数据库表"""
