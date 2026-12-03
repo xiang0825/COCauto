@@ -573,7 +573,9 @@ class M5日志视图防重复重建与不可见跳过测试(unittest.TestCase):
             条目2 = SimpleNamespace(时间戳=101.0, 时间文本="12:00:01", 内容="开始进攻", 级别="信息", 重复次数=1)
             结果2 = 渲染结果(条目=(条目1, 条目2), 模式="全部", 过滤后数量=2, 异常数量=0, 总数量=2)
             视图.显示(结果2, 色1)
-            self.assertEqual(mock_html.call_count, 2)
+            # rc180 P4：末尾追加走增量（不再整表 setHtml），内容照常刷新。
+            self.assertEqual(mock_html.call_count, 1)
+            self.assertIn("开始进攻", 视图.toPlainText())
 
             # 隐藏状态跳过刷新，重新显示后补刷
             视图.show()
@@ -581,9 +583,11 @@ class M5日志视图防重复重建与不可见跳过测试(unittest.TestCase):
             条目3 = SimpleNamespace(时间戳=102.0, 时间文本="12:00:02", 内容="回营完成", 级别="信息", 重复次数=1)
             结果3 = 渲染结果(条目=(条目1, 条目2, 条目3), 模式="全部", 过滤后数量=3, 异常数量=0, 总数量=3)
             视图.显示(结果3, 色1)
-            self.assertEqual(mock_html.call_count, 2)
+            self.assertEqual(mock_html.call_count, 1)
+            self.assertNotIn("回营完成", 视图.toPlainText())
             视图.show()
-            self.assertEqual(mock_html.call_count, 3)
+            self.assertEqual(mock_html.call_count, 1)
+            self.assertIn("回营完成", 视图.toPlainText())
 
 
 if __name__ == "__main__":
