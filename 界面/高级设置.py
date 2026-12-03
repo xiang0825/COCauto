@@ -156,10 +156,13 @@ class 高级设置窗口(QDialog):
         常规布局.addWidget(self.托盘开关)
         self.问题包按钮 = QPushButton("导出问题包")
         self.问题包按钮.setToolTip(
-            "把最近日志、异常现场摘要、运行状态、版本和（去掉账号/密钥、已打码的）配置打成 zip，放在程序同级目录"
+            "把最近日志、前后 2 分钟运行日志、异常现场摘要/截图、脱敏 DB 关键表片段与版本打成 zip 导出"
         )
         self.问题包按钮.clicked.connect(self._导出问题包)
         常规布局.addLayout(横排(标签("排查问题", "次要"), self.问题包按钮, None))
+        self.合盖提示标签 = 标签("防休眠提示：合盖会停止运行（熄屏/锁屏可继续）", "弱")
+        self.合盖提示标签.setWordWrap(True)
+        常规布局.addWidget(self.合盖提示标签)
         附加 = {"adv_general": [常规附加]}
         for 键 in 页顺序[1:]:
             self.页面[键] = _参数页(键, 计划组件, 附加.get(键))
