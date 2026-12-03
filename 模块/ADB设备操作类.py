@@ -1470,6 +1470,168 @@ class ADB设备操作类:
         self._触摸事件原始尺寸 = None
         self._触摸事件更新时间 = 0.0
 
+    def _是BlueStacks连接(self) -> bool:
+        """识别 BlueStacks / BlueStacks Air ADB 连接。"""
+        路径 = str(self.adb路径 or "").lower().replace("\\", "/")
+        可执行名 = 路径.rsplit("/", 1)[-1]
+        return "bluestacks" in 路径 or 可执行名 in {"hd-adb", "hd-adb.exe"}
+
+    @staticmethod
+    def _解析多点触控事件设备(文本: str) -> tuple[str, int, int] | None:
+        """从 ``getevent -lp`` 输出中解析支持 MT Protocol-B 的触摸屏设备与原始轴上限。"""
+        候选列表: list[tuple[int, str, int, int]] = []
+        当前设备 = ""
+        当前名称 = ""
+        有槽位 = False
+        有追踪ID = False
+        最大X: int | None = None
+        最大Y: int | None = None
+
+        def 提交当前():
+            if not 当前设备 or not 有槽位 or not 有追踪ID:
+                return
+            if 最大X is None or 最大Y is None or 最大X <= 0 or 最大Y <= 0:
+                return
+            名称小写 = 当前名称.lower()
+            优先级 = 0
+            if "bluestacks" in 名称小写 and "touch" in 名称小写:
+                优先级 = 3
+            elif "touch" in 名称小写:
+                优先级 = 2
+            else:
+                优先级 = 1
+            候选列表.append((优先级, 当前设备, 最大X, 最大Y))
+
+        for 原始行 in (文本 or "").splitlines():
+            行 = 原始行.strip()
+            匹配设备 = re.match(r"^add device \d+:\s*(/dev/input/event\d+)$", 行)
+            if 匹配设备:
+                提交当前()
+                当前设备 = 匹配设备.group(1)
+                当前名称 = ""
+                有槽位 = False
+                有追踪ID = False
+                最大X = None
+                最大Y = None
+                continue
+            if not 当前设备:
+                continue
+            if 行.startswith("name:"):
+                当前名称 = 行.split(":", 1)[1].strip().strip('"')
+                continue
+            if "ABS_MT_SLOT" in 行:
+                有槽位 = True
+            elif "ABS_MT_TRACKING_ID" in 行:
+                有追踪ID = True
+            elif "ABS_MT_POSITION_X" in 行:
+                匹配 = re.search(r"\bmax\s+(\d+)", 行)
+                if 匹配:
+                    最大X = int(匹配.group(1))
+            elif "ABS_MT_POSITION_Y" in 行:
+                匹配 = re.search(r"\bmax\s+(\d+)", 行)
+                if 匹配:
+                    最大Y = int(匹配.group(1))
+
+        提交当前()
+        if not 候选列表:
+            return None
+        候选列表.sort(key=lambda 项: 项[0], reverse=True)
+        _, 设备路径, 原始宽, 原始高 = 候选列表[0]
+        return 设备路径, 原始宽, 原始高
+
+    def _获取BlueStacks触摸事件设备(self) -> tuple[str, int, int] | None:
+        当前时间 = time.monotonic()
+        缓存 = getattr(self, "_BlueStacks触摸设备缓存", None)
+        缓存时间 = float(getattr(self, "_BlueStacks触摸设备更新时间", 0.0) or 0.0)
+        if 缓存 is not None and 当前时间 - 缓存时间 < 60.0:
+            return 缓存
+        try:
+            输出 = self.执行(["shell", "getevent", "-lp"], timeout=8).decode(
+                "utf-8", errors="ignore"
+            )
+            解析结果 = self._解析多点触控事件设备(输出)
+            if 解析结果 is not None:
+                self._BlueStacks触摸设备缓存 = 解析结果
+                self._BlueStacks触摸设备更新时间 = 当前时间
+            return 解析结果
+        except (ADB错误, ValueError, TypeError, re.error):
+            return None
+
+    @staticmethod
+    def _生成通用双指缩放脚本(
+        事件设备: str,
+        原始宽度: int,
+        原始高度: int,
+        *,
+        步数: int = 12,
+        追踪基数: int = 1600,
+    ) -> str:
+        """生成单次标准 MT Protocol-B 安全中心区双指向内捏合脚本。
+
+        - 使用 ``4294967295``（0xffffffff）替代 ``-1`` 释放 ``ABS_MT_TRACKING_ID``，
+          避免 Android toybox ``sendevent`` 把 ``-1`` 当成命令行选项报错而残留触点；
+        - 落点严格位于中心对称安全区（30%..70% -> 46%..54%），避开四周 HUD 与边缘按钮，
+          绝不触发建筑单击或商店/宝石点击。
+        """
+        中X = round(原始宽度 * 0.5)
+        起Y1 = round(原始高度 * 0.30)
+        起Y2 = round(原始高度 * 0.70)
+        终Y1 = round(原始高度 * 0.46)
+        终Y2 = round(原始高度 * 0.54)
+        总步数 = max(4, min(20, int(步数)))
+
+        命令列表: list[str] = []
+
+        def 事件(类型: int, 代码: int, 值: int):
+            实值 = 4294967295 if 值 < 0 else int(值)
+            命令列表.append(f"sendevent {事件设备} {类型} {代码} {实值}")
+
+        def 同步():
+            命令列表.append(f"sendevent {事件设备} 0 0 0")
+
+        # 先安全复位 slot 0/1 与 BTN_TOUCH，防止历史残留触点干扰多指识别。
+        事件(3, 47, 0)
+        事件(3, 57, -1)
+        事件(3, 47, 1)
+        事件(3, 57, -1)
+        事件(1, 330, 0)
+        同步()
+
+        # 双指在中心安全区同时落指。
+        事件(3, 47, 0)
+        事件(3, 57, int(追踪基数))
+        事件(3, 53, 中X)
+        事件(3, 54, 起Y1)
+        事件(3, 47, 1)
+        事件(3, 57, int(追踪基数) + 1)
+        事件(3, 53, 中X)
+        事件(3, 54, 起Y2)
+        事件(1, 330, 1)
+        同步()
+        命令列表.append("sleep 0.03")
+
+        for 步 in range(1, 总步数 + 1):
+            比例 = 步 / 总步数
+            当前Y1 = round(起Y1 + (终Y1 - 起Y1) * 比例)
+            当前Y2 = round(起Y2 + (终Y2 - 起Y2) * 比例)
+            事件(3, 47, 0)
+            事件(3, 53, 中X)
+            事件(3, 54, 当前Y1)
+            事件(3, 47, 1)
+            事件(3, 53, 中X)
+            事件(3, 54, 当前Y2)
+            同步()
+            命令列表.append("sleep 0.015")
+
+        # 双指同步抬起释放。
+        事件(3, 47, 0)
+        事件(3, 57, -1)
+        事件(3, 47, 1)
+        事件(3, 57, -1)
+        事件(1, 330, 0)
+        同步()
+        return "; ".join(命令列表)
+
     def _是MuMu连接(self) -> bool:
         """识别 MuMu ADB；不把普通网络/USB Android 设备当成模拟器。"""
         路径 = str(self.adb路径 or "").lower().replace("\\", "/")
@@ -3483,8 +3645,30 @@ class ADB设备操作类:
             self.执行(["shell", "sh", "-c", 脚本], timeout=max(15, 次数 * 15))
             return True
 
-        # 非 MuMu 设备保留旧兼容路径；当前项目的 MuMu 会走上面的真实
-        # 多点触控实现，不再把无效 F5 当成成功的拉远视距。
+        if self._是BlueStacks连接():
+            self._验证输入前台()
+            触摸设备 = self._获取BlueStacks触摸事件设备()
+            if not 触摸设备:
+                raise ADB错误(
+                    "无法定位 BlueStacks 多点触控设备；"
+                    "已禁止发送无效 F5 按键作为拉远视距。"
+                )
+            事件设备, 原始宽度, 原始高度 = 触摸设备
+            for 序号 in range(次数):
+                self._验证输入前台()
+                脚本 = self._生成通用双指缩放脚本(
+                    事件设备,
+                    原始宽度,
+                    原始高度,
+                    追踪基数=1600 + 序号 * 2,
+                )
+                self.执行(["shell", "sh", "-c", 脚本], timeout=20)
+                if 序号 + 1 < 次数:
+                    time.sleep(0.08)
+            return True
+
+        # 非 MuMu/BlueStacks 设备保留旧兼容路径；当前项目的 MuMu 与
+        # BlueStacks Air 均走上面的真实多点触控实现，不再把无效 F5 当成成功。
         间隔毫秒 = max(80, min(500, int(间隔毫秒)))
         for 序号 in range(次数):
             self._验证输入前台()

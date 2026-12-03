@@ -575,13 +575,160 @@ class 任务上下文:
         except TypeError:
             self.置脚本状态("[错误] " + 文本, 超时的时间)
 
-    def 游戏内拉远视距(self, 次数: int = 5) -> bool:
-        """只对已确认在前台的 CoC 执行游戏内缩放，不触碰模拟器桌面。"""
-        设备 = getattr(getattr(self, "op", None), "设备", None)
+    @staticmethod
+    def 评估拉远视距视觉效果(缩放前图像, 缩放后图像) -> tuple[bool, str]:
+        """比较缩放前后帧的中央地图区（排除四周 HUD），估计仿射缩放比确认是否真正拉远。"""
+        if (
+            缩放前图像 is None
+            or 缩放后图像 is None
+            or not hasattr(缩放前图像, "shape")
+            or not hasattr(缩放后图像, "shape")
+        ):
+            return False, "缺少有效前后对比帧"
+        try:
+            高1, 宽1 = 缩放前图像.shape[:2]
+            高2, 宽2 = 缩放后图像.shape[:2]
+            if min(高1, 宽1, 高2, 宽2) < 120:
+                return False, "截图尺寸过小"
+            if (高1, 宽1) != (高2, 宽2):
+                缩放后图像 = cv2.resize(缩放后图像, (宽1, 高1), interpolation=cv2.INTER_AREA)
+            roi1 = 缩放前图像[int(高1 * 0.18):int(高1 * 0.80), int(宽1 * 0.18):int(宽1 * 0.82)]
+            roi2 = 缩放后图像[int(高1 * 0.18):int(高1 * 0.80), int(宽1 * 0.18):int(宽1 * 0.82)]
+            灰1 = cv2.cvtColor(roi1, cv2.COLOR_BGR2GRAY) if roi1.ndim == 3 else roi1
+            灰2 = cv2.cvtColor(roi2, cv2.COLOR_BGR2GRAY) if roi2.ndim == 3 else roi2
+            orb = cv2.ORB_create(1200, scaleFactor=1.15, nlevels=12)
+            kp1, des1 = orb.detectAndCompute(灰1, None)
+            kp2, des2 = orb.detectAndCompute(灰2, None)
+            orb原因 = ""
+            if des1 is not None and des2 is not None and len(kp1) >= 8 and len(kp2) >= 8:
+                匹配器 = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True)
+                匹配列表 = sorted(匹配器.match(des1, des2), key=lambda m: m.distance)[:120]
+                if len(匹配列表) >= 6:
+                    点1 = np.float32([kp1[m.queryIdx].pt for m in 匹配列表])
+                    点2 = np.float32([kp2[m.trainIdx].pt for m in 匹配列表])
+                    矩阵, 内点 = cv2.estimateAffinePartial2D(
+                        点1, 点2, method=cv2.RANSAC, ransacReprojThreshold=5.0
+                    )
+                    if 矩阵 is not None:
+                        缩放比 = float(np.hypot(矩阵[0, 0], 矩阵[0, 1]))
+                        内点数 = int(内点.sum()) if 内点 is not None else 0
+                        if 内点数 >= 6 and 0.15 <= 缩放比 <= 0.94:
+                            return True, f"视觉缩放比={缩放比:.2f}（内点={内点数}）"
+                        orb原因 = f"ORB缩放比={缩放比:.3f}(内点={内点数})"
+            # 兜底：当单次捏合直接大幅缩小 2~3 倍（如 1.0x -> 0.35x）时，
+            # 低分辨率下 ORB 跨尺度匹配可能不足；用多尺度模板匹配在缩放后图中
+            # 搜索缩放前中央块的最佳匹配尺度，确定性验证是否真的缩小。
+            rh, rw = 灰1.shape[:2]
+            中心块 = 灰1[int(rh * 0.25):int(rh * 0.75), int(rw * 0.25):int(rw * 0.75)]
+            ch, cw = 中心块.shape[:2]
+            if ch >= 32 and cw >= 32:
+                同尺得分 = float(
+                    cv2.matchTemplate(灰2, 中心块, cv2.TM_CCOEFF_NORMED).max()
+                )
+                最佳尺度 = 1.0
+                最佳得分 = 同尺得分
+                for 尺度 in (0.25, 0.30, 0.35, 0.40, 0.48, 0.56, 0.65, 0.75, 0.85, 0.90):
+                    tw = max(16, int(round(cw * 尺度)))
+                    th = max(16, int(round(ch * 尺度)))
+                    if th >= 灰2.shape[0] or tw >= 灰2.shape[1]:
+                        continue
+                    缩块 = cv2.resize(中心块, (tw, th), interpolation=cv2.INTER_AREA)
+                    得分 = float(cv2.matchTemplate(灰2, 缩块, cv2.TM_CCOEFF_NORMED).max())
+                    if 得分 > 最佳得分:
+                        最佳得分 = 得分
+                        最佳尺度 = 尺度
+                if 最佳尺度 <= 0.90 and 最佳得分 >= 0.35 and (最佳得分 - 同尺得分) >= 0.12:
+                    return True, f"多尺度视觉缩放比={最佳尺度:.2f}（匹配度={最佳得分:.2f} > 原尺度{同尺得分:.2f}）"
+                return (
+                    False,
+                    f"{orb原因 or 'ORB特征未命中'}，多尺度最佳={最佳尺度:.2f}(得分={最佳得分:.2f}, 原尺度={同尺得分:.2f})",
+                )
+            return False, orb原因 or "未检测到明显缩小"
+        except Exception as 异常:
+            return False, f"视觉验证异常：{异常}"
+
+    def _当前帧已达最远视距(self, 屏幕图像) -> bool:
+        if 屏幕图像 is None or not hasattr(屏幕图像, "shape"):
+            return False
+        try:
+            识图 = getattr(self, "识图引擎", None)
+            if 识图 is None:
+                return False
+            是否匹配, _, _ = 识图.执行匹配(
+                屏幕图像,
+                "不用拉远视距[7].bmp|不用拉远视距[6].bmp|不用拉远视距[5].bmp|"
+                "不用拉远视距[4].bmp|不用拉远视距[3].bmp|不用拉远视距[2].bmp|"
+                "不用拉远视距[1].bmp|夜世界_不用拉远视距[1].bmp",
+                相似度阈值=0.7,
+            )
+            return bool(是否匹配)
+        except Exception:
+            return False
+
+    def 游戏内拉远视距(
+        self,
+        次数: int = 5,
+        *,
+        视觉验证: bool = True,
+        最大重试次数: int = 2,
+    ) -> bool:
+        """只对已确认在前台的 CoC 执行游戏内双指缩放，并通过新帧视觉验证确认生效。"""
+        设备 = getattr(self, "设备", None) or getattr(getattr(self, "op", None), "设备", None)
         操作 = getattr(设备, "游戏内拉远视距", None)
-        if callable(操作):
+        if not callable(操作):
+            self.置脚本状态("当前连接不支持安全的游戏内拉远视距，跳过缩放")
+            return False
+
+        获取截图 = getattr(getattr(self, "op", None), "获取屏幕图像cv", None)
+        if not 视觉验证 or not callable(获取截图):
             return bool(操作(次数=次数))
-        self.置脚本状态("当前连接不支持安全的游戏内拉远视距，跳过缩放按键")
+
+        def 取新帧():
+            try:
+                return 获取截图(0, 0, 800, 600, 强制刷新=True)
+            except TypeError:
+                return 获取截图(0, 0, 800, 600)
+            except Exception:
+                return None
+
+        总尝试 = max(1, 1 + int(最大重试次数))
+        最后原因 = "未知"
+        for 第几次 in range(1, 总尝试 + 1):
+            缩放前 = 取新帧()
+            if 缩放前 is not None and self._当前帧已达最远视距(缩放前):
+                self.置脚本状态("游戏内真实双指拉远视距已确认生效（当前已达最远视距）")
+                return True
+            本轮次数 = max(1, min(3, int(次数)))
+            执行结果 = bool(操作(次数=本轮次数))
+            if not 执行结果:
+                最后原因 = "设备缩放返回False"
+                continue
+            延时 = getattr(self, "脚本延时", None)
+            if callable(延时):
+                try:
+                    延时(600)
+                except Exception:
+                    pass
+            缩放后 = 取新帧()
+            if 缩放后 is None:
+                最后原因 = "缩放后截帧失败"
+                continue
+            if self._当前帧已达最远视距(缩放后):
+                self.置脚本状态("游戏内真实双指拉远视距已确认生效（已达最远视距）")
+                return True
+            已生效, 详情 = self.评估拉远视距视觉效果(缩放前, 缩放后)
+            if 已生效:
+                self.置脚本状态(f"游戏内真实双指拉远视距已确认生效（{详情}）")
+                return True
+            最后原因 = 详情
+            if 第几次 < 总尝试:
+                self.置脚本状态(
+                    f"游戏内双指拉远视距第{第几次}次未生效（{最后原因}），重试第{第几次 + 1}/{总尝试}次"
+                )
+
+        self.置脚本状态(
+            f"游戏内双指拉远视距未生效（尝试{总尝试}次后仍未确认视野缩小：{最后原因}）"
+        )
         return False
 
     def 安全重启游戏应用(self) -> bool:
