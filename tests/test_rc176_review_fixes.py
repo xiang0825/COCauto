@@ -326,8 +326,9 @@ class TestIssue2BuildMenuCloseAndSafeButtonLocks(unittest.TestCase):
         self.assertEqual(ctx3.安全点击记录, [])
         ctx3.安全返回键.assert_called_once()
 
-    def test_点击已确认安全按钮在三种保护锁任一激活时拒绝点击(self):
-        for 锁属性 in ("_宝石保护已触发", "_内存保护已触发", "页面恢复失败"):
+    def test_点击已确认安全按钮仅拦截宝石与内存保护锁_待命页面恢复失败仍允许回营与确定(self):
+        # 1) 宝石保护 / 内存保护激活时必须严格拒绝点击
+        for 锁属性 in ("_宝石保护已触发", "_内存保护已触发"):
             ctx = 任务上下文.__new__(任务上下文)
             ctx.停止事件 = threading.Event()
             ctx.鼠标 = MagicMock()
@@ -345,6 +346,24 @@ class TestIssue2BuildMenuCloseAndSafeButtonLocks(unittest.TestCase):
             ctx.鼠标.移动到.assert_not_called()
             ctx.鼠标.左键点击.assert_not_called()
 
+        # 2) 安全待命置 页面恢复失败=True 时，结算页回营与星级奖励确定仍可点击
+        ctx_standby = 任务上下文.__new__(任务上下文)
+        ctx_standby.停止事件 = threading.Event()
+        ctx_standby.鼠标 = MagicMock()
+        ctx_standby.鼠标.点击已确认坐标 = MagicMock(return_value=True)
+        ctx_standby.置脚本状态 = MagicMock()
+        ctx_standby.脚本延时 = MagicMock()
+        ctx_standby._宝石保护已触发 = False
+        ctx_standby._内存保护已触发 = False
+        ctx_standby.页面恢复失败 = True
+
+        self.assertTrue(ctx_standby.点击已确认安全按钮(400, 515, 延时=1))  # 结算页回营
+        self.assertTrue(ctx_standby.点击已确认安全按钮(400, 430, 延时=1))  # 星级奖励确定
+        self.assertEqual(
+            ctx_standby.鼠标.点击已确认坐标.call_args_list,
+            [((400, 515),), ((400, 430),)],
+        )
+
 
 class TestIssue3StarBonusPopupVerification(unittest.TestCase):
     def test_星级奖励弹窗仍开着时返回False且不继续盲点(self):
@@ -358,6 +377,21 @@ class TestIssue3StarBonusPopupVerification(unittest.TestCase):
         self.assertFalse(任务._尝试关闭星级奖励弹窗("打开进攻页面前"))
         self.assertFalse(任务.执行())
         self.assertEqual(ctx.点击记录, [])
+
+    def test_星级奖励弹窗确认后识别为空页面或非主页时返回False(self):
+        for 返回值 in (
+            SimpleNamespace(页面="", 世界="", 可信度=0.0),
+            None,
+            SimpleNamespace(页面="未知", 世界="", 可信度=0.1),
+        ):
+            ctx = _造上下文()
+            ctx.处理战斗星级奖励弹窗 = MagicMock(return_value=True)
+            ctx.识别点击画面 = MagicMock(return_value=返回值)
+            任务 = 打开进攻页面(ctx)
+            self.assertFalse(
+                任务._尝试关闭星级奖励弹窗("打开进攻页面前"),
+                f"返回 {返回值!r} 时不应视为星级奖励弹窗已关闭",
+            )
 
     def test_星级奖励弹窗确认关闭后返回True(self):
         ctx = _造上下文()

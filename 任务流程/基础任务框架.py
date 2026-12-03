@@ -4833,12 +4833,11 @@ class 任务上下文:
         if (
             getattr(self, "_宝石保护已触发", False)
             or getattr(self, "_内存保护已触发", False)
-            or getattr(self, "页面恢复失败", False)
         ):
             记录状态 = getattr(self, "置脚本状态", None)
             if callable(记录状态):
                 记录状态(
-                    "安全保护锁已激活（宝石保护/内存保护/页面恢复失败），"
+                    "安全保护锁已激活（宝石保护/内存保护），"
                     "拒绝执行已确认安全按钮点击"
                 )
             return False
