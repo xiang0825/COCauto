@@ -464,6 +464,38 @@ class 自动化机器人:
             )
         except Exception:
             pass
+        self._按需输出性能统计()
+
+    # rc180 P0：每 N 分钟把各阶段耗时的滚动窗口统计写一行日志，并同步到过夜看板。
+    性能统计输出间隔秒 = 300.0
+
+    def _按需输出性能统计(self) -> bool:
+        """只在任务线程里、借正常日志的时机顺带输出，不额外续期心跳。"""
+        if getattr(self, "_正在输出性能统计", False):
+            return False
+        主线程 = getattr(self, "主线程", None)
+        if 主线程 is None or threading.current_thread() is not 主线程:
+            return False
+        try:
+            from 模块 import 性能计数器 as _性能
+
+            if not _性能.全局计数器.到期需要输出(float(self.性能统计输出间隔秒)):
+                return False
+            self._正在输出性能统计 = True
+            try:
+                快照 = _性能.快照()
+                摘要 = _性能.格式化摘要(快照)
+                self.记录日志(f"[性能统计] 近窗口 平均/p95ms×次数：{摘要}")
+                self._最近性能快照 = {"摘要": 摘要, "阶段": 快照, "更新时间": time.strftime("%H:%M:%S")}
+                上下文 = getattr(self, "_当前上下文", None)
+                if 上下文 is not None:
+                    self._更新过夜运行看板(上下文)
+            finally:
+                self._正在输出性能统计 = False
+            return True
+        except Exception:
+            self._正在输出性能统计 = False
+            return False
 
     def _任务计划顺序(self, 设置: 机器人设置) -> list[str]:
         """返回规范化的启用任务顺序，顺序完全来自任务计划页面。"""
@@ -2967,6 +2999,10 @@ class 自动化机器人:
             "平均下兵耗时秒": 平均下兵耗时秒,
             "更新时间": time.strftime("%H:%M:%S"),
         }
+        性能 = getattr(self, "_最近性能快照", None)
+        if isinstance(性能, dict) and 性能.get("摘要"):
+            快照["性能摘要"] = str(性能["摘要"])
+            快照["性能更新时间"] = str(性能.get("更新时间", ""))
         更新状态 = getattr(getattr(上下文, "数据库", None), "更新状态", None)
         if callable(更新状态):
             try:
@@ -3743,6 +3779,7 @@ class 自动化机器人:
         上下文 = None
         try:
             设置, 上下文 = self._初始化任务上下文()
+            self._当前上下文 = 上下文
         except Exception as 异常:
             self.停止原因 = f"初始化失败：{异常}"
             self.停止事件.set()

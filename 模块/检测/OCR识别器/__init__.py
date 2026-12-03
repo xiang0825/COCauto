@@ -9,6 +9,7 @@ from functools import wraps
 from queue import Queue
 from concurrent.futures import ThreadPoolExecutor
 from 工具包.工具函数 import 打印运行耗时
+from 模块 import 性能计数器 as _性能
 from .rapidocr_onnxruntime.main import RapidOCR
 #
 
@@ -49,7 +50,11 @@ class 安全OCR引擎:
     def __call__(self, *输入参数, **动态参数):
         """代理所有方法调用并自动加锁"""
         with self._操作锁:
-            返回 = self._原始引擎(*输入参数, **动态参数)
+            开始 = time.perf_counter()
+            try:
+                返回 = self._原始引擎(*输入参数, **动态参数)
+            finally:
+                _性能.记录("OCR", (time.perf_counter() - 开始) * 1000.0)
             # RapidOCR 正常返回 (结果, 附加信息)，但空帧、模型刚释放
             # 或某些版本的异常恢复路径可能返回 None、结果列表，甚至
             # 只有一个元素的元组。统一成稳定的二元组，避免任务层的
