@@ -26,6 +26,7 @@ from datetime import datetime, timedelta, timezone
 
 from 任务流程.日常 import 日常公共
 from 任务流程.日常.都城捐金币 import 都城导航
+from 任务流程.活动 import 活动日历 as 活动日历模块
 
 任务键 = "capital_raid"
 
@@ -84,10 +85,41 @@ def _周内小时(时刻: datetime) -> float:
     return 时刻.weekday() * 24 + 时刻.hour + 时刻.minute / 60 + 时刻.second / 3600
 
 
-def 是否突袭周末(时刻: datetime | None = None, 参数: dict | None = None) -> bool:
+def _活动日历突袭特例判定(时刻: datetime, 日历: dict | None = None) -> bool | None:
+    """若活动日历存在覆盖当周的 ``都城突袭`` 特例窗口，返回是否在窗口内；否则返回 None。"""
+    try:
+        配置 = 日历 if isinstance(日历, dict) else 活动日历模块.加载活动日历()
+        if not isinstance(配置, dict):
+            return None
+        条目 = 活动日历模块._解析类型条目(配置, 类型="都城突袭")
+        if not 条目:
+            return None
+        当周 = 时刻.isocalendar()[:2]
+        覆盖本周 = False
+        for 开始, 结束, _项 in 条目:
+            if 开始 <= 时刻 < 结束:
+                return True
+            if 开始.isocalendar()[:2] == 当周 or 结束.isocalendar()[:2] == 当周:
+                覆盖本周 = True
+        if 覆盖本周:
+            return False
+        return None
+    except Exception:
+        return None
+
+
+def 是否突袭周末(
+    时刻: datetime | None = None,
+    参数: dict | None = None,
+    *,
+    日历: dict | None = None,
+) -> bool:
     参数 = 参数 or 默认参数
     时刻 = 时刻 or datetime.now(timezone.utc)
     时刻 = 时刻.astimezone(timezone.utc)
+    特例 = _活动日历突袭特例判定(时刻, 日历=日历)
+    if 特例 is not None:
+        return 特例
     开始 = int(参数["周末开始周几"]) * 24 + int(参数["周末开始UTC小时"])
     结束 = int(参数["周末结束周几"]) * 24 + int(参数["周末结束UTC小时"])
     当前 = _周内小时(时刻)

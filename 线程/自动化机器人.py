@@ -2033,6 +2033,79 @@ class 自动化机器人:
             上下文.置脚本状态("刷资源后仍不足以升级当前最低等级城墙，等待下一次任务计划")
         return not getattr(上下文, "页面恢复失败", False)
 
+    def _检查活动日历提醒(
+        self,
+        上下文,
+        *,
+        首轮: bool = False,
+        现在=None,
+        日历: dict | None = None,
+    ) -> list[str]:
+        """首轮及跨日检查活动日历，对自动执行=false 的进行中活动按 id 去重写一次只读提醒日志。"""
+        from datetime import datetime
+        from 任务流程.活动.活动日历 import 获取待提醒活动列表
+
+        当前日期 = (
+            现在.strftime("%Y-%m-%d")
+            if isinstance(现在, datetime)
+            else datetime.now().strftime("%Y-%m-%d")
+        )
+        上次日期 = getattr(self, "_活动日历提醒上次日期", None)
+        if not 首轮 and 上次日期 == 当前日期:
+            return []
+        self._活动日历提醒上次日期 = 当前日期
+
+        try:
+            待提醒 = 获取待提醒活动列表(现在, 日历=日历)
+        except Exception:
+            return []
+        if not 待提醒:
+            return []
+
+        已提醒集合 = getattr(self, "_已提醒活动ID集合", None)
+        if not isinstance(已提醒集合, set):
+            已提醒集合 = set()
+            self._已提醒活动ID集合 = 已提醒集合
+
+        数据库 = getattr(上下文, "数据库", None)
+        机器人标志 = getattr(上下文, "机器人标志", "")
+        持久化记录 = None
+        if 数据库 is not None and 机器人标志:
+            try:
+                from 任务流程.日常 import 日常公共
+
+                持久化记录 = 日常公共.读取任务记录(数据库, 机器人标志, "event_calendar_reminders")
+                for 旧id in 持久化记录.get("已提醒", []) or []:
+                    if isinstance(旧id, str) and 旧id:
+                        已提醒集合.add(旧id)
+            except Exception:
+                持久化记录 = None
+
+        新提醒列表: list[str] = []
+        置状态 = getattr(上下文, "置脚本状态", None)
+        for 项 in 待提醒:
+            活动id = str(项.get("id") or 项.get("名称") or "").strip()
+            提醒文案 = str(项.get("提醒") or "").strip()
+            if not 活动id or not 提醒文案 or 活动id in 已提醒集合:
+                continue
+            已提醒集合.add(活动id)
+            名称 = str(项.get("名称") or 活动id).strip()
+            消息 = f"[活动提醒] {名称}：{提醒文案}"
+            if callable(置状态):
+                置状态(消息)
+            新提醒列表.append(活动id)
+
+        if 新提醒列表 and 数据库 is not None and 机器人标志:
+            try:
+                from 任务流程.日常 import 日常公共
+
+                保存记录 = dict(持久化记录 or {})
+                保存记录["已提醒"] = sorted(已提醒集合)
+                日常公共.写入任务记录(数据库, 机器人标志, "event_calendar_reminders", 保存记录)
+            except Exception:
+                pass
+        return 新提醒列表
+
     def _执行任务计划项(self, 任务键: str, 上下文, 检测登录) -> tuple[bool, bool]:
         """执行一个已规范化的任务键，返回 ``(任务成功, 资源已打满)``。
 
@@ -3859,6 +3932,7 @@ class 自动化机器人:
                     上下文._本轮已完成任务键 = set()
                     上下文._内层让出外层调度 = False
                     任务轮次 += 1
+                    self._检查活动日历提醒(上下文, 首轮=(任务轮次 == 1))
                     self._记录进程资源趋势(上下文)
                     if 任务轮次 > 1:
                         上下文.置脚本状态(

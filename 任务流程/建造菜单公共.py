@@ -16,7 +16,12 @@ from typing import Any, Callable
 import cv2
 import numpy as np
 
-from 任务流程.建筑升级.升级安全识别 import _危险词_规范, _规范文本
+from 任务流程.建筑升级.升级安全识别 import (
+    _危险词_规范,
+    _规范文本,
+    匹配商店付费危险词,
+    商店付费危险词_规范,
+)
 
 满墙记忆默认有效时长秒 = 24 * 3600.0
 
@@ -361,7 +366,7 @@ class 建造菜单公共Mixin:
         "建議升級",
     )
     建造菜单确认词 = ("升级", "升級", "建筑", "建築", "金", "圣水", "聖水", "x", "×")
-    建造菜单危险词 = (
+    建造菜单危险词 = tuple(dict.fromkeys((
         "宝石",
         "寶石",
         "补足",
@@ -391,7 +396,7 @@ class 建造菜单公共Mixin:
         "gems",
         "skip",
         "finish",
-    )
+    ) + 商店付费危险词_规范))
     # 建造菜单扫描期间出现这些页面时必须立即中止：继续滑动/OCR 只会对着
     # 断线弹窗空转数分钟（实机 15:42 一次扫了约 5.5 分钟），而且滑动走设备
     # 直连通道，不经过点击护栏。中止后不关闭菜单、不发 ESC，交给断线恢复。
@@ -809,7 +814,7 @@ class 建造菜单公共Mixin:
         for 规范词 in _危险词_规范:
             if 规范词 and 规范词 in 规范:
                 return 规范词
-        return None
+        return 匹配商店付费危险词(文本)
 
     @classmethod
     def _公共_包含危险词(cls, ocr结果, *, 排除右侧商店HUD: bool = True) -> str | None:
