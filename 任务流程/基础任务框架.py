@@ -584,6 +584,120 @@ class 任务上下文:
         self.置脚本状态("当前连接不支持安全的游戏内拉远视距，跳过缩放按键")
         return False
 
+    def 安全重启游戏应用(self) -> bool:
+        """仅在确认 CoC 不在前台时通过 ``am start`` 拉回前台，严禁 force-stop/kill。
+
+        若游戏已在前台、或宝石/内存保护锁已触发，则直接返回 False 不乱操作。
+        """
+        if bool(getattr(self, "_宝石保护已触发", False)):
+            self.置脚本状态("宝石保护已触发，禁止执行安全拉起游戏应用")
+            return False
+        if bool(getattr(self, "_内存保护已触发", False)):
+            self.置脚本状态("内存保护已触发，禁止执行安全拉起游戏应用")
+            return False
+        设备 = getattr(self, "设备", None) or getattr(getattr(self, "op", None), "设备", None)
+        if 设备 is None:
+            self.置脚本状态("安全拉起游戏应用不可用：未绑定 ADB 设备")
+            return False
+        目标包名 = str(getattr(设备, "_目标包名", "") or "").strip()
+        if not 目标包名:
+            try:
+                设置 = self.数据库.获取机器人设置(self.机器人标志)
+                目标包名 = str(getattr(设置, "部落冲突包名", "") or "").strip()
+            except Exception:
+                目标包名 = ""
+        if not 目标包名:
+            self.置脚本状态("安全拉起游戏应用不可用：未配置目标游戏包名")
+            return False
+
+        安全拉起 = getattr(设备, "安全拉起游戏应用", None)
+        if callable(安全拉起):
+            已拉起, 原因 = 安全拉起(目标包名)
+            if not 已拉起:
+                self.置脚本状态(f"安全拉起游戏应用跳过：{原因}")
+                return False
+            self.置脚本状态(f"安全拉起游戏应用：{原因}")
+        else:
+            获取前台 = getattr(设备, "获取当前前台包名", None)
+            打开应用 = getattr(设备, "打开应用", None)
+            if not callable(获取前台) or not callable(打开应用):
+                self.置脚本状态("安全拉起游戏应用不可用：设备缺少前台检测或 am start 接口")
+                return False
+            try:
+                当前前台 = str(获取前台(强制刷新=True) or "").strip()
+            except TypeError:
+                当前前台 = str(获取前台() or "").strip()
+            if 当前前台 == 目标包名:
+                self.置脚本状态(f"安全拉起游戏应用跳过：游戏（{目标包名}）已在前台")
+                return False
+            打开应用(目标包名)
+            self.置脚本状态(
+                f"安全拉起游戏应用：已通过 am start 拉回前台（原前台：{当前前台 or '未知'}）"
+            )
+
+        延时 = getattr(self, "脚本延时", None)
+        if callable(延时):
+            try:
+                延时(3000)
+            except Exception:
+                pass
+        return True
+
+    def 防闲置安全缩放(self, 页面结果=None) -> bool:
+        """仅在确认安全主页且无弹窗/无保护锁时，执行一次无害的微小双指缩放/防闲置手势。
+
+        严禁在非安全主页、存在弹窗、或宝石/内存保护已触发时执行任何输入。
+        """
+        if bool(getattr(self, "_宝石保护已触发", False)):
+            return False
+        if bool(getattr(self, "_内存保护已触发", False)):
+            return False
+        if self.停止事件 is not None and self.停止事件.is_set():
+            return False
+
+        结果 = 页面结果
+        if 结果 is None:
+            识别 = getattr(self, "识别点击画面", None)
+            if not callable(识别):
+                return False
+            try:
+                结果 = 识别(强制=True)
+            except Exception:
+                return False
+
+        页面 = str(getattr(结果, "页面", "") or "")
+        世界 = str(getattr(结果, "世界", "") or "")
+        try:
+            可信度 = float(getattr(结果, "可信度", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            可信度 = 0.0
+        if (
+            页面 not in {"主世界主页", "夜世界主页"}
+            or 世界 != 页面.removesuffix("主页")
+            or 可信度 < 0.70
+        ):
+            return False
+        if bool(getattr(结果, "有弹窗", False)) or bool(getattr(结果, "弹窗", False)):
+            return False
+
+        设备 = getattr(self, "设备", None) or getattr(getattr(self, "op", None), "设备", None)
+        缩放 = getattr(设备, "游戏内拉远视距", None)
+        if callable(缩放):
+            try:
+                if bool(缩放(次数=1)):
+                    return True
+            except Exception:
+                pass
+
+        鼠标 = getattr(self, "鼠标", None)
+        拖动 = getattr(鼠标, "拖动", None)
+        if callable(拖动):
+            try:
+                return bool(拖动((420, 310), (390, 295), 耗时秒=0.18))
+            except Exception:
+                return False
+        return False
+
     def _识别中央游戏提示(self, 屏幕图像) -> dict[str, Any] | None:
         """识别遮挡主世界的教程/活动对话气泡，并返回安全点击点。
 
@@ -5121,6 +5235,10 @@ class 基础任务(ABC):
     def 执行OCR识别(self, 区域: Tuple[int, int, int, int] = (0, 0, 800, 600)) -> list:
         """执行屏幕OCR识别"""
         try:
+            self.上下文._会话OCR总次数 = int(getattr(self.上下文, "_会话OCR总次数", 0) or 0) + 1
+        except Exception:
+            pass
+        try:
             x1, y1, x2, y2 = 区域
             屏幕图像 = self.上下文.op.获取屏幕图像cv(x1, y1, x2, y2)
             # 少数旧任务/测试构造会绕过 __init__（例如从残留升级面板
@@ -5142,6 +5260,10 @@ class 基础任务(ABC):
                 ocr结果 = OCR返回
             return ocr结果 if ocr结果 is not None else []
         except Exception as e:
+            try:
+                self.上下文._会话OCR失败次数 = int(getattr(self.上下文, "_会话OCR失败次数", 0) or 0) + 1
+            except Exception:
+                pass
             if self.上下文.是否内存异常(e):
                 self.上下文.触发内存保护("OCR", e)
             self.上下文.置脚本状态(f"OCR识别失败: {str(e)}")

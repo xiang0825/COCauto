@@ -1,0 +1,567 @@
+"""主世界与夜世界刷墙共用的建造菜单公共 Mixin 及满墙 24h 记忆工具。
+
+统一维护以下易漂移逻辑，避免主/夜两套刷墙代码各自复制产生分叉：
+- 建造菜单截图刷新、ROI 裁剪、滚动惯性静止等待与帧差稳定性复核；
+- 高清原始截图优先 OCR 及坐标换算回 800×600 逻辑画布；
+- 建造菜单打开确认、右上角关闭 X 定位与带护栏关闭（失败走安全 ESC）；
+- 共享危险词校验（含繁简规范化与右侧常驻“商店”HUD 排除）；
+- 满墙 24 小时记忆的写入、有效期校验（资源/配置变化或超 24h 自动恢复）与清除。
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Any, Callable
+
+import cv2
+import numpy as np
+
+from 任务流程.建筑升级.升级安全识别 import _危险词_规范, _规范文本
+
+满墙记忆默认有效时长秒 = 24 * 3600.0
+
+
+def 构造满墙记忆(
+    *,
+    原因: str = "建造菜单中未找到可升级城墙",
+    大厅等级: Any = None,
+    配置指纹: Any = None,
+    资源上限指纹: Any = None,
+    当前时间: float | None = None,
+) -> dict[str, Any]:
+    """生成写入运行时状态的满墙记忆快照。"""
+    时间戳 = float(time.time() if 当前时间 is None else 当前时间)
+    return {
+        "无墙可升": True,
+        "记录时间": 时间戳,
+        "大厅等级": 大厅等级,
+        "配置指纹": 配置指纹,
+        "资源上限指纹": 资源上限指纹,
+        "原因": str(原因 or "建造菜单中未找到可升级城墙"),
+    }
+
+
+def 满墙记忆是否有效(
+    记忆: Any,
+    *,
+    大厅等级: Any = None,
+    配置指纹: Any = None,
+    资源上限指纹: Any = None,
+    有效时长秒: float = 满墙记忆默认有效时长秒,
+    当前时间: float | None = None,
+) -> tuple[bool, str]:
+    """判断满墙记忆是否仍在有效期内；超 24h 或大厅等级/配置/资源上限变化时自动失效。
+
+    返回 ``(是否有效, 原因说明)``。
+    """
+    if not isinstance(记忆, dict) or not bool(记忆.get("无墙可升", False)):
+        return False, "无有效满墙记忆"
+    try:
+        记录时间 = float(记忆.get("记录时间", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        return False, "满墙记忆时间戳无效"
+    if 记录时间 <= 0.0:
+        return False, "满墙记忆时间戳为空"
+    现在 = float(time.time() if 当前时间 is None else 当前时间)
+    已过秒 = 现在 - 记录时间
+    if 已过秒 < 0.0 or 已过秒 >= max(60.0, float(有效时长秒)):
+        return False, "满墙记忆已超有效期（24小时），自动恢复检测"
+
+    旧等级 = 记忆.get("大厅等级")
+    if 旧等级 is not None and 大厅等级 is not None and 旧等级 != 大厅等级:
+        return False, f"大本营/建筑大师大本营等级变化（{旧等级} -> {大厅等级}），自动恢复检测"
+
+    旧配置 = 记忆.get("配置指纹")
+    if 旧配置 is not None and 配置指纹 is not None and 旧配置 != 配置指纹:
+        return False, "刷墙配置已变化，自动恢复检测"
+
+    旧上限 = 记忆.get("资源上限指纹")
+    if 旧上限 is not None and 资源上限指纹 is not None and 旧上限 != 资源上限指纹:
+        return False, "资源上限/峰值已变化，自动恢复检测"
+
+    剩余小时 = max(0.1, (float(有效时长秒) - 已过秒) / 3600.0)
+    return True, f"24h满墙记忆生效中（剩余约{剩余小时:.1f}小时）"
+
+
+def 读取满墙记忆(数据库: Any, 机器人标志: str, 状态键: str = "夜世界满墙记忆") -> dict | None:
+    """从任务数据库最新完整状态读取满墙记忆。"""
+    获取状态 = getattr(数据库, "获取最新完整状态", None)
+    if not callable(获取状态):
+        return None
+    try:
+        状态 = 获取状态(机器人标志)
+        数据 = getattr(状态, "状态数据", None)
+        记忆 = 数据.get(状态键) if isinstance(数据, dict) else None
+        return 记忆 if isinstance(记忆, dict) else None
+    except Exception:
+        return None
+
+
+def 写入满墙记忆(
+    数据库: Any,
+    机器人标志: str,
+    *,
+    状态键: str = "夜世界满墙记忆",
+    原因: str = "建造菜单中未找到可升级城墙",
+    大厅等级: Any = None,
+    配置指纹: Any = None,
+    资源上限指纹: Any = None,
+    当前时间: float | None = None,
+) -> dict[str, Any]:
+    """将满墙记忆持久化到任务数据库运行时状态。"""
+    快照 = 构造满墙记忆(
+        原因=原因,
+        大厅等级=大厅等级,
+        配置指纹=配置指纹,
+        资源上限指纹=资源上限指纹,
+        当前时间=当前时间,
+    )
+    更新状态 = getattr(数据库, "更新状态", None)
+    if callable(更新状态):
+        try:
+            更新状态(机器人标志, 状态键, 快照)
+        except Exception:
+            pass
+    return 快照
+
+
+def 清除满墙记忆(数据库: Any, 机器人标志: str, *, 状态键: str = "夜世界满墙记忆") -> None:
+    """当检测到可升级城墙或用户配置变化时清除满墙记忆。"""
+    更新状态 = getattr(数据库, "更新状态", None)
+    if callable(更新状态):
+        try:
+            更新状态(机器人标志, 状态键, {"无墙可升": False, "记录时间": 0.0})
+        except Exception:
+            pass
+
+
+class 建造菜单公共Mixin:
+    """主世界与夜世界刷墙任务复用的建造菜单公共方法集合。"""
+
+    建造菜单区域 = (585, 0, 800, 540)
+    建造菜单关闭按钮 = (786, 18)
+    建造菜单最大滑动次数 = 18
+    建造菜单确认最小文本数 = 3
+    建造菜单确认标题词 = (
+        "建筑和英雄",
+        "建築和英雄",
+        "建筑大师",
+        "建築大師",
+        "建筑升级",
+        "建築升級",
+        "建议升级",
+        "建議升級",
+    )
+    建造菜单确认词 = ("升级", "升級", "建筑", "建築", "金", "圣水", "聖水", "x", "×")
+    建造菜单危险词 = (
+        "宝石",
+        "寶石",
+        "补足",
+        "補足",
+        "不足",
+        "缺少",
+        "重置",
+        "购买",
+        "購買",
+        "立即",
+        "马上",
+        "馬上",
+        "跳过",
+        "跳過",
+        "加速",
+        "礼包",
+        "禮包",
+        "特惠",
+        "月卡",
+        "通行证",
+        "通行證",
+        "商店",
+        "shop",
+        "reset",
+        "boost",
+        "gem",
+        "gems",
+        "skip",
+        "finish",
+    )
+
+    def _公共_获取建造菜单最新画面(self, 上下文):
+        op = getattr(上下文, "op", None)
+        获取图 = getattr(op, "获取屏幕图像cv", None)
+        if not callable(获取图):
+            return None
+        try:
+            return 获取图(0, 0, 800, 600, 强制刷新=True)
+        except TypeError:
+            return 获取图(0, 0, 800, 600)
+
+    def _公共_提取建造菜单ROI(self, 图像):
+        if not isinstance(图像, np.ndarray) or 图像.ndim < 2:
+            return None
+        左, 上, 右, 下 = self.建造菜单区域
+        高, 宽 = 图像.shape[:2]
+        if 高 < 下 or 宽 < 右:
+            return None
+        return np.ascontiguousarray(图像[上:下, 左:右])
+
+    @staticmethod
+    def _建造菜单ROI帧差(帧1, 帧2) -> float:
+        if (
+            not isinstance(帧1, np.ndarray)
+            or not isinstance(帧2, np.ndarray)
+            or 帧1.shape != 帧2.shape
+            or 帧1.size == 0
+        ):
+            return 0.0
+        return float(np.mean(cv2.absdiff(帧1, 帧2)))
+
+    def _公共_等待建造菜单静止(
+        self,
+        上下文,
+        *,
+        初始等待毫秒: int = 350,
+        最大复检次数: int = 4,
+        复检间隔毫秒: int = 180,
+        静止阈值: float = 1.5,
+        保活说明: str = "刷墙建造菜单等待静止",
+    ) -> bool:
+        """滚动后等待建造菜单列表惯性完全停止，避免 OCR 与点击之间列表继续位移。"""
+        延时函数 = getattr(上下文, "脚本延时", None)
+        停止事件 = getattr(上下文, "停止事件", None)
+        保活 = getattr(上下文, "保活心跳", None)
+        if callable(延时函数) and 初始等待毫秒 > 0:
+            延时函数(int(初始等待毫秒))
+        try:
+            上一帧ROI = self._提取建造菜单ROI(self._公共_取最新画面兼容(上下文))
+        except Exception:
+            return True
+        if 上一帧ROI is None:
+            return True
+        for _ in range(max(1, int(最大复检次数))):
+            if 停止事件 is not None and 停止事件.is_set():
+                return False
+            if callable(延时函数) and 复检间隔毫秒 > 0:
+                延时函数(int(复检间隔毫秒))
+            if callable(保活):
+                保活(保活说明)
+            try:
+                当前帧ROI = self._提取建造菜单ROI(self._公共_取最新画面兼容(上下文))
+            except Exception:
+                return True
+            if 当前帧ROI is None:
+                return True
+            if self._建造菜单ROI帧差(上一帧ROI, 当前帧ROI) <= 静止阈值:
+                return True
+            上一帧ROI = 当前帧ROI
+        return False
+
+    def _公共_取最新画面兼容(self, 上下文):
+        """优先调用子类可能被测试 monkeypatch 过的 ``_获取建造菜单最新画面``。"""
+        取图 = getattr(self, "_获取建造菜单最新画面", None)
+        if callable(取图):
+            try:
+                return 取图(上下文)
+            except TypeError:
+                return 取图()
+        return self._公共_获取建造菜单最新画面(上下文)
+
+    def _公共_识别建造菜单(
+        self,
+        上下文,
+        *,
+        屏幕图像=None,
+        失败日志前缀: str = "建造菜单OCR失败",
+    ) -> list:
+        左, 上, 右, 下 = self.建造菜单区域
+        图像 = 屏幕图像 if 屏幕图像 is not None else self._公共_取最新画面兼容(上下文)
+        if 图像 is None:
+            self._最近建造菜单帧ROI = None
+            return []
+        roi = self._提取建造菜单ROI(图像)
+        if roi is None:
+            roi = np.ascontiguousarray(图像[上:下, 左:右])
+        self._最近建造菜单帧ROI = roi.copy()
+
+        # 优先使用刚刷新的高清原始截图做建造菜单 OCR，避免缩放导致“城墙”小字误识。
+        识别图像 = roi
+        原图左, 原图上 = float(左), float(上)
+        缩放x, 缩放y = 1.0, 1.0
+        if 屏幕图像 is None:
+            原始帧 = getattr(getattr(上下文, "op", None), "_原始截图缓存", None)
+            if (
+                isinstance(原始帧, np.ndarray)
+                and 原始帧.ndim == 3
+                and 原始帧.shape[1] > 800
+                and 原始帧.shape[0] > 600
+            ):
+                原高, 原宽 = 原始帧.shape[:2]
+                hd_左 = max(0, min(原宽 - 1, round(左 * 原宽 / 800.0)))
+                hd_上 = max(0, min(原高 - 1, round(上 * 原高 / 600.0)))
+                hd_右 = max(hd_左 + 1, min(原宽, round(右 * 原宽 / 800.0)))
+                hd_下 = max(hd_上 + 1, min(原高, round(下 * 原高 / 600.0)))
+                识别图像 = np.ascontiguousarray(原始帧[hd_上:hd_下, hd_左:hd_右])
+                原图左, 原图上 = float(hd_左), float(hd_上)
+                缩放x, 缩放y = 800.0 / 原宽, 600.0 / 原高
+
+        try:
+            结果, _ = self.ocr引擎(识别图像)
+        except Exception as 异常:
+            上下文.置脚本状态(f"{失败日志前缀}：{异常}")
+            return []
+        恢复 = []
+        for 项 in 结果 or []:
+            try:
+                恢复.append(
+                    [
+                        [
+                            [(float(点[0]) + 原图左) * 缩放x, (float(点[1]) + 原图上) * 缩放y]
+                            for 点 in 项[0]
+                        ],
+                        项[1],
+                        项[2],
+                    ]
+                )
+            except (TypeError, ValueError, IndexError):
+                continue
+        return 恢复
+
+    @classmethod
+    def 建造菜单已确认打开(cls, ocr结果) -> bool:
+        """确认右侧“建筑和英雄”建造菜单已打开。"""
+        文本列表 = [
+            str(项[1] or "").replace(" ", "")
+            for 项 in (ocr结果 or [])
+            if isinstance(项, (list, tuple)) and len(项) >= 2
+        ]
+        if not 文本列表:
+            return False
+        if any(
+            标题 in 文本
+            for 文本 in 文本列表
+            for 标题 in cls.建造菜单确认标题词
+        ):
+            return True
+        最小文本数 = int(getattr(cls, "建造菜单确认最小文本数", 3) or 3)
+        if len(文本列表) < 最小文本数:
+            return False
+        return any(
+            关键词 in 文本.lower()
+            for 文本 in 文本列表
+            for 关键词 in cls.建造菜单确认词
+        )
+
+    @staticmethod
+    def _查找建造菜单关闭X(ocr结果) -> tuple[int, int] | None:
+        """从建造菜单右上角 OCR 结果中定位关闭 X 按钮。"""
+        for 项 in ocr结果 or []:
+            if not isinstance(项, (list, tuple)) or len(项) < 2:
+                continue
+            文本 = str(项[1] or "").replace(" ", "").strip().lower()
+            if 文本 not in {"x", "×", "✕", "✖", "关闭", "關閉"}:
+                continue
+            try:
+                框 = 项[0]
+                xs = [float(点[0]) for 点 in 框]
+                ys = [float(点[1]) for 点 in 框]
+                if not xs or not ys:
+                    continue
+                cx = round((min(xs) + max(xs)) / 2)
+                cy = round((min(ys) + max(ys)) / 2)
+            except (TypeError, ValueError, IndexError):
+                continue
+            if cx >= 740 and cy <= 60:
+                return cx, cy
+        return None
+
+    def _公共_点击建造菜单安全点(self, 上下文, x: int, y: int, 延时: int = 700) -> bool:
+        """仅用于点击经 OCR 明确确认的城墙条目，禁止用于关闭菜单盲点。"""
+        安全点击 = getattr(上下文, "点击已确认安全按钮", None)
+        if callable(安全点击):
+            return bool(安全点击(int(x), int(y), 延时=延时))
+        return bool(上下文.点击(int(x), int(y), 延时=延时, 是否精确点击=True))
+
+    def _公共_定位建造菜单关闭点(self, 上下文, ocr结果) -> tuple[int, int] | None:
+        关闭点 = self._查找建造菜单关闭X(ocr结果)
+        if 关闭点 is not None:
+            return 关闭点
+        获取识别器 = getattr(上下文, "_获取点击页面识别器", None)
+        if not callable(获取识别器):
+            return None
+        try:
+            图像 = self._公共_取最新画面兼容(上下文)
+            if 图像 is None:
+                return None
+            框 = 获取识别器().定位建造菜单关闭按钮(图像)
+            if 框 is None:
+                return None
+            高, 宽 = 图像.shape[:2]
+            cx = int(round((框[0] + 框[2]) / 2.0 * 800.0 / 宽))
+            cy = int(round((框[1] + 框[3]) / 2.0 * 600.0 / 高))
+            if cx >= 740 and cy <= 60:
+                return cx, cy
+        except Exception:
+            return None
+        return None
+
+    def _公共_确认建造菜单面板可关闭(self, 上下文) -> None:
+        """驱动页面识别器以连续两张新帧确认建造菜单展开，供普通带护栏点击关闭 X 放行。"""
+        识别 = getattr(上下文, "识别点击画面", None)
+        if not callable(识别):
+            return
+        for _ in range(2):
+            try:
+                页面 = 识别(强制=True)
+            except Exception:
+                return
+            if getattr(页面, "页面", "") == "建造菜单展开":
+                return
+
+    def _公共_关闭建造菜单(
+        self,
+        上下文,
+        *,
+        关闭延时: int = 700,
+        ESC说明: str = "关闭建造菜单",
+    ) -> None:
+        """关闭前先用新帧复核菜单是否仍开着，走正常带护栏点击关闭 X，失败再走安全 ESC。"""
+        try:
+            识别菜单 = getattr(self, "_识别建造菜单", None)
+            if callable(识别菜单):
+                try:
+                    结果 = 识别菜单(上下文)
+                except TypeError:
+                    结果 = 识别菜单()
+            else:
+                结果 = self._公共_识别建造菜单(上下文)
+        except Exception:
+            return
+        if not self.建造菜单已确认打开(结果):
+            return
+        定位关闭点 = getattr(self, "_定位建造菜单关闭点", None)
+        if callable(定位关闭点):
+            try:
+                关闭点 = 定位关闭点(上下文, 结果)
+            except TypeError:
+                关闭点 = 定位关闭点(结果)
+        else:
+            关闭点 = self._公共_定位建造菜单关闭点(上下文, 结果)
+        if 关闭点 is not None:
+            self._公共_确认建造菜单面板可关闭(上下文)
+            if 上下文.点击(关闭点[0], 关闭点[1], 延时=关闭延时, 是否精确点击=True) is not False:
+                return
+        安全返回键 = getattr(上下文, "安全返回键", None)
+        if callable(安全返回键):
+            安全返回键(ESC说明, 已确认可关闭面板=True)
+            return
+        if 关闭点 is None:
+            上下文.点击(*self.建造菜单关闭按钮, 延时=关闭延时, 是否精确点击=True)
+
+    def _公共_快速滑动建造菜单(
+        self,
+        上下文,
+        起点坐标: tuple[int, int],
+        终点坐标: tuple[int, int],
+        时长毫秒: int = 420,
+        *,
+        保活说明: str = "刷墙建造菜单等待静止",
+    ) -> None:
+        """建造菜单滑动并等待惯性完全停止，避免因列表滑行导致点击偏移。"""
+        停止事件 = getattr(上下文, "停止事件", None)
+        if 停止事件 is not None and 停止事件.is_set():
+            return
+        鼠标 = getattr(上下文, "鼠标", None)
+        设备 = getattr(鼠标, "_设备", None) if 鼠标 is not None else None
+        滑动 = getattr(设备, "滑动", None)
+        if callable(滑动):
+            获取锁 = getattr(鼠标, "_获取锁", None)
+            锁 = 获取锁() if callable(获取锁) else None
+            if 锁 is not None:
+                锁.acquire()
+            try:
+                if 停止事件 is None or not 停止事件.is_set():
+                    滑动(
+                        (int(起点坐标[0]), int(起点坐标[1])),
+                        (int(终点坐标[0]), int(终点坐标[1])),
+                        int(时长毫秒),
+                    )
+            finally:
+                if 锁 is not None:
+                    锁.release()
+            self._公共_等待建造菜单静止(上下文, 初始等待毫秒=350, 保活说明=保活说明)
+            return
+        上下文.滑动屏幕(起点坐标, 终点坐标)
+        self._公共_等待建造菜单静止(上下文, 初始等待毫秒=350, 保活说明=保活说明)
+
+    def _公共_确认建造菜单条目稳定(
+        self,
+        上下文,
+        条目列表: list[dict],
+        *,
+        解析函数: Callable[[list], list[dict]],
+        静止阈值: float = 1.5,
+        保活说明: str = "刷墙建造菜单等待静止",
+    ) -> list[dict]:
+        """点击前复核建造菜单是否仍与 OCR 帧一致；若仍在移动则等静止后重 OCR。"""
+        当前条目 = list(条目列表 or [])
+        for _ in range(2):
+            if not 当前条目:
+                return []
+            参考ROI = getattr(self, "_最近建造菜单帧ROI", None)
+            if 参考ROI is None:
+                return 当前条目
+            try:
+                最新帧 = self._公共_取最新画面兼容(上下文)
+                最新ROI = self._提取建造菜单ROI(最新帧)
+            except Exception:
+                return 当前条目
+            if 最新ROI is None:
+                return 当前条目
+            if self._建造菜单ROI帧差(参考ROI, 最新ROI) <= 静止阈值:
+                return 当前条目
+            # 列表仍在位移：等待彻底静止并用最新鲜一帧重新 OCR，绝不沿用旧坐标
+            self._公共_等待建造菜单静止(上下文, 初始等待毫秒=220, 保活说明=保活说明)
+            识别菜单 = getattr(self, "_识别建造菜单", None)
+            if callable(识别菜单):
+                try:
+                    新结果 = 识别菜单(上下文)
+                except TypeError:
+                    新结果 = 识别菜单()
+            else:
+                新结果 = self._公共_识别建造菜单(上下文)
+            当前条目 = 解析函数(新结果)
+        return 当前条目
+
+    @classmethod
+    def _公共_文本包含危险词(cls, 文本) -> str | None:
+        规范 = _规范文本(文本)
+        if not 规范:
+            return None
+        for 词 in cls.建造菜单危险词:
+            规范词 = _规范文本(词)
+            if 规范词 and 规范词 in 规范:
+                return 词
+        for 规范词 in _危险词_规范:
+            if 规范词 and 规范词 in 规范:
+                return 规范词
+        return None
+
+    @classmethod
+    def _公共_包含危险词(cls, ocr结果, *, 排除右侧商店HUD: bool = True) -> str | None:
+        for 项 in ocr结果 or []:
+            if not isinstance(项, (list, tuple)) or len(项) < 2:
+                continue
+            命中 = cls._公共_文本包含危险词(项[1])
+            if 命中 is not None:
+                if 排除右侧商店HUD and _规范文本(项[1]) == "商店":
+                    try:
+                        框 = 项[0]
+                        xs = [float(点[0]) for 点 in 框]
+                        ys = [float(点[1]) for 点 in 框]
+                        cx = (min(xs) + max(xs)) / 2.0
+                        cy = (min(ys) + max(ys)) / 2.0
+                        if cx >= 715 and 280 <= cy <= 365:
+                            continue
+                    except (TypeError, ValueError, IndexError):
+                        pass
+                return 命中
+        return None

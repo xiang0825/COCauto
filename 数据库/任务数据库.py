@@ -87,6 +87,10 @@ class 任务计划定义:
     "建筑升级失败记录",
     "战宠升级失败记录",
     "城墙识别",
+    "版本战斗统计",
+    "夜世界满墙记忆",
+    "夜世界刷墙防空跑状态",
+    "过夜运行看板",
 })
 
 # 资源历史表仅用于峰值识别与趋势查询，插入新记录时维护上限防止表无限膨胀。
@@ -1593,3 +1597,71 @@ class 任务数据库:
             "类型": row[1],
             "数据": json.loads(row[2])
         } for row in records]
+
+    # ==== 按版本号统计三星率与平均摧毁率（复用单行最新快照，避免表膨胀） ====
+    @staticmethod
+    def _规范化版本键(版本号: Optional[str]) -> str:
+        文本 = str(版本号 or "").strip()
+        if "·" in 文本:
+            文本 = 文本.split("·", 1)[0].strip()
+        return 文本 or "unknown"
+
+    def 获取版本战斗统计(self, 机器人标志: str) -> Dict[str, Any]:
+        """读取按版本号聚合的战斗统计快照（场次、三星率、平均摧毁率）。"""
+        状态 = self.获取最新完整状态(机器人标志)
+        数据 = getattr(状态, "状态数据", None)
+        快照 = 数据.get("版本战斗统计") if isinstance(数据, dict) else None
+        return dict(快照) if isinstance(快照, dict) else {}
+
+    def 更新版本战斗统计(
+        self,
+        机器人标志: str,
+        *,
+        版本号: Optional[str],
+        世界: str = "主世界",
+        星数: Optional[int] = None,
+        摧毁率: Optional[int] = None,
+        最多保留版本数: int = 20,
+    ) -> Dict[str, Any]:
+        """按版本号累计场次、三星率与平均摧毁率，复用运行时状态单行快照避免膨胀。"""
+        版本键 = self._规范化版本键(版本号)
+        世界键 = "夜世界" if str(世界 or "").strip() in {"夜世界", "建筑大师", "Builder Base"} else "主世界"
+        总表 = self.获取版本战斗统计(机器人标志)
+        版本项 = dict(总表.get(版本键) or {}) if isinstance(总表.get(版本键), dict) else {}
+
+        def _累加桶(桶: Any) -> Dict[str, Any]:
+            新桶 = dict(桶) if isinstance(桶, dict) else {}
+            场次 = int(新桶.get("场次", 0) or 0) + 1
+            三星场次 = int(新桶.get("三星场次", 0) or 0)
+            if isinstance(星数, (int, float)) and int(星数) >= 3:
+                三星场次 += 1
+            有效摧毁场次 = int(新桶.get("有效摧毁率场次", 0) or 0)
+            累计摧毁率 = float(新桶.get("累计摧毁率", 0.0) or 0.0)
+            if isinstance(摧毁率, (int, float)) and 0 <= float(摧毁率) <= 200:
+                有效摧毁场次 += 1
+                累计摧毁率 += float(摧毁率)
+            新桶["场次"] = 场次
+            新桶["三星场次"] = 三星场次
+            新桶["三星率"] = round((三星场次 / 场次) * 100.0, 1) if 场次 > 0 else 0.0
+            新桶["有效摧毁率场次"] = 有效摧毁场次
+            新桶["累计摧毁率"] = round(累计摧毁率, 1)
+            新桶["平均摧毁率"] = (
+                round(累计摧毁率 / 有效摧毁场次, 1) if 有效摧毁场次 > 0 else None
+            )
+            return 新桶
+
+        版本项[世界键] = _累加桶(版本项.get(世界键))
+        版本项["合计"] = _累加桶(版本项.get("合计"))
+        版本项["最后更新时间"] = time.time()
+        总表[版本键] = 版本项
+
+        if len(总表) > max(1, int(最多保留版本数)):
+            排序键 = sorted(
+                总表.keys(),
+                key=lambda k: float((总表.get(k) or {}).get("最后更新时间", 0.0) or 0.0),
+                reverse=True,
+            )[: max(1, int(最多保留版本数))]
+            总表 = {k: 总表[k] for k in 排序键}
+
+        self.更新状态(机器人标志, "版本战斗统计", 总表)
+        return 总表
