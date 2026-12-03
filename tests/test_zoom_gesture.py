@@ -94,13 +94,34 @@ add device 2: /dev/input/event1
         设备._获取BlueStacks触摸事件设备 = mock.Mock(return_value=("/dev/input/event2", 32767, 32767))
         设备.执行 = mock.Mock(return_value=b"")
 
-        self.assertTrue(设备.游戏内拉远视距(次数=2))
+        with mock.patch("模块.ADB设备操作类.sys.platform", "darwin"):
+            self.assertTrue(设备.游戏内拉远视距(次数=2))
         self.assertEqual(设备.执行.call_count, 2)
         for 调用 in 设备.执行.call_args_list:
             参数 = 调用.args[0]
             self.assertEqual(参数[:2], ["shell", "sh"])
             self.assertIn("sendevent /dev/input/event2", 参数[-1])
             self.assertNotIn("keyevent", " ".join(参数))
+
+    def test_Windows版BlueStacks保持旧缩放路径不发sendevent(self):
+        for 平台, 路径 in (
+            ("win32", r"C:\Program Files\BlueStacks_nxt\HD-Adb.exe"),
+            ("darwin", "C:/BlueStacks/hd-adb.exe"),
+        ):
+            with self.subTest(平台=平台, 路径=路径):
+                设备 = ADB设备操作类.__new__(ADB设备操作类)
+                设备.adb路径 = 路径
+                设备.设备序列号 = "emulator-5554"
+                设备._验证目标 = mock.Mock()
+                设备._验证输入前台 = mock.Mock()
+                设备._是MuMu连接 = mock.Mock(return_value=False)
+                设备._获取BlueStacks触摸事件设备 = mock.Mock(return_value=("/dev/input/event2", 32767, 32767))
+                设备.执行 = mock.Mock(return_value=b"")
+                with mock.patch("模块.ADB设备操作类.sys.platform", 平台), mock.patch("time.sleep"):
+                    self.assertTrue(设备.游戏内拉远视距(次数=2))
+                设备._获取BlueStacks触摸事件设备.assert_not_called()
+                for 调用 in 设备.执行.call_args_list:
+                    self.assertEqual(调用.args[0], ["shell", "input", "keyevent", "135"])
 
     def test_视觉验证识别缩小生效与未生效重试上限(self):
         图原 = _造纹理测试图(缩放比=1.0)

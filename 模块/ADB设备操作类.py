@@ -1470,6 +1470,19 @@ class ADB设备操作类:
         self._触摸事件原始尺寸 = None
         self._触摸事件更新时间 = 0.0
 
+    def _是Mac版BlueStacks连接(self) -> bool:
+        """只有 macOS 上的 BlueStacks Air 走 sendevent 双指捏合（rc179 实机验证过）。
+
+        Windows 版 BlueStacks（hd-adb.exe）未在 sendevent 路径上验证，保持
+        42291b7 之前的旧缩放路径。
+        """
+        if sys.platform != "darwin":
+            return False
+        路径 = str(self.adb路径 or "").lower().replace("\\", "/")
+        if 路径.endswith(".exe"):
+            return False
+        return self._是BlueStacks连接()
+
     def _是BlueStacks连接(self) -> bool:
         """识别 BlueStacks / BlueStacks Air ADB 连接。"""
         路径 = str(self.adb路径 or "").lower().replace("\\", "/")
@@ -3645,7 +3658,7 @@ class ADB设备操作类:
             self.执行(["shell", "sh", "-c", 脚本], timeout=max(15, 次数 * 15))
             return True
 
-        if self._是BlueStacks连接():
+        if self._是Mac版BlueStacks连接():
             self._验证输入前台()
             触摸设备 = self._获取BlueStacks触摸事件设备()
             if not 触摸设备:

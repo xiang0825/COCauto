@@ -135,6 +135,173 @@ def 清除满墙记忆(数据库: Any, 机器人标志: str, *, 状态键: str =
             pass
 
 
+# 复位前允许的页面：只有主/夜世界主页（城墙选中时的底部操作条仍属主页）。
+_复位允许页面 = frozenset({"主世界主页", "夜世界主页"})
+_复位主页最低可信度 = 0.60
+# 已由专用检测确认、可用一次受限 ESC 关闭的游戏内面板。
+_复位可ESC关闭面板 = frozenset({
+    "升级详情弹窗", "建造菜单展开", "多按钮弹窗", "活动弹窗",
+    "联赛概况弹窗", "圣水车弹窗", "更换部队弹窗", "选择卡片弹窗",
+})
+
+
+def _取复位新帧(上下文):
+    获取图 = getattr(getattr(上下文, "op", None), "获取屏幕图像cv", None)
+    if not callable(获取图):
+        return None
+    try:
+        try:
+            return 获取图(0, 0, 800, 600, 强制刷新=True)
+        except TypeError:
+            return 获取图(0, 0, 800, 600)
+    except Exception:
+        return None
+
+
+def _复位前确认主页(上下文, 场景: str, 日志) -> bool:
+    """新帧确认当前是主/夜世界主页且没有宝石/建筑工人提示等弹窗；否则只做受限 ESC。"""
+    识别 = getattr(上下文, "识别点击画面", None)
+    if not callable(识别):
+        日志(f"{场景}后无法识别当前页面，不做视距复位手势")
+        return False
+    try:
+        try:
+            结果 = 识别(强制=True)
+        except TypeError:
+            结果 = 识别()
+    except Exception as 异常:
+        日志(f"{场景}后页面识别失败（{异常}），不做视距复位手势")
+        return False
+    页面 = str(getattr(结果, "页面", "") or "")
+    try:
+        可信度 = float(getattr(结果, "可信度", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        可信度 = 0.0
+    宝石命中, 宝石详情 = False, ""
+    检测宝石 = getattr(上下文, "_存在中央宝石危险模板", None)
+    if callable(检测宝石):
+        图像 = _取复位新帧(上下文)
+        if 图像 is not None:
+            try:
+                宝石命中, 宝石详情 = 检测宝石(图像)
+            except Exception:
+                宝石命中 = False
+    if 页面 in _复位允许页面 and 可信度 >= _复位主页最低可信度 and not 宝石命中:
+        return True
+
+    日志(
+        f"{场景}后新帧不是干净主页（页面={页面 or '未知'}，置信度={可信度:.2f}"
+        f"{'，中央宝石模板=' + str(宝石详情) if 宝石命中 else ''}），"
+        "不做缩放/取消选中手势"
+    )
+    if 宝石命中 or 页面 == "哥布林宝石提示":
+        检查危险页 = getattr(上下文, "检查宝石商店危险页面", None)
+        if callable(检查危险页):
+            try:
+                检查危险页(强制=True)  # 只做护栏内的安全 ESC，不点击任何按钮
+            except Exception as 异常:
+                日志(f"{场景}后宝石提示安全退出失败：{异常}")
+    elif 页面 in _复位可ESC关闭面板:
+        返回 = getattr(上下文, "安全返回键", None)
+        if callable(返回):
+            try:
+                返回(f"{场景}后关闭{页面}", 已确认可关闭面板=True)
+            except Exception as 异常:
+                日志(f"{场景}后关闭{页面}失败：{异常}")
+    # 未知/断线/战斗等页面一律不发 ESC，交给恢复流程。
+    上下文.页面恢复失败 = True
+    return False
+
+
+def 选墙后复位视距并取消选中(
+    上下文, 场景: str = "刷墙", *, 额外中止原因: str = "", 检查刷墙中止: bool = True
+) -> bool:
+    """建造菜单选墙后：确认干净主页 → 拉回最远视距 → 点外围地形取消选中。
+
+    宝石保护、刷墙安全中止、页面恢复失败、调用方中止或停止事件任一成立时，
+    不发送任何缩放（sendevent 捏合不经过点击护栏）或点击。取消选中失败时置
+    ``_城墙选中未取消``，世界跳转在此之前拒绝点击入口。
+    """
+    置状态 = getattr(上下文, "置脚本状态", None)
+    日志 = 置状态 if callable(置状态) else (lambda *_a, **_k: None)
+    中止原因 = 额外中止原因
+    if not 中止原因:
+        if bool(getattr(上下文, "_宝石保护已触发", False)):
+            中止原因 = "宝石保护已触发"
+        elif 检查刷墙中止 and bool(getattr(上下文, "刷墙安全中止", False)):
+            中止原因 = "刷墙已安全中止"
+        elif bool(getattr(上下文, "页面恢复失败", False)):
+            中止原因 = "页面恢复失败"
+    if 中止原因:
+        日志(f"{场景}后不做视距复位：{中止原因}，不发送任何手势，交给恢复流程")
+        return False
+    停止 = getattr(上下文, "停止事件", None)
+    try:
+        if 停止 is not None and 停止.is_set():
+            return False
+    except Exception:
+        pass
+    if not _复位前确认主页(上下文, 场景, 日志):
+        return False
+    拉远 = getattr(上下文, "游戏内拉远视距", None)
+    if not callable(拉远):
+        return False
+    try:
+        已复位 = bool(拉远(次数=5))
+    except Exception as 异常:
+        日志(f"{场景}后视距复位失败：{异常}")
+        return False
+    日志(
+        f"{场景}后已拉回最远视距（新帧确认）" if 已复位
+        else f"{场景}后视距复位未确认（游戏内拉远视距未确认生效）"
+    )
+    if not 已复位:
+        上下文._城墙选中未取消 = True
+        return False
+    # 选中墙后底部的“信息/升级”操作条一直留着，会盖住船/世界入口；
+    # 实机 r3 中世界跳转点到了操作条上的“升级”，打开了升级详情窗。
+    已取消 = _点外围地形取消选中(上下文, 场景, 日志)
+    上下文._城墙选中未取消 = not 已取消
+    if not 已取消:
+        返回 = getattr(上下文, "安全返回键", None)
+        if callable(返回):
+            try:
+                # 护栏在主页会拒绝 ESC（防止退出游戏），这里只是按要求尝试关闭。
+                返回(f"{场景}后取消城墙选中", 已确认可关闭面板=True)
+            except Exception:
+                pass
+        # 复核主页：若 ESC 后不再是干净主页，会置页面恢复失败，世界跳转直接拒绝。
+        _复位前确认主页(上下文, 场景, 日志)
+        日志(f"{场景}后城墙仍可能处于选中状态：世界跳转前会再次尝试取消选中，失败则不点击入口")
+    return 已复位
+
+
+def _点外围地形取消选中(上下文, 场景: str, 日志) -> bool:
+    点击 = getattr(上下文, "点击", None)
+    if not callable(点击):
+        return False
+    图像 = _取复位新帧(上下文)
+    if 图像 is None:
+        return False
+    from 任务流程.基础任务框架 import 任务上下文
+
+    已达最远, _ = 任务上下文.评估最远视距外围地形(图像)
+    点 = 任务上下文.查找外围地形空白点(图像) if 已达最远 else None
+    if 点 is None:
+        日志(f"{场景}后未找到确认是外围地形的空白点，不发送取消选中点击")
+        return False
+    try:
+        结果 = 点击(点[0], 点[1], 延时=300, 是否精确点击=True)
+    except Exception as 异常:
+        日志(f"{场景}后取消选中点击失败：{异常}")
+        return False
+    if 结果 is False:
+        日志(f"{场景}后取消选中点击未被输入护栏接受")
+        return False
+    日志(f"{场景}后已点外围地形{点}取消城墙选中，避免操作条遮挡世界入口")
+    return True
+
+
 class 建造菜单公共Mixin:
     """主世界与夜世界刷墙任务复用的建造菜单公共方法集合。"""
 
@@ -229,71 +396,13 @@ class 建造菜单公共Mixin:
         return 页面
 
     def _公共_选墙后复位视距(self, 上下文, 场景: str = "刷墙") -> bool:
-        """从建造菜单选墙后游戏会把镜头拉近到该墙；结束后拉回最远视距并用新帧确认。
-
-        宝石保护或断线/维护中断时不做任何手势，交给恢复流程。
-        """
-        置状态 = getattr(上下文, "置脚本状态", None)
-        日志 = 置状态 if callable(置状态) else (lambda *_a, **_k: None)
-        if bool(getattr(上下文, "_宝石保护已触发", False)) or getattr(
-            self, "_建造菜单中断原因", ""
-        ):
-            日志(f"{场景}后不做视距复位：宝石保护或断线中断已触发，交给恢复流程")
-            return False
-        停止 = getattr(上下文, "停止事件", None)
-        try:
-            if 停止 is not None and 停止.is_set():
-                return False
-        except Exception:
-            pass
-        拉远 = getattr(上下文, "游戏内拉远视距", None)
-        if not callable(拉远):
-            return False
-        try:
-            已复位 = bool(拉远(次数=5))
-        except Exception as 异常:
-            日志(f"{场景}后视距复位失败：{异常}")
-            return False
-        日志(
-            f"{场景}后已拉回最远视距（新帧确认）" if 已复位
-            else f"{场景}后视距复位未确认（游戏内拉远视距未确认生效）"
-        )
-        if 已复位:
-            # 选中墙后底部的“信息/升级”操作条一直留着，会盖住船/世界入口；
-            # 实机 r3 中世界跳转点到了操作条上的“升级”，打开了升级详情窗。
-            # 拉远后点一块外围纯地形（森林/洞穴）取消选中，点击仍走输入护栏。
-            self._公共_点外围地形取消选中(上下文, 场景, 日志)
-        return 已复位
-
-    def _公共_点外围地形取消选中(self, 上下文, 场景: str, 日志) -> bool:
-        获取图 = getattr(getattr(上下文, "op", None), "获取屏幕图像cv", None)
-        点击 = getattr(上下文, "点击", None)
-        if not callable(获取图) or not callable(点击):
-            return False
-        try:
-            try:
-                图像 = 获取图(0, 0, 800, 600, 强制刷新=True)
-            except TypeError:
-                图像 = 获取图(0, 0, 800, 600)
-        except Exception:
-            return False
-        from 任务流程.基础任务框架 import 任务上下文
-
-        已达最远, 地形详情 = 任务上下文.评估最远视距外围地形(图像)
-        点 = 任务上下文.查找外围地形空白点(图像) if 已达最远 else None
-        if 点 is None:
-            日志(f"{场景}后未找到确认是外围地形的空白点，不发送取消选中点击")
-            return False
-        try:
-            结果 = 点击(点[0], 点[1], 延时=300, 是否精确点击=True)
-        except Exception as 异常:
-            日志(f"{场景}后取消选中点击失败：{异常}")
-            return False
-        if 结果 is False:
-            日志(f"{场景}后取消选中点击未被输入护栏接受")
-            return False
-        日志(f"{场景}后已点外围地形{点}取消城墙选中，避免操作条遮挡世界入口")
-        return True
+        """从建造菜单选墙后游戏会把镜头拉近到该墙；结束后拉回最远视距并取消选中。"""
+        中止原因 = ""
+        if getattr(self, "_建造菜单中断原因", ""):
+            中止原因 = f"建造菜单中断（{self._建造菜单中断原因}）"
+        elif bool(getattr(self, "安全中止", False)):
+            中止原因 = "本任务已安全中止"
+        return 选墙后复位视距并取消选中(上下文, 场景, 额外中止原因=中止原因)
 
     def _公共_获取建造菜单最新画面(self, 上下文):
         op = getattr(上下文, "op", None)
