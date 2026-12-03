@@ -2,6 +2,7 @@
 import logging
 
 from 核心.核心异常们 import 图像获取失败
+from 模块 import 性能计数器 as _性能
 from 模块.ADB设备操作类 import ADB错误, ADB设备操作类
 
 _LOGGER = logging.getLogger(__name__)
@@ -25,6 +26,7 @@ class ADB屏幕:
         self.是否已绑定 = True
         self._原始截图缓存 = None
         self._原始截图缓存时间 = 0.0
+        self._参考帧缓存 = None
         self._帧序号 = 0
         self._日志回调 = 日志回调
         self._已告警分辨率: set[tuple[int, int]] = set()
@@ -141,7 +143,11 @@ class ADB屏幕:
             else:
                 # 直接读取完整截图，以返回图像的真实宽高为准；不要依赖
                 # wm size，因为不同模拟器/旋转显示可能报告另一套逻辑尺寸。
+                截图开始 = time.perf_counter()
                 原图 = self.设备.获取屏幕图像cv(0, 0, 2000, 2000)
+                _性能.记录("截图", (time.perf_counter() - 截图开始) * 1000.0)
+                # rc180 P3：新帧到达，整屏参考帧缓存随之失效。
+                self._参考帧缓存 = None
                 self._原始截图缓存 = 原图
                 self._原始截图缓存时间 = 当前时间
                 self._帧序号 = int(getattr(self, "_帧序号", 0) or 0) + 1
@@ -160,6 +166,18 @@ class ADB屏幕:
 
             记录设备尺寸(设备宽度, 设备高度)
             self._按需记录分辨率告警(设备宽度, 设备高度)
+            是整屏请求 = (左边, 顶边, 右边, 底边) == (0, 0, 参考宽度, 参考高度)
+            if 是整屏请求:
+                # rc180 P3：同一帧的整屏 800×600 参考图只缩放一次。缓存按帧对象
+                # 身份（is）绑定，换帧即失效；返回副本，调用方原地画框不会污染缓存。
+                参考帧缓存 = getattr(self, "_参考帧缓存", None)
+                if (
+                    参考帧缓存 is not None
+                    and 参考帧缓存[0] is 原图
+                    and 参考帧缓存[1] == (参考宽度, 参考高度)
+                ):
+                    _性能.记录命中("参考帧缩放")
+                    return 参考帧缓存[2].copy()
             设备左边 = round(左边 * 设备宽度 / 参考宽度)
             设备顶边 = round(顶边 * 设备高度 / 参考高度)
             设备右边 = round(右边 * 设备宽度 / 参考宽度)
@@ -169,7 +187,12 @@ class ADB屏幕:
             if 裁剪.size == 0:
                 raise ADB错误("ADB 截图缩放后区域为空。")
             if 裁剪.shape[1] != 目标尺寸[0] or 裁剪.shape[0] != 目标尺寸[1]:
+                缩放开始 = time.perf_counter()
                 裁剪 = cv2.resize(裁剪, 目标尺寸, interpolation=cv2.INTER_AREA)
+                if 是整屏请求:
+                    _性能.记录("参考帧缩放", (time.perf_counter() - 缩放开始) * 1000.0)
+                    self._参考帧缓存 = (原图, (参考宽度, 参考高度), 裁剪)
+                    return 裁剪.copy()
             else:
                 # 防止调用方原地画框/修改返回值时污染 _原始截图缓存。
                 裁剪 = 裁剪.copy()
@@ -180,6 +203,7 @@ class ADB屏幕:
     def 安全清理(self):
         self.是否已绑定 = False
         self._原始截图缓存 = None
+        self._参考帧缓存 = None
         关闭 = getattr(self.设备, "关闭高速截图", None)
         if callable(关闭):
             关闭()
@@ -191,6 +215,7 @@ class ADB屏幕:
         self.是否已绑定 = True
         self._原始截图缓存 = None
         self._原始截图缓存时间 = 0.0
+        self._参考帧缓存 = None
         if self._日志回调 is not None:
             设置回调 = getattr(设备, "设置日志回调", None)
             if callable(设置回调):
