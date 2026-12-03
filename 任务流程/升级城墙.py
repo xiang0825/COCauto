@@ -1424,15 +1424,46 @@ class 城墙升级任务(基础任务):
         if roi is None:
             roi = np.ascontiguousarray(图像[上:下, 左:右])
         self._最近建造菜单帧ROI = roi.copy()
+
+        # 优先使用刚刷新的高清原始截图做建造菜单 OCR，避免缩放导致“城墙”小字误识。
+        识别图像 = roi
+        原图左, 原图上 = float(左), float(上)
+        缩放x, 缩放y = 1.0, 1.0
+        if 屏幕图像 is None:
+            原始帧 = getattr(getattr(上下文, "op", None), "_原始截图缓存", None)
+            if (
+                isinstance(原始帧, np.ndarray)
+                and 原始帧.ndim == 3
+                and 原始帧.shape[1] > 800
+                and 原始帧.shape[0] > 600
+            ):
+                原高, 原宽 = 原始帧.shape[:2]
+                hd_左 = max(0, min(原宽 - 1, round(左 * 原宽 / 800.0)))
+                hd_上 = max(0, min(原高 - 1, round(上 * 原高 / 600.0)))
+                hd_右 = max(hd_左 + 1, min(原宽, round(右 * 原宽 / 800.0)))
+                hd_下 = max(hd_上 + 1, min(原高, round(下 * 原高 / 600.0)))
+                识别图像 = np.ascontiguousarray(原始帧[hd_上:hd_下, hd_左:hd_右])
+                原图左, 原图上 = float(hd_左), float(hd_上)
+                缩放x, 缩放y = 800.0 / 原宽, 600.0 / 原高
+
         try:
-            结果, _ = self.ocr引擎(roi)
+            结果, _ = self.ocr引擎(识别图像)
         except Exception as 异常:
             上下文.置脚本状态(f"建造菜单OCR失败：{异常}")
             return []
         恢复 = []
         for 项 in 结果 or []:
             try:
-                恢复.append([[[float(点[0]) + 左, float(点[1]) + 上] for 点 in 项[0]], 项[1], 项[2]])
+                恢复.append(
+                    [
+                        [
+                            [(float(点[0]) + 原图左) * 缩放x, (float(点[1]) + 原图上) * 缩放y]
+                            for 点 in 项[0]
+                        ],
+                        项[1],
+                        项[2],
+                    ]
+                )
             except (TypeError, ValueError, IndexError):
                 continue
         return 恢复
@@ -1565,13 +1596,14 @@ class 城墙升级任务(基础任务):
             return
         关闭点 = self._查找建造菜单关闭X(结果)
         if 关闭点 is not None:
-            上下文.点击(关闭点[0], 关闭点[1], 延时=700, 是否精确点击=True)
-            return
+            if 上下文.点击(关闭点[0], 关闭点[1], 延时=700, 是否精确点击=True) is not False:
+                return
         安全返回键 = getattr(上下文, "安全返回键", None)
         if callable(安全返回键):
             安全返回键("关闭主世界建造菜单", 已确认可关闭面板=True)
             return
-        上下文.点击(*self.建造菜单关闭按钮, 延时=700, 是否精确点击=True)
+        if 关闭点 is None:
+            上下文.点击(*self.建造菜单关闭按钮, 延时=700, 是否精确点击=True)
 
     def 通过建造菜单选中城墙(self, 上下文) -> bool:
         """MAA 式：右下“建造”→列表里找城墙分组→点击后游戏自动选中一段墙。
