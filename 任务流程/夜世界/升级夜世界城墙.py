@@ -346,16 +346,53 @@ class 升级夜世界城墙任务(基础任务):
             return bool(安全点击(int(x), int(y), 延时=延时))
         return bool(self.上下文.点击(int(x), int(y), 延时=延时, 是否精确点击=True))
 
+    def _定位建造菜单关闭点(self, ocr结果) -> tuple[int, int] | None:
+        关闭点 = self._查找建造菜单关闭X(ocr结果)
+        if 关闭点 is not None:
+            return 关闭点
+        获取识别器 = getattr(self.上下文, "_获取点击页面识别器", None)
+        if not callable(获取识别器):
+            return None
+        try:
+            图像 = self._获取建造菜单最新画面()
+            if 图像 is None:
+                return None
+            框 = 获取识别器().定位建造菜单关闭按钮(图像)
+            if 框 is None:
+                return None
+            高, 宽 = 图像.shape[:2]
+            cx = int(round((框[0] + 框[2]) / 2.0 * 800.0 / 宽))
+            cy = int(round((框[1] + 框[3]) / 2.0 * 600.0 / 高))
+            if cx >= 740 and cy <= 60:
+                return cx, cy
+        except Exception:
+            return None
+        return None
+
+    def _确认建造菜单面板可关闭(self) -> None:
+        """驱动页面识别器以连续两张新帧确认建造菜单展开，供普通带护栏点击关闭 X 放行。"""
+        识别 = getattr(self.上下文, "识别点击画面", None)
+        if not callable(识别):
+            return
+        for _ in range(2):
+            try:
+                页面 = 识别(强制=True)
+            except Exception:
+                return
+            if getattr(页面, "页面", "") == "建造菜单展开":
+                return
+
     def _关闭建造菜单(self) -> None:
-        """关闭前先用新帧复核菜单是否仍开着，绝不绕过护栏盲点 (786, 18)。"""
+        """关闭前先用新帧复核菜单是否仍开着，走正常带护栏点击关闭 X，失败再走安全 ESC。"""
         try:
             结果 = self._识别建造菜单()
         except Exception:
             return
         if not self.建造菜单已确认打开(结果):
             return
-        关闭点 = self._查找建造菜单关闭X(结果)
+        关闭点 = self._定位建造菜单关闭点(结果)
         if 关闭点 is not None:
+            self._确认建造菜单面板可关闭()
             if self.上下文.点击(关闭点[0], 关闭点[1], 延时=600, 是否精确点击=True) is not False:
                 return
         安全返回键 = getattr(self.上下文, "安全返回键", None)

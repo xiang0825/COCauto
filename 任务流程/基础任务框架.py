@@ -2563,6 +2563,30 @@ class 任务上下文:
         except (TypeError, ValueError, IndexError):
             return False
 
+    def _建造菜单展开放行当前点击(self, 屏幕图像=None) -> bool:
+        """建造菜单展开（已两帧确认）时仅放行右上角关闭 X，其余坐标一律阻断。"""
+        try:
+            if 屏幕图像 is None:
+                屏幕图像 = getattr(self, "_点击识别截图", None)
+            if 屏幕图像 is None:
+                屏幕图像 = self._获取点击识别截图(强制=False)
+            关闭框 = self._获取点击页面识别器().定位建造菜单关闭按钮(屏幕图像)
+            鼠标 = getattr(self, "鼠标", None)
+            待点 = (getattr(鼠标, "_x", None), getattr(鼠标, "_y", None))
+        except Exception as 异常:
+            self.置脚本状态(f"建造菜单关闭X复核异常，拒绝点击：{异常}")
+            return False
+        if 关闭框 is None or None in 待点:
+            self.置脚本状态("建造菜单关闭X未能在同帧确认，拒绝点击")
+            return False
+        尺寸 = getattr(屏幕图像, "shape", None)
+        if self._点在框内(待点, 关闭框, 尺寸):
+            return True
+        self.置脚本状态(
+            f"建造菜单展开仅允许点击右上角关闭X，拒绝点击({待点[0]},{待点[1]})"
+        )
+        return False
+
     def _圣水车弹窗放行当前点击(self, 屏幕图像=None) -> bool:
         """圣水车弹窗只放行“收集”按钮与右上角关闭 X，其它一律拒绝。
 
@@ -3279,6 +3303,10 @@ class 任务上下文:
         # 这里按同帧按钮框逐点复核，其余坐标（行内按钮、商店、宝石）一律阻断。
         if 结果 is not None and getattr(结果, "页面", "") == "圣水车弹窗":
             return not self._圣水车弹窗放行当前点击()
+        # 建筑和英雄建造菜单展开（已通过双重特征+两帧一致确认）：仅放行右上角关闭 X，
+        # 仍经过最上方完整的宝石/商店危险页面检查，其余坐标一律阻断。
+        if 结果 is not None and getattr(结果, "页面", "") == "建造菜单展开":
+            return not self._建造菜单展开放行当前点击()
         # 城墙任务已经通过 OCR 定位到二次确认按钮时，确认点击拥有更高
         # 优先级。升级确认页的几何特征与普通“升级详情”面板相同；如果
         # 先进入下面的通用关闭器，它会点击右上角 X，随后原确认坐标必然
