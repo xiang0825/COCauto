@@ -14,6 +14,7 @@ import queue
 import re
 import time
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Callable, Iterable, Mapping
 
 级别正常 = "正常"
@@ -49,7 +50,13 @@ def 去掉实时前缀(文本: object) -> str:
 def 推断级别(文本: object, 默认级别: str = 级别正常) -> str:
     if 默认级别 in {级别警告, 级别错误}:
         return 默认级别
-    文本 = str(文本).strip()
+    return _推断级别缓存(str(文本), str(默认级别))
+
+
+@lru_cache(maxsize=8192)
+def _推断级别缓存(文本: str, 默认级别: str) -> str:
+    """纯函数：同一条日志文本的级别每秒会被反复推断，按文本缓存（rc180 P5）。"""
+    文本 = 文本.strip()
     if 文本.startswith("[错误]") or any(
         关键词 in 文本 for 关键词 in ("异常", "错误", "失败", "危险", "任务异常终止", "线程即将死亡")
     ):
@@ -86,6 +93,11 @@ def 展示文本(文本: object) -> str:
 
 
 def 是否重点(文本: object, 级别: str = 级别正常) -> bool:
+    return _是否重点缓存(str(文本), str(级别))
+
+
+@lru_cache(maxsize=8192)
+def _是否重点缓存(文本: str, 级别: str) -> bool:
     文本 = 去掉实时前缀(文本)
     if any(片段 in 文本 for 片段 in 噪声片段):
         return False
@@ -178,6 +190,30 @@ class 日志聚合器:
         # （开始任务/完成任务/任务未完成/停止）。名称为 None 表示当前没有任务在执行。
         # 增量记录，不受日志保留条数限制：几小时的打鱼任务也能显示正确。
         self._任务边界: dict[str, tuple[float, str | None, str | None]] = {}
+        # rc180 P5：任何输入变化都会推进版本号；全部条目()/渲染() 按版本缓存，
+        # 没有新日志时每秒的重复排序、去重、正则分类全部跳过。
+        self._版本 = 0
+        self._全部条目缓存: tuple | None = None
+        self._渲染缓存: dict = {}
+
+    @property
+    def 版本(self) -> int:
+        return self._版本
+
+    def _标记变化(self) -> None:
+        self._版本 += 1
+        self._全部条目缓存 = None
+        self._渲染缓存 = {}
+
+    def _输入签名(self) -> tuple:
+        """版本号之外再带上各列表的身份与长度：外部直接改列表也不会读到旧缓存。"""
+        return (
+            self._版本,
+            self._隐藏截止,
+            id(self._实时), len(self._实时),
+            id(self._操作), len(self._操作),
+            tuple((键, id(列表), len(列表)) for 键, 列表 in self._历史.items()),
+        )
 
     def _记录任务边界(self, 机器人ID: str, 时间戳: float, 内容: str) -> None:
         边界 = 解析任务边界(内容)
@@ -221,6 +257,8 @@ class 日志聚合器:
             有变化 = True
         if len(self._实时) > self.实时保留条数:
             self._实时 = self._实时[-self.实时保留条数:]
+        if 有变化:
+            self._标记变化()
         return 有变化
 
     def 同步历史(self) -> bool:
@@ -251,18 +289,22 @@ class 日志聚合器:
             )
             if len(列表) > self.历史保留条数:
                 self._历史[标志] = 列表[-self.历史保留条数:]
+        if 有变化:
+            self._标记变化()
         return 有变化
 
     def 记录操作(self, 内容: str) -> None:
         self._操作.append(日志条目(time.time(), "系统", f"[操作] {内容}", 级别正常))
         if len(self._操作) > self.操作保留条数:
             self._操作 = self._操作[-self.操作保留条数:]
+        self._标记变化()
 
     def 清空显示(self) -> None:
         """只隐藏当前之前的记录，数据库和任务引擎不受影响。"""
         self._隐藏截止 = time.time()
         self._实时 = [项 for 项 in self._实时 if 项.时间戳 >= self._隐藏截止]
         self._操作.clear()
+        self._标记变化()
 
     def 清空会话(self, 截止: float | None = None) -> None:
         """脚本停止后数据库日志已导出备份并清空：界面同步清掉 ``截止`` 之前的全部日志。
@@ -286,9 +328,19 @@ class 日志聚合器:
         }
         self.最新阶段 = {键: 值 for 键, 值 in self.最新阶段.items() if 保留(值[0])}
         self._任务边界 = {键: 值 for 键, 值 in self._任务边界.items() if 保留(值[0])}
+        self._标记变化()
 
     # ---- 输出 ----
     def 全部条目(self) -> list[日志条目]:
+        签名 = self._输入签名()
+        缓存 = self._全部条目缓存
+        if 缓存 is not None and 缓存[0] == 签名:
+            return list(缓存[1])
+        结果 = self._计算全部条目()
+        self._全部条目缓存 = (签名, tuple(结果))
+        return 结果
+
+    def _计算全部条目(self) -> list[日志条目]:
         全部: list[日志条目] = []
         for 列表 in self._历史.values():
             全部.extend(列表)
@@ -316,6 +368,15 @@ class 日志聚合器:
         return [项 for 项 in 条目 if 是否重点(项.内容, 项.级别)]
 
     def 渲染(self, 模式: str = "重点", 机器人ID: str | None = None) -> 渲染结果:
+        键 = (self._输入签名(), 模式, 机器人ID)
+        缓存 = self._渲染缓存.get((模式, 机器人ID))
+        if 缓存 is not None and 缓存[0] == 键:
+            return 缓存[1]
+        结果 = self._计算渲染(模式, 机器人ID)
+        self._渲染缓存[(模式, 机器人ID)] = (键, 结果)
+        return 结果
+
+    def _计算渲染(self, 模式: str = "重点", 机器人ID: str | None = None) -> 渲染结果:
         全部 = self.全部条目()
         if 机器人ID:
             全部 = [项 for 项 in 全部 if 项.机器人ID in (机器人ID, "系统")]
