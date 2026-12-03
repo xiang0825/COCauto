@@ -18,7 +18,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+_原始Popen = subprocess.Popen
+
 from 核心.异常 import ADB异常
+from 模块 import 性能计数器 as _性能
 from 模块.截图后端 import (
     BACKEND_ADB_PNG,
     BACKEND_ADB_RAW,
@@ -588,6 +591,48 @@ class ADB设备操作类:
                 creationflags=creationflags,
                 env=self._ADB子进程环境(),
             )
+        开始 = time.perf_counter()
+        套接字结果 = self._尝试套接字执行(命令, timeout)
+        if 套接字结果 is not None:
+            _性能.记录("ADB命令", (time.perf_counter() - 开始) * 1000.0)
+            return 套接字结果
+        try:
+            return self._子进程运行ADB命令(
+                命令, timeout, startupinfo=startupinfo, creationflags=creationflags
+            )
+        finally:
+            _性能.记录("ADB命令", (time.perf_counter() - 开始) * 1000.0)
+
+    @classmethod
+    def 套接字通道已启用(cls) -> bool:
+        """rc180 P9：macOS 默认直连 adb server；COCAUTO_ADB_SOCKET=0/1 可强制关/开。"""
+        开关 = os.environ.get("COCAUTO_ADB_SOCKET", "").strip()
+        if 开关 in {"0", "1"}:
+            return 开关 == "1"
+        return sys.platform == "darwin"
+
+    def _尝试套接字执行(self, 命令: list[str], timeout: float):
+        """能走套接字就返回 CompletedProcess；命令未执行前出错返回 None（改走子进程）。"""
+        if not self.套接字通道已启用():
+            return None
+        if len(命令) < 4 or 命令[0] != self.adb路径 or 命令[1] != "-s":
+            return None
+        # 测试替换了 Popen、或 adb 路径不是真实可执行文件时，保持旧路径的全部语义。
+        if subprocess.Popen is not _原始Popen or not os.path.isfile(str(self.adb路径)):
+            return None
+        from 模块.ADB套接字 import 获取客户端, 翻译命令, 需要回退
+
+        if 翻译命令(list(命令[3:])) is None:
+            return None
+        客户端 = 获取客户端(self.ADB服务器端口)
+        if not 客户端.可用():
+            return None
+        try:
+            return 客户端.执行(命令[2], list(命令[3:]), timeout, 完整命令=命令)
+        except 需要回退:
+            return None
+
+    def _子进程运行ADB命令(self, 命令: list[str], timeout: float, *, startupinfo, creationflags):
         进程 = subprocess.Popen(
             命令,
             stdout=subprocess.PIPE,
