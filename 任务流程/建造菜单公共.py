@@ -184,6 +184,49 @@ class 建造菜单公共Mixin:
         "skip",
         "finish",
     )
+    # 建造菜单扫描期间出现这些页面时必须立即中止：继续滑动/OCR 只会对着
+    # 断线弹窗空转数分钟（实机 15:42 一次扫了约 5.5 分钟），而且滑动走设备
+    # 直连通道，不经过点击护栏。中止后不关闭菜单、不发 ESC，交给断线恢复。
+    建造菜单中断页面 = frozenset({"断线弹窗", "系统维护"})
+    建造菜单中断最低可信度 = 0.80
+    _建造菜单中断原因: str = ""
+
+    def _公共_重置建造菜单中断(self) -> None:
+        self._建造菜单中断原因 = ""
+
+    def _公共_检测建造菜单中断弹窗(self, 上下文) -> str | None:
+        """用一张新帧做页面识别；命中断线/维护弹窗时记录原因并返回页面名。"""
+        if getattr(self, "_建造菜单中断原因", ""):
+            return self._建造菜单中断原因
+        识别 = getattr(上下文, "识别点击画面", None)
+        if not callable(识别):
+            return None
+        try:
+            结果 = 识别(强制=True)
+        except TypeError:
+            try:
+                结果 = 识别()
+            except Exception:
+                return None
+        except Exception:
+            return None
+        页面 = str(getattr(结果, "页面", "") or "")
+        if 页面 not in self.建造菜单中断页面:
+            return None
+        try:
+            可信度 = float(getattr(结果, "可信度", 1.0) or 0.0)
+        except (TypeError, ValueError):
+            可信度 = 0.0
+        if 可信度 < float(self.建造菜单中断最低可信度):
+            return None
+        self._建造菜单中断原因 = 页面
+        置状态 = getattr(上下文, "置脚本状态", None)
+        if callable(置状态):
+            置状态(
+                f"建造菜单扫描期间检测到{页面}（置信度{可信度:.2f}），立即中止扫描："
+                "不再滑动、不点击、不关闭菜单，交给断线恢复流程"
+            )
+        return 页面
 
     def _公共_获取建造菜单最新画面(self, 上下文):
         op = getattr(上下文, "op", None)
@@ -424,6 +467,9 @@ class 建造菜单公共Mixin:
         ESC说明: str = "关闭建造菜单",
     ) -> None:
         """关闭前先用新帧复核菜单是否仍开着，走正常带护栏点击关闭 X，失败再走安全 ESC。"""
+        if getattr(self, "_建造菜单中断原因", ""):
+            # 断线/维护弹窗遮挡时不能点 X 也不能发 ESC（ESC 会触发退出游戏确认）。
+            return
         try:
             识别菜单 = getattr(self, "_识别建造菜单", None)
             if callable(识别菜单):
@@ -468,6 +514,9 @@ class 建造菜单公共Mixin:
         """建造菜单滑动并等待惯性完全停止，避免因列表滑行导致点击偏移。"""
         停止事件 = getattr(上下文, "停止事件", None)
         if 停止事件 is not None and 停止事件.is_set():
+            return
+        # 设备直连滑动不经过点击护栏；滑动前必须先排除断线/维护弹窗。
+        if self._公共_检测建造菜单中断弹窗(上下文):
             return
         鼠标 = getattr(上下文, "鼠标", None)
         设备 = getattr(鼠标, "_设备", None) if 鼠标 is not None else None
