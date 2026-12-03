@@ -71,7 +71,7 @@ class T1_建造菜单刷墙测试(unittest.TestCase):
             鼠标=SimpleNamespace(_设备=SimpleNamespace(滑动=设备滑动)),
         )
 
-        # 第 0 轮只有标题和普通建筑，第 1 轮滚出普通建筑，第 2 轮出现残墙×4
+        # 第 0 轮只有标题和普通建筑，第 1 轮滚出普通建筑，第 2 轮出现残墙×4，点击后菜单自动收起
         任务._识别建造菜单 = Mock(side_effect=[
             [[_框(620, 10), "建筑和英雄", 0.95], [_框(620, 150), "滚木手", 0.90]],
             [[_框(620, 10), "建筑和英雄", 0.95], [_框(620, 150), "火焰喷射器", 0.90]],
@@ -80,6 +80,7 @@ class T1_建造菜单刷墙测试(unittest.TestCase):
                 [_框(620, 260), "城墙×4", 0.95],
                 [_框(620, 282), "7000000", 0.95],
             ],
+            [],
         ])
 
         self.assertTrue(任务.通过建造菜单选中城墙(上下文))
@@ -89,10 +90,9 @@ class T1_建造菜单刷墙测试(unittest.TestCase):
         # 走了快速设备滑动而非慢速贝塞尔滑动
         self.assertEqual(设备滑动.call_count, 2)
         上下文.滑动屏幕.assert_not_called()
-        # 打开建造菜单走普通点击，已确认城墙条目与关闭 X 走安全点击
+        # 打开建造菜单走普通点击；菜单已自动收起时绝不盲点 (786, 18)，安全点击只用于已确认城墙条目
         普通点击.assert_called_once_with(*任务.建造按钮, 延时=1000, 是否精确点击=True)
-        self.assertEqual(安全点击.call_count, 2)
-        self.assertEqual(安全点击.call_args_list[1].args[:2], 任务.建造菜单关闭按钮)
+        self.assertEqual(安全点击.call_count, 1)
 
 
 class T2_刷墙阈值与顺手刷墙测试(unittest.TestCase):

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ctypes
 import errno
+import logging
 import os
 import sys
 import tempfile
@@ -15,6 +16,8 @@ import time
 from pathlib import Path
 
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
+
+_日志 = logging.getLogger(__name__)
 
 名称 = "COCAUTO_DESKTOP_CONSOLE"
 锁文件名 = "cocauto.lock"
@@ -73,16 +76,28 @@ def _获取互斥体(锁路径: str | Path | None = None) -> bool:
     except ImportError:
         return True
 
-    目标路径 = Path(锁路径) if 锁路径 is not None else 获取单实例锁文件路径()
-    目标路径.parent.mkdir(parents=True, exist_ok=True)
-    句柄 = open(目标路径, "a+", encoding="utf-8")
+    try:
+        目标路径 = Path(锁路径) if 锁路径 is not None else 获取单实例锁文件路径()
+        目标路径.parent.mkdir(parents=True, exist_ok=True)
+        句柄 = open(目标路径, "a+", encoding="utf-8")
+    except OSError as 异常:
+        _日志.warning("无法打开单实例锁文件 %s，按允许启动继续：%s", 锁路径 or 锁文件名, 异常)
+        return True
     try:
         fcntl.flock(句柄.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError as 异常:
-        句柄.close()
-        if 异常.errno in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK):
+        try:
+            句柄.close()
+        except Exception:
+            pass
+        if 异常.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
             return False
-        return False
+        _日志.warning(
+            "单实例文件锁 flock 异常（errno=%s），按允许启动继续：%s",
+            异常.errno,
+            异常,
+        )
+        return True
     try:
         句柄.seek(0)
         句柄.truncate()

@@ -20,7 +20,12 @@ from 任务流程.世界跳转.新版界面坐标 import (
 )
 from 任务流程.升级城墙 import 城墙升级任务
 from 任务流程.基础任务框架 import 基础任务, 任务上下文
-from 任务流程.建筑升级.升级安全识别 import 定位安全升级按钮
+from 任务流程.建筑升级.升级安全识别 import (
+    _危险词_规范,
+    _规范文本,
+    _货币词_规范,
+    定位安全升级按钮,
+)
 from 任务流程.建筑升级.更新工人状态 import 更新工人状态任务
 from 任务流程.夜世界.更新夜世界账号资源状态 import 更新夜世界资源状态任务
 from 工具包.工具函数 import 夜世界资源满仓状态
@@ -49,6 +54,11 @@ class 升级夜世界城墙任务(基础任务):
     建造菜单危险词 = (
         "宝石",
         "寶石",
+        "补足",
+        "補足",
+        "不足",
+        "缺少",
+        "重置",
         "购买",
         "購買",
         "立即",
@@ -65,6 +75,12 @@ class 升级夜世界城墙任务(基础任务):
         "通行證",
         "商店",
         "shop",
+        "reset",
+        "boost",
+        "gem",
+        "gems",
+        "skip",
+        "finish",
     )
     升级按钮标签 = frozenset({"升级", "升級", "金币", "金幣", "圣水", "聖水"})
     确认按钮标签 = frozenset({"升级", "升級", "确认", "確認", "金币", "金幣", "圣水", "聖水"})
@@ -187,14 +203,53 @@ class 升级夜世界城墙任务(基础任务):
             for 关键词 in cls.建造菜单确认词
         )
 
+    @staticmethod
+    def _查找建造菜单关闭X(ocr结果) -> tuple[int, int] | None:
+        """从建造菜单右上角 OCR 结果中定位关闭 X 按钮。"""
+        for 项 in ocr结果 or []:
+            if not isinstance(项, (list, tuple)) or len(项) < 2:
+                continue
+            文本 = str(项[1] or "").replace(" ", "").strip().lower()
+            if 文本 not in {"x", "×", "✕", "✖", "关闭", "關閉"}:
+                continue
+            try:
+                框 = 项[0]
+                xs = [float(点[0]) for 点 in 框]
+                ys = [float(点[1]) for 点 in 框]
+                if not xs or not ys:
+                    continue
+                cx = round((min(xs) + max(xs)) / 2)
+                cy = round((min(ys) + max(ys)) / 2)
+            except (TypeError, ValueError, IndexError):
+                continue
+            if cx >= 740 and cy <= 60:
+                return cx, cy
+        return None
+
     def _点击建造菜单安全点(self, x: int, y: int, 延时: int = 700) -> bool:
+        """仅用于点击经 OCR 明确确认的城墙条目，禁止用于关闭菜单盲点。"""
         安全点击 = getattr(self.上下文, "点击已确认安全按钮", None)
         if callable(安全点击):
             return bool(安全点击(int(x), int(y), 延时=延时))
         return bool(self.上下文.点击(int(x), int(y), 延时=延时, 是否精确点击=True))
 
     def _关闭建造菜单(self) -> None:
-        self._点击建造菜单安全点(*self.建造菜单关闭按钮, 延时=600)
+        """关闭前先用新帧复核菜单是否仍开着，绝不绕过护栏盲点 (786, 18)。"""
+        try:
+            结果 = self._识别建造菜单()
+        except Exception:
+            return
+        if not self.建造菜单已确认打开(结果):
+            return
+        关闭点 = self._查找建造菜单关闭X(结果)
+        if 关闭点 is not None:
+            self.上下文.点击(关闭点[0], 关闭点[1], 延时=600, 是否精确点击=True)
+            return
+        安全返回键 = getattr(self.上下文, "安全返回键", None)
+        if callable(安全返回键):
+            安全返回键("关闭夜世界建造菜单", 已确认可关闭面板=True)
+            return
+        self.上下文.点击(*self.建造菜单关闭按钮, 延时=600, 是否精确点击=True)
 
     def _快速滑动建造菜单(
         self,
@@ -252,9 +307,8 @@ class 升级夜世界城墙任务(基础任务):
                     条目 = 城墙升级任务.解析建造菜单城墙条目(结果) or 条目
                 目标 = 条目[0]
                 目标文本 = str(目标.get("文本", ""))
-                if any(词 in 目标文本.lower() for 词 in self.建造菜单危险词):
-                    self.上下文.置脚本状态("夜世界建造菜单候选命中危险词，取消点击")
-                    self.安全中止 = True
+                if self._文本包含危险词(目标文本) is not None:
+                    self._触发安全中止并退出危险弹窗("夜世界建造菜单候选命中危险词，取消点击")
                     self._关闭建造菜单()
                     return False
                 self.上下文.置脚本状态(
@@ -277,15 +331,148 @@ class 升级夜世界城墙任务(基础任务):
         return False
 
     @classmethod
+    def _文本包含危险词(cls, 文本) -> str | None:
+        规范 = _规范文本(文本)
+        if not 规范:
+            return None
+        for 词 in cls.建造菜单危险词:
+            规范词 = _规范文本(词)
+            if 规范词 and 规范词 in 规范:
+                return 词
+        for 规范词 in _危险词_规范:
+            if 规范词 and 规范词 in 规范:
+                return 规范词
+        return None
+
+    @classmethod
     def _包含危险词(cls, ocr结果) -> str | None:
         for 项 in ocr结果 or []:
             if not isinstance(项, (list, tuple)) or len(项) < 2:
                 continue
-            文本 = str(项[1] or "").replace(" ", "").lower()
-            for 词 in cls.建造菜单危险词:
-                if 词 in 文本:
-                    return 词
+            命中 = cls._文本包含危险词(项[1])
+            if 命中 is not None:
+                return 命中
         return None
+
+    def _触发安全中止并退出危险弹窗(self, 原因: str) -> None:
+        """命中危险词时安全退出弹窗并锁住本轮刷墙，禁止额外点击。"""
+        self.安全中止 = True
+        self.上下文.刷墙安全中止 = True
+        self.上下文.置脚本状态(原因)
+        检查危险页 = getattr(self.上下文, "检查宝石商店危险页面", None)
+        已拦截 = False
+        if callable(检查危险页):
+            原确认中 = getattr(self.上下文, "_城墙升级确认中", False)
+            try:
+                self.上下文._城墙升级确认中 = False
+                已拦截 = bool(检查危险页(强制=True))
+            except Exception as 异常:
+                self.上下文.置脚本状态(f"夜世界刷墙安全退出危险弹窗异常，保留当前画面：{异常}")
+            finally:
+                self.上下文._城墙升级确认中 = 原确认中
+        if not 已拦截:
+            安全返回键 = getattr(self.上下文, "安全返回键", None)
+            if callable(安全返回键):
+                try:
+                    安全返回键("夜世界刷墙危险弹窗安全退出", 已确认可关闭面板=True)
+                except Exception as 异常:
+                    self.上下文.置脚本状态(f"夜世界刷墙安全返回键退出失败：{异常}")
+
+    @staticmethod
+    def _解析城墙等级(ocr结果) -> int | None:
+        for 项 in ocr结果 or []:
+            if not isinstance(项, (list, tuple)) or len(项) < 2:
+                continue
+            文本 = str(项[1] or "").replace(" ", "")
+            if not 城墙升级任务.文本是否城墙(文本):
+                continue
+            匹配 = re.search(
+                r"(?:第)?(\d{1,2})\s*[级級]|lv\.?\s*(\d{1,2})|level\s*(\d{1,2})",
+                文本,
+                re.IGNORECASE,
+            )
+            if 匹配:
+                for 组 in 匹配.groups():
+                    if 组 is not None:
+                        return int(组)
+        return None
+
+    @staticmethod
+    def _是确认弹窗文本(ocr结果) -> bool:
+        合并文本 = "".join(
+            _规范文本(项[1])
+            for 项 in (ocr结果 or [])
+            if isinstance(项, (list, tuple)) and len(项) >= 2
+        )
+        return any(
+            词 in 合并文本
+            for 词 in ("将城墙升至", "城墙升至", "upgradewall")
+        )
+
+    @staticmethod
+    def _解析费用区域货币与金额(
+        ocr结果,
+        费用区域: tuple[int, int, int, int],
+    ) -> tuple[str | None, int | None]:
+        货币映射 = {"gold": "金币", "elixir": "圣水"}
+        命中货币: set[str] = set()
+        金额列表: list[int] = []
+        for 项 in ocr结果 or []:
+            if not isinstance(项, (list, tuple)) or len(项) < 2:
+                continue
+            try:
+                框 = 项[0]
+                xs = [float(点[0]) for 点 in 框]
+                ys = [float(点[1]) for 点 in 框]
+                if not xs or not ys:
+                    continue
+                cx = (min(xs) + max(xs)) / 2
+                cy = (min(ys) + max(ys)) / 2
+            except (TypeError, ValueError, IndexError):
+                continue
+            if not (费用区域[0] <= cx <= 费用区域[2] and 费用区域[1] <= cy <= 费用区域[3]):
+                continue
+            规范 = _规范文本(项[1])
+            for 类型, 词组 in _货币词_规范.items():
+                if 类型 in 货币映射 and any(词 in 规范 for 词 in 词组):
+                    命中货币.add(货币映射[类型])
+            数字 = re.sub(r"\D", "", 规范)
+            if len(数字) >= 3:
+                try:
+                    金额列表.append(int(数字))
+                except ValueError:
+                    pass
+        货币 = next(iter(命中货币)) if len(命中货币) == 1 else None
+        金额 = max(金额列表) if 金额列表 else None
+        return 货币, 金额
+
+    def _已确认升级变化(
+        self,
+        验证OCR,
+        升级前等级: int | None = None,
+        升级前资源: dict | None = None,
+    ) -> bool:
+        升级后等级 = self._解析城墙等级(验证OCR)
+        if (
+            升级前等级 is not None
+            and 升级后等级 is not None
+            and 升级后等级 > 升级前等级
+        ):
+            return True
+        if isinstance(升级前资源, dict):
+            升级后资源 = self._读取最新夜世界资源()
+            if isinstance(升级后资源, dict):
+                for 键 in ("金币", "圣水"):
+                    前值 = 升级前资源.get(键)
+                    后值 = 升级后资源.get(键)
+                    if (
+                        isinstance(前值, (int, float))
+                        and isinstance(后值, (int, float))
+                        and 前值 > 0
+                        and 后值 < 前值
+                    ):
+                        return True
+        return False
 
     @classmethod
     def _建筑大师不可用(cls, ocr结果) -> bool:
@@ -305,15 +492,24 @@ class 升级夜世界城墙任务(基础任务):
         self,
         ocr结果,
         优先货币: str | None = None,
+        当前资源: dict | None = None,
     ) -> tuple[tuple[int, int], str] | None:
-        """通过 ``定位安全升级按钮`` 在金/水双卡或单卡中定位唯一安全按钮。"""
+        """通过 ``定位安全升级按钮`` 在允许的满仓货币卡中定位唯一安全按钮。
+
+        当 ``优先货币`` 不为空（单边满仓）时，绝不回退到未满仓的另一种货币或单卡；
+        若当前余额已知，则对比 OCR 费用与余额，费用超过余额时拒绝点击。
+        """
         金卡 = ("金币", self.金币按钮区域, self.金币费用区域)
         水卡 = ("圣水", self.圣水按钮区域, self.圣水费用区域)
         单卡 = ("单货币", self.单卡按钮区域, self.单卡费用区域)
-        if 优先货币 == "圣水":
-            候选顺序 = (水卡, 金卡, 单卡)
+        if 优先货币 == "金币":
+            候选顺序 = (金卡,)
+        elif 优先货币 == "圣水":
+            候选顺序 = (水卡,)
         else:
             候选顺序 = (金卡, 水卡, 单卡)
+
+        资源快照 = 当前资源 if isinstance(当前资源, dict) else self._读取最新夜世界资源()
 
         for 货币名, 按钮区域, 费用区域 in 候选顺序:
             坐标 = 定位安全升级按钮(
@@ -322,23 +518,39 @@ class 升级夜世界城墙任务(基础任务):
                 费用区域=费用区域,
                 按钮标签=self.升级按钮标签,
             )
-            if 坐标 is not None:
-                return 坐标, 货币名
+            if 坐标 is None:
+                continue
+            识别货币, 识别费用 = self._解析费用区域货币与金额(ocr结果, 费用区域)
+            if 货币名 in ("金币", "圣水") and 识别货币 is not None and 识别货币 != 货币名:
+                continue
+            目标货币 = 识别货币 or (货币名 if 货币名 in ("金币", "圣水") else None)
+            if isinstance(资源快照, dict) and 目标货币 in ("金币", "圣水") and 识别费用 is not None:
+                当前余额 = 资源快照.get(目标货币)
+                if isinstance(当前余额, (int, float)) and 当前余额 > 0 and 识别费用 > 当前余额:
+                    self.上下文.置脚本状态(
+                        f"夜世界城墙{目标货币}升级费用（{识别费用}）高于当前余额（{int(当前余额)}），拒绝点击避免触发宝石补足"
+                    )
+                    continue
+            return 坐标, 货币名
         return None
 
-    def _处理二次确认弹窗(self) -> bool:
-        """若点击升级按钮后弹出二次确认框，仅经安全识别校验后点击确认。"""
+    def _处理二次确认弹窗(
+        self,
+        升级前等级: int | None = None,
+        升级前资源: dict | None = None,
+    ) -> bool:
+        """若点击升级按钮后弹出二次确认框，经安全识别校验并确认升级生效后才返回 True。"""
         self._保活("夜世界刷墙二次确认OCR")
         确认OCR = self.执行OCR识别((0, 0, 800, 600))
         if not 确认OCR:
-            return True
+            self.上下文.置脚本状态("夜世界刷墙二次确认OCR为空，未确认升级成功")
+            return False
 
         危险词 = self._包含危险词(确认OCR)
         if 危险词 is not None:
-            self.上下文.置脚本状态(
-                f"[安全拦截] 夜世界刷墙确认页出现危险词『{危险词}』，禁止点击并中止"
+            self._触发安全中止并退出危险弹窗(
+                f"[安全拦截] 夜世界刷墙确认页出现危险词『{危险词}』，禁止点击并安全退出"
             )
-            self.安全中止 = True
             return False
 
         if self._建筑大师不可用(确认OCR):
@@ -346,17 +558,14 @@ class 升级夜世界城墙任务(基础任务):
             self.无可用建筑大师 = True
             return False
 
-        合并文本 = "".join(
-            str(项[1] or "").replace(" ", "").lower()
-            for 项 in 确认OCR
-            if isinstance(项, (list, tuple)) and len(项) >= 2
-        )
-        是确认弹窗 = any(
-            词 in 合并文本
-            for 词 in ("将城墙升至", "將城牆升至", "城墙升至", "城牆升至", "upgradewall")
-        )
+        是确认弹窗 = self._是确认弹窗文本(确认OCR)
         if not 是确认弹窗:
-            return True
+            if self._已确认升级变化(确认OCR, 升级前等级=升级前等级, 升级前资源=升级前资源):
+                return True
+            self.上下文.置脚本状态(
+                "夜世界刷墙未识别到确认弹窗且未检测到墙等级或资源变化，未确认升级成功"
+            )
+            return False
 
         确认点 = 定位安全升级按钮(
             确认OCR,
@@ -365,10 +574,9 @@ class 升级夜世界城墙任务(基础任务):
             按钮标签=self.确认按钮标签,
         )
         if 确认点 is None:
-            self.上下文.置脚本状态(
-                "[安全拦截] 夜世界城墙二次确认框未通过安全按钮校验，禁止点击"
+            self._触发安全中止并退出危险弹窗(
+                "[安全拦截] 夜世界城墙二次确认框未通过安全按钮校验，禁止点击并安全退出"
             )
-            self.安全中止 = True
             return False
 
         self.上下文.置脚本状态(f"夜世界城墙二次确认通过安全校验，点击 {确认点[0]},{确认点[1]}")
@@ -379,10 +587,15 @@ class 升级夜世界城墙任务(基础任务):
         验证OCR = self.执行OCR识别((0, 0, 800, 600))
         危险词 = self._包含危险词(验证OCR)
         if 危险词 is not None:
-            self.上下文.置脚本状态(
-                f"[安全拦截] 夜世界刷墙确认后出现危险词『{危险词}』，立即中止"
+            self._触发安全中止并退出危险弹窗(
+                f"[安全拦截] 夜世界刷墙确认后出现危险词『{危险词}』，安全退出弹窗并中止本轮刷墙"
             )
-            self.安全中止 = True
+            return False
+        if self._是确认弹窗文本(验证OCR):
+            self.上下文.置脚本状态("夜世界刷墙点击确认后确认框仍在，未确认升级成功")
+            return False
+        if not self._已确认升级变化(验证OCR, 升级前等级=升级前等级, 升级前资源=升级前资源):
+            self.上下文.置脚本状态("夜世界刷墙确认框已消失，但未检测到墙等级或资源变化，不计入升级成功")
             return False
         return True
 
@@ -408,17 +621,23 @@ class 升级夜世界城墙任务(基础任务):
             self.无可用建筑大师 = True
             return False
 
-        命中 = self._定位夜世界城墙安全升级按钮(ocr结果, 优先货币=优先货币)
+        升级前等级 = self._解析城墙等级(ocr结果)
+        升级前资源 = self._读取最新夜世界资源()
+
+        命中 = self._定位夜世界城墙安全升级按钮(
+            ocr结果,
+            优先货币=优先货币,
+            当前资源=升级前资源,
+        )
         if 命中 is None:
             危险词 = self._包含危险词(ocr结果)
             if 危险词 is not None:
-                self.上下文.置脚本状态(
-                    f"[安全拦截] 夜世界城墙面板命中危险词『{危险词}』，安全识别已拒绝点击"
+                self._触发安全中止并退出危险弹窗(
+                    f"[安全拦截] 夜世界城墙面板命中危险词『{危险词}』，安全识别已拒绝点击并退出"
                 )
-                self.安全中止 = True
             else:
                 self.上下文.置脚本状态(
-                    "夜世界城墙升级按钮未通过安全识别（缺少明确货币/金额或按钮文字），拒绝点击"
+                    "夜世界城墙升级按钮未通过安全识别（缺少明确货币/金额、余额不足或按钮文字），拒绝点击"
                 )
             return False
 
@@ -428,7 +647,7 @@ class 升级夜世界城墙任务(基础任务):
         )
         if self.上下文.点击(点击x, 点击y, 延时=650, 是否精确点击=True) is False:
             return False
-        if not self._处理二次确认弹窗():
+        if not self._处理二次确认弹窗(升级前等级=升级前等级, 升级前资源=升级前资源):
             return False
         self.上下文.脚本延时(600)
         return True
@@ -461,6 +680,8 @@ class 升级夜世界城墙任务(基础任务):
         self.无可用建筑大师 = False
         self.未找到城墙 = False
         self.安全中止 = False
+        if hasattr(self.上下文, "刷墙安全中止"):
+            self.上下文.刷墙安全中止 = False
 
         if self._是否已停止():
             return False
@@ -471,7 +692,11 @@ class 升级夜世界城墙任务(基础任务):
 
         当前优先货币 = self.优先货币
         for _轮次 in range(self.最大升级块数):
-            if self._是否已停止():
+            if (
+                self._是否已停止()
+                or self.安全中止
+                or getattr(self.上下文, "刷墙安全中止", False)
+            ):
                 break
             self._保活("夜世界满仓刷墙循环")
             if not self.通过建造菜单选中夜世界城墙():
