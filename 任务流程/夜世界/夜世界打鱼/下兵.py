@@ -583,13 +583,83 @@ class 下兵(夜世界基础任务):
             if not self._等待真实战斗画面(超时秒=2.5, 静默=True):
                 return False
 
+    def _获取方向统计(self) -> dict[int, dict[str, int]]:
+        统计 = getattr(self.上下文, "_夜世界下兵方向统计", None)
+        if not isinstance(统计, dict):
+            统计 = {}
+            self.上下文._夜世界下兵方向统计 = 统计
+        return 统计
+
+    def _记录方向投放结果(self, 方向序号: int, 成功: bool) -> None:
+        """记录夜世界各方向投放尝试与成功次数，供清仓补下与英雄投放排序。"""
+        总数 = len(self.可下兵点)
+        if 总数 <= 0:
+            return
+        idx = int(方向序号) % 总数
+        统计 = self._获取方向统计()
+        项 = 统计.get(idx)
+        if not isinstance(项, dict):
+            项 = {"尝试": 0, "成功": 0}
+            统计[idx] = 项
+        项["尝试"] = int(项.get("尝试", 0) or 0) + 1
+        if 成功:
+            项["成功"] = int(项.get("成功", 0) or 0) + 1
+            self.上下文._夜世界最近成功方向 = idx
+
+    def _方向成功率(self, 方向序号: int) -> float:
+        """带平滑的方向成功率，未尝试方向默认 0.5，已确认高成功率方向排前。"""
+        总数 = len(self.可下兵点)
+        if 总数 <= 0:
+            return 0.5
+        idx = int(方向序号) % 总数
+        项 = self._获取方向统计().get(idx)
+        if not isinstance(项, dict):
+            return 0.5
+        尝试 = max(0, int(项.get("尝试", 0) or 0))
+        成功 = max(0, int(项.get("成功", 0) or 0))
+        return (成功 + 1.0) / (尝试 + 2.0)
+
+    def _排序清仓方向(self, 首选方向: int | None = None) -> list[int]:
+        """按本场已确认方向 > 近期成功方向 > 历史成功率降序排列所有方向（保留全部换向兜底）。"""
+        总数 = len(self.可下兵点)
+        if 总数 <= 0:
+            return []
+        最近成功 = getattr(self.上下文, "_夜世界最近成功方向", None)
+        首选规范 = int(首选方向) % 总数 if 首选方向 is not None else None
+        最近规范 = int(最近成功) % 总数 if isinstance(最近成功, int) else None
+
+        def _排序键(idx: int):
+            return (
+                0 if idx == 首选规范 else 1,
+                0 if idx == 最近规范 else 1,
+                -self._方向成功率(idx),
+                idx,
+            )
+
+        return sorted(range(总数), key=_排序键)
+
+    def _记录本次下兵耗时(self, 起始单调时间: float) -> None:
+        try:
+            耗时 = max(0.0, float(time.monotonic() - 起始单调时间))
+            列表 = getattr(self.上下文, "_会话下兵耗时列表", None)
+            if not isinstance(列表, list):
+                列表 = []
+                self.上下文._会话下兵耗时列表 = 列表
+            列表.append(round(耗时, 2))
+            if len(列表) > 200:
+                del 列表[:-200]
+        except Exception:
+            pass
+
     def _英雄随首槽下场(self, 方向序号: int, 剩余过渡重试: list) -> bool:
         英雄x, 英雄y = self.英雄槽位
+        候选方向 = self._排序清仓方向(首选方向=方向序号)
+        首方向 = 候选方向[0] if 候选方向 else (int(方向序号) % len(self.可下兵点))
         if not self._点击并在短暂过渡后重试(
             英雄x, 英雄y, 80, 是否精确点击=True, 剩余过渡重试=剩余过渡重试
         ):
             return False
-        落点 = self._方向落点(方向序号)[1]
+        落点 = self._方向落点(首方向)[1]
         if not self._点击并在短暂过渡后重试(
             *落点, 80, 是否精确点击=True, 剩余过渡重试=剩余过渡重试
         ):
@@ -605,13 +675,16 @@ class 下兵(夜世界基础任务):
             if not 仍在战斗:
                 return False
             if 新帧 is not None and self._英雄仍未下场(新帧):
+                self._记录方向投放结果(首方向, False)
                 已确认下场 = False
                 最大重试 = max(1, int(getattr(self, "英雄下场最多重试方向数", 4)))
-                for 偏移 in range(1, 最大重试 + 1):
+                备选列表 = [d for d in 候选方向[1:]] or [
+                    (首方向 + i) % len(self.可下兵点) for i in range(1, 最大重试 + 1)
+                ]
+                for 偏移, 备选方向 in enumerate(备选列表[:最大重试], start=1):
                     if getattr(self.上下文, "停止事件", None) is not None and self.上下文.停止事件.is_set():
                         return False
                     self._保活心跳(f"夜世界英雄换向补下({偏移}/{最大重试})")
-                    备选方向 = (方向序号 + 偏移) % len(self.可下兵点)
                     备选落点组 = self._方向落点(备选方向)
                     if not self._点击并在短暂过渡后重试(
                         英雄x, 英雄y, 80, 是否精确点击=True, 剩余过渡重试=剩余过渡重试
@@ -627,8 +700,14 @@ class 下兵(夜世界基础任务):
                     if not 仍在战斗:
                         return False
                     if 新帧 is not None and not self._英雄仍未下场(新帧):
+                        self._记录方向投放结果(备选方向, True)
                         已确认下场 = True
                         break
+                    self._记录方向投放结果(备选方向, False)
+            else:
+                self._记录方向投放结果(首方向, True)
+        else:
+            self._记录方向投放结果(首方向, True)
 
         if 已确认下场:
             self._英雄已随首槽下场 = True
@@ -687,10 +766,14 @@ class 下兵(夜世界基础任务):
                     continue
                 补下点击 = 0
                 补下已用完 = False
+                清仓方向序 = self._排序清仓方向(首选方向=基准方向)
                 for 补下批次 in range(max(1, int(getattr(self, "批量下兵补下最多批次", 2)))):
                     if getattr(self.上下文, "停止事件", None) is not None and self.上下文.停止事件.is_set():
                         return False, 清仓总点击
-                    当前方向 = (基准方向 + 轮次 - 1 + 补下批次) % len(self.可下兵点)
+                    if 清仓方向序:
+                        当前方向 = 清仓方向序[(轮次 - 1 + 补下批次) % len(清仓方向序)]
+                    else:
+                        当前方向 = (基准方向 + 轮次 - 1 + 补下批次) % len(self.可下兵点)
                     落点 = self._方向落点(当前方向)
                     点组 = [落点[序号 % len(落点)] for 序号 in range(self.批量下兵每批点数)]
                     if not self._发送下兵批次(点组, 剩余过渡重试):
@@ -707,7 +790,9 @@ class 下兵(夜世界基础任务):
                     if 批后帧 is not None and not self._兵卡仍可用(批后帧, 槽位x):
                         补下已用完 = True
                         基准方向 = 当前方向
+                        self._记录方向投放结果(当前方向, True)
                         break
+                    self._记录方向投放结果(当前方向, False)
                 if 补下点击 > 0 or 补下已用完:
                     self._累计夜世界投放(补下点击, 已用完=补下已用完, 槽位x=槽位x)
                     self.上下文.置脚本状态(
@@ -715,13 +800,20 @@ class 下兵(夜世界基础任务):
                         + ("，兵卡已用完" if 补下已用完 else "，等待下轮复核")
                     )
             if 英雄未下:
-                if not self._英雄随首槽下场((基准方向 + 轮次 - 1) % len(self.可下兵点), 剩余过渡重试):
+                英雄方向序 = self._排序清仓方向(首选方向=基准方向)
+                英雄方向 = (
+                    英雄方向序[(轮次 - 1) % len(英雄方向序)]
+                    if 英雄方向序
+                    else (基准方向 + 轮次 - 1) % len(self.可下兵点)
+                )
+                if not self._英雄随首槽下场(英雄方向, 剩余过渡重试):
                     if self._战斗结算已确认 or self._当前已是结算页():
                         self._战斗结算已确认 = True
                         return False, 清仓总点击
         return True, 清仓总点击
 
     def _批量下兵操作(self) -> bool:
+        下兵起始时间 = time.monotonic()
         剩余过渡重试 = [6]
         可用兵卡 = self._第二场可用兵卡()
         if 可用兵卡:
@@ -779,9 +871,11 @@ class 下兵(夜世界基础任务):
                 if 新帧 is not None and not self._兵卡仍可用(新帧, 槽位x):
                     已用完 = True
                     已确认方向序号 = 方向序号
+                    self._记录方向投放结果(方向序号, True)
                     break
                 if 批次 >= 1:
                     # 连续两批兵卡仍未变灰：该方向可能在红线内被拒，换相邻方向。
+                    self._记录方向投放结果(方向序号, False)
                     方向序号 = (方向序号 + 1) % len(self.可下兵点)
                     if 批次 >= 2:
                         # 换向继续前重选一次本槽，防止首选点击被吞导致持续空点。
@@ -854,6 +948,7 @@ class 下兵(夜世界基础任务):
                 self.上下文.置脚本状态("收尾清仓复核时已确认战斗结束，交给回营流程")
             return False
         if 总投放点击:
+            self._记录本次下兵耗时(下兵起始时间)
             self.上下文.置脚本状态(
                 f"夜世界批量下兵完成：{有效槽位}个兵种槽，共{总投放点击}次点击"
             )

@@ -3493,6 +3493,21 @@ class ADB设备操作类:
                 time.sleep(间隔毫秒 / 1000)
         return True
 
+    def 安全拉起游戏应用(self, 包名: str | None = None) -> tuple[bool, str]:
+        """仅在确认目标游戏不在前台时，通过 ``am start`` 拉回前台；严禁 force-stop/kill。
+
+        若游戏已经在前台，直接返回 ``(False, 原因)`` 不做任何多余操作。
+        """
+        self._验证目标()
+        目标包名 = str(包名 or self._目标包名 or "").strip()
+        if not 目标包名:
+            return False, "游戏包名为空，无法拉起"
+        当前前台 = str(self.获取当前前台包名(强制刷新=True) or "").strip()
+        if 当前前台 == 目标包名:
+            return False, f"游戏（{目标包名}）已在前台，无需重新拉起"
+        self.打开应用(目标包名)
+        return True, f"已通过 am start 将 {目标包名} 拉回前台（原前台：{当前前台 or '未知'}）"
+
     def 关闭模拟器中的应用(self, 包名: str) -> None:
         raise ADB错误(
             f"安全保护已阻止结束应用：{包名 or '未知包名'}。"
