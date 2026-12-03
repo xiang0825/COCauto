@@ -402,6 +402,29 @@ class TestIssue3StarBonusPopupVerification(unittest.TestCase):
         任务 = 打开进攻页面(ctx)
         self.assertTrue(任务._尝试关闭星级奖励弹窗("打开进攻页面前"))
 
+    def test_开始进攻标题OCR误识为开始进政时需联合立即寻找按钮确认(self):
+        ctx = _造上下文()
+        任务 = 打开进攻页面(ctx)
+        任务.是否出现图片 = MagicMock(return_value=(False, (0, 0)))
+
+        # 标题误识“开始进政” + 右下存在“立即寻找！”按钮 -> 联合确认通过
+        任务.执行OCR识别 = MagicMock(
+            side_effect=[
+                [_ocr项(180, 30, 320, 70, "开始进政", 0.87)],
+                [_ocr项(120, 60, 230, 100, "立即寻找！", 0.97)],
+            ]
+        )
+        self.assertTrue(任务.是否出现开始进攻())
+
+        # 仅有标题误识“开始进政”但无“立即寻找”按钮 -> 拒绝放行
+        任务.执行OCR识别 = MagicMock(
+            side_effect=[
+                [_ocr项(180, 30, 320, 70, "开始进政", 0.87)],
+                [],
+            ]
+        )
+        self.assertFalse(任务.是否出现开始进攻())
+
 
 class TestIssue4UpgradeConfirmationVerification(unittest.TestCase):
     def test_二次确认OCR为空或标题不匹配且无变化时不计入刷墙次数(self):
