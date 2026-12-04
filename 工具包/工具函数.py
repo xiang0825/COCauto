@@ -660,6 +660,10 @@ def 单行资源识别(ocr引擎, img, 允许完整识别=False, 最大值=None,
             # OCR 可能返回全角/圈号数字；先做兼容性归一化，再只保留
             # ASCII 数字，避免 str.isdigit() 接受“①”却无法 int() 转换。
             清理文本 = unicodedata.normalize("NFKC", str(原始文本))
+            # rc183：夜世界“6 350 000”轻量识别为“G350 0000”——首位 6 读成字母 G
+            # 且末尾多一个 0，丢掉 G 后恰好仍是 7 位，被当成 3 500 000 写库。
+            # G 归为 6 后位数不符被拒，转由完整 OCR（检测框拆分）读出正确值。
+            清理文本 = 清理文本.replace('G', '6')
             清理文本 = 清理文本.replace('O', '0').replace('o', '0').replace(' ', '')
             数字 = ''.join(字符 for 字符 in 清理文本 if 字符 in "0123456789")
             if len(数字) > 1 and 数字.startswith("0"):
