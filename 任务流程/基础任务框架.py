@@ -1067,7 +1067,7 @@ class 任务上下文:
             return False, f"外围地形判定异常：{异常}"
 
     @classmethod
-    def 查找外围地形空白点(cls, 屏幕图像) -> tuple[int, int] | None:
+    def 查找外围地形空白点(cls, 屏幕图像, 窗口: tuple[str, ...] | None = None) -> tuple[int, int] | None:
         """最远视距下在上方/右侧外围地形（森林/洞穴/松林）里找一块 36×36 纯地形，用于取消选中。
 
         不在左侧找（主世界左下海边有船/码头），优先整块 ≥98%（松林纹理杂，退到 ≥93%）为外围地形且
@@ -1087,6 +1087,8 @@ class 任务上下文:
         except Exception:
             return None
         for 窗口名, 最低纯度 in (("上", 0.98), ("右", 0.98), ("上", 0.93), ("右", 0.93)):
+            if 窗口 is not None and 窗口名 not in 窗口:
+                continue
             x1, y1, x2, y2 = cls._最远视距地形窗口[窗口名]
             最佳 = None
             for y in range(y1 + 22, y2 - 17, 6):
