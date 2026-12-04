@@ -125,3 +125,50 @@ def test_读图失败按有位移处理():
     缩略 = 任务._地图区缩略图(np.zeros((600, 800, 3), dtype=np.uint8))
     assert 任务._拖动无地图位移(上下文, 缩略) is False
     assert 任务._拖动无地图位移(上下文, None) is False
+
+
+def _真实入口任务():
+    from 模块.检测.模板匹配器 import 模板匹配引擎
+
+    任务 = object.__new__(到夜世界任务)
+    任务.上下文 = SimpleNamespace(置脚本状态=Mock())
+    任务.状态文本 = "夜世界"
+    任务.船模板路径 = (
+        "夜世界的船1.bmp|夜世界的船5.bmp|夜世界的船7.bmp|"
+        "夜世界的船16比9_1.bmp|夜世界的船16比9_2.bmp"
+    )
+    任务.模板识别 = 模板匹配引擎()
+    return 任务
+
+
+def _读图(名):
+    import cv2
+    from pathlib import Path
+
+    return cv2.imread(str(Path(__file__).resolve().parent / "fixtures" / 名))
+
+
+def test_新版16比9整船模板命中实机画面并点船身():
+    任务 = _真实入口任务()
+    命中, (x, y), 分数 = 任务.查找世界入口(_读图("home_boat_visible_rc182.png"))
+    assert 命中 and 分数 >= 0.9
+    # 船身在 (186..226, 395..440)，点击点必须落在船身内，不能沿用旧的 (-25,+26)
+    assert 186 <= x <= 226 and 400 <= y <= 440
+
+
+def test_船被底栏遮住时新模板不误命中():
+    任务 = _真实入口任务()
+    命中, _, _ = 任务.查找世界入口(_读图("home_boat_hidden_rc182.png"))
+    assert not 命中
+
+
+def test_整船模板点击偏移只作用于新模板():
+    任务 = object.__new__(到夜世界任务)
+    assert 任务._整船模板点击偏移("img/夜世界的船16比9_1.bmp") == (0, 6)
+    assert 任务._整船模板点击偏移("夜世界的船16比9_2.bmp") == (5, 12)
+    assert 任务._整船模板点击偏移("夜世界的船1.bmp") is None
+    assert 任务._整船模板点击偏移(None) is None
+    import inspect
+
+    源码 = inspect.getsource(到夜世界任务.__init__)
+    assert "夜世界的船16比9_1.bmp" in 源码 and "夜世界的船16比9_2.bmp" in 源码
