@@ -3396,6 +3396,19 @@ class 自动化机器人:
         except Exception as 异常:
             上下文.置脚本状态(f"安全待命超时重启游戏失败：{异常}")
             return False
+        if not 成功 and 页面 == "搜索对手中":
+            # rc182 实机：回营/匹配云层卡住 15 分钟以上时游戏仍在前台，上面的拉起会
+            # 跳过；切后台再拉回前台（不结束进程）可让游戏重新连接回到主页。
+            设备 = getattr(上下文, "设备", None) or getattr(getattr(上下文, "op", None), "设备", None)
+            重置 = getattr(设备, "重置游戏触控状态", None)
+            if callable(重置) and not bool(getattr(上下文, "_宝石保护已触发", False)):
+                try:
+                    成功, 原因 = 重置()
+                except 主机内存保护暂停请求:
+                    raise
+                except Exception as 异常:
+                    成功, 原因 = False, f"异常：{异常}"
+                上下文.置脚本状态(f"安全待命超时且云层过渡页卡住：切后台再拉回前台（不结束进程）：{原因}")
         if not 成功:
             上下文.置脚本状态("安全待命超时重启游戏未成功")
             return False
