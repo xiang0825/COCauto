@@ -58,6 +58,16 @@ def 格式化过夜运行看板(看板数据: dict | None) -> str:
     return 文本
 
 
+def 格式化过夜早报摘要(早报数据: dict | None) -> str:
+    """格式化过夜早报轻量摘要行（无数据时优雅降级）。"""
+    try:
+        from 应用.过夜早报 import 格式化早报摘要行
+
+        return 格式化早报摘要行(早报数据)
+    except Exception:
+        return "过夜早报：暂无记录"
+
+
 class 运行页(页面基类):
     标题 = "一键运行"
     说明 = "勾选任务并排好顺序，点击“开始”。只运行你勾选的任务。"
@@ -112,11 +122,14 @@ class 运行页(页面基类):
         self.夜世界状态标签.setWordWrap(True)
         self.过夜看板标签 = 标签(格式化过夜运行看板(None), "次要")
         self.过夜看板标签.setWordWrap(True)
+        self.过夜早报标签 = 标签(格式化过夜早报摘要(None), "次要")
+        self.过夜早报标签.setWordWrap(True)
         self.合盖提示标签 = 标签("提示：合盖会停止运行（熄屏/锁屏可继续）", "弱")
         self.合盖提示标签.setWordWrap(True)
         self.合盖提示标签.setVisible(sys.platform == "darwin")
         日志卡.布局.addWidget(self.夜世界状态标签)
         日志卡.布局.addWidget(self.过夜看板标签)
+        日志卡.布局.addWidget(self.过夜早报标签)
         日志卡.布局.addWidget(self.视图, 1)
         日志卡.布局.addWidget(self.合盖提示标签)
         主体.addWidget(日志卡, 5)
@@ -151,8 +164,14 @@ class 运行页(页面基类):
             数据 = 数据 if isinstance(数据, dict) else {}
             夜世界信息 = 数据.get("夜世界刷墙防空跑状态")
             看板信息 = 数据.get("过夜运行看板")
+            早报信息 = 数据.get("过夜早报")
             self.夜世界状态标签.setText(格式化夜世界刷墙防空跑状态(夜世界信息, 设置))
             self.过夜看板标签.setText(格式化过夜运行看板(看板信息))
+            self.过夜早报标签.setText(格式化过夜早报摘要(早报信息))
+            if isinstance(早报信息, dict) and 早报信息.get("文本"):
+                self.过夜早报标签.setToolTip(str(早报信息.get("文本")))
+            else:
+                self.过夜早报标签.setToolTip("")
         except Exception:
             pass
 

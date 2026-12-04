@@ -20,12 +20,16 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from 应用.控制器 import 默认实例ID, 选择主实例ID
+from 数据库 import 今日统计
 from 数据库.任务数据库 import 任务数据库
 
 _战斗结果正则 = re.compile(
     r"战斗结果：(?P<结果>[^；;\s]+)"
     r"(?:[；;]星数：(?P<星数>\d+|待识别))?"
     r"(?:[；;]摧毁率：(?P<摧毁率>\d+(?:\.\d+)?|待识别)%?)?"
+)
+_夜世界战绩正则 = re.compile(
+    r"夜世界战绩：本次\s*(?P<星数>\d+|待识别)★?\s*(?P<摧毁率>\d+(?:\.\d+)?|待识别)%?"
 )
 _净变化正则 = re.compile(
     r"本场资源净变化[:：]\s*"
@@ -179,12 +183,76 @@ class 每日汇总:
 
 
 @dataclass(frozen=True)
+class 夜世界战绩汇总:
+    完成场次: int = 0
+    平均星数: float | None = None
+    平均摧毁率: float | None = None
+    三星期望达成率: float | None = None
+    星数分布: dict[str, int] = None  # type: ignore[assignment]
+    摧毁率分布: dict[str, int] = None  # type: ignore[assignment]
+    统计口径: str = 今日统计.夜世界统计口径
+
+    def __post_init__(self):
+        if self.星数分布 is None:
+            object.__setattr__(self, "星数分布", 今日统计.空夜世界星数分布())
+        if self.摧毁率分布 is None:
+            object.__setattr__(self, "摧毁率分布", 今日统计.空夜世界摧毁率分布())
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "完成场次": self.完成场次,
+            "平均星数": self.平均星数,
+            "平均摧毁率": self.平均摧毁率,
+            "三星期望达成率": self.三星期望达成率,
+            "星数分布": dict(self.星数分布),
+            "摧毁率分布": dict(self.摧毁率分布),
+            "统计口径": self.统计口径,
+        }
+
+
+def 聚合夜世界战绩(
+    星数序列: Iterable[int | None],
+    摧毁率序列: Iterable[int | float | None],
+    *,
+    总场次: int | None = None,
+) -> 夜世界战绩汇总:
+    星数列表 = list(星数序列)
+    摧毁率列表 = list(摧毁率序列)
+    星数分布 = 今日统计.空夜世界星数分布()
+    摧毁率分布 = 今日统计.空夜世界摧毁率分布()
+    有效星数: list[int] = []
+    有效摧毁率: list[float] = []
+    for 星数 in 星数列表:
+        键 = 今日统计.规范化夜世界星数键(星数)
+        if 键 is not None:
+            星数分布[键] += 1
+            有效星数.append(int(键))
+    for 摧毁率 in 摧毁率列表:
+        桶 = 今日统计.分类夜世界摧毁率(摧毁率)
+        if 桶 is not None:
+            摧毁率分布[桶] += 1
+            有效摧毁率.append(float(摧毁率))
+    完成场次 = int(总场次) if 总场次 is not None else max(len(星数列表), len(摧毁率列表))
+    三星场次 = sum(1 for v in 有效星数 if v >= 3)
+    return 夜世界战绩汇总(
+        完成场次=完成场次,
+        平均星数=round(sum(有效星数) / len(有效星数), 2) if 有效星数 else None,
+        平均摧毁率=round(sum(有效摧毁率) / len(有效摧毁率), 1) if 有效摧毁率 else None,
+        三星期望达成率=round(三星场次 / len(有效星数) * 100.0, 1) if 有效星数 else None,
+        星数分布=星数分布,
+        摧毁率分布=摧毁率分布,
+        统计口径=今日统计.夜世界统计口径,
+    )
+
+
+@dataclass(frozen=True)
 class 每日战报结果:
     机器人ID: str
     生成时间: float
     今日: 每日汇总
     昨日: 每日汇总
     今日分小时: tuple[小时效率项, ...]
+    夜世界: 夜世界战绩汇总 | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -193,6 +261,11 @@ class 每日战报结果:
             "今日": self.今日.to_dict(),
             "昨日": self.昨日.to_dict(),
             "今日分小时": [项.to_dict() for 项 in self.今日分小时],
+            "夜世界": (
+                self.夜世界.to_dict()
+                if self.夜世界 is not None
+                else 夜世界战绩汇总().to_dict()
+            ),
         }
 
 
@@ -611,6 +684,162 @@ class 战报服务:
         )
         return 汇总, 分小时
 
+    def 获取夜世界战绩(
+        self,
+        机器人ID: str | None = None,
+        *,
+        起始时间: float | None = None,
+        截止时间: float | None = None,
+        当前时间: float | None = None,
+    ) -> 夜世界战绩汇总:
+        """只读聚合夜世界 2.0 战绩（优先窗口日志/学习记录，缺省回退运行时状态/今日统计）。"""
+        目标机器人 = self._解析机器人ID(机器人ID)
+        conn_or_cm = self._只读连接()
+        if conn_or_cm is None:
+            return 夜世界战绩汇总()
+
+        def _从状态构造(状态字典: dict[str, Any]) -> 夜世界战绩汇总:
+            星数分布 = {
+                **今日统计.空夜世界星数分布(),
+                **(
+                    {str(k): int(v or 0) for k, v in 状态字典.get("星数分布", {}).items()}
+                    if isinstance(状态字典.get("星数分布"), dict)
+                    else {}
+                ),
+            }
+            摧毁率分布 = {
+                **今日统计.空夜世界摧毁率分布(),
+                **(
+                    {str(k): int(v or 0) for k, v in 状态字典.get("摧毁率分布", {}).items()}
+                    if isinstance(状态字典.get("摧毁率分布"), dict)
+                    else {}
+                ),
+            }
+            星数有效 = sum(星数分布.values())
+            三星数 = sum(星数分布.get(k, 0) for k in ("3", "4", "5", "6"))
+            达成率 = _安全浮点(状态字典.get("三星期望达成率"))
+            if 达成率 is None and 星数有效 > 0:
+                达成率 = round(三星数 / 星数有效 * 100.0, 1)
+            return 夜世界战绩汇总(
+                完成场次=int(状态字典.get("完成场次", 0) or 0),
+                平均星数=_安全浮点(状态字典.get("平均星数")),
+                平均摧毁率=_安全浮点(状态字典.get("平均摧毁率")),
+                三星期望达成率=达成率,
+                星数分布=星数分布,
+                摧毁率分布=摧毁率分布,
+                统计口径=str(状态字典.get("统计口径") or 今日统计.夜世界统计口径),
+            )
+
+        def _执行查询(conn: sqlite3.Connection) -> 夜世界战绩汇总:
+            if 起始时间 is not None and 截止时间 is not None:
+                日志星数: list[int | None] = []
+                日志摧毁: list[float | None] = []
+                try:
+                    行列表 = conn.execute(
+                        """SELECT 记录时间, 日志内容
+                           FROM 任务日志
+                           WHERE 机器人标志 = ? AND 记录时间 >= ? AND 记录时间 < ?
+                           ORDER BY 记录时间 ASC, 记录ID ASC""",
+                        (目标机器人, float(起始时间), float(截止时间)),
+                    ).fetchall()
+                except sqlite3.Error:
+                    行列表 = []
+                for _ts, 内容 in 行列表:
+                    匹配 = _夜世界战绩正则.search(str(内容 or ""))
+                    if 匹配:
+                        日志星数.append(_安全整数(匹配.group("星数")))
+                        日志摧毁.append(_安全浮点(匹配.group("摧毁率")))
+                if 日志星数 or 日志摧毁:
+                    return 聚合夜世界战绩(日志星数, 日志摧毁, 总场次=len(日志星数))
+
+                try:
+                    学习行 = conn.execute(
+                        """SELECT 状态值 FROM 运行时状态
+                           WHERE 机器人标志 = ? AND 状态类型 = '夜世界战斗学习'
+                           ORDER BY 记录ID DESC LIMIT 1""",
+                        (目标机器人,),
+                    ).fetchone()
+                except sqlite3.Error:
+                    学习行 = None
+                if 学习行:
+                    学习数据 = _解析JSON字典(学习行[0])
+                    近期 = 学习数据.get("近期")
+                    if isinstance(近期, list):
+                        学星数: list[int | None] = []
+                        学摧毁: list[float | None] = []
+                        for 项 in 近期:
+                            if not isinstance(项, dict):
+                                continue
+                            时间 = _安全浮点(项.get("时间"))
+                            if 时间 is None or not (float(起始时间) <= 时间 < float(截止时间)):
+                                continue
+                            学星数.append(_安全整数(项.get("星数")))
+                            学摧毁.append(_安全浮点(项.get("摧毁率")))
+                        if 学星数 or 学摧毁:
+                            return 聚合夜世界战绩(学星数, 学摧毁, 总场次=len(学星数))
+
+            # 优先读取当日今日统计中的夜世界分布
+            try:
+                行 = conn.execute(
+                    """SELECT 状态值 FROM 运行时状态
+                       WHERE 机器人标志 = ? AND 状态类型 = ?
+                       ORDER BY 记录ID DESC LIMIT 1""",
+                    (目标机器人, 今日统计.状态类型),
+                ).fetchone()
+            except sqlite3.Error:
+                行 = None
+            if 行:
+                今日全表 = _解析JSON字典(行[0])
+                按日 = 今日全表.get("按日") if isinstance(今日全表.get("按日"), dict) else {}
+                当天 = 按日.get(今日统计.今天(当前时间)) if isinstance(按日, dict) else None
+                if isinstance(当天, dict) and isinstance(当天.get("夜世界"), dict):
+                    夜 = 当天["夜世界"]
+                    场次 = int(夜.get("场次", 0) or 0)
+                    if 场次 > 0:
+                        星数场次 = int(夜.get("星数场次", 0) or 0)
+                        摧毁率场次 = int(夜.get("摧毁率场次", 0) or 0)
+                        三星场次 = int(夜.get("三星及以上场次", 0) or 0)
+                        星数分布 = {
+                            **今日统计.空夜世界星数分布(),
+                            **({str(k): int(v or 0) for k, v in 夜.get("星数分布", {}).items()} if isinstance(夜.get("星数分布"), dict) else {}),
+                        }
+                        摧毁率分布 = {
+                            **今日统计.空夜世界摧毁率分布(),
+                            **({str(k): int(v or 0) for k, v in 夜.get("摧毁率分布", {}).items()} if isinstance(夜.get("摧毁率分布"), dict) else {}),
+                        }
+                        return 夜世界战绩汇总(
+                            完成场次=场次,
+                            平均星数=round(float(夜.get("星数和", 0) or 0) / 星数场次, 2) if 星数场次 else None,
+                            平均摧毁率=round(float(夜.get("摧毁率和", 0.0) or 0.0) / 摧毁率场次, 1) if 摧毁率场次 else None,
+                            三星期望达成率=round(三星场次 / 星数场次 * 100.0, 1) if 星数场次 else None,
+                            星数分布=星数分布,
+                            摧毁率分布=摧毁率分布,
+                            统计口径=str(夜.get("统计口径") or 今日统计.夜世界统计口径),
+                        )
+
+            try:
+                状态行 = conn.execute(
+                    """SELECT 状态值 FROM 运行时状态
+                       WHERE 机器人标志 = ? AND 状态类型 = '夜世界战斗胜率'
+                       ORDER BY 记录ID DESC LIMIT 1""",
+                    (目标机器人,),
+                ).fetchone()
+            except sqlite3.Error:
+                状态行 = None
+            if 状态行:
+                状态字典 = _解析JSON字典(状态行[0])
+                if 状态字典:
+                    return _从状态构造(状态字典)
+            return 夜世界战绩汇总()
+
+        if hasattr(conn_or_cm, "__enter__"):
+            with conn_or_cm as conn:
+                return _执行查询(conn)
+        try:
+            return _执行查询(conn_or_cm)
+        finally:
+            conn_or_cm.close()
+
     def 生成战报(
         self,
         机器人ID: str | None = None,
@@ -652,6 +881,12 @@ class 战报服务:
             全部收益,
             搜敌轮次,
         )
+        夜世界汇总 = self.获取夜世界战绩(
+            目标机器人,
+            起始时间=今日零点,
+            截止时间=明日零点,
+            当前时间=现在,
+        )
 
         return 每日战报结果(
             机器人ID=目标机器人,
@@ -659,6 +894,7 @@ class 战报服务:
             今日=今日汇总,
             昨日=昨日汇总,
             今日分小时=今日分小时,
+            夜世界=夜世界汇总,
         )
 
     def 导出字典(

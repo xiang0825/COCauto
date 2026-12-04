@@ -15,9 +15,62 @@ from dataclasses import dataclass
 状态类型 = "今日统计"
 保留天数 = 7
 资源列表 = ("金币", "圣水", "黑油")
+夜世界星数分布键 = ("0", "1", "2", "3", "4", "5", "6")
+夜世界摧毁率分布键 = ("<50%", "50-99%", "100%", "101-199%", "200%")
+夜世界统计口径 = "夜世界2.0星数摧毁率"
 # 与 阵容学习.单场最低可信净变化 保持一致；正向上限防止 OCR 多读一位把当天收益拉爆。
 单场最低可信净变化 = -20_000
 单场最高可信净变化 = {"金币": 6_000_000, "圣水": 6_000_000, "黑油": 120_000}
+
+
+def 规范化夜世界星数键(星数: int | None) -> str | None:
+    if 星数 is None or isinstance(星数, bool):
+        return None
+    try:
+        值 = int(星数)
+    except (TypeError, ValueError):
+        return None
+    return str(max(0, min(6, 值)))
+
+
+def 分类夜世界摧毁率(摧毁率: int | float | None) -> str | None:
+    if 摧毁率 is None or isinstance(摧毁率, bool):
+        return None
+    try:
+        值 = float(摧毁率)
+    except (TypeError, ValueError):
+        return None
+    if 值 < 50:
+        return "<50%"
+    if 值 < 100:
+        return "50-99%"
+    if 值 == 100:
+        return "100%"
+    if 值 < 200:
+        return "101-199%"
+    return "200%"
+
+
+def 空夜世界星数分布() -> dict[str, int]:
+    return {键: 0 for 键 in 夜世界星数分布键}
+
+
+def 空夜世界摧毁率分布() -> dict[str, int]:
+    return {键: 0 for 键 in 夜世界摧毁率分布键}
+
+
+def _空夜世界日() -> dict:
+    return {
+        "场次": 0,
+        "星数和": 0,
+        "星数场次": 0,
+        "摧毁率和": 0.0,
+        "摧毁率场次": 0,
+        "三星及以上场次": 0,
+        "星数分布": 空夜世界星数分布(),
+        "摧毁率分布": 空夜世界摧毁率分布(),
+        "统计口径": 夜世界统计口径,
+    }
 
 
 def 今天(现在: float | None = None) -> str:
@@ -93,6 +146,88 @@ def 记录收益(数据库, 机器人标志: str, 净变化: dict, 现在: float
         for 资源 in 资源列表:
             当天[资源] += int(净变化.get(资源, 0) or 0)
     return _修改今天(数据库, 机器人标志, 现在, 修改)
+
+
+def 记录夜世界战斗(
+    数据库,
+    机器人标志: str,
+    星数: int | None,
+    摧毁率: int | float | None,
+    现在: float | None = None,
+) -> bool:
+    """按夜世界 2.0 星数(0-6★)/摧毁率(0-200%)口径记录当日夜世界战绩。"""
+    def 修改(当天):
+        原始夜 = 当天.get("夜世界") if isinstance(当天.get("夜世界"), dict) else {}
+        夜 = {**_空夜世界日(), **原始夜}
+        星数分布 = {**空夜世界星数分布(), **(原始夜.get("星数分布") if isinstance(原始夜.get("星数分布"), dict) else {})}
+        摧毁率分布 = {**空夜世界摧毁率分布(), **(原始夜.get("摧毁率分布") if isinstance(原始夜.get("摧毁率分布"), dict) else {})}
+        夜["场次"] = int(夜.get("场次", 0) or 0) + 1
+        星键 = 规范化夜世界星数键(星数)
+        if 星键 is not None:
+            星值 = int(星键)
+            夜["星数和"] = int(夜.get("星数和", 0) or 0) + 星值
+            夜["星数场次"] = int(夜.get("星数场次", 0) or 0) + 1
+            星数分布[星键] = int(星数分布.get(星键, 0) or 0) + 1
+            if 星值 >= 3:
+                夜["三星及以上场次"] = int(夜.get("三星及以上场次", 0) or 0) + 1
+        摧毁桶 = 分类夜世界摧毁率(摧毁率)
+        if 摧毁桶 is not None:
+            夜["摧毁率和"] = float(夜.get("摧毁率和", 0.0) or 0.0) + float(摧毁率)
+            夜["摧毁率场次"] = int(夜.get("摧毁率场次", 0) or 0) + 1
+            摧毁率分布[摧毁桶] = int(摧毁率分布.get(摧毁桶, 0) or 0) + 1
+        夜["星数分布"] = 星数分布
+        夜["摧毁率分布"] = 摧毁率分布
+        夜["统计口径"] = 夜世界统计口径
+        当天["夜世界"] = 夜
+    return _修改今天(数据库, 机器人标志, 现在, 修改)
+
+
+@dataclass(frozen=True)
+class 夜世界今日数据:
+    场次: int = 0
+    平均星数: float | None = None
+    平均摧毁率: float | None = None
+    三星期望达成率: float | None = None
+    星数分布: dict[str, int] = None  # type: ignore[assignment]
+    摧毁率分布: dict[str, int] = None  # type: ignore[assignment]
+    统计口径: str = 夜世界统计口径
+
+    def __post_init__(self):
+        if self.星数分布 is None:
+            object.__setattr__(self, "星数分布", 空夜世界星数分布())
+        if self.摧毁率分布 is None:
+            object.__setattr__(self, "摧毁率分布", 空夜世界摧毁率分布())
+
+    def to_dict(self) -> dict:
+        return {
+            "场次": self.场次,
+            "平均星数": self.平均星数,
+            "平均摧毁率": self.平均摧毁率,
+            "三星期望达成率": self.三星期望达成率,
+            "星数分布": dict(self.星数分布),
+            "摧毁率分布": dict(self.摧毁率分布),
+            "统计口径": self.统计口径,
+        }
+
+
+def 读取今日夜世界(数据库, 机器人标志: str, 现在: float | None = None) -> 夜世界今日数据:
+    当天 = 读取全部(数据库, 机器人标志)["按日"].get(今天(现在)) or {}
+    原始夜 = 当天.get("夜世界") if isinstance(当天.get("夜世界"), dict) else {}
+    夜 = {**_空夜世界日(), **原始夜}
+    星数分布 = {**空夜世界星数分布(), **(原始夜.get("星数分布") if isinstance(原始夜.get("星数分布"), dict) else {})}
+    摧毁率分布 = {**空夜世界摧毁率分布(), **(原始夜.get("摧毁率分布") if isinstance(原始夜.get("摧毁率分布"), dict) else {})}
+    星数场次 = int(夜.get("星数场次", 0) or 0)
+    摧毁率场次 = int(夜.get("摧毁率场次", 0) or 0)
+    三星场次 = int(夜.get("三星及以上场次", 0) or 0)
+    return 夜世界今日数据(
+        场次=int(夜.get("场次", 0) or 0),
+        平均星数=round(float(夜.get("星数和", 0) or 0) / 星数场次, 2) if 星数场次 else None,
+        平均摧毁率=round(float(夜.get("摧毁率和", 0.0) or 0.0) / 摧毁率场次, 1) if 摧毁率场次 else None,
+        三星期望达成率=round(三星场次 / 星数场次 * 100.0, 1) if 星数场次 else None,
+        星数分布={k: int(v or 0) for k, v in 星数分布.items()},
+        摧毁率分布={k: int(v or 0) for k, v in 摧毁率分布.items()},
+        统计口径=str(夜.get("统计口径") or 夜世界统计口径),
+    )
 
 
 @dataclass(frozen=True)

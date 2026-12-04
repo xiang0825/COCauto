@@ -3129,6 +3129,79 @@ class 自动化机器人:
                 pass
         return 快照
 
+    def _生成并落盘过夜早报(
+        self,
+        上下文,
+        触发原因: str,
+        *,
+        现在: float | None = None,
+        按日去重: bool = True,
+        窗口小时: float = 12,
+        数据根目录=None,
+    ):
+        """生成并落盘过夜早报（按自然日去重，仅写入当日文件，绝不删历史文件）。"""
+        try:
+            from 应用.过夜早报 import 落盘过夜早报
+            from 数据库.任务数据库 import 任务数据库
+
+            当前时间 = float(现在 if 现在 is not None else time.time())
+            当日 = time.strftime("%Y-%m-%d", time.localtime(当前时间))
+            if 按日去重 and getattr(self, "_已自动落盘早报日期", None) == 当日:
+                return None, None
+            数据库 = getattr(上下文, "数据库", None) or getattr(self, "数据库", None)
+            目标根目录 = 数据根目录 if 数据根目录 is not None else getattr(上下文, "_早报数据根目录", None)
+            if 目标根目录 is None and not isinstance(数据库, 任务数据库):
+                return None, None
+            if 按日去重 and 数据库 is not None:
+                获取状态 = getattr(数据库, "获取最新完整状态", None)
+                if callable(获取状态):
+                    try:
+                        最新 = 获取状态(self.机器人标志)
+                        旧早报 = getattr(最新, "状态数据", {}).get("过夜早报")
+                        if isinstance(旧早报, dict) and str(旧早报.get("日期") or "") == 当日:
+                            self._已自动落盘早报日期 = 当日
+                            return None, None
+                    except Exception:
+                        pass
+            结果, 路径 = 落盘过夜早报(
+                数据库,
+                self.机器人标志,
+                窗口小时=窗口小时,
+                现在=当前时间,
+                触发原因=触发原因,
+                数据根目录=目标根目录,
+                写入状态=True,
+            )
+            self._已自动落盘早报日期 = 结果.日期
+            return 结果, 路径
+        except Exception:
+            return None, None
+
+    def _检查晨间自动早报(
+        self,
+        上下文,
+        *,
+        现在: float | None = None,
+        数据根目录=None,
+    ) -> bool:
+        """跨晨间 07:30 后首次检查自动生成并落盘当日早报（按自然日去重至多 1 次）。"""
+        try:
+            from 应用.过夜早报 import 是否到达晨间早报时间
+
+            当前时间 = float(现在 if 现在 is not None else time.time())
+            if not 是否到达晨间早报时间(当前时间):
+                return False
+            结果, _ = self._生成并落盘过夜早报(
+                上下文,
+                "晨间定时汇总",
+                现在=当前时间,
+                按日去重=True,
+                数据根目录=数据根目录,
+            )
+            return 结果 is not None
+        except Exception:
+            return False
+
     def _安全待命自动恢复窗口上限(self) -> int:
         try:
             return max(1, int(getattr(self, "安全待命自动恢复窗口次数", 2) or 1))
@@ -3761,6 +3834,7 @@ class 自动化机器人:
                     pass
 
         上次播报分钟 = 休息分钟
+        self._生成并落盘过夜早报(上下文, "进入自动休息窗口", 按日去重=True)
         _写状态(
             f"已连续运行 {int(已连续运行秒 // 60)} 分钟，进入自动休息窗口（{来源}）："
             f"自动休息中，剩余 {休息分钟} 分钟",
@@ -4140,6 +4214,7 @@ class 自动化机器人:
                     if 上下文._任务计划长时间等待 and callable(节流设置):
                         节流设置("满仓待机" if 是防空跑等待 else "长时等待")
                     self._更新过夜运行看板(上下文)
+                    self._检查晨间自动早报(上下文)
                     try:
                         if 是防空跑等待:
                             self._防空跑满仓待机等待(上下文, 等待秒)
@@ -4175,6 +4250,7 @@ class 自动化机器人:
                     self.停止原因 = "页面恢复失败，已停止后续任务；请查看最后日志"
             elif not self.停止事件.is_set():
                 self.停止原因 = "任务自然完成"
+                self._生成并落盘过夜早报(上下文, "过夜运行自然停止", 按日去重=True)
             elif not self.停止原因:
                 self.停止原因 = "任务触发停止事件，请查看最后日志"
             self.停止事件.set()  # 标志目前线程已经停止了,以免监控中心一直启动

@@ -425,7 +425,7 @@ class 未知页面待命告警与现场截图测试(unittest.TestCase):
                     patch("线程.自动化机器人._安全待命单调时间", side_effect=推进时钟):
                 self.assertTrue(机器人._等待人工恢复主世界(上下文, Mock()))
 
-            保存的文件 = list(Path(临时目录).glob("*.png"))
+            保存的文件 = list(Path(临时目录).glob("*.jpg"))
             self.assertEqual(len(保存的文件), 1)
             self.assertEqual(消息队列.qsize(), 1)
             self.assertEqual(消息队列.get_nowait()["类型"], "待命超时告警")
@@ -475,7 +475,10 @@ class 未知页面待命告警与现场截图测试(unittest.TestCase):
                 最大留图数=4,
             )
             self.assertTrue(保存路径.is_file())
-            self.assertEqual(len(list(目录.glob("*.png"))), 4)
+            self.assertEqual(保存路径.suffix.lower(), ".jpg")
+            self.assertEqual(
+                len([p for p in 目录.iterdir() if p.suffix.lower() in {".png", ".jpg"}]), 4
+            )
             # 上限 4 已满，下一次不再保存。
             self.assertIsNone(上下文.保存待命现场截图(
                 "再次待命",
@@ -483,7 +486,9 @@ class 未知页面待命告警与现场截图测试(unittest.TestCase):
                 截图目录=目录,
                 最大留图数=4,
             ))
-            self.assertEqual(len(list(目录.glob("*.png"))), 4)
+            self.assertEqual(
+                len([p for p in 目录.iterdir() if p.suffix.lower() in {".png", ".jpg"}]), 4
+            )
 
     def test_待命留图不写未配置日志(self):
         with tempfile.TemporaryDirectory() as 临时目录:

@@ -27,11 +27,59 @@ from typing import Callable, Iterable, Optional, Union
 
 目录名 = "异常现场"
 默认保留份数 = 30
+默认容量上限MB = 150.0
+当前图JPEG质量 = 92
 前序帧数 = 5
 帧缓存最短间隔秒 = 1.5
 同类留证最短间隔秒 = 60.0
 _留证目录正则 = re.compile(r"^\d{8}_\d{6}_\d{3}_[^\\/]{1,44}$")
 _非法文件名字符 = re.compile(r'[\\/:*?"<>|\s]+')
+_已提示容量上限目录: set[str] = set()
+
+
+def 计算目录总字节数(目录: Path) -> int:
+    """只读统计目录下全部普通文件的总字节数（不跟随符号链接，绝不修改或删除任何文件）。"""
+    目标 = Path(目录)
+    if not 目标.is_dir():
+        return 0
+    总字节 = 0
+    栈 = [目标]
+    while 栈:
+        当前 = 栈.pop()
+        try:
+            with os.scandir(当前) as 迭代器:
+                for 项 in 迭代器:
+                    try:
+                        if 项.is_symlink():
+                            continue
+                        if 项.is_dir(follow_symlinks=False):
+                            栈.append(Path(项.path))
+                        elif 项.is_file(follow_symlinks=False):
+                            总字节 += int(项.stat(follow_symlinks=False).st_size)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return 总字节
+
+
+def _触发容量上限去重提示(目录: Path, 当前字节: int, 上限MB: float, 日志回调=None) -> str | None:
+    键 = os.path.normcase(os.path.abspath(str(目录)))
+    with _留证锁:
+        if 键 in _已提示容量上限目录:
+            return None
+        _已提示容量上限目录.add(键)
+    当前MB = 当前字节 / (1024.0 * 1024.0)
+    消息 = (
+        f"异常现场目录总容量已达上限（当前 {当前MB:.1f} MB / 上限 {上限MB:.1f} MB），"
+        "已停止写入新截图且未删除任何旧图，如需清理请由主人手动处理或批准"
+    )
+    if callable(日志回调):
+        try:
+            日志回调(消息)
+        except Exception:
+            pass
+    return 消息
 
 
 def 程序目录() -> Path:
@@ -255,12 +303,23 @@ def 写入异常现场(
     保留份数: int = 默认保留份数,
     根目录: Optional[Path] = None,
     触发时间: Optional[float] = None,
+    容量上限MB: float = 默认容量上限MB,
+    日志回调: Optional[Callable[[str], object]] = None,
 ) -> Optional[Path]:
-    """同步写一份留证（在后台写盘线程里调用）；失败返回 None。"""
+    """同步写一份留证（在后台写盘线程里调用）；失败或达容量上限停写返回 None。"""
     try:
         前序帧 = list(前序帧)
         根 = 异常现场根目录(根目录)
         根.mkdir(parents=True, exist_ok=True)
+        try:
+            上限值 = float(容量上限MB)
+        except (TypeError, ValueError):
+            上限值 = 默认容量上限MB
+        if 上限值 > 0:
+            当前字节 = 计算目录总字节数(根)
+            if 当前字节 >= int(上限值 * 1024 * 1024):
+                _触发容量上限去重提示(根, 当前字节, 上限值, 日志回调=日志回调)
+                return None
         目录 = 根 / 目录名称
         序号 = 1
         while 目录.exists():
@@ -273,9 +332,11 @@ def 写入异常现场(
             try:
                 import cv2
 
-                成功, 数据 = cv2.imencode(".png", 当前图像)
+                成功, 数据 = cv2.imencode(
+                    ".jpg", 当前图像, [int(cv2.IMWRITE_JPEG_QUALITY), 当前图JPEG质量]
+                )
                 if 成功:
-                    (目录 / "当前.png").write_bytes(数据.tobytes())
+                    (目录 / "当前.jpg").write_bytes(数据.tobytes())
                     已保存当前 = True
             except Exception:
                 pass
@@ -327,6 +388,8 @@ def 保存异常现场(
     前置检查: Optional[Callable[[], bool]] = None,
     完成回调: Optional[Callable[[Path], object]] = None,
     写盘队列: Optional[有界后台队列] = None,
+    容量上限MB: Union[float, Callable[[], float]] = 默认容量上限MB,
+    日志回调: Optional[Callable[[str], object]] = None,
 ) -> bool:
     """非阻塞地安排一份留证，返回是否已入队。
 
@@ -361,10 +424,12 @@ def 保存异常现场(
             if 保留 <= 0:
                 return
             摘要 = list(_求值(日志摘要, ()) or ())
+            上限MB值 = _求值(容量上限MB, 默认容量上限MB)
             路径 = 写入异常现场(
                 目录名称, 类别, 原因,
                 机器人标志=机器人标志, 当前图像=当前图像, 前序帧=前序帧,
                 日志摘要=摘要, 保留份数=保留, 根目录=根目录, 触发时间=现在,
+                容量上限MB=上限MB值, 日志回调=日志回调,
             )
             if 路径 is not None and 完成回调 is not None:
                 完成回调(路径)
