@@ -95,5 +95,64 @@ class 满仓刷墙多批测试(unittest.TestCase):
         self.assertEqual(进攻, 1)
 
 
+
+class 批内降到阈值以下即停测试(unittest.TestCase):
+    """实机 H183_home_wall5：第 1 块后金/水已是 27M/26M（<90%），旧逻辑仍按上限再花 5M。"""
+
+    def _任务(self, 判定):
+        from 任务流程.升级城墙 import 城墙升级任务
+
+        上下文 = SimpleNamespace(
+            停止事件=threading.Event(), 置脚本状态=Mock(), _顺手刷墙模式=True,
+            _顺手刷墙已降到阈值以下=判定,
+        )
+        任务 = 城墙升级任务.__new__(城墙升级任务)
+        任务.上下文 = 上下文
+        任务._默认最大升级块数 = 2
+        任务._默认忽略开关 = True
+        任务.刷一次墙 = Mock(return_value=True)
+        return 任务, 上下文
+
+    def test_第一块后已降到阈值以下不升第二块(self):
+        判定 = Mock(return_value=True)
+        任务, 上下文 = self._任务(判定)
+        self.assertTrue(任务.执行())
+        self.assertEqual(任务.刷一次墙.call_count, 1)
+        self.assertEqual(上下文._本次顺手刷墙成功块数, 1)
+        判定.assert_called_once()
+
+    def test_仍达阈值按上限继续_判定异常不影响(self):
+        任务, 上下文 = self._任务(Mock(return_value=False))
+        self.assertTrue(任务.执行())
+        self.assertEqual(任务.刷一次墙.call_count, 2)
+        任务, 上下文 = self._任务(Mock(side_effect=RuntimeError("OCR")))
+        self.assertTrue(任务.执行())
+        self.assertEqual(任务.刷一次墙.call_count, 2)
+
+    def test_尝试满仓顺手刷墙结束后恢复判定钩子(self):
+        from 模块.运行节流与复盘 import 尝试满仓顺手刷墙
+
+        上下文 = SimpleNamespace(置脚本状态=Mock(), 刷墙需要资源=False, 数据库=None)
+        机器人 = SimpleNamespace(设置=机器人设置(满仓自动顺手刷墙=True))
+        看到的 = {}
+
+        class 假墙:
+            def __init__(self, ctx, **_kw):
+                看到的["钩子"] = getattr(ctx, "_顺手刷墙已降到阈值以下", None)
+
+            def 执行(self, **_kw):
+                上下文._本次顺手刷墙成功块数 = 1
+                return True
+
+        with patch("模块.运行节流与复盘.检查是否存在可用工人", return_value=(True, "可用建筑工人 1/6")):
+            self.assertTrue(尝试满仓顺手刷墙(
+                机器人, 上下文, {"金币": 31_000_000, "圣水": 31_000_000, "识别成功": True},
+                {"金币": 31_000_000, "圣水": 31_000_000}, 墙任务类=假墙,
+            ))
+        self.assertTrue(callable(看到的["钩子"]))
+        self.assertFalse(看到的["钩子"]())  # 无数据库时不猜测，按原上限继续
+        self.assertIsNone(getattr(上下文, "_顺手刷墙已降到阈值以下"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -597,7 +597,30 @@ def 尝试满仓顺手刷墙(
     )
     原需要资源 = bool(getattr(上下文, "刷墙需要资源", False))
     原顺手标记 = bool(getattr(上下文, "_顺手刷墙模式", False))
+    原阈值判定 = getattr(上下文, "_顺手刷墙已降到阈值以下", None)
     上下文._顺手刷墙模式 = True
+
+    def _已降到阈值以下() -> bool:
+        """读最新已确认资源；读不到时返回 False（按原上限继续，不猜测）。"""
+        数据库 = getattr(上下文, "数据库", None)
+        if 数据库 is None:
+            return False
+        try:
+            from 任务流程.更新主世界账号资源状态 import 更新家乡资源状态任务
+            if not 更新家乡资源状态任务(上下文).执行():
+                return False
+            状态 = 数据库.获取最新完整状态(getattr(上下文, "机器人标志", ""))
+            资源 = (getattr(状态, "状态数据", None) or {}).get("家乡资源")
+        except Exception:
+            return False
+        if not isinstance(资源, dict) or 资源.get("识别成功") is False:
+            return False
+        仍达标, _ = 金水是否达到刷墙阈值(
+            资源, 阈值比例=阈值比例, 历史峰值=历史峰值, 显式上限=显式上限
+        )
+        return not 仍达标
+
+    上下文._顺手刷墙已降到阈值以下 = _已降到阈值以下
     上下文._本次顺手刷墙成功块数 = 0
 
     try:
@@ -634,3 +657,4 @@ def 尝试满仓顺手刷墙(
     finally:
         上下文.刷墙需要资源 = 原需要资源
         上下文._顺手刷墙模式 = 原顺手标记
+        上下文._顺手刷墙已降到阈值以下 = 原阈值判定
