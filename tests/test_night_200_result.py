@@ -145,8 +145,10 @@ class 夜世界两阶段结算回放测试(unittest.TestCase):
         self.assertEqual(数据库.更新状态.call_args.args[1], "夜世界战斗胜率")
         统计 = 数据库.更新状态.call_args.args[2]
         self.assertEqual(统计["最近结果"], "胜利")
-        self.assertEqual(统计["最近星数"], 3)
+        self.assertEqual(统计["最近星数"], 6)
         self.assertEqual(统计["最近摧毁率"], 200)
+        self.assertEqual(统计["星数分布"]["6"], 1)
+        self.assertEqual(统计["摧毁率分布"]["200%"], 1)
 
     def test_主世界三星校正仍把漏读摧毁率补为100(self):
         self.assertEqual(

@@ -3138,15 +3138,21 @@ class 自动化机器人:
         按日去重: bool = True,
         窗口小时: float = 12,
         数据根目录=None,
+        去重分组: str | None = None,
     ):
-        """生成并落盘过夜早报（按自然日去重，仅写入当日文件，绝不删历史文件）。"""
+        """生成并落盘过夜早报（按触发分组与自然日去重，绝不覆盖或删历史文件）。"""
         try:
-            from 应用.过夜早报 import 落盘过夜早报
+            from 应用.过夜早报 import 落盘过夜早报, 规范化早报去重分组
             from 数据库.任务数据库 import 任务数据库
 
             当前时间 = float(现在 if 现在 is not None else time.time())
             当日 = time.strftime("%Y-%m-%d", time.localtime(当前时间))
-            if 按日去重 and getattr(self, "_已自动落盘早报日期", None) == 当日:
+            分组键 = 规范化早报去重分组(触发原因, 去重分组)
+            已落盘映射 = getattr(self, "_已自动落盘早报记录", None)
+            if not isinstance(已落盘映射, dict):
+                已落盘映射 = {}
+                self._已自动落盘早报记录 = 已落盘映射
+            if 按日去重 and 已落盘映射.get(分组键) == 当日:
                 return None, None
             数据库 = getattr(上下文, "数据库", None) or getattr(self, "数据库", None)
             目标根目录 = 数据根目录 if 数据根目录 is not None else getattr(上下文, "_早报数据根目录", None)
@@ -3158,9 +3164,18 @@ class 自动化机器人:
                     try:
                         最新 = 获取状态(self.机器人标志)
                         旧早报 = getattr(最新, "状态数据", {}).get("过夜早报")
-                        if isinstance(旧早报, dict) and str(旧早报.get("日期") or "") == 当日:
-                            self._已自动落盘早报日期 = 当日
-                            return None, None
+                        if isinstance(旧早报, dict):
+                            旧分组映射 = 旧早报.get("按分组已落盘日期")
+                            if isinstance(旧分组映射, dict):
+                                if str(旧分组映射.get(分组键) or "") == 当日:
+                                    已落盘映射[分组键] = 当日
+                                    return None, None
+                            elif (
+                                str(旧早报.get("日期") or "") == 当日
+                                and 规范化早报去重分组(旧早报.get("触发原因")) == 分组键
+                            ):
+                                已落盘映射[分组键] = 当日
+                                return None, None
                     except Exception:
                         pass
             结果, 路径 = 落盘过夜早报(
@@ -3171,8 +3186,9 @@ class 自动化机器人:
                 触发原因=触发原因,
                 数据根目录=目标根目录,
                 写入状态=True,
+                去重分组=分组键,
             )
-            self._已自动落盘早报日期 = 结果.日期
+            已落盘映射[分组键] = 结果.日期
             return 结果, 路径
         except Exception:
             return None, None
@@ -3184,7 +3200,7 @@ class 自动化机器人:
         现在: float | None = None,
         数据根目录=None,
     ) -> bool:
-        """跨晨间 07:30 后首次检查自动生成并落盘当日早报（按自然日去重至多 1 次）。"""
+        """跨晨间 07:30 后首次检查自动生成并落盘当日早报（独立晨间名额，按自然日去重至多 1 次）。"""
         try:
             from 应用.过夜早报 import 是否到达晨间早报时间
 
@@ -3197,6 +3213,7 @@ class 自动化机器人:
                 现在=当前时间,
                 按日去重=True,
                 数据根目录=数据根目录,
+                去重分组="晨间定时",
             )
             return 结果 is not None
         except Exception:
@@ -3413,6 +3430,12 @@ class 自动化机器人:
                 except Exception:
                     pass
 
+            def 留证提示(消息: str) -> None:
+                try:
+                    self.记录日志(f"[异常留证] {消息}", 300, "警告")
+                except Exception:
+                    pass
+
             return 异常留证.保存异常现场(
                 类别,
                 原因,
@@ -3422,6 +3445,7 @@ class 自动化机器人:
                 保留份数=保留份数,
                 前置检查=是正式数据库,
                 完成回调=已保存,
+                日志回调=留证提示,
             )
         except Exception:
             return False

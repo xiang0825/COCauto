@@ -355,10 +355,42 @@ def 生成过夜早报(
     )
 
 
-def 早报文件路径(日期: str, 数据根目录: str | Path | None = None) -> Path:
+_非法路径字符正则 = re.compile(r'[\\/:*?"<>|\s]+')
+
+
+def 安全化机器人标志(机器人标志: str | None) -> str:
+    """将机器人标志清洗为路径安全的单段文件名片段。"""
+    原始 = str(机器人标志 or "").strip()
+    清洗 = _非法路径字符正则.sub("_", 原始)
+    清洗 = re.sub(r"\.{2,}", "_", 清洗).strip("._")
+    return (清洗 or "default")[:48]
+
+
+def 规范化早报去重分组(触发原因: str | None, 去重分组: str | None = None) -> str:
+    """区分不同触发来源的按日去重名额，避免凌晨自动休息占掉 07:30 晨间早报。"""
+    显式 = str(去重分组 or "").strip()
+    if 显式:
+        return 显式
+    文本 = str(触发原因 or "").strip()
+    if "晨间" in 文本:
+        return "晨间定时"
+    if "自动休息" in 文本:
+        return "自动休息"
+    if "自然停止" in 文本:
+        return "自然停止"
+    return 文本 or "默认"
+
+
+def 早报文件路径(
+    日期: str,
+    机器人标志: str | None = None,
+    *,
+    数据根目录: str | Path | None = None,
+) -> Path:
+    安全标志 = 安全化机器人标志(机器人标志)
     return 解析数据子路径(
         早报目录名,
-        f"morning_report_{日期}.md",
+        f"morning_report_{日期}_{安全标志}.md",
         默认基准=数据根目录,
         创建父目录=False,
     )
@@ -367,12 +399,31 @@ def 早报文件路径(日期: str, 数据根目录: str | Path | None = None) -
 def 保存过夜早报文件(
     早报: 过夜早报结果,
     数据根目录: str | Path | None = None,
+    *,
+    存在时跳过: bool = False,
 ) -> Path:
-    """将当日早报写入 ``早报/morning_report_YYYY-MM-DD.md``（仅覆盖当日文件，绝不删历史文件）。"""
-    路径 = 早报文件路径(早报.日期, 数据根目录=数据根目录)
-    路径.parent.mkdir(parents=True, exist_ok=True)
-    路径.write_text(早报.生成Markdown(), encoding="utf-8")
-    return 路径
+    """将当日早报独占写入 ``早报/morning_report_YYYY-MM-DD_<robot_id>.md``，绝不覆盖或删除任何已有文件。"""
+    基础路径 = 早报文件路径(早报.日期, 早报.机器人ID, 数据根目录=数据根目录)
+    基础路径.parent.mkdir(parents=True, exist_ok=True)
+    内容 = 早报.生成Markdown()
+
+    try:
+        with open(基础路径, "x", encoding="utf-8") as f:
+            f.write(内容)
+        return 基础路径
+    except FileExistsError:
+        if 存在时跳过:
+            return 基础路径
+
+    序号 = 2
+    while True:
+        候选路径 = 基础路径.with_name(f"{基础路径.stem}_{序号}{基础路径.suffix}")
+        try:
+            with open(候选路径, "x", encoding="utf-8") as f:
+                f.write(内容)
+            return 候选路径
+        except FileExistsError:
+            序号 += 1
 
 
 def 落盘过夜早报(
@@ -384,8 +435,10 @@ def 落盘过夜早报(
     触发原因: str = "",
     数据根目录: str | Path | None = None,
     写入状态: bool = True,
+    存在时跳过: bool = False,
+    去重分组: str | None = None,
 ) -> tuple[过夜早报结果, Path | None]:
-    """生成早报并写入运行时状态与按日 Markdown 文件（绝不删除任何历史早报文件）。"""
+    """生成早报并写入运行时状态与按日 Markdown 文件（绝不覆盖或删除任何已有早报文件）。"""
     结果 = 生成过夜早报(
         数据库,
         机器人标志,
@@ -397,12 +450,38 @@ def 落盘过夜早报(
         更新状态 = getattr(数据库, "更新状态", None)
         if callable(更新状态):
             try:
-                更新状态(结果.机器人ID, 早报状态类型, 结果.to_dict())
+                状态字典 = 结果.to_dict()
+                分组 = 规范化早报去重分组(触发原因, 去重分组)
+                按分组日期: dict[str, str] = {}
+                获取状态 = getattr(数据库, "获取最新完整状态", None)
+                if callable(获取状态):
+                    try:
+                        最新 = 获取状态(结果.机器人ID)
+                        旧早报 = getattr(最新, "状态数据", {}).get(早报状态类型)
+                        if isinstance(旧早报, dict):
+                            旧分组映射 = 旧早报.get("按分组已落盘日期")
+                            if isinstance(旧分组映射, dict):
+                                按分组日期.update(
+                                    {str(k): str(v) for k, v in 旧分组映射.items() if v}
+                                )
+                            elif 旧早报.get("日期"):
+                                旧分组 = 规范化早报去重分组(旧早报.get("触发原因"))
+                                按分组日期[旧分组] = str(旧早报.get("日期"))
+                    except Exception:
+                        pass
+                按分组日期[分组] = 结果.日期
+                状态字典["去重分组"] = 分组
+                状态字典["按分组已落盘日期"] = 按分组日期
+                更新状态(结果.机器人ID, 早报状态类型, 状态字典)
             except Exception:
                 pass
     落盘路径: Path | None = None
     try:
-        落盘路径 = 保存过夜早报文件(结果, 数据根目录=数据根目录)
+        落盘路径 = 保存过夜早报文件(
+            结果,
+            数据根目录=数据根目录,
+            存在时跳过=存在时跳过,
+        )
     except Exception:
         落盘路径 = None
     return 结果, 落盘路径

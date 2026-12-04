@@ -35,6 +35,47 @@ from typing import Callable, Iterable, Optional, Union
 _留证目录正则 = re.compile(r"^\d{8}_\d{6}_\d{3}_[^\\/]{1,44}$")
 _非法文件名字符 = re.compile(r'[\\/:*?"<>|\s]+')
 _已提示容量上限目录: set[str] = set()
+_目录字节缓存: dict[str, int] = {}
+
+
+def _目录缓存键(目录: Path) -> str:
+    return os.path.normcase(os.path.abspath(str(目录)))
+
+
+def 获取目录总字节数(目录: Path, *, 强制刷新: bool = False) -> int:
+    """按目录路径缓存总字节数；仅首次（或强制刷新时）扫描目录，后续走增量更新。"""
+    目标 = Path(目录)
+    键 = _目录缓存键(目标)
+    if not 强制刷新:
+        with _留证锁:
+            缓存值 = _目录字节缓存.get(键)
+        if 缓存值 is not None:
+            return 缓存值
+    总字节 = 计算目录总字节数(目标)
+    with _留证锁:
+        _目录字节缓存[键] = 总字节
+    return 总字节
+
+
+def 累加目录字节缓存(目录: Path, 增量字节: int) -> Optional[int]:
+    """若该目录已建立大小缓存，则按写入/删除字节数增量更新；未建立缓存时不虚构。"""
+    键 = _目录缓存键(Path(目录))
+    with _留证锁:
+        当前 = _目录字节缓存.get(键)
+        if 当前 is None:
+            return None
+        新值 = max(0, int(当前) + int(增量字节))
+        _目录字节缓存[键] = 新值
+        return 新值
+
+
+def 失效目录字节缓存(目录: Optional[Path] = None) -> None:
+    """清除指定目录或全部目录的大小缓存。"""
+    with _留证锁:
+        if 目录 is None:
+            _目录字节缓存.clear()
+        else:
+            _目录字节缓存.pop(_目录缓存键(Path(目录)), None)
 
 
 def 计算目录总字节数(目录: Path) -> int:
@@ -259,16 +300,22 @@ def 轮转留证目录(保留份数: int, 根目录: Optional[Path] = None) -> l
     保留 = max(0, int(保留份数))
     全部 = 列出留证目录(根目录)
     多余 = 全部[: max(0, len(全部) - 保留)]
-    根 = 异常现场根目录(根目录).resolve()
+    异常根 = 异常现场根目录(根目录)
+    根 = 异常根.resolve()
     已删除 = []
+    已删除字节 = 0
     for 目录 in 多余:
         try:
             if 目录.resolve().parent != 根:
                 continue
+            目录字节 = 计算目录总字节数(目录)
             shutil.rmtree(目录)
             已删除.append(目录)
+            已删除字节 += 目录字节
         except OSError:
             continue
+    if 已删除:
+        累加目录字节缓存(异常根, -已删除字节)
     return 已删除
 
 
@@ -311,12 +358,15 @@ def 写入异常现场(
         前序帧 = list(前序帧)
         根 = 异常现场根目录(根目录)
         根.mkdir(parents=True, exist_ok=True)
+        # 先执行主人已批准的「异常现场/」份数轮转，再判断目录容量上限，
+        # 避免历史大体积旧图把份数轮转和后续正常留证永久锁死。
+        轮转留证目录(保留份数, 根目录)
         try:
             上限值 = float(容量上限MB)
         except (TypeError, ValueError):
             上限值 = 默认容量上限MB
         if 上限值 > 0:
-            当前字节 = 计算目录总字节数(根)
+            当前字节 = 获取目录总字节数(根)
             if 当前字节 >= int(上限值 * 1024 * 1024):
                 _触发容量上限去重提示(根, 当前字节, 上限值, 日志回调=日志回调)
                 return None
@@ -327,6 +377,7 @@ def 写入异常现场(
             目录 = 根 / f"{目录名称}_{序号}"
         目录.mkdir()
 
+        新增字节 = 0
         已保存当前 = False
         if 当前图像 is not None and hasattr(当前图像, "shape"):
             try:
@@ -336,16 +387,21 @@ def 写入异常现场(
                     ".jpg", 当前图像, [int(cv2.IMWRITE_JPEG_QUALITY), 当前图JPEG质量]
                 )
                 if 成功:
-                    (目录 / "当前.jpg").write_bytes(数据.tobytes())
+                    图片字节 = 数据.tobytes()
+                    (目录 / "当前.jpg").write_bytes(图片字节)
+                    新增字节 += len(图片字节)
                     已保存当前 = True
             except Exception:
                 pass
         if not 已保存当前 and 前序帧:
             # 线程已卡住/截图已失败时不再调用 ADB，用最近缓存帧当“当前”画面。
-            (目录 / "当前_最近缓存帧.jpg").write_bytes(前序帧[-1][1])
+            最近字节 = 前序帧[-1][1]
+            (目录 / "当前_最近缓存帧.jpg").write_bytes(最近字节)
+            新增字节 += len(最近字节)
         for 索引, (帧时间, 数据) in enumerate(前序帧, start=1):
             帧名 = f"前序_{索引:02d}_{time.strftime('%H%M%S', time.localtime(帧时间))}.jpg"
             (目录 / 帧名).write_bytes(数据)
+            新增字节 += len(数据)
 
         时间 = time.localtime(time.time() if 触发时间 is None else 触发时间)
         摘要行 = [
@@ -359,7 +415,10 @@ def 写入异常现场(
             "—— 最近日志 ——",
             *[str(行) for 行 in 日志摘要],
         ]
-        (目录 / "摘要.txt").write_text("\n".join(摘要行) + "\n", encoding="utf-8")
+        摘要字节 = ("\n".join(摘要行) + "\n").encode("utf-8")
+        (目录 / "摘要.txt").write_bytes(摘要字节)
+        新增字节 += len(摘要字节)
+        累加目录字节缓存(根, 新增字节)
         轮转留证目录(保留份数, 根目录)
         return 目录
     except Exception:

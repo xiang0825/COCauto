@@ -53,7 +53,7 @@ def 保存夜世界现场截图(
         if 屏幕图像 is None or not hasattr(屏幕图像, "shape"):
             return None
 
-        from 应用.异常留证 import 计算目录总字节数
+        from 应用.异常留证 import 获取目录总字节数, 累加目录字节缓存
         from 工具包.运行路径 import 解析数据子路径
 
         目录 = 截图目录 or getattr(上下文, "_夜世界现场截图目录", None)
@@ -65,7 +65,7 @@ def 保存夜世界现场截图(
         else:
             有效容量上限MB = float(容量上限MB)
         if 有效容量上限MB > 0:
-            目录总字节 = 计算目录总字节数(目标目录)
+            目录总字节 = 获取目录总字节数(目标目录)
             if 目录总字节 >= int(有效容量上限MB * 1024 * 1024):
                 已提示集合 = getattr(上下文, "_已提示待命容量上限目录", None)
                 if not isinstance(已提示集合, set):
@@ -105,7 +105,9 @@ def 保存夜世界现场截图(
         时间戳 = time.strftime("%Y%m%d_%H%M%S")
         毫秒 = int((time.time() % 1) * 1000)
         路径 = 目标目录 / f"night_{_清理文件名片段(步骤)}_{时间戳}_{毫秒:03d}.jpg"
-        路径.write_bytes(数据.tobytes())
+        图片字节 = 数据.tobytes()
+        路径.write_bytes(图片字节)
+        累加目录字节缓存(目标目录, len(图片字节))
         _记录(上下文, f"夜世界{步骤}失败，已保存现场截图：{路径}")
         return 路径
     except Exception as 异常:

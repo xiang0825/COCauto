@@ -5354,7 +5354,7 @@ class 任务上下文:
 
         if 屏幕图像 is not None and hasattr(屏幕图像, "shape"):
             try:
-                from 应用.异常留证 import 计算目录总字节数, 默认容量上限MB
+                from 应用.异常留证 import 获取目录总字节数, 累加目录字节缓存, 默认容量上限MB
                 from 工具包.运行路径 import 解析数据子路径
 
                 目标目录 = Path(截图目录) if 截图目录 else 解析数据子路径("数据集", "待命现场")
@@ -5373,7 +5373,7 @@ class 任务上下文:
                     and 项.name.startswith("standby_")
                     and 项.suffix.lower() in {".png", ".jpg", ".jpeg"}
                 )
-                目录总字节 = 计算目录总字节数(目标目录) if 有效容量上限MB > 0 else 0
+                目录总字节 = 获取目录总字节数(目标目录) if 有效容量上限MB > 0 else 0
                 容量超限 = 有效容量上限MB > 0 and 目录总字节 >= int(有效容量上限MB * 1024 * 1024)
                 if 容量超限:
                     已提示集合 = getattr(self, "_已提示待命容量上限目录", None)
@@ -5405,7 +5405,9 @@ class 任务上下文:
                     毫秒 = int((time.time() % 1) * 1000)
                     文件名 = f"standby_{时间戳}_{毫秒:03d}_{序号:04d}.jpg"
                     候选路径 = 目标目录 / 文件名
-                    候选路径.write_bytes(图片数据.tobytes())
+                    图片字节 = 图片数据.tobytes()
+                    候选路径.write_bytes(图片字节)
+                    累加目录字节缓存(目标目录, len(图片字节))
                     保存路径 = 候选路径
             except Exception as 异常:
                 try:
