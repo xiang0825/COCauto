@@ -4716,7 +4716,6 @@ class 任务上下文:
             or getattr(self, "_部落竞赛流程中", False)
             or getattr(self, "_研究面板已确认", False)
             or getattr(self, "_研究流程中", False)
-            or getattr(self, "_战宠面板已确认", False)
             or getattr(self, "_战宠流程中", False)
             or getattr(self, "_军队编辑中", False)
             or getattr(self, "_建造菜单内安全点击中", False)
@@ -4831,9 +4830,9 @@ class 任务上下文:
         页面结果 = getattr(self, "_最近点击页面结果", None)
         if 页面结果 is None or getattr(页面结果, "页面", "") != "主世界主页":
             return False
-        from 任务流程.世界跳转.新版界面坐标 import 主世界商店入口禁区, 锚定
+        from 任务流程.世界跳转.新版界面坐标 import 计算主世界商店入口禁区
 
-        x1, y1, x2, y2 = 锚定(主世界商店入口禁区)
+        x1, y1, x2, y2 = 计算主世界商店入口禁区()
         return x1 <= int(x) <= x2 and y1 <= int(y) <= y2
 
     @staticmethod
