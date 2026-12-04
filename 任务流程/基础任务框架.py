@@ -189,6 +189,210 @@ class 任务上下文:
         "部落城堡切片", "battlebake", "clancastlecake", "magicsnack",
     )
     零食弹窗最大安全关闭次数 = 2
+    _致命页面恢复失败关键词 = ("内存保护", "哥布林", "宝石保护")
+
+    @property
+    def 页面恢复失败(self) -> bool:
+        return bool(getattr(self, "_页面恢复失败标志", False))
+
+    @页面恢复失败.setter
+    def 页面恢复失败(self, 值: bool) -> None:
+        if 值:
+            if not getattr(self, "_页面恢复失败标志", False) or not getattr(
+                self, "_页面恢复失败记录", None
+            ):
+                # 300+ 处旧代码直接写布尔值；自动取调用方“文件:行号 函数”
+                # 作为来源，原因取最近一条脚本状态，免改调用点即可追溯。
+                self.标记页面恢复失败(
+                    原因="页面恢复失败",
+                    来源=self._调用方来源(),
+                    致命=False,
+                )
+                # 旧调用点通常紧接着写一条状态说明原因，交给状态包装补记。
+                self._页面恢复失败待补原因 = True
+            else:
+                self._页面恢复失败标志 = True
+        else:
+            # 旧代码的直接置 False 视为调用方已复核主页，静默强制清零。
+            self.清除页面恢复失败(原因="", 强制=True)
+
+    @staticmethod
+    def _调用方来源() -> str:
+        try:
+            import os as _os
+            import sys as _sys
+
+            帧 = _sys._getframe(2)
+            本文件 = _os.path.abspath(__file__)
+            while 帧 is not None and _os.path.abspath(帧.f_code.co_filename) == 本文件 and 帧.f_code.co_name in {
+                "页面恢复失败", "标记页面恢复失败", "_调用方来源",
+            }:
+                帧 = 帧.f_back
+            if 帧 is None:
+                return ""
+            文件 = _os.path.basename(帧.f_code.co_filename)
+            return f"{文件}:{帧.f_lineno} {帧.f_code.co_name}"
+        except Exception:
+            return ""
+
+    def _最近状态文本(self) -> str:
+        文本 = getattr(self, "_最近脚本状态文本", "")
+        return str(文本 or "")[:120]
+
+    def __post_init__(self) -> None:
+        """包装 ``置脚本状态``：记住最近一条状态，并把“先置标志、后写原因”
+        的旧写法中紧随其后的第一条状态补记为页面恢复失败原因。"""
+        原始 = self.置脚本状态
+        if not callable(原始) or getattr(原始, "_rc182_状态包装", False):
+            return
+        上下文 = self
+
+        def 置脚本状态(文本, *参数, **关键字):
+            try:
+                文本串 = str(文本)
+                上下文._最近脚本状态文本 = 文本串
+                if getattr(上下文, "_页面恢复失败待补原因", False):
+                    上下文._页面恢复失败待补原因 = False
+                    记录 = getattr(上下文, "_页面恢复失败记录", None)
+                    if isinstance(记录, dict) and getattr(上下文, "_页面恢复失败标志", False):
+                        记录["原因"] = 文本串[:160]
+                        if any(词 in 文本串 for 词 in 上下文._致命页面恢复失败关键词):
+                            记录["致命"] = True
+            except Exception:
+                pass
+            return 原始(文本, *参数, **关键字)
+
+        置脚本状态._rc182_状态包装 = True
+        置脚本状态.原始 = 原始
+        self.置脚本状态 = 置脚本状态
+
+    def 标记页面恢复失败(
+        self,
+        原因: str = "页面恢复失败",
+        来源: str = "",
+        致命: bool = False,
+    ) -> dict:
+        """结构化记录页面恢复失败状态，保留来源、原因、时间与致命标记。"""
+        文本原因 = str(原因 or "页面恢复失败").strip() or "页面恢复失败"
+        是否致命 = bool(致命) or any(
+            词 in 文本原因 for 词 in self._致命页面恢复失败关键词
+        )
+        记录 = {
+            "原因": 文本原因,
+            "来源": str(来源 or "").strip(),
+            "时间": time.time(),
+            # 用 perf_counter 而非 monotonic：大量单测按次数打桩 monotonic。
+            "单调时间": time.perf_counter(),
+            "致命": 是否致命,
+        }
+        self._页面恢复失败标志 = True
+        self._页面恢复失败记录 = 记录
+        self._页面恢复失败待补原因 = False
+        self._页面恢复安全主页连帧 = 0
+        return dict(记录)
+
+    def 获取页面恢复失败记录(self) -> dict | None:
+        if not self.页面恢复失败:
+            return None
+        记录 = getattr(self, "_页面恢复失败记录", None)
+        if isinstance(记录, dict):
+            return dict(记录)
+        return {
+            "原因": "页面恢复失败",
+            "来源": "",
+            "时间": 0.0,
+            "单调时间": 0.0,
+            "致命": False,
+        }
+
+    def 清除页面恢复失败(self, 原因: str = "", 强制: bool = False) -> bool:
+        """精准清除页面恢复失败状态；非强制模式下绝不清零致命原因。"""
+        if not self.页面恢复失败:
+            self._页面恢复安全主页连帧 = 0
+            return False
+        记录 = self.获取页面恢复失败记录() or {}
+        if not 强制 and (
+            记录.get("致命")
+            or getattr(self, "_内存保护已触发", False)
+            or getattr(self, "_宝石保护已触发", False)
+        ):
+            return False
+        self._页面恢复失败标志 = False
+        self._页面恢复失败记录 = None
+        self._页面恢复安全主页连帧 = 0
+        if 原因:
+            try:
+                原来源 = 记录.get("来源") or "未标注"
+                原原因 = 记录.get("原因") or "未标注"
+                self.置脚本状态(
+                    f"[页面恢复清零] {原因}；已自动清除残留页面恢复失败"
+                    f"（原来源={原来源}，原原因={原原因}）"
+                )
+            except Exception:
+                pass
+        return True
+
+    def 尝试在确认安全主页时清零页面恢复失败(
+        self,
+        页面结果=None,
+        屏幕图像=None,
+        最低可信度: float = 0.75,
+        连续帧要求: int = 2,
+    ) -> bool:
+        """连续确认干净高置信主页且无宝石危险信号时，自动精准清零非致命恢复失败标记。"""
+        if not self.页面恢复失败:
+            self._页面恢复安全主页连帧 = 0
+            return False
+        记录 = self.获取页面恢复失败记录() or {}
+        if (
+            记录.get("致命")
+            or getattr(self, "_内存保护已触发", False)
+            or getattr(self, "_宝石保护已触发", False)
+        ):
+            self._页面恢复安全主页连帧 = 0
+            return False
+
+        结果 = 页面结果
+        if 结果 is None:
+            try:
+                结果 = self.识别点击画面(强制=True)
+            except Exception:
+                结果 = None
+        世界 = 是安全主页结果(
+            结果,
+            主世界最低可信度=最低可信度,
+            夜世界最低可信度=最低可信度,
+        )
+        if not 世界:
+            self._页面恢复安全主页连帧 = 0
+            return False
+
+        图像 = 屏幕图像 if 屏幕图像 is not None else getattr(self, "_点击识别截图", None)
+        if 图像 is not None:
+            检测中央宝石 = getattr(self, "_存在中央宝石危险模板", None)
+            if callable(检测中央宝石):
+                try:
+                    宝石结果 = 检测中央宝石(图像)
+                    # 真实实现返回 (命中, 说明) 元组；元组恒为真，必须取首项。
+                    if isinstance(宝石结果, tuple):
+                        宝石结果 = 宝石结果[0] if 宝石结果 else False
+                    if 宝石结果:
+                        self._页面恢复安全主页连帧 = 0
+                        return False
+                except Exception:
+                    self._页面恢复安全主页连帧 = 0
+                    return False
+
+        连帧 = int(getattr(self, "_页面恢复安全主页连帧", 0) or 0) + 1
+        self._页面恢复安全主页连帧 = 连帧
+        需要帧数 = max(1, int(连续帧要求))
+        if 连帧 < 需要帧数:
+            return False
+        可信度 = float(getattr(结果, "可信度", 0.0) or 0.0)
+        return self.清除页面恢复失败(
+            原因=f"连续{连帧}帧确认安全{世界}主页（可信度{可信度:.2f}）",
+            强制=False,
+        )
 
     def 请求任务计划等待(self, 秒数: float, 原因: str = "") -> None:
         """请求任务计划在本轮结束后延迟再次检查。
