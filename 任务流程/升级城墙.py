@@ -1569,9 +1569,138 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         self._关闭建造菜单(上下文)
         return False
 
+    @staticmethod
+    def _等待底部操作条稳定(
+        上下文,
+        最多检测次数: int = 4,
+        间隔毫秒: int = 160,
+        稳定阈值: float = 3.0,
+    ) -> bool:
+        """选墙后等待底部操作条滑入动画静止，避免点击仍在移动的按钮。"""
+        op = getattr(上下文, "op", None)
+        取图 = getattr(op, "获取屏幕图像cv", None)
+        if not callable(取图):
+            return True
+        延时 = getattr(上下文, "脚本延时", None)
+        上一帧 = None
+        for _ in range(max(2, int(最多检测次数))):
+            try:
+                try:
+                    当前帧 = 取图(220, 420, 680, 565, 强制刷新=True)
+                except TypeError:
+                    当前帧 = 取图(220, 420, 680, 565)
+            except Exception:
+                return True
+            if not isinstance(当前帧, np.ndarray) or 当前帧.size == 0:
+                return True
+            if 上一帧 is not None and 上一帧.shape == 当前帧.shape:
+                差异 = float(
+                    np.mean(
+                        np.abs(
+                            当前帧.astype(np.float32) - 上一帧.astype(np.float32)
+                        )
+                    )
+                )
+                if 差异 < float(稳定阈值):
+                    return True
+            上一帧 = 当前帧
+            if callable(延时):
+                try:
+                    延时(间隔毫秒)
+                except Exception:
+                    pass
+        return False
+
+    def _核验OCR回退资源按钮(
+        self,
+        上下文,
+        资源类型: str,
+        候选点: tuple[int, int],
+        费用框: tuple[int, int, int, int] | None = None,
+        OCR结果=None,
+    ) -> tuple[bool, tuple[int, int], str]:
+        """对 OCR 仅靠费用框 y2+38 偏移推算出的按钮做图标/色块二次核验，严禁点空或点城墙戒指。"""
+        cx, cy = int(候选点[0]), int(候选点[1])
+        # 1. 严禁触碰城墙戒指 / 壁垒之戒入口
+        for 识别项 in OCR结果 or []:
+            if len(识别项) < 2:
+                continue
+            文本 = self._规范OCR文本(识别项[1])
+            if not any(词 in 文本 for 词 in ("戒指", "壁垒", "壁壘", "ring")):
+                continue
+            try:
+                rx1, ry1, rx2, ry2 = self.解析OCR坐标(识别项[0])
+            except Exception:
+                continue
+            if abs(((rx1 + rx2) // 2) - cx) <= 70 and 380 <= ((ry1 + ry2) // 2) <= 550:
+                return False, (0, 0), "命中城墙戒指禁区"
+
+        # 2. 截取按钮卡片邻域做资源图标低阈值复核或资源色块核验
+        op = getattr(上下文, "op", None)
+        取图 = getattr(op, "获取屏幕图像cv", None)
+        if not callable(取图):
+            return False, (0, 0), "无法截取按钮区域"
+        try:
+            全图 = 取图(0, 0, 800, 600)
+        except Exception:
+            全图 = None
+        if not isinstance(全图, np.ndarray) or 全图.ndim < 3 or 全图.shape[0] < 520 or 全图.shape[1] < 660:
+            return False, (0, 0), "截图无效"
+
+        高, 宽 = 全图.shape[:2]
+        上 = max(0, min(cy - 65, (费用框[1] - 10) if 费用框 else cy - 65))
+        下 = min(高, cy + 36)
+        左 = max(0, cx - 50)
+        右 = min(宽, cx + 50)
+        if 右 <= 左 or 下 <= 上:
+            return False, (0, 0), "候选区域越界"
+        卡片图 = 全图[上:下, 左:右]
+
+        # 2a. 低阈值模板复核（0.55），命中直接确认并微调中心
+        金币模板, 圣水模板 = self.获取城墙升级资源模板()
+        目标模板 = 金币模板 if 资源类型 == "金币" else 圣水模板
+        模板引擎 = getattr(self, "模板识别", None)
+        if 模板引擎 is not None and callable(getattr(模板引擎, "执行匹配", None)):
+            try:
+                命中, (tx, ty), 分数 = 模板引擎.执行匹配(卡片图, 目标模板, 0.55)
+                if 命中 and float(分数 or 0.0) >= 0.55:
+                    修正点 = (
+                        min(650, max(380, 左 + int(tx) - 20)),
+                        min(520, max(460, 上 + int(ty) + 26)),
+                    )
+                    return True, 修正点, f"图标复核({float(分数):.2f})"
+            except Exception:
+                pass
+
+        # 2b. 资源色块核验（金币=黄/金，圣水=紫/品红）
+        hsv = cv2.cvtColor(卡片图, cv2.COLOR_BGR2HSV)
+        if 资源类型 == "金币":
+            掩码 = cv2.inRange(
+                hsv,
+                np.array([12, 75, 110], dtype=np.uint8),
+                np.array([42, 255, 255], dtype=np.uint8),
+            )
+        else:
+            掩码 = cv2.inRange(
+                hsv,
+                np.array([125, 65, 95], dtype=np.uint8),
+                np.array([170, 255, 255], dtype=np.uint8),
+            )
+        色块占比 = float(np.count_nonzero(掩码)) / max(1, 掩码.size)
+        if 色块占比 >= 0.03:
+            return True, (cx, cy), f"色块复核({色块占比:.3f})"
+        return False, (0, 0), f"未检出{资源类型}按钮色块/图标({色块占比:.3f})"
+
     def _升级已选中城墙(self, 上下文, 当前金币, 当前圣水):
         """对已经选中的墙段做确认和升级。返回 None 表示画面不是城墙面板。"""
+        标记过渡 = getattr(上下文, "标记过渡画面保护", None)
+        if callable(标记过渡):
+            try:
+                标记过渡("选墙镜头拉近", 时长秒=2.0)
+            except Exception:
+                pass
         上下文.脚本延时(self.墙体点击后等待毫秒)
+        self._等待底部操作条稳定(上下文)
         if not self._候选点击后确认主世界(上下文):
             return False
         ocr结果 = self.执行OCR识别(上下文)
@@ -1756,6 +1885,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         OCR圣水点击点 = None
         OCR金币费用框 = None
         OCR圣水费用框 = None
+        OCR升级文字候选: list[tuple[int, int]] = []
         # 当前 MuMu 画面中左侧费用框可能横跨旧的 x=485 分界线
         # （例如 457..515），不能用“右边界 <= 485”判断卡片归属。
         # 两张升级卡片的实际中线约为 528；按文字框中心分栏，兼容
@@ -1770,13 +1900,16 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                 continue
             文本 = 规范升级文字(识别项[1])
             中心x = (x1 + x2) // 2
-            if y1 >= 470 and "升" in 文本 and (
-                "级" in 文本 or "級" in 文本
+            if (
+                y1 >= 470
+                and "升" in 文本
+                and ("级" in 文本 or "級" in 文本)
+                # 新版城墙操作条中，“升级更多”按钮位于金币升级左侧（中心x≈400），
+                # 含“升级”二字但上方无费用数字；若误将其当成金币入口，点击后只会
+                # 进入多墙选择条（移除城墙/添加城墙）而不弹出二次确认框。
+                and not any(排除词 in 文本 for 排除词 in ("更多", "整行", "全部", "more", "row"))
             ):
-                if 390 <= 中心x < 卡片分栏中线 and OCR金币点击点 is None:
-                    OCR金币点击点 = (中心x, min(520, max(460, (y1 + y2) // 2)))
-                elif 卡片分栏中线 <= 中心x <= 650 and OCR圣水点击点 is None:
-                    OCR圣水点击点 = (中心x, min(520, max(460, (y1 + y2) // 2)))
+                OCR升级文字候选.append((中心x, min(520, max(460, (y1 + y2) // 2))))
                 continue
 
             数值 = self.OCR文本数字(识别项[1])
@@ -1787,24 +1920,60 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             elif 卡片分栏中线 <= 中心x and OCR圣水费用框 is None:
                 OCR圣水费用框 = (x1, y1, x2, y2)
 
+        def _匹配卡片升级文字(费用框, 左边界: int, 右边界: int) -> tuple[int, int] | None:
+            if 费用框 is not None:
+                费用中心x = (费用框[0] + 费用框[2]) // 2
+                同卡片 = [
+                    点 for 点 in OCR升级文字候选
+                    if abs(点[0] - 费用中心x) <= 55
+                ]
+                if 同卡片:
+                    return min(同卡片, key=lambda 点: abs(点[0] - 费用中心x))
+            区间候选 = [
+                点 for 点 in OCR升级文字候选
+                if 左边界 <= 点[0] < 右边界
+            ]
+            return 区间候选[-1] if 区间候选 else None
+
+        OCR金币点击点 = _匹配卡片升级文字(OCR金币费用框, 390, 卡片分栏中线)
+        OCR圣水点击点 = _匹配卡片升级文字(OCR圣水费用框, 卡片分栏中线, 651)
+
+        核验说明 = []
         if OCR金币点击点 is None and OCR金币费用框 is not None:
             x1, y1, x2, y2 = OCR金币费用框
-            OCR金币点击点 = (
+            候选金币点 = (
                 (x1 + x2) // 2,
                 min(520, max(460, y2 + 38)),
             )
+            通过, 修正点, 原因 = self._核验OCR回退资源按钮(
+                上下文, "金币", 候选金币点, OCR金币费用框, OCR结果
+            )
+            if 通过:
+                OCR金币点击点 = 修正点
+                核验说明.append(f"金币:{原因}")
+            else:
+                核验说明.append(f"金币拒绝:{原因}")
         if OCR圣水点击点 is None and OCR圣水费用框 is not None:
             x1, y1, x2, y2 = OCR圣水费用框
-            OCR圣水点击点 = (
+            候选圣水点 = (
                 (x1 + x2) // 2,
                 min(520, max(460, y2 + 38)),
             )
+            通过, 修正点, 原因 = self._核验OCR回退资源按钮(
+                上下文, "圣水", 候选圣水点, OCR圣水费用框, OCR结果
+            )
+            if 通过:
+                OCR圣水点击点 = 修正点
+                核验说明.append(f"圣水:{原因}")
+            else:
+                核验说明.append(f"圣水拒绝:{原因}")
 
         if OCR金币点击点 is not None or OCR圣水点击点 is not None:
+            附注 = f"（{'；'.join(核验说明)}）" if 核验说明 else ""
             上下文.置脚本状态(
                 "城墙升级入口匹配（OCR兼容回退）："
                 f"金币={'成功' if OCR金币点击点 is not None else '失败'}，"
-                f"圣水={'成功' if OCR圣水点击点 is not None else '失败'}"
+                f"圣水={'成功' if OCR圣水点击点 is not None else '失败'}{附注}"
             )
             return {
                 "金币": OCR金币点击点 is not None,
@@ -1953,9 +2122,15 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             # 当作“已经提交”。实机测试服曾把真实标题识别成“將城升至”，
             # 旧分支会因此误报成功并把确认框留在屏幕上。宁可保留当前
             # 面板等待下一轮复核，也绝不放行后续任务或触发宝石路径。
+            保存现场 = getattr(上下文, "保存待命现场截图", None)
+            if callable(保存现场):
+                try:
+                    保存现场("城墙升级确认页证据不足")
+                except Exception:
+                    pass
             上下文.置脚本状态(
                 "城墙升级确认页证据不足，未确认二次确认框或已提交；"
-                "保留当前画面并停止本轮"
+                "已留存现场截图并保留当前画面，停止本轮"
             )
             return False
         if 确认点 is None:

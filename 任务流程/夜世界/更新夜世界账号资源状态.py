@@ -17,6 +17,24 @@ class 更新夜世界资源状态任务(基础任务):
 
     def 执行(self) -> bool:
         上下文 = self.上下文
+        识别画面 = getattr(上下文, "识别点击画面", None)
+        if callable(识别画面):
+            try:
+                try:
+                    页面结果 = 识别画面(强制=True)
+                except TypeError:
+                    页面结果 = 识别画面()
+                页面名 = str(getattr(页面结果, "页面", "") or "")
+                世界名 = str(getattr(页面结果, "世界", "") or "")
+                if 页面名 == "主世界主页" or 世界名 == "主世界":
+                    上下文._夜世界资源可信 = False
+                    self._标记上次资源不可信(上下文)
+                    上下文.置脚本状态(
+                        "当前处于主世界主页（非夜世界），拒绝将主世界资源误记为夜世界资源"
+                    )
+                    return False
+            except Exception:
+                pass
         资源字典 = self.识别当前资源(上下文)
         上下文.置脚本状态("夜世界资源识别结果："+str(资源字典))
         if not 资源字典.get("识别成功", False):
