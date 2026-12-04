@@ -110,6 +110,45 @@ class 进攻前视距自检测试(unittest.TestCase):
         ctx.游戏内拉远视距.assert_not_called()
 
 
+class 触控重置次数上限测试(unittest.TestCase):
+    """独立复审：触控重置只有 30 分钟冷却，没有会话上限，也不会在无效时停用。"""
+
+    def test_连续两次重置无效后本会话停用且不再切后台(self):
+        ctx = _上下文([拉近, 拉近边缘, 拉近边缘])
+        self.assertFalse(ctx.确保主页最远视距())
+        self.assertEqual(ctx.设备.重置游戏触控状态.call_count, 1)
+        self.assertFalse(getattr(ctx, "_主页视距触控重置已禁用", False))
+        for _ in range(3):
+            ctx._主页视距触控重置时间 = -1e12  # 跳过冷却，只检验次数逻辑
+            self.assertFalse(ctx.确保主页最远视距())
+        self.assertEqual(ctx.设备.重置游戏触控状态.call_count, 2)
+        self.assertTrue(ctx._主页视距触控重置已禁用)
+        self.assertTrue(any("本会话停用触控重置" in m for m in ctx.日志))
+
+    def test_重置本身失败也计为无效(self):
+        ctx = _上下文([拉近, 拉近边缘], 重置结果=(False, "游戏不在前台"))
+        ctx.确保主页最远视距()
+        ctx._主页视距触控重置时间 = -1e12
+        ctx.确保主页最远视距()
+        ctx._主页视距触控重置时间 = -1e12
+        ctx.确保主页最远视距()
+        self.assertEqual(ctx.设备.重置游戏触控状态.call_count, 2)
+        self.assertTrue(ctx._主页视距触控重置已禁用)
+
+    def test_每会话最多三次重置(self):
+        ctx = _上下文([拉近, 拉近边缘])
+        # 每次重置都“有效”（之后首帧仍拉近只是为了重复走到重置分支）：用补丁让结果判定为已修复。
+        已修复序列 = iter([True, True, True])
+        原记录 = ctx._记录触控重置结果
+        ctx._记录触控重置结果 = lambda 已修复, 详情: 原记录(next(已修复序列, True), 详情)
+        for _ in range(5):
+            ctx._主页视距触控重置时间 = -1e12
+            ctx.确保主页最远视距()
+        self.assertEqual(ctx.设备.重置游戏触控状态.call_count, 3)
+        self.assertTrue(ctx._主页视距触控重置已禁用)
+        self.assertTrue(any("已达上限3次" in m for m in ctx.日志))
+
+
 class 设备触控重置测试(unittest.TestCase):
     def _设备(self, 前台序列):
         设备 = object.__new__(ADB设备操作类)

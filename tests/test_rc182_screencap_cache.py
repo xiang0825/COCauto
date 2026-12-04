@@ -50,6 +50,8 @@ class _可编程Runner:
         self.gzip_bytes = gzip.compress(self.raw_bytes)
         self.png_bytes = _编码png(画面)
         self.raw失败 = False
+        self.屏幕尺寸文本 = f"Physical size: {画面.shape[1]}x{画面.shape[0]}\n"
+        self.旋转 = 0
         self.raw调用次数 = 0
         self.gzip调用次数 = 0
         self.png调用次数 = 0
@@ -66,6 +68,10 @@ class _可编程Runner:
                 "127.0.0.1:5575         device product:emu model:Emulator device:emu\n"
             )
             return CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+        if "wm size" in 文本:
+            return CompletedProcess(cmd, 0, stdout=self.屏幕尺寸文本.encode(), stderr=b"")
+        if "dumpsys window" in 文本:
+            return CompletedProcess(cmd, 0, stdout=f"mCurrentRotation={self.旋转}\n".encode(), stderr=b"")
         if "get-state" in 文本:
             return CompletedProcess(cmd, 0, stdout=b"device\n", stderr=b"")
         if "screencap" in 文本 and "gzip" in 文本:
@@ -183,3 +189,38 @@ def test_复用通道连续失败两次自动失效缓存并触发重测():
         帧3 = 设备2.获取屏幕图像cv(0, 0, 2000, 2000)
     assert np.array_equal(帧3, 画面)
     assert 设备2._已选截图后端 in (BACKEND_ADB_RAW_GZIP, BACKEND_ADB_PNG)
+
+
+def test_缓存键含分辨率与方向_旋转或分辨率变化不复用():
+    ADB设备操作类.清空进程级截图测速缓存()
+    画面 = _构造画面()
+    runner = _可编程Runner(画面)
+    设备1 = ADB设备操作类(sys.executable, "127.0.0.1:5555", runner=runner, 启用截图测速=True)
+    设备1.设置目标包名("com.supercell.clashofclans")
+    with _无内存保护():
+        设备1.获取屏幕图像cv(0, 0, 2000, 2000)
+    键1 = 设备1._获取截图测速缓存键()
+    assert 键1[-3:] == (128, 72, "横屏")
+    assert 键1[1] == "127.0.0.1:5555" and 键1[2] == "com.supercell.clashofclans"
+
+    # 新实例：设备转为竖屏（wm size 物理尺寸不变，rotation=1 交换宽高）→ 键不同、不复用
+    runner.屏幕尺寸文本 = "Physical size: 72x128\n"
+    runner.旋转 = 0
+    设备2 = ADB设备操作类(sys.executable, "127.0.0.1:5555", runner=runner, 启用截图测速=True)
+    设备2.设置目标包名("com.supercell.clashofclans")
+    键2 = 设备2._获取截图测速缓存键()
+    assert 键2[-1] == "竖屏" and 键2 != 键1
+    assert 设备2._读取进程级截图测速缓存() is None
+
+    # 新实例：分辨率不同 → 不复用
+    runner.屏幕尺寸文本 = "Physical size: 1920x1080\n"
+    设备3 = ADB设备操作类(sys.executable, "127.0.0.1:5555", runner=runner, 启用截图测速=True)
+    设备3.设置目标包名("com.supercell.clashofclans")
+    assert 设备3._获取截图测速缓存键()[-3:] == (1920, 1080, "横屏")
+    assert 设备3._读取进程级截图测速缓存() is None
+
+    # 换序列号 → 不复用
+    runner.屏幕尺寸文本 = "Physical size: 128x72\n"
+    设备4 = ADB设备操作类(sys.executable, "127.0.0.1:5565", runner=runner, 启用截图测速=True)
+    设备4.设置目标包名("com.supercell.clashofclans")
+    assert 设备4._读取进程级截图测速缓存() is None

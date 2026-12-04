@@ -2552,21 +2552,23 @@ class ADB设备操作类:
         return False
 
     _进程级截图测速缓存锁 = threading.Lock()
-    _进程级截图测速缓存: dict[tuple[str, str, str, str], 截图测速报告] = {}
+    _进程级截图测速缓存: dict[tuple, 截图测速报告] = {}
 
     @classmethod
     def 清空进程级截图测速缓存(cls) -> None:
         with cls._进程级截图测速缓存锁:
             cls._进程级截图测速缓存.clear()
 
-    def _获取截图测速缓存键(self) -> tuple[str, str, str, str] | None:
-        """进程级测速缓存键：adb 路径 + 序列号 + 目标包名 + runner。
+    def _获取截图测速缓存键(self) -> tuple | None:
+        """进程级测速缓存键：adb 路径 + 序列号 + 目标包名 + runner + 分辨率 + 方向。
 
-        同一设备、同一游戏包的重连/新实例直接复用最快通道；换设备、换包
-        （MuMu 高速截图按包名绑定）或注入了测试 runner 时互不串用。"""
+        同一设备、同一游戏包、同一分辨率与横竖屏的重连/新实例直接复用最快通道；
+        换设备、换包（MuMu 高速截图按包名绑定）、分辨率或方向变化、或注入了测试
+        runner 时互不串用。分辨率取不到时不缓存（返回 None）。"""
         序列号 = str(getattr(self, "设备序列号", "") or "").strip()
         if not 序列号:
             return None
+        包名 = str(getattr(self, "_目标包名", "") or "").strip()
         adb路径 = str(getattr(self, "adb路径", "") or "").strip()
         规范adb = os.path.normcase(os.path.abspath(adb路径)) if adb路径 else ""
         runner = getattr(self, "_runner", None)
@@ -2574,8 +2576,16 @@ class ADB设备操作类:
             runner标识 = "default"
         else:
             runner标识 = f"custom:{id(runner)}"
-        包名 = str(getattr(self, "_目标包名", "") or "").strip()
-        return (规范adb, 序列号, 包名, runner标识)
+        try:
+            # 不用 取屏幕尺寸()：它在查询失败时回退到参考尺寸，会让键与真实画面不符。
+            尺寸 = getattr(self, "_最近截图尺寸", None) or self.查询屏幕尺寸()
+            宽, 高 = int(尺寸[0]), int(尺寸[1])
+        except Exception:
+            return None
+        if 宽 <= 0 or 高 <= 0:
+            return None
+        方向 = "横屏" if 宽 >= 高 else "竖屏"
+        return (规范adb, 序列号, 包名, runner标识, 宽, 高, 方向)
 
     def _读取进程级截图测速缓存(self) -> 截图测速报告 | None:
         键 = self._获取截图测速缓存键()

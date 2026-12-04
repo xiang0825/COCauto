@@ -1243,6 +1243,8 @@ class 任务上下文:
     # 搜敌会一直“未识别到资源建筑”；手势无效（游戏触控卡住）时最多每 30 分钟
     # 切后台重置一次触控。
     主页视距触控重置冷却秒 = 1800.0
+    主页视距触控重置每会话上限 = 3
+    主页视距触控重置连续无效禁用次数 = 2
     主页视距触控重置等待主页秒 = 40.0
 
     def _视距自检取新帧(self):
@@ -1306,6 +1308,19 @@ class 任务上下文:
             self.置脚本状态("[视距自检] 已拉回最远视距（新帧外围地形确认）")
             return True
 
+        if bool(getattr(self, "_主页视距触控重置已禁用", False)):
+            self.置脚本状态(
+                f"[视距自检] 拉远后仍未确认最远视距（{详情}）；本会话触控重置已停用，本轮照常继续"
+            )
+            return False
+        已重置次数 = int(getattr(self, "_主页视距触控重置次数", 0) or 0)
+        if 已重置次数 >= self.主页视距触控重置每会话上限:
+            self._主页视距触控重置已禁用 = True
+            self.置脚本状态(
+                f"[视距自检] 本会话触控重置已达上限{self.主页视距触控重置每会话上限}次，"
+                "停用触控重置；请人工检查模拟器视距"
+            )
+            return False
         距上次 = time.perf_counter() - float(getattr(self, "_主页视距触控重置时间", -1e12))
         if 距上次 < self.主页视距触控重置冷却秒:
             self.置脚本状态(
@@ -1321,6 +1336,7 @@ class 任务上下文:
         if self.停止事件 is not None and self.停止事件.is_set():
             return False
         self._主页视距触控重置时间 = time.perf_counter()
+        self._主页视距触控重置次数 = 已重置次数 + 1
         self.置脚本状态(
             f"[视距自检] 双指拉远对画面无效（{详情}），疑似游戏触控状态卡住："
             "切后台再拉回前台重置触控（不结束游戏进程）"
@@ -1331,6 +1347,7 @@ class 任务上下文:
             已重置, 原因 = False, f"异常：{异常}"
         self.置脚本状态(f"[视距自检] 触控重置：{原因}")
         if not 已重置:
+            self._记录触控重置结果(False, f"重置未完成：{原因}")
             return False
         截止 = time.perf_counter() + float(self.主页视距触控重置等待主页秒)
         连续主页 = 0
@@ -1341,18 +1358,67 @@ class 任务上下文:
             连续主页 = 连续主页 + 1 if self._视距自检确认主世界主页() else 0
         if 连续主页 < 2:
             self.置脚本状态("[视距自检] 触控重置后未在时限内复核到主世界主页，交给后续页面恢复")
+            self._记录触控重置结果(False, "重置后未复核到主世界主页")
             return False
         try:
             self.游戏内拉远视距(次数=3)
         except Exception as 异常:
             self.置脚本状态(f"[视距自检] 重置后拉远手势异常：{异常}")
         已达最远, 详情 = self._视距自检已达最远(self._视距自检取新帧())
-        self.置脚本状态(
-            "[视距自检] 触控重置后已拉回最远视距（新帧外围地形确认）"
-            if 已达最远
-            else f"[视距自检] 触控重置后仍未确认最远视距（{详情}）"
-        )
+        self._记录触控重置结果(已达最远, 详情)
         return 已达最远
+
+    def 受控重置游戏触控状态(self, 来源: str) -> tuple[bool, str]:
+        """HOME 切后台再拉回（重置游戏触控/卡住的云层）的统一受控入口。
+
+        与视距自检共用会话上限/停用标志；另按来源各自 30 分钟冷却。停止、宝石或
+        内存保护时一律不动；“游戏确在前台”由设备层 重置游戏触控状态 复核。
+        """
+        if self.停止事件 is not None and self.停止事件.is_set():
+            return False, "已收到停止请求，不切后台"
+        if bool(getattr(self, "_宝石保护已触发", False)):
+            return False, "宝石保护已触发，不切后台"
+        if bool(getattr(self, "_内存保护已触发", False)):
+            return False, "内存保护已触发，不切后台"
+        if bool(getattr(self, "_主页视距触控重置已禁用", False)):
+            return False, "本会话触控重置已停用"
+        已重置次数 = int(getattr(self, "_主页视距触控重置次数", 0) or 0)
+        if 已重置次数 >= self.主页视距触控重置每会话上限:
+            self._主页视距触控重置已禁用 = True
+            return False, f"本会话触控重置已达上限{self.主页视距触控重置每会话上限}次"
+        冷却表 = getattr(self, "_受控触控重置时间", None)
+        if not isinstance(冷却表, dict):
+            冷却表 = {}
+            self._受控触控重置时间 = 冷却表
+        距上次 = time.perf_counter() - float(冷却表.get(来源, -1e12))
+        if 距上次 < self.主页视距触控重置冷却秒:
+            return False, f"{来源}触控重置冷却中（剩余{int(self.主页视距触控重置冷却秒 - 距上次)}秒）"
+        设备 = getattr(self, "设备", None) or getattr(getattr(self, "op", None), "设备", None)
+        重置 = getattr(设备, "重置游戏触控状态", None)
+        if not callable(重置):
+            return False, "当前连接不支持触控重置"
+        冷却表[来源] = time.perf_counter()
+        self._主页视距触控重置次数 = 已重置次数 + 1
+        try:
+            return 重置()
+        except Exception as 异常:
+            return False, f"异常：{异常}"
+
+    def _记录触控重置结果(self, 已修复: bool, 详情: str) -> None:
+        """统计连续无效的触控重置；连续无效达阈值即本会话停用，避免反复切后台。"""
+        if 已修复:
+            self._主页视距触控重置连续无效 = 0
+            self.置脚本状态("[视距自检] 触控重置后已拉回最远视距（新帧外围地形确认）")
+            return
+        连续无效 = int(getattr(self, "_主页视距触控重置连续无效", 0) or 0) + 1
+        self._主页视距触控重置连续无效 = 连续无效
+        self.置脚本状态(f"[视距自检] 触控重置后仍未确认最远视距（{详情}），连续无效{连续无效}次")
+        if 连续无效 >= self.主页视距触控重置连续无效禁用次数:
+            self._主页视距触控重置已禁用 = True
+            self.置脚本状态(
+                f"[视距自检] 触控重置连续{连续无效}次未能拉回最远视距，本会话停用触控重置；"
+                "请人工检查模拟器视距（进攻照常继续）"
+            )
 
     def 安全重启游戏应用(self) -> bool:
         """仅在确认 CoC 不在前台时通过 ``am start`` 拉回前台，严禁 force-stop/kill。
