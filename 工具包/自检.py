@@ -65,8 +65,9 @@ def 运行自检(报告路径: str) -> int:
 
     def YOLO():
         from 模块.检测.YOLO检测器 import 线程安全YOLO检测器
-        线程安全YOLO检测器()
-        return "已加载"
+        检测器 = 线程安全YOLO检测器()
+        # rc180：报告实际推理后端（macOS arm64 上应为 CoreML 且实机帧一致性自检通过）。
+        return f"已加载；{getattr(type(检测器), '最近后端说明', '') or '后端未知'}"
 
     记("YOLO 模型", YOLO)
 
