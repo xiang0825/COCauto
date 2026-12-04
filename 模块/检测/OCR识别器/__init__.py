@@ -1,11 +1,13 @@
-import threading
+import copy
 import gc
+import hashlib
+import threading
 import time
+from collections import OrderedDict
 from functools import wraps
 
 import cv2
-import threading
-from functools import wraps
+import numpy as np
 from queue import Queue
 from concurrent.futures import ThreadPoolExecutor
 from 工具包.工具函数 import 打印运行耗时
@@ -46,10 +48,43 @@ class 安全OCR引擎:
         self._原始引擎 = RapidOCR(配置文件路径, **配置参数)  # 真正的OCR引擎
         self._最近重置时间 = 0.0
         self._重置冷却秒数 = 20.0
+        self._ROI缓存上限 = 16
+        self._ROI缓存: OrderedDict = OrderedDict()
+
+    @staticmethod
+    def _计算ROI缓存键(输入参数, 动态参数):
+        if len(输入参数) != 1:
+            return None
+        图像 = 输入参数[0]
+        if not isinstance(图像, np.ndarray) or 图像.size == 0:
+            return None
+        try:
+            参数键 = tuple(sorted(动态参数.items()))
+            hash(参数键)
+        except TypeError:
+            return None
+        连续图像 = np.ascontiguousarray(图像)
+        指纹 = hashlib.blake2b(连续图像.tobytes(), digest_size=16).digest()
+        return (图像.shape, str(图像.dtype), 指纹, 参数键)
+
+    def 清空缓存(self) -> None:
+        with self._操作锁:
+            self._ROI缓存.clear()
 
     def __call__(self, *输入参数, **动态参数):
-        """代理所有方法调用并自动加锁"""
+        """代理所有方法调用并自动加锁；对完全一致的 ROI 帧启用轻量 LRU 缓存。"""
         with self._操作锁:
+            # 兼容 __new__ 构造的旧替身：缓存字段缺失时就地补齐，不能落到
+            # __getattr__ 代理到原始引擎上。
+            if "_ROI缓存" not in self.__dict__:
+                self._ROI缓存 = OrderedDict()
+                self._ROI缓存上限 = 16
+            缓存键 = self._计算ROI缓存键(输入参数, 动态参数)
+            if 缓存键 is not None and 缓存键 in self._ROI缓存:
+                self._ROI缓存.move_to_end(缓存键)
+                _性能.记录命中("OCR")
+                return copy.deepcopy(self._ROI缓存[缓存键])
+
             开始 = time.perf_counter()
             try:
                 返回 = self._原始引擎(*输入参数, **动态参数)
@@ -64,7 +99,14 @@ class 安全OCR引擎:
                 附加信息 = 返回[1] if len(返回) >= 2 else None
             else:
                 结果, 附加信息 = 返回, None
-            return ([] if 结果 is None else 结果), 附加信息
+            规范返回 = ([] if 结果 is None else 结果), 附加信息
+            # 空结果不缓存：可能是模型恢复期/瞬时失败，同帧再读必须真正重试。
+            if 缓存键 is not None and 规范返回[0]:
+                self._ROI缓存[缓存键] = copy.deepcopy(规范返回)
+                self._ROI缓存.move_to_end(缓存键)
+                while len(self._ROI缓存) > self._ROI缓存上限:
+                    self._ROI缓存.popitem(last=False)
+            return 规范返回
 
     def 重置会话(self) -> bool:
         """释放发生 ONNX 内存错误的会话，下次调用按需重新加载模型。
@@ -86,6 +128,7 @@ class 安全OCR引擎:
             if callable(释放):
                 释放()
             self._最近重置时间 = 当前时间
+            self._ROI缓存.clear()
             gc.collect()
             return True
 
@@ -96,6 +139,7 @@ class 安全OCR引擎:
             释放 = getattr(引擎, "释放模型", None)
             if callable(释放):
                 释放()
+            self._ROI缓存.clear()
             gc.collect()
 
     def __getattr__(self, 属性名):

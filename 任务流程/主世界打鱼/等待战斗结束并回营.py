@@ -5,6 +5,8 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+
+from 工具包.工具函数 import OCR区域近似不变
 from 任务流程.主世界打鱼 import 奖励宝箱
 from 任务流程.基础任务框架 import 基础任务, 任务上下文
 from 任务流程.检测游戏登录状态 import 检测游戏登录状态任务
@@ -371,14 +373,30 @@ class 等待战斗结束并回营任务(基础任务):
             区域 = 屏幕图像[y1:y2, x1:x2]
             if 区域.size == 0:
                 return None
+            上次ROI = getattr(self, "_上次摧毁率ROI", None)
+            上次引擎 = getattr(self, "_上次摧毁率OCR引擎", None)
+            if (
+                上次引擎 is self.ocr引擎
+                and OCR区域近似不变(区域, 上次ROI)
+            ):
+                from 模块 import 性能计数器 as _性能
+
+                _性能.记录命中("OCR")
+                return getattr(self, "_上次摧毁率值", None)
             OCR结果, _ = self.ocr引擎(区域, use_cls=False)
             文本 = "".join(
                 str(项[1]) for 项 in (OCR结果 or []) if len(项) > 1
             ).replace("％", "%")
             匹配 = re.search(r"(?<!\d)(100|[1-9]?\d)\s*%", 文本)
             if not 匹配:
+                self._上次摧毁率ROI = 区域.copy()
+                self._上次摧毁率OCR引擎 = self.ocr引擎
+                self._上次摧毁率值 = None
                 return None
             当前值 = max(0, min(100, int(匹配.group(1))))
+            self._上次摧毁率ROI = 区域.copy()
+            self._上次摧毁率OCR引擎 = self.ocr引擎
+            self._上次摧毁率值 = 当前值
             旧值 = max(
                 int(getattr(上下文, "本场实时摧毁率", 0) or 0),
                 int(getattr(上下文, "本场最高实时摧毁率", 0) or 0),

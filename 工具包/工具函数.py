@@ -740,3 +740,20 @@ def 单行资源识别(ocr引擎, img, 允许完整识别=False, 最大值=None,
     if 最大值 is not None and int(轻量数字) > 最大值:
         return 0
     return int(轻量数字)
+
+
+def OCR区域近似不变(当前, 上次, 最大像素差: int = 12, 平均差上限: float = 1.0) -> bool:
+    """rc182 #2：相邻帧 OCR 区域是否可视为未变化（可复用上次读数）。
+
+    只用平均差会把“数字只变了一位”（占 ROI 很小面积）误当成未变化，
+    返回上一帧的旧读数；这里同时要求任一像素差都不超过 ``最大像素差``，
+    数字笔画变化必然产生远超阈值的局部差，从而强制重新 OCR。
+    """
+    import numpy as _np
+
+    if not isinstance(当前, _np.ndarray) or not isinstance(上次, _np.ndarray):
+        return False
+    if 当前.size == 0 or 当前.shape != 上次.shape or 当前.dtype != 上次.dtype:
+        return False
+    差 = _np.abs(当前.astype(_np.int16) - 上次.astype(_np.int16))
+    return int(差.max()) <= int(最大像素差) and float(差.mean()) < float(平均差上限)
