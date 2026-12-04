@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import time
 import sys
 from unittest.mock import patch
 
@@ -69,9 +70,11 @@ class _可编程Runner:
             return CompletedProcess(cmd, 0, stdout=b"device\n", stderr=b"")
         if "screencap" in 文本 and "gzip" in 文本:
             self.gzip调用次数 += 1
+            time.sleep(0.02)  # 让 raw 在测速中稳定最快，避免按真实耗时选后端的随机性
             return CompletedProcess(cmd, 0, stdout=self.gzip_bytes, stderr=b"")
         if "screencap -p" in 文本:
             self.png调用次数 += 1
+            time.sleep(0.03)
             return CompletedProcess(cmd, 0, stdout=self.png_bytes, stderr=b"")
         if "screencap" in 文本:
             self.raw调用次数 += 1

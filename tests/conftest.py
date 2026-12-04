@@ -7,3 +7,16 @@ tests/test_rc180_perf.py 用本地假 server 单独覆盖。
 import os
 
 os.environ.setdefault("COCAUTO_ADB_SOCKET", "0")
+
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _隔离进程级截图测速缓存():
+    """rc182 #4：截图测速结果按设备+包名在进程内复用；测试之间必须互不串用。"""
+    from 模块.ADB设备操作类 import ADB设备操作类
+
+    ADB设备操作类.清空进程级截图测速缓存()
+    yield
+    ADB设备操作类.清空进程级截图测速缓存()
