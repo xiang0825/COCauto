@@ -310,7 +310,7 @@ class 夜世界现场截图测试(unittest.TestCase):
                 上下文, "下兵", 图像, 截图目录=目录, 最大留图数=1
             )
             self.assertIsNone(第二张)
-            self.assertEqual(len(list(Path(目录).glob("night_*.png"))), 1)
+            self.assertEqual(len(list(Path(目录).glob("night_*.jpg"))), 1)
 
     def test_无画面时不保存也不抛异常(self):
         上下文 = SimpleNamespace(置脚本状态=Mock(), op=None, _点击识别截图=None)

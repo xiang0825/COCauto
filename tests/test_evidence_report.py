@@ -67,7 +67,7 @@ class 异常留证测试(unittest.TestCase):
         self.assertIsNotNone(路径)
         self.assertEqual(路径.parent, self.根 / "异常现场")
         名称 = sorted(项.name for 项 in 路径.iterdir())
-        self.assertIn("当前.png", 名称)
+        self.assertIn("当前.jpg", 名称)
         self.assertEqual(sum(1 for 名 in 名称 if 名.startswith("前序_")), 3)
         摘要 = (路径 / "摘要.txt").read_text(encoding="utf-8")
         self.assertIn("心跳超时", 摘要)
@@ -134,7 +134,7 @@ class 异常留证测试(unittest.TestCase):
         放行.set()
         self.assertTrue(队列.等待空闲(5))
         self.assertEqual(len(结果), 1)
-        self.assertTrue((结果[0] / "当前.png").is_file())
+        self.assertTrue((结果[0] / "当前.jpg").is_file())
 
     def test_无当前截图时用最近缓存帧(self):
         钟 = 时钟()
@@ -250,7 +250,7 @@ class 机器人留证接线测试(unittest.TestCase):
                 异常留证.等待后台空闲()
             目录列表 = 异常留证.列出留证目录(Path(目录))
             self.assertEqual(len(目录列表), 1)
-            self.assertTrue((目录列表[0] / "当前.png").is_file())
+            self.assertTrue((目录列表[0] / "当前.jpg").is_file())
             self.assertIn(str(目录列表[0]), 机器人.记录日志.call_args.args[0])
 
     def test_心跳停止路径不等读库写盘(self):
@@ -385,7 +385,7 @@ class 问题包测试(unittest.TestCase):
                        f"异常现场/{现场.name}/摘要.txt", "说明.txt"):
                 self.assertIn(必需, 名称)
             # 截图默认不带（画面里可能有玩家名）
-            self.assertNotIn(f"异常现场/{现场.name}/当前.png", 名称)
+            self.assertNotIn(f"异常现场/{现场.name}/当前.jpg", 名称)
             for 个人信息 in (
                 "eyJSECRETTOKEN123456", "abcdef123456", self.玩家名, self.玩家标签,
                 self.部落名, self.部落标签, self.序列号, "127.0.0.1", "emulator-5556",
@@ -407,7 +407,7 @@ class 问题包测试(unittest.TestCase):
             数据库, 现场 = self._准备(根)
             路径 = 问题包.导出问题包(数据库, 根目录=根, 包含截图=True)
             名称, _, _, _ = self._读包(路径)
-            self.assertIn(f"异常现场/{现场.name}/当前.png", 名称)
+            self.assertIn(f"异常现场/{现场.name}/当前.jpg", 名称)
 
     def test_敏感键判断(self):
         for 键 in ("官方API令牌", "企业微信webhook", "玩家标签", "api_key", "Password", "ADB设备序列号", "名字"):

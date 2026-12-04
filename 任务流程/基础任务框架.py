@@ -5337,8 +5337,9 @@ class 任务上下文:
         *,
         截图目录=None,
         最大留图数: int = 50,
+        容量上限MB: float | None = None,
     ) -> Optional[Path]:
-        """待命超阈值时保存现场截图（限制留图上限）并写告警日志（不抛异常）。"""
+        """待命超阈值时保存高画质 JPG 现场截图（受张数与目录总容量上限约束，满额停写绝不删旧图）。"""
         保存路径: Optional[Path] = None
         if 屏幕图像 is None and not getattr(self, "_内存保护已触发", False):
             屏幕图像 = getattr(self, "_点击识别截图", None)
@@ -5353,29 +5354,58 @@ class 任务上下文:
 
         if 屏幕图像 is not None and hasattr(屏幕图像, "shape"):
             try:
+                from 应用.异常留证 import 计算目录总字节数, 默认容量上限MB
                 from 工具包.运行路径 import 解析数据子路径
 
                 目标目录 = Path(截图目录) if 截图目录 else 解析数据子路径("数据集", "待命现场")
                 目标目录.mkdir(parents=True, exist_ok=True)
                 上限 = max(1, int(最大留图数))
-                # 达到上限后不再新增，也绝不自动删除已有现场截图；
-                # 清理由用户人工决定。
-                已有数量 = sum(1 for _ in 目标目录.glob("standby_*.png"))
-                编码成功, PNG数据 = (
-                    cv2.imencode(".png", 屏幕图像) if 已有数量 < 上限 else (False, None)
+                if 容量上限MB is None:
+                    有效容量上限MB = float(getattr(self, "待命现场容量上限MB", 默认容量上限MB))
+                else:
+                    有效容量上限MB = float(容量上限MB)
+                # 达到张数或总容量上限后立即停止写入新图，绝不自动删除任何已有文件；
+                # 清理由主人手动处理或批准。
+                已有数量 = sum(
+                    1
+                    for 项 in 目标目录.iterdir()
+                    if 项.is_file()
+                    and 项.name.startswith("standby_")
+                    and 项.suffix.lower() in {".png", ".jpg", ".jpeg"}
                 )
-                if 已有数量 >= 上限:
+                目录总字节 = 计算目录总字节数(目标目录) if 有效容量上限MB > 0 else 0
+                容量超限 = 有效容量上限MB > 0 and 目录总字节 >= int(有效容量上限MB * 1024 * 1024)
+                if 容量超限:
+                    已提示集合 = getattr(self, "_已提示待命容量上限目录", None)
+                    if not isinstance(已提示集合, set):
+                        已提示集合 = set()
+                        self._已提示待命容量上限目录 = 已提示集合
+                    目录键 = os.path.normcase(os.path.abspath(str(目标目录)))
+                    if 目录键 not in 已提示集合:
+                        已提示集合.add(目录键)
+                        当前MB = 目录总字节 / (1024.0 * 1024.0)
+                        self.置脚本状态(
+                            f"待命现场目录总容量已达上限（当前 {当前MB:.1f} MB / 上限 {有效容量上限MB:.1f} MB），"
+                            "已停止写入新截图且未删除任何旧图，如需清理请由主人手动处理或批准"
+                        )
+                    编码成功, 图片数据 = False, None
+                elif 已有数量 >= 上限:
                     self.置脚本状态(
                         f"待命现场截图已达上限{上限}张，本次不再保存（不会自动删除旧图）"
                     )
-                if 编码成功:
+                    编码成功, 图片数据 = False, None
+                else:
+                    编码成功, 图片数据 = cv2.imencode(
+                        ".jpg", 屏幕图像, [int(cv2.IMWRITE_JPEG_QUALITY), 90]
+                    )
+                if 编码成功 and 图片数据 is not None:
                     序号 = int(getattr(self, "_待命现场截图序号", 0)) + 1
                     self._待命现场截图序号 = 序号
                     时间戳 = time.strftime("%Y%m%d_%H%M%S")
                     毫秒 = int((time.time() % 1) * 1000)
-                    文件名 = f"standby_{时间戳}_{毫秒:03d}_{序号:04d}.png"
+                    文件名 = f"standby_{时间戳}_{毫秒:03d}_{序号:04d}.jpg"
                     候选路径 = 目标目录 / 文件名
-                    候选路径.write_bytes(PNG数据.tobytes())
+                    候选路径.write_bytes(图片数据.tobytes())
                     保存路径 = 候选路径
             except Exception as 异常:
                 try:
