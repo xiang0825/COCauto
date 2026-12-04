@@ -2551,6 +2551,55 @@ class ADB设备操作类:
         time.sleep(秒数)
         return False
 
+    _进程级截图测速缓存锁 = threading.Lock()
+    _进程级截图测速缓存: dict[tuple[str, str, str, str], 截图测速报告] = {}
+
+    @classmethod
+    def 清空进程级截图测速缓存(cls) -> None:
+        with cls._进程级截图测速缓存锁:
+            cls._进程级截图测速缓存.clear()
+
+    def _获取截图测速缓存键(self) -> tuple[str, str, str, str] | None:
+        """进程级测速缓存键：adb 路径 + 序列号 + 目标包名 + runner。
+
+        同一设备、同一游戏包的重连/新实例直接复用最快通道；换设备、换包
+        （MuMu 高速截图按包名绑定）或注入了测试 runner 时互不串用。"""
+        序列号 = str(getattr(self, "设备序列号", "") or "").strip()
+        if not 序列号:
+            return None
+        adb路径 = str(getattr(self, "adb路径", "") or "").strip()
+        规范adb = os.path.normcase(os.path.abspath(adb路径)) if adb路径 else ""
+        runner = getattr(self, "_runner", None)
+        if runner is None or runner is subprocess.run:
+            runner标识 = "default"
+        else:
+            runner标识 = f"custom:{id(runner)}"
+        包名 = str(getattr(self, "_目标包名", "") or "").strip()
+        return (规范adb, 序列号, 包名, runner标识)
+
+    def _读取进程级截图测速缓存(self) -> 截图测速报告 | None:
+        键 = self._获取截图测速缓存键()
+        if 键 is None:
+            return None
+        with self._进程级截图测速缓存锁:
+            return self._进程级截图测速缓存.get(键)
+
+    def _写入进程级截图测速缓存(self, 报告: 截图测速报告) -> None:
+        if 报告 is None or not getattr(报告, "可用后端顺序", None):
+            return
+        键 = self._获取截图测速缓存键()
+        if 键 is None:
+            return
+        with self._进程级截图测速缓存锁:
+            self._进程级截图测速缓存[键] = 报告
+
+    def _作废进程级截图测速缓存(self) -> None:
+        键 = self._获取截图测速缓存键()
+        if 键 is None:
+            return
+        with self._进程级截图测速缓存锁:
+            self._进程级截图测速缓存.pop(键, None)
+
     def _运行截图测速(
             self,
             *,
@@ -2562,6 +2611,22 @@ class ADB设备操作类:
         self._确保测速字段()
         if self._截图测速已完成 and not 强制重测:
             return self._截图测速报告, None
+        if not 强制重测:
+            缓存报告 = self._读取进程级截图测速缓存()
+            if (
+                缓存报告 is not None
+                and getattr(缓存报告, "首选后端", None)
+                and getattr(缓存报告, "可用后端顺序", None)
+                and 缓存报告.首选后端 not in getattr(self, "_永久禁用截图后端", set())
+                and self.沿用截图测速结果(缓存报告)
+            ):
+                self._本次通道来自进程缓存 = True
+                顺序文本 = " -> ".join(缓存报告.可用后端顺序)
+                self._记录截图日志(
+                    f"[截图测速] 复用已选最快通道：{缓存报告.首选后端}（可用顺序：{顺序文本}）"
+                )
+                return 缓存报告, None
+        self._本次通道来自进程缓存 = False
         重试上限 = max(0, int(getattr(self, "截图方向稳定重试次数", 0) or 0))
         for 序号 in range(重试上限 + 1):
             报告, 首发帧 = self._运行截图测速单次(
@@ -2755,6 +2820,9 @@ class ADB设备操作类:
         self._已选截图后端 = 首选
         self._截图测速报告 = 报告
         self._截图测速已完成 = bool(可用顺序)
+        self._本次通道来自进程缓存 = False
+        if bool(可用顺序):
+            self._写入进程级截图测速缓存(报告)
         self._记录截图日志(报告.摘要文本(), 警告=(首选 is None))
         首发帧 = 各后端最后帧.get(首选) if (返回首发帧 and 首选) else None
         return 报告, 首发帧
@@ -2881,6 +2949,20 @@ class ADB设备操作类:
                     失败次数 = int(self._截图后端连续失败.get(后端, 0)) + 1
                     self._截图后端连续失败[后端] = 失败次数
                     错误文本 = str(异常)
+                    缓存首选 = getattr(getattr(self, "_截图测速报告", None), "首选后端", None)
+                    if (
+                        失败次数 >= 2
+                        and 后端 == 缓存首选
+                        and getattr(self, "_本次通道来自进程缓存", False)
+                    ):
+                        self._作废进程级截图测速缓存()
+                        self._本次通道来自进程缓存 = False
+                        self._截图测速已完成 = False
+                        self._记录截图日志(
+                            f"[截图测速] 复用通道 {后端} 连续失败 {失败次数} 次，"
+                            "已自动失效进程级缓存并将在下次截图触发重测",
+                            警告=True,
+                        )
                     if 后端 == BACKEND_MUMU_IPC:
                         高速器 = self._获取高速截图器()
                         if 高速器 is None or getattr(高速器, "已停用", False):
