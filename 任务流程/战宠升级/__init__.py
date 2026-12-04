@@ -42,17 +42,21 @@ class 战宠升级任务(基础任务):
 
         self.上下文.置脚本状态(f"战宠升级：开始升级 {欲升级战宠}")
 
-        if not 寻找战宠小屋任务(self.上下文).执行():
-            self.记录状态("未找到战宠小屋")
-            return not getattr(self.上下文, "页面恢复失败", False)
+        setattr(self.上下文, "_战宠流程中", True)
+        try:
+            if not 寻找战宠小屋任务(self.上下文).执行():
+                self.记录状态("未找到战宠小屋")
+                return not getattr(self.上下文, "页面恢复失败", False)
 
-        if not 打开要升级的宠物任务(self.上下文, 欲升级战宠).执行():
-            self.记录状态("无法打开宠物界面")
-            return not getattr(self.上下文, "页面恢复失败", False)
+            if not 打开要升级的宠物任务(self.上下文, 欲升级战宠).执行():
+                self.记录状态("无法打开宠物界面")
+                return not getattr(self.上下文, "页面恢复失败", False)
 
-        if not 完成宠物升级任务(self.上下文).执行():
-            self.记录状态("升级操作未完成")
-            return not getattr(self.上下文, "页面恢复失败", False)
+            if not 完成宠物升级任务(self.上下文).执行():
+                self.记录状态("升级操作未完成")
+                return not getattr(self.上下文, "页面恢复失败", False)
+        finally:
+            setattr(self.上下文, "_战宠流程中", False)
 
         # 成功后清除失败记录
         self.数据库.更新状态(self.机器人标志, "战宠升级失败记录", None)

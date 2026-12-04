@@ -34,15 +34,15 @@ import numpy as np
 回主世界等待秒 = 15.0
 from 工具包.商店安全词 import (
     _规范文本 as _规范危险文本,
-    匹配商店付费危险词,
-    商店付费危险词_规范,
+    匹配领奖页危险词,
+    领奖页商店危险词_规范,
 )
 
 危险文字 = tuple(dict.fromkeys((
     "寶石", "宝石", "購買", "购买", "商店", "立即完成",
     "充值", "儲值", "特惠", "禮包", "礼包",
     "gem", "gems", "shop", "buy", "store",
-) + 商店付费危险词_规范))
+) + 领奖页商店危险词_规范))
 
 
 def 识别宝箱页(图像) -> int | None:
@@ -176,7 +176,7 @@ def 定位继续按钮(OCR结果) -> tuple[int, int] | None:
     ]
     if any(
         any(字 in _规范危险文本(项[1]) for 字 in 危险文字)
-        or 匹配商店付费危险词(项[1]) is not None
+        or 匹配领奖页危险词(项[1]) is not None
         for 项 in 有效项
     ):
         return None

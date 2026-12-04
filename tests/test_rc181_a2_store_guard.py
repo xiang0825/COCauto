@@ -8,12 +8,16 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from 模块 import 画面几何
+from 工具包.商店安全词 import (
+    匹配领奖页危险词,
+    领奖页商店危险词_规范,
+)
 from 任务流程.主世界打鱼 import 奖励宝箱
 from 任务流程.基础任务框架 import 任务上下文
 from 任务流程.建筑升级.升级安全识别 import (
     匹配商店付费危险词,
     定位安全升级按钮,
-    商店付费危险词_规范,
 )
 from 任务流程.建造菜单公共 import 建造菜单公共Mixin
 from 任务流程.日常 import 日常公共
@@ -67,12 +71,16 @@ def test_unified_danger_keywords_block_free_craftpass_medal_trader():
         "超级奖牌",
         "超級獎牌",
         "商人兑换",
-        "Shiny Ore",
+        "矿石礼包",
+        "礦石禮包",
+        "Ore Pack",
+        "Ore Bundle",
         "Gold Pass",
     )
 
     for 样本 in 危险样本:
         assert 匹配商店付费危险词(样本) is not None, f"统一商店危险词应命中：{样本}"
+        assert 匹配领奖页危险词(样本) is not None, f"领奖页危险词应命中：{样本}"
         assert 日常公共.含危险词(样本), f"日常公共.含危险词应拦截：{样本}"
 
         # 1) 定位安全升级按钮：费用区或按钮区混入危险词必须返回 None
@@ -109,10 +117,28 @@ def test_unified_danger_keywords_block_free_craftpass_medal_trader():
             is not None
         ), f"建造菜单应拦截：{样本}"
 
-    # 确认普通英文词（more/before/compass）和正常升级卡片不被误杀
-    for 安全样本 in ("more info", "before battle", "compass", "金币 500000"):
+    # 确认普通英文词（more/before/compass/Freeze Spell/coffee/buffered）和正常升级卡片不被误杀
+    for 安全样本 in (
+        "more info",
+        "before battle",
+        "compass",
+        "Freeze Spell",
+        "coffee",
+        "buffered",
+        "金币 500000",
+    ):
         assert 匹配商店付费危险词(安全样本) is None
+        assert 匹配领奖页危险词(安全样本) is None
         assert not 日常公共.含危险词(安全样本)
+
+    # 商店/升级页仍严格拦截裸矿石付费页，但领奖页专用词表剔除裸矿石、仅保留矿石礼包
+    assert 匹配商店付费危险词("Shiny Ore") is not None
+    assert "矿石" not in 任务上下文.宝箱领奖危险词
+    assert "矿石" not in 任务上下文.星级奖励危险词
+    assert "矿石" not in 奖励宝箱.危险文字
+    assert "矿石礼包" in 任务上下文.宝箱领奖危险词
+    assert "矿石礼包" in 任务上下文.星级奖励危险词
+    assert "矿石礼包" in 奖励宝箱.危险文字
 
     正常升级 = 定位安全升级按钮(
         [
@@ -125,15 +151,72 @@ def test_unified_danger_keywords_block_free_craftpass_medal_trader():
     )
     assert 正常升级 == (400, 480)
 
-    # 5) 确认星级奖励危险词与统一词表合并，部落竞赛.json 禁点关键词已补齐
-    assert set(商店付费危险词_规范).issubset(set(任务上下文.星级奖励危险词))
-    assert set(商店付费危险词_规范).issubset(set(任务上下文.宝箱领奖危险词))
+    # 5) 确认星级奖励/宝箱领奖危险词与领奖页专用词表合并，部落竞赛.json 禁点关键词已补齐
+    assert set(领奖页商店危险词_规范).issubset(set(任务上下文.星级奖励危险词))
+    assert set(领奖页商店危险词_规范).issubset(set(任务上下文.宝箱领奖危险词))
     竞赛配置 = json.loads(
         (仓库根 / "资源" / "活动" / "部落竞赛.json").read_text(encoding="utf-8")
     )
     禁点词 = set(竞赛配置["OCR"]["禁点关键词"])
     for 必含 in ("免费", "free", "通行证", "礼包", "特惠", "兑换", "充值"):
         assert 必含 in 禁点词
+
+
+def test_reward_screens_allow_ore_rewards_and_block_ore_packs():
+    图 = np.zeros((600, 800, 3), dtype=np.uint8)
+    普通矿石奖励 = ("閃耀礦石 x500", "闪耀矿石 x500", "Shiny Ore", "Glowy Ore", "Starry Ore")
+
+    for 奖励文案 in 普通矿石奖励:
+        ocr宝箱 = [
+            (_造框(360, 495, 440, 535), "繼續"),
+            (_造框(280, 220, 520, 260), 奖励文案),
+        ]
+        通过, _原因 = 任务上下文._校验宝箱领奖页OCR(图, ocr宝箱, (400, 515))
+        assert 通过, f"宝箱领奖页应放行普通矿石奖励：{奖励文案}"
+        assert 奖励宝箱.定位继续按钮(ocr宝箱) == (400, 515), f"奖励宝箱应放行：{奖励文案}"
+
+    # 战斗星级奖励弹窗含「閃耀礦石 x500」时应正常放行「確定」
+    ctx = _造轻量上下文(页面名="战斗星级奖励", 可信度=0.96)
+    ctx._刷新部落竞赛复核截图 = lambda: 图
+    点击记录 = []
+    ctx.点击已确认安全按钮 = lambda x, y, **k: (点击记录.append((x, y)), True)[1]
+    ctx._存在中央宝石危险模板 = lambda _图: (False, "")
+    ctx.清除战斗结算保护状态 = lambda: None
+    识别次数 = {"n": 0}
+
+    class _假识别器:
+        def 识别(self, _图, 战斗中=False):
+            识别次数["n"] += 1
+            if 识别次数["n"] == 1:
+                return SimpleNamespace(页面="战斗星级奖励", 可信度=0.96, 世界="主世界")
+            return SimpleNamespace(页面="主世界主页", 可信度=0.95, 世界="主世界")
+
+        def 定位战斗星级奖励确定按钮(self, _图):
+            return (400, 480)
+
+    ctx._获取点击页面识别器 = lambda: _假识别器()
+    ctx.获取OCR引擎 = lambda: (
+        lambda _图, **_k: (
+            [
+                (_造框(280, 120, 520, 160), "勝利之星獎勵"),
+                (_造框(280, 240, 520, 280), "閃耀礦石 x500"),
+                (_造框(360, 460, 440, 500), "確定"),
+            ],
+            None,
+        )
+    )
+    assert ctx.安全待命确认战斗星级奖励() is True
+    assert 点击记录 == [(400, 480)]
+
+    # 矿石礼包 / Ore Pack 在宝箱领奖页和星级奖励页仍必须被拦截
+    for 礼包文案 in ("矿石礼包", "礦石禮包", "Ore Pack", "Shiny Ore Bundle"):
+        ocr礼包 = [
+            (_造框(360, 495, 440, 535), "继续"),
+            (_造框(280, 220, 520, 260), 礼包文案),
+        ]
+        通过, _原因 = 任务上下文._校验宝箱领奖页OCR(图, ocr礼包, (400, 515))
+        assert not 通过, f"宝箱领奖页应拦截矿石礼包：{礼包文案}"
+        assert 奖励宝箱.定位继续按钮(ocr礼包) is None, f"奖励宝箱应拦截矿石礼包：{礼包文案}"
 
 
 def test_home_click_blocks_store_free_badge_zone():
@@ -146,37 +229,120 @@ def test_home_click_blocks_store_free_badge_zone():
     assert any("[安全拦截]" in 条 for 条 in ctx.日志)
 
 
+def test_narrow_screen_store_zone_allows_700_300_and_blocks_store_badge():
+    try:
+        for 分辨率 in ((1024, 768), (1280, 1024), (1280, 720)):
+            画面几何.记录设备尺寸(*分辨率)
+            ctx = _造轻量上下文(页面名="主世界主页", 可信度=0.95)
+            ctx.检查宝石商店危险页面 = lambda *a, **k: False
+
+            # 正常坐标 (700, 300) 在窄屏和常规屏下均不得被误拦
+            assert ctx.点击(700, 300, 延时=0, 是否精确点击=True) is True, f"{分辨率} 不应误拦 (700, 300)"
+            # 右侧商店入口与 FREE 红点均稳妥拦截
+            assert ctx.点击(760, 300, 延时=0, 是否精确点击=True) is False, f"{分辨率} 应拦截商店入口"
+            assert ctx.点击(750, 260, 延时=0, 是否精确点击=True) is False, f"{分辨率} 应拦截 FREE 红点"
+    finally:
+        画面几何.清除设备尺寸()
+
+
 def test_store_page_without_gem_icon_still_intercepted():
-    ctx = _造轻量上下文(页面名="未知", 可信度=0.20)
-    ctx._获取点击识别截图 = lambda 强制=False: np.zeros((600, 800, 3), dtype=np.uint8)
-    ctx.识别点击画面 = lambda 强制=False: SimpleNamespace(
-        页面="未知", 可信度=0.20, 世界=""
-    )
-    # 宝石模板全部未命中
-    ctx.获取模板识别器 = lambda: SimpleNamespace(_安全加载模板=lambda _名: None)
-    # 页面 OCR 命中无宝石图标的商店/礼包/Craft Pass/声望商店特征
-    ctx.获取OCR引擎 = lambda: (
-        lambda _图, **_k: (
-            [
-                (_造框(260, 120, 480, 160), "Craft Pass $9.99"),
-                (_造框(280, 220, 440, 260), "FREE 排位声望商店"),
-            ],
-            None,
+    for 页面名 in ("多按钮弹窗", "活动弹窗"):
+        ctx = _造轻量上下文(页面名=页面名, 可信度=0.90)
+        ctx._获取点击识别截图 = lambda 强制=False: np.zeros((600, 800, 3), dtype=np.uint8)
+        ctx.识别点击画面 = lambda 强制=False, _页=页面名: SimpleNamespace(
+            页面=_页, 可信度=0.90, 世界=""
         )
+        # 宝石模板全部未命中
+        ctx.获取模板识别器 = lambda: SimpleNamespace(_安全加载模板=lambda _名: None)
+        # 页面 OCR 命中无宝石图标的商店/礼包/Craft Pass/声望商店特征
+        ctx.获取OCR引擎 = lambda: (
+            lambda _图, **_k: (
+                [
+                    (_造框(260, 120, 480, 160), "Craft Pass $9.99"),
+                    (_造框(280, 220, 440, 260), "FREE 排位声望商店"),
+                ],
+                None,
+            )
+        )
+        esc次数 = []
+
+        def _假ESC():
+            esc次数.append(1)
+            return True
+
+        ctx._宝石保护发送ESC并确认主页面 = _假ESC
+
+        结果 = ctx.点击(400, 300, 延时=0, 是否精确点击=True)
+        assert 结果 is False, f"{页面名} 应拦截无宝石商店页"
+        assert ctx.鼠标.点击次数 == 0
+        assert len(esc次数) == 1
+        assert any("[安全拦截]" in 条 and "无宝石图标商店/礼包危险页面" in 条 for 条 in ctx.日志)
+
+
+def test_gemless_fallback_skips_unknown_and_confirmed_task_panels_and_throttles():
+    # 1) 未知页面（如研究面板/战宠小屋/活动列表）绝不触发无宝石兜底与 ESC
+    for 场景, 页面名, 标志, ocr文本 in (
+        ("研究面板FreezeSpell", "未知", {"_研究面板已确认": True}, "Freeze Spell"),
+        ("战宠面板未知页", "未知", {"_战宠流程中": True}, "宠物小屋"),
+        ("部落竞赛已确认面板含活动商店", "活动弹窗", {"_部落竞赛面板已确认": True}, "活动商店 部落竞赛"),
+        ("部落竞赛流程中含活动商店", "多按钮弹窗", {"_部落竞赛流程中": True}, "活动商店"),
+        ("普通未知页不跑兜底OCR", "未知", {}, "Craft Pass $9.99"),
+    ):
+        ctx = _造轻量上下文(页面名=页面名, 可信度=0.80)
+        for 键, 值 in 标志.items():
+            setattr(ctx, 键, 值)
+        ctx._获取点击识别截图 = lambda 强制=False: np.zeros((600, 800, 3), dtype=np.uint8)
+        ctx.识别点击画面 = lambda 强制=False, _页=页面名: SimpleNamespace(
+            页面=_页, 可信度=0.80, 世界=""
+        )
+        ctx.获取模板识别器 = lambda: SimpleNamespace(_安全加载模板=lambda _名: None)
+        ocr调用 = []
+        ctx.获取OCR引擎 = lambda: (
+            lambda _图, **_k: (
+                ocr调用.append(1),
+                ([(_造框(260, 120, 480, 160), ocr文本)], None),
+            )[1]
+        )
+        esc次数 = []
+        ctx._宝石保护发送ESC并确认主页面 = lambda: (esc次数.append(1), True)[1]
+
+        assert ctx.检查宝石商店危险页面(强制=True) is False, f"{场景} 不应触发拦截"
+        assert esc次数 == [], f"{场景} 不应发送 ESC"
+        assert ocr调用 == [], f"{场景} 不应触发整帧兜底 OCR"
+
+    # 2) 多按钮弹窗里仅出现 Freeze Spell / coffee / buffered 或右侧常驻 FREE/商店 HUD 时不误杀
+    ctx词边界 = _造轻量上下文(页面名="多按钮弹窗", 可信度=0.90)
+    ctx词边界._获取点击识别截图 = lambda 强制=False: np.zeros((600, 800, 3), dtype=np.uint8)
+    ctx词边界.识别点击画面 = lambda 强制=False: SimpleNamespace(
+        页面="多按钮弹窗", 可信度=0.90, 世界=""
     )
-    esc次数 = []
+    ctx词边界.获取模板识别器 = lambda: SimpleNamespace(_安全加载模板=lambda _名: None)
+    ocr计数 = []
+    ctx词边界.获取OCR引擎 = lambda: (
+        lambda _图, **_k: (
+            ocr计数.append(1),
+            (
+                [
+                    (_造框(260, 120, 480, 160), "Freeze Spell coffee buffered"),
+                    (_造框(735, 250, 790, 280), "FREE"),
+                    (_造框(735, 305, 785, 335), "商店"),
+                ],
+                None,
+            ),
+        )[1]
+    )
+    assert ctx词边界.检查宝石商店危险页面(强制=True) is False
+    assert len(ocr计数) == 1
 
-    def _假ESC():
-        esc次数.append(1)
-        return True
-
-    ctx._宝石保护发送ESC并确认主页面 = _假ESC
-
-    结果 = ctx.点击(400, 300, 延时=0, 是否精确点击=True)
-    assert 结果 is False
-    assert ctx.鼠标.点击次数 == 0
-    assert len(esc次数) == 1
-    assert any("[安全拦截]" in 条 and "无宝石图标商店/礼包危险页面" in 条 for 条 in ctx.日志)
+    # 3) 节流生效：短时间内连续调用 _检测无宝石商店危险页 不重复跑整帧 OCR
+    图 = np.zeros((600, 800, 3), dtype=np.uint8)
+    assert ctx词边界._检测无宝石商店危险页(图) == (False, "")
+    assert ctx词边界._检测无宝石商店危险页(图) == (False, "")
+    assert len(ocr计数) == 1
+    # 超过节流窗口后恢复执行 OCR
+    ctx词边界._无宝石商店OCR上次时间 -= 5.0
+    assert ctx词边界._检测无宝石商店危险页(图) == (False, "")
+    assert len(ocr计数) == 2
 
 
 def test_normal_build_menu_and_home_clicks_not_regressed():

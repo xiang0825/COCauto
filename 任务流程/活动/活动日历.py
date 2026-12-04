@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
 from 工具包.识别参数 import 资源候选目录
 
 活动日历相对路径 = Path("资源") / "活动" / "活动日历.json"
+部落竞赛默认领奖期天数 = 7
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,9 @@ class 活动窗口结果:
     距下次开始秒: float | None = None
     距结束秒: float | None = None
     来源: str = ""
+    可领奖: bool = False
+    距领奖截止秒: float | None = None
+    允许回退探测: bool = True
 
 
 def 查找活动日历文件(候选目录: Iterable[Path] | None = None) -> Path | None:
@@ -108,6 +112,17 @@ def _解析类型条目(
     return 条目列表
 
 
+def _解析领奖截止(项: dict[str, Any], 结束: datetime, 类型: str | None = None) -> datetime | None:
+    """解析活动结束后的领奖截止时间；部落竞赛未显式配置时默认保留 7 天领奖期。"""
+    if "领奖截止" in 项:
+        截止 = 解析ISO时间(项.get("领奖截止"))
+        return 截止 if (截止 is not None and 截止 > 结束) else None
+    活动类型 = str(项.get("类型") or 类型 or "").strip()
+    if 活动类型 == "部落竞赛":
+        return 结束 + timedelta(days=部落竞赛默认领奖期天数)
+    return None
+
+
 def 当前活动状态(
     类型: str,
     现在: datetime | float | int | None = None,
@@ -118,11 +133,12 @@ def 当前活动状态(
     """判断指定类型活动在给定时刻的状态（进行中 / 未开始 / 已结束 / 无配置）。"""
     配置 = 日历 if isinstance(日历, dict) else 加载活动日历(路径=路径)
     if not isinstance(配置, dict):
-        return 活动窗口结果(状态="无配置")
+        return 活动窗口结果(状态="无配置", 允许回退探测=True)
     来源 = str(配置.get("_来源") or "")
+    允许回退探测 = bool(配置.get("未命中时回退探测", True))
     条目 = _解析类型条目(配置, 类型=类型)
     if not 条目:
-        return 活动窗口结果(状态="无配置", 来源=来源)
+        return 活动窗口结果(状态="无配置", 来源=来源, 允许回退探测=允许回退探测)
 
     当前 = _规范当前时间(现在)
     # 1. 优先命中当前进行中的窗口
@@ -133,9 +149,23 @@ def 当前活动状态(
                 活动=项,
                 距结束秒=(结束 - 当前).total_seconds(),
                 来源=来源,
+                允许回退探测=允许回退探测,
             )
 
-    # 2. 仅当本月存在该类型配置条目时才判定“未开始 / 已结束”；
+    # 2. 活动本体已结束但仍处于可领奖期内（支持跨月领奖期，例如月底结束后 7 天）
+    for _开始, 结束, 项 in reversed(条目):
+        领奖截止 = _解析领奖截止(项, 结束, 类型=类型)
+        if 领奖截止 is not None and 结束 <= 当前 < 领奖截止:
+            return 活动窗口结果(
+                状态="已结束",
+                活动=项,
+                来源=来源,
+                可领奖=True,
+                距领奖截止秒=(领奖截止 - 当前).total_seconds(),
+                允许回退探测=允许回退探测,
+            )
+
+    # 3. 仅当本月存在该类型配置条目时才判定“未开始 / 已结束”；
     #    若本月无配置（例如上月旧测试日期或跨月未更新日历），平滑降级返回“无配置”。
     本月键 = (当前.year, 当前.month)
     本月条目 = [
@@ -144,7 +174,7 @@ def 当前活动状态(
         if (开始.year, 开始.month) == 本月键 or (结束.year, 结束.month) == 本月键
     ]
     if not 本月条目:
-        return 活动窗口结果(状态="无配置", 来源=来源)
+        return 活动窗口结果(状态="无配置", 来源=来源, 允许回退探测=允许回退探测)
 
     未来 = [(开始, 结束, 项) for 开始, 结束, 项 in 本月条目 if 开始 > 当前]
     if 未来:
@@ -154,13 +184,20 @@ def 当前活动状态(
             下次活动=下次项,
             距下次开始秒=(下次开始 - 当前).total_seconds(),
             来源=来源,
+            允许回退探测=允许回退探测,
         )
 
     最后开始, 最后结束, 最后项 = 本月条目[-1]
     if 最后结束 <= 当前:
-        return 活动窗口结果(状态="已结束", 活动=最后项, 来源=来源)
+        return 活动窗口结果(
+            状态="已结束",
+            活动=最后项,
+            来源=来源,
+            可领奖=False,
+            允许回退探测=允许回退探测,
+        )
 
-    return 活动窗口结果(状态="无配置", 来源=来源)
+    return 活动窗口结果(状态="无配置", 来源=来源, 允许回退探测=允许回退探测)
 
 
 def 获取待提醒活动列表(

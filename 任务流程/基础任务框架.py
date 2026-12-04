@@ -160,6 +160,8 @@ class 任务上下文:
         r"|\d+(?:[.,]\d+)?\s*(?:usd|美元|人民币)",
         re.IGNORECASE,
     )
+    _商店词边界英文词 = frozenset({"free", "offer", "pass", "ore"})
+    无宝石商店OCR节流秒 = 2.0
 
     def 请求任务计划等待(self, 秒数: float, 原因: str = "") -> None:
         """请求任务计划在本轮结束后延迟再次检查。
@@ -1868,14 +1870,15 @@ class 任务上下文:
             文本 = "".join(str(项[1]) for 项 in 有效OCR项).replace(" ", "").replace("\n", "")
             # 排除背景主页右侧常驻“商店”按钮文字（仅限精确“商店”二字落于右侧 HUD 区），
             # 防止夜世界胜利之星弹窗背景露出右侧“商店”图标时被误拦。
-            去HUD文本 = "".join(
+            去HUD原始文本 = " ".join(
                 str(项[1]) for 项 in 有效OCR项 if not 是否右侧常驻商店HUD项(项)
-            ).replace(" ", "").replace("\n", "")
+            )
+            去HUD文本 = 去HUD原始文本.replace(" ", "").replace("\n", "")
             规范文本 = _规范商店危险文本(去HUD文本)
             危险词 = next(
                 (词 for 词 in self.星级奖励危险词 if _规范商店危险文本(词) in 规范文本),
                 None,
-            ) or 匹配商店付费危险词(去HUD文本)
+            ) or 匹配领奖页危险词(去HUD原始文本)
             if 危险词 is not None:
                 self.页面恢复失败 = True
                 self.置脚本状态(
@@ -2630,7 +2633,7 @@ class 任务上下文:
             for 危险词 in cls.宝箱领奖危险词:
                 if _规范商店危险文本(危险词) in _规范商店危险文本(项[1]) or 危险词 in 规范文本:
                     return False, f"命中危险词:{危险词}"
-            商店命中 = 匹配商店付费危险词(项[1])
+            商店命中 = 匹配领奖页危险词(项[1])
             if 商店命中 is not None:
                 return False, f"命中危险词:{商店命中}"
 
@@ -4646,7 +4649,10 @@ class 任务上下文:
                     命中坐标 = 参考坐标
                     break
             else:
-                if 页面名称 in {"未知", "多按钮弹窗", "活动弹窗", ""}:
+                if (
+                    页面名称 in {"多按钮弹窗", "活动弹窗"}
+                    and not self._当前处于已确认任务面板豁免()
+                ):
                     命中商店页, 商店原因 = self._检测无宝石商店危险页(屏幕图像)
                     if 命中商店页:
                         self._宝石保护已触发 = True
@@ -4703,15 +4709,57 @@ class 任务上下文:
             self.置脚本状态(f"[安全拦截] 宝石页面识别暂时失败：{异常}")
             return False
 
-    def _检测无宝石商店危险页(self, 屏幕图像) -> tuple[bool, str]:
+    def _当前处于已确认任务面板豁免(self) -> bool:
+        """处于已确认的部落竞赛/研究/战宠/军队编辑/建造菜单面板或流程时，豁免无宝石商店兜底。"""
+        return bool(
+            getattr(self, "_部落竞赛面板已确认", False)
+            or getattr(self, "_部落竞赛流程中", False)
+            or getattr(self, "_研究面板已确认", False)
+            or getattr(self, "_研究流程中", False)
+            or getattr(self, "_战宠面板已确认", False)
+            or getattr(self, "_战宠流程中", False)
+            or getattr(self, "_军队编辑中", False)
+            or getattr(self, "_建造菜单内安全点击中", False)
+        )
+
+    @staticmethod
+    def _计算画面轻量指纹(屏幕图像) -> bytes | None:
+        try:
+            if not isinstance(屏幕图像, np.ndarray) or 屏幕图像.size == 0:
+                return None
+            return 屏幕图像[::40, ::40].tobytes()
+        except Exception:
+            return None
+
+    def _检测无宝石商店危险页(self, 屏幕图像, *, 强制: bool = False) -> tuple[bool, str]:
         """宝石模板未命中时的商店/礼包/通行证/兑换页 OCR 兜底识别。"""
         if (
             getattr(self, "_战斗中", False)
+            or self._当前处于已确认任务面板豁免()
             or 屏幕图像 is None
             or not hasattr(屏幕图像, "shape")
             or getattr(屏幕图像, "size", 0) == 0
         ):
             return False, ""
+
+        现在 = time.monotonic()
+        指纹 = self._计算画面轻量指纹(屏幕图像)
+        上次时间 = getattr(self, "_无宝石商店OCR上次时间", None)
+        上次指纹 = getattr(self, "_无宝石商店OCR上次指纹", None)
+        上次结果 = getattr(self, "_无宝石商店OCR上次结果", (False, ""))
+        try:
+            节流秒 = max(0.0, float(getattr(self, "无宝石商店OCR节流秒", 2.0)))
+        except (TypeError, ValueError):
+            节流秒 = 2.0
+        if (
+            not 强制
+            and 上次时间 is not None
+            and (现在 - float(上次时间)) < 节流秒
+        ):
+            if 指纹 is not None and 上次指纹 == 指纹 and isinstance(上次结果, tuple) and len(上次结果) == 2:
+                return 上次结果
+            return False, ""
+
         获取OCR = getattr(self, "获取OCR引擎", None)
         if not callable(获取OCR):
             return False, ""
@@ -4734,6 +4782,8 @@ class 任务上下文:
                 if _规范商店危险文本(词)
             )
         )
+        词边界集 = getattr(self, "_商店词边界英文词", frozenset({"free", "offer", "pass", "ore"}))
+        判定结果: tuple[bool, str] = (False, "")
         for 项 in 结果 or []:
             if not isinstance(项, (list, tuple)) or len(项) < 2:
                 continue
@@ -4744,15 +4794,29 @@ class 任务上下文:
                 continue
             法币命中 = self._商店法币价格正则.search(原始)
             if 法币命中:
-                return True, f"法币价格:{法币命中.group(0)}"
+                判定结果 = (True, f"法币价格:{法币命中.group(0)}")
+                break
             规范 = _规范商店危险文本(原始)
+            命中关键词 = None
             for 词 in 关键词_规范:
-                if 词 in 规范:
-                    return True, f"商店关键词:{词}"
+                if 词 in 词边界集:
+                    if re.search(rf"(?<![a-z]){re.escape(词)}(?![a-z])", 原始, re.IGNORECASE):
+                        命中关键词 = 词
+                        break
+                elif 词 in 规范:
+                    命中关键词 = 词
+                    break
+            if 命中关键词 is not None:
+                判定结果 = (True, f"商店关键词:{命中关键词}")
+                break
             付费命中 = 匹配商店付费危险词(原始)
             if 付费命中 is not None:
-                return True, f"商店危险词:{付费命中}"
-        return False, ""
+                判定结果 = (True, f"商店危险词:{付费命中}")
+                break
+        self._无宝石商店OCR上次时间 = 现在
+        self._无宝石商店OCR上次指纹 = 指纹
+        self._无宝石商店OCR上次结果 = 判定结果
+        return 判定结果
 
     def _主世界商店入口禁点(self, x: int, y: int, *, 允许菜单内点击: bool = False) -> bool:
         """主世界主页下禁止点击右侧商店入口与 FREE 红点禁区。"""
@@ -5786,12 +5850,14 @@ class 基础任务(ABC):
 from 工具包.商店安全词 import (
     _规范文本 as _规范商店危险文本,
     匹配商店付费危险词,
+    匹配领奖页危险词,
     商店付费危险词_规范,
+    领奖页商店危险词_规范,
     是否右侧常驻商店HUD项,
 )
 
-任务上下文.宝箱领奖危险词 = tuple(dict.fromkeys(任务上下文.宝箱领奖危险词 + 商店付费危险词_规范))
-任务上下文.星级奖励危险词 = tuple(dict.fromkeys(任务上下文.星级奖励危险词 + 商店付费危险词_规范))
+任务上下文.宝箱领奖危险词 = tuple(dict.fromkeys(任务上下文.宝箱领奖危险词 + 领奖页商店危险词_规范))
+任务上下文.星级奖励危险词 = tuple(dict.fromkeys(任务上下文.星级奖励危险词 + 领奖页商店危险词_规范))
 
 from 工具包.识别参数 import 应用识别参数 as _应用识别参数
 
