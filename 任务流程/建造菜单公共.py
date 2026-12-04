@@ -228,6 +228,45 @@ def _复位前确认主页(上下文, 场景: str, 日志) -> bool:
                 宝石命中, 宝石详情 = 检测宝石(图像)
             except Exception:
                 宝石命中 = False
+        if 宝石命中:
+            # 选墙镜头拉近过渡帧可能单帧误匹配中央宝石模板：先暂缓操作并延时
+            # 380ms 强制抓取新帧复核，只有连续 2 帧确认命中才升级为宝石保护。
+            复核延时毫秒 = int(getattr(上下文, "过渡帧宝石复核延时毫秒", 380) or 380)
+            复核延时毫秒 = max(350, min(500, 复核延时毫秒))
+            延时函数 = getattr(上下文, "脚本延时", None)
+            if callable(延时函数):
+                try:
+                    延时函数(复核延时毫秒)
+                except Exception:
+                    pass
+            复核图像 = _取复位新帧(上下文)
+            if 复核图像 is not None:
+                try:
+                    复核命中, 复核详情 = 检测宝石(复核图像)
+                except Exception:
+                    复核命中, 复核详情 = True, 宝石详情
+                if not 复核命中:
+                    日志(
+                        f"{场景}后选墙过渡帧中央宝石模板仅单帧命中（{宝石详情}），"
+                        f"延时{复核延时毫秒}ms复核新帧已消失；继续主页确认"
+                    )
+                    宝石命中 = False
+                    宝石详情 = ""
+                    try:
+                        try:
+                            复核结果 = 识别(强制=True)
+                        except TypeError:
+                            复核结果 = 识别()
+                        if 复核结果 is not None:
+                            页面 = str(getattr(复核结果, "页面", "") or "")
+                            try:
+                                可信度 = float(getattr(复核结果, "可信度", 0.0) or 0.0)
+                            except (TypeError, ValueError):
+                                可信度 = 0.0
+                    except Exception:
+                        pass
+                else:
+                    宝石详情 = 复核详情 or 宝石详情
     if 页面 in _复位允许页面 and 可信度 >= _复位主页最低可信度 and not 宝石命中:
         return True
 

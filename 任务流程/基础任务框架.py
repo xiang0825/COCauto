@@ -2678,6 +2678,24 @@ class 任务上下文:
                 return True, f"OCR确认:{规范文本}"
         return False, "未确认底部居中继续文字"
 
+    def 标记过渡画面保护(self, 原因: str = "", 时长秒: float = 2.0) -> None:
+        """登记弹窗关闭、重连切屏、选墙拉近后的短过渡窗口（供宝石双帧防抖参考）。"""
+        try:
+            时长 = max(0.5, min(5.0, float(时长秒)))
+        except (TypeError, ValueError):
+            时长 = 2.0
+        截止 = time.monotonic() + 时长
+        旧截止 = float(getattr(self, "_过渡保护截止时间", 0.0) or 0.0)
+        if 截止 >= 旧截止:
+            self._过渡保护截止时间 = 截止
+            self._过渡保护原因 = str(原因 or "")
+
+    def _是否处于过渡保护窗口(self) -> tuple[bool, str]:
+        截止 = float(getattr(self, "_过渡保护截止时间", 0.0) or 0.0)
+        if 截止 > 0.0 and time.monotonic() < 截止:
+            return True, str(getattr(self, "_过渡保护原因", "") or "过渡窗口")
+        return False, ""
+
     def _存在中央宝石危险模板(self, 屏幕图像) -> tuple[bool, str]:
         """检测中央弹窗区域的宝石/商店危险模板，不触发输入或 ESC。"""
         if not isinstance(屏幕图像, np.ndarray) or 屏幕图像.ndim < 3 or 屏幕图像.size == 0:
@@ -4895,10 +4913,79 @@ class 任务上下文:
             if not 命中模板 or 命中坐标 is None:
                 return False
 
+            # 全局过渡帧双帧防抖：弹窗关闭、重连切屏、选墙拉近等 1~2s 过渡帧
+            # 可能单帧误匹配中央宝石模板。单帧命中期间绝不放行本次点击，先延时
+            # 380ms 强制抓取新帧复核；只有连续 2 帧确认命中才触发 _宝石保护已触发
+            # 并发送 ESC。真宝石弹窗/商店页稳定存在，连续 2 帧 100% 强拦截。
+            在过渡窗, 过渡原因 = self._是否处于过渡保护窗口()
+            复核延时毫秒 = int(getattr(self, "过渡帧宝石复核延时毫秒", 380) or 380)
+            复核延时毫秒 = max(350, min(500, 复核延时毫秒))
+            延时函数 = getattr(self, "脚本延时", None)
+            if callable(延时函数):
+                try:
+                    延时函数(复核延时毫秒)
+                except Exception:
+                    pass
+            self._点击识别截图 = None
+            self._点击识别截图时间 = 0.0
+            try:
+                复核图像 = self._获取点击识别截图(强制=True)
+            except Exception as 异常:
+                if self.是否内存异常(异常):
+                    self.触发内存保护("宝石防抖复核截图", 异常)
+                self.置脚本状态(f"[安全防抖] 宝石复核取帧失败，阻断本次点击：{异常}")
+                return True
+
+            复核命中, 复核详情 = self._存在中央宝石危险模板(复核图像)
+            if not 复核命中:
+                # 复核帧虽然无宝石模板，但若已切为哥布林提示或无宝石商店危险页，仍强拦截。
+                try:
+                    复核页面结果 = self.识别点击画面(强制=True)
+                except Exception:
+                    复核页面结果 = None
+                复核页面名 = str(getattr(复核页面结果, "页面", "") or "")
+                if 复核页面名 == "哥布林宝石提示":
+                    self.页面恢复失败 = True
+                    self.置脚本状态(
+                        "复核帧检测到哥布林10宝石提示，禁止点击宝石并停止任务"
+                    )
+                    try:
+                        self.停止事件.set()
+                    except (AttributeError, TypeError):
+                        pass
+                    return True
+                if (
+                    复核页面名 in {"多按钮弹窗", "活动弹窗"}
+                    and not self._当前处于已确认任务面板豁免()
+                ):
+                    命中商店页, 商店原因 = self._检测无宝石商店危险页(复核图像)
+                    if 命中商店页:
+                        self._宝石保护已触发 = True
+                        self.置脚本状态(
+                            f"[安全拦截] 复核帧识别到无宝石图标商店/礼包危险页面（{商店原因}），"
+                            "禁止点击页面内任何按钮，仅尝试安全退出"
+                        )
+                        已回主页面 = self._宝石保护发送ESC并确认主页面()
+                        if 已回主页面:
+                            self._宝石保护已触发 = False
+                            self.页面恢复失败 = False
+                        else:
+                            self.页面恢复失败 = True
+                        return True
+                # 单帧过渡抖动：本次点击仍被阻断（0 点击泄漏），但不置保护锁也不发 ESC。
+                self._宝石保护上次检查时间 = 0.0
+                窗口说明 = f"（{过渡原因}）" if 在过渡窗 else ""
+                self.置脚本状态(
+                    f"[安全防抖] 中央宝石模板仅单帧命中（{命中模板}，位置{命中坐标[0]},{命中坐标[1]}）"
+                    f"{窗口说明}，间隔{复核延时毫秒}ms强制复核新帧已消失；"
+                    "仅暂缓本次点击，不触发宝石保护停机也不发送ESC"
+                )
+                return True
+
             self._宝石保护已触发 = True
             self.置脚本状态(
-                f"[安全拦截] 识别到中央宝石/商店危险页面（{命中模板}，"
-                f"位置{命中坐标[0]},{命中坐标[1]}），"
+                f"[安全拦截] 连续2帧确认中央宝石/商店危险页面（{命中模板}，"
+                f"位置{命中坐标[0]},{命中坐标[1]}；复核={复核详情}），"
                 "禁止点击宝石、购买、补充或进入商店"
             )
             已回主页面 = self._宝石保护发送ESC并确认主页面()
