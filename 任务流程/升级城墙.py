@@ -120,6 +120,32 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             if not 强制忽略开关 and not bool(getattr(上下文, "_顺手刷墙模式", False)):
                 if not self.已够资源升级():
                     return True
+            self._待复位视距 = False
+            self._批内延迟复位视距 = 目标上限 is None or 目标上限 > 1
+            try:
+                return self._批量刷墙(上下文, 目标上限)
+            finally:
+                self._批内延迟复位视距 = False
+                if getattr(self, "_待复位视距", False):
+                    self._待复位视距 = False
+                    try:
+                        self._建造菜单选墙后复位视距(上下文)
+                    except Exception as 异常:
+                        上下文.置脚本状态(f"刷墙批次结束复位视距异常：{异常}")
+        except 资源不足错误 as e:
+            self._标记资源不足并返回主世界(self.上下文, str(e))
+            return False
+        except Exception as e:
+
+            self.异常处理(e)
+            return False
+
+    _待复位视距 = False
+    _批内延迟复位视距 = False
+
+    def _批量刷墙(self, 上下文, 目标上限) -> bool:
+            已升级块数 = 0
+            上下文._本次顺手刷墙成功块数 = 0
             for _ in range(300):
                 if 上下文.停止事件.is_set():
                     break
@@ -156,13 +182,6 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                     break
 
             return True
-        except 资源不足错误 as e:
-            self._标记资源不足并返回主世界(self.上下文, str(e))
-            return False
-        except Exception as e:
-
-            self.异常处理(e)
-            return False
 
     def 刷一次墙(self):
         上下文 = self.上下文
@@ -211,7 +230,13 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                 if 结果 is not None:
                     if 结果:
                         上下文.脚本延时(900)
-                    self._建造菜单选墙后复位视距(上下文)
+                    if 结果 and getattr(self, "_批内延迟复位视距", False):
+                        # rc183：同一批的下一块墙仍从建造菜单选（不依赖视距），
+                        # 拉远+取消选中只在整批结束时做一次（每块省约 17 秒）。
+                        self._待复位视距 = True
+                    else:
+                        self._建造菜单选墙后复位视距(上下文)
+                        self._待复位视距 = False
                     return bool(结果)
                 上下文.置脚本状态("建造菜单选中的目标未确认是城墙，改用地图扫描")
                 self._安全关闭非城墙选中面板(上下文)
@@ -219,9 +244,10 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             raise
         except Exception as 异常:
             上下文.置脚本状态(f"建造菜单找墙失败：{异常}，改用地图扫描")
-        if 已经建造菜单选墙:
+        if 已经建造菜单选墙 or getattr(self, "_待复位视距", False):
             # 选墙后游戏把相机拉近到该墙；地图扫描和后续任务都需要最远视距。
             self._建造菜单选墙后复位视距(上下文)
+            self._待复位视距 = False
         中断页面 = getattr(self, "_建造菜单中断原因", "")
         if 中断页面:
             上下文.页面恢复失败 = True
@@ -1496,6 +1522,15 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             ESC说明="关闭主世界建造菜单",
         )
 
+    @classmethod
+    def _读取墙组滑动记忆(cls, 上下文) -> int:
+        try:
+            次数 = int(getattr(上下文, "_主世界墙组滑动次数", 0) or 0)
+        except (TypeError, ValueError):
+            return 0
+        # 只预滑到“前一屏”，留一屏给 OCR 确认，避免刚好滑过头。
+        return max(0, min(cls.建造菜单最大滑动次数, 次数) - 1)
+
     def 通过建造菜单选中城墙(self, 上下文) -> bool:
         """MAA 式：右下“建造”→列表里找城墙分组→点击后游戏自动选中一段墙。
 
@@ -1531,7 +1566,23 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         上次文本 = None
         保活 = getattr(上下文, "保活心跳", None)
         停止事件 = getattr(上下文, "停止事件", None)
-        for _次数 in range(self.建造菜单最大滑动次数 + 1):
+        # rc183：记住上次在第几次滑动后看到城墙分组，先不做 OCR 直接快速滑到
+        # 前一屏（每屏 OCR 约 2-3 秒，实机滚动 19-39 秒/块）。位置变了（滑过头）
+        # 就向上回滚重新逐屏扫描；只影响“看哪一屏”，点击前的条目解析/稳定
+        # 复核/危险词检查完全不变。
+        预滑次数 = self._读取墙组滑动记忆(上下文)
+        if 预滑次数 > 0:
+            上下文.置脚本状态(f"刷墙：按上次位置先快速滑动建造菜单 {预滑次数} 屏再识别")
+            for _ in range(预滑次数):
+                if 停止事件 is not None and 停止事件.is_set():
+                    return False
+                self._快速滑动建造菜单(上下文, (692, 500), (692, 140), 时长毫秒=420)
+            if self._公共_检测建造菜单中断弹窗(上下文):
+                return False
+            结果 = self._识别建造菜单(上下文)
+        已回滚 = 预滑次数 <= 0
+        本次滑动次数 = 预滑次数
+        for _次数 in range(self.建造菜单最大滑动次数 * 2 + 2):
             if 停止事件 is not None and 停止事件.is_set():
                 return False
             if callable(保活):
@@ -1568,13 +1619,29 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                 )
                 if not self._点击建造菜单安全点(上下文, *目标["坐标"], 延时=1200):
                     return False
+                上下文._主世界墙组滑动次数 = int(本次滑动次数)
                 self._关闭建造菜单(上下文)
                 return True
             当前文本 = tuple(str(项[1]) for 项 in 结果)
             if 当前文本 == 上次文本:
+                if not 已回滚:
+                    已回滚 = True
+                    上下文._主世界墙组滑动次数 = 0
+                    上下文.置脚本状态("刷墙：按记忆位置未找到城墙分组，回滚到列表顶部重新逐屏扫描")
+                    for _ in range(预滑次数 + 2):
+                        if 停止事件 is not None and 停止事件.is_set():
+                            return False
+                        self._快速滑动建造菜单(上下文, (692, 140), (692, 500), 时长毫秒=420)
+                    本次滑动次数 = 0
+                    上次文本 = None
+                    结果 = self._识别建造菜单(上下文)
+                    continue
+                break
+            if 本次滑动次数 >= self.建造菜单最大滑动次数 and 已回滚:
                 break
             上次文本 = 当前文本
             self._快速滑动建造菜单(上下文, (692, 500), (692, 140), 时长毫秒=420)
+            本次滑动次数 += 1
             结果 = self._识别建造菜单(上下文)
         上下文.置脚本状态("建造菜单中没有找到城墙分组（可能已全部满级），改用地图扫描")
         self._关闭建造菜单(上下文)

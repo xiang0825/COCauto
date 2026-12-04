@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 import cv2
 import numpy as np
@@ -65,6 +66,7 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
         历史峰值: dict | None = None,
         大厅等级=None,
         满仓阈值比例: int = 98,
+        停止阈值比例: int | None = None,
     ):
         super().__init__(上下文)
         self.最大升级块数 = max(1, min(20, int(最大升级块数 or 8)))
@@ -72,6 +74,7 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
         self.历史峰值 = 历史峰值
         self.大厅等级 = 大厅等级
         self.满仓阈值比例 = 满仓阈值比例
+        self.停止阈值比例 = self._解析停止阈值比例(上下文, 停止阈值比例, 满仓阈值比例)
 
         self.已升级块数 = 0
         self.无可用建筑大师 = False
@@ -211,6 +214,8 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
     def 通过建造菜单选中夜世界城墙(self) -> bool:
         """打开夜世界建造菜单，滚动查找并点击最便宜的城墙分组。"""
         self.上下文.置脚本状态("夜世界满仓刷墙：打开建造菜单查找城墙")
+        self._本次选中分组 = None
+        self._已跳过拒绝分组 = False
         self._公共_重置建造菜单中断()
         按钮点 = 锚定(self.建造按钮)
         if self.上下文.点击(按钮点[0], 按钮点[1], 延时=900, 是否精确点击=True) is False:
@@ -289,6 +294,22 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
                 if not 条目:
                     上次文本 = 当前文本
                     continue
+                可选条目 = self._过滤已拒绝分组(条目)
+                if not 可选条目:
+                    # 本屏城墙分组 24h 内都被面板安全识别拒绝过：不点，继续向下找。
+                    self._已跳过拒绝分组 = True
+                    if 当前文本 == 上次文本:
+                        已扫完列表 = True
+                        break
+                    上次文本 = 当前文本
+                    self._快速滑动建造菜单((692, 500), (692, 140), 时长毫秒=420)
+                    try:
+                        结果 = self._识别建造菜单()
+                    except Exception as 异常:
+                        self.上下文.置脚本状态(f"夜世界建造菜单滚动后识别异常，中止扫描且不写入满墙记忆：{异常}")
+                        break
+                    continue
+                条目 = 可选条目
                 目标 = 条目[0]
                 目标文本 = str(目标.get("文本", ""))
                 if self._文本包含危险词(目标文本) is not None:
@@ -300,6 +321,7 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
                 )
                 if not self._点击建造菜单安全点(*目标["坐标"], 延时=1000):
                     return False
+                self._本次选中分组 = self._分组记忆键(目标)
                 self._关闭建造菜单()
                 return True
             if 当前文本 == 上次文本:
@@ -313,11 +335,82 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
                 self.上下文.置脚本状态(f"夜世界建造菜单滚动后识别异常，中止扫描且不写入满墙记忆：{异常}")
                 break
 
-        if 已扫完列表:
+        if 已扫完列表 and getattr(self, "_已跳过拒绝分组", False):
+            # 剩下的分组都在拒绝记忆里：不是“满墙”，不写 24h 满墙记忆。
+            self.上下文.置脚本状态("夜世界建造菜单剩余城墙分组 24h 内均被安全识别拒绝过，本轮跳过刷墙")
+        elif 已扫完列表:
             self.上下文.置脚本状态("夜世界建造菜单中未找到可升级城墙（可能已全部满级）")
             self.未找到城墙 = True
         self._关闭建造菜单()
         return False
+
+    # rc183：面板安全识别拒绝过的城墙分组（建造菜单文本+费用）记 24h，下次扫描跳过，
+    # 避免每轮都点开同一组再被拒（实机每轮白耗约 40-80 秒）。记忆只会让机器人“少点”，
+    # 绝不放宽任何点击护栏：未记忆的分组仍走完整的面板安全识别。
+    拒绝分组记忆状态键 = "夜世界拒绝城墙分组记忆"
+    拒绝分组记忆有效秒 = 24 * 3600.0
+    拒绝分组记忆上限 = 20
+    _本次选中分组: str | None = None
+    _拒绝原因为临时 = False
+    _已跳过拒绝分组 = False
+
+    @staticmethod
+    def _分组记忆键(条目: dict) -> str | None:
+        文本 = re.sub(r"\s+", "", str(条目.get("文本", "") or ""))
+        费用 = 条目.get("费用")
+        if not 文本 or 费用 in (None, "", 0):
+            return None
+        return f"{文本}|{费用}"
+
+    def _读取拒绝分组记忆(self) -> dict[str, float]:
+        数据库 = getattr(self.上下文, "数据库", None)
+        获取状态 = getattr(数据库, "获取最新完整状态", None)
+        if not callable(获取状态):
+            return {}
+        try:
+            数据 = getattr(获取状态(self.上下文.机器人标志), "状态数据", None)
+            记忆 = 数据.get(self.拒绝分组记忆状态键) if isinstance(数据, dict) else None
+            条目 = 记忆.get("条目") if isinstance(记忆, dict) else None
+            if not isinstance(条目, dict):
+                return {}
+            现在 = time.time()
+            return {
+                str(键): float(时间)
+                for 键, 时间 in 条目.items()
+                if isinstance(时间, (int, float)) and 0 <= 现在 - float(时间) < self.拒绝分组记忆有效秒
+            }
+        except Exception:
+            return {}
+
+    def _记住拒绝分组(self, 键: str | None) -> None:
+        if not 键:
+            return
+        数据库 = getattr(self.上下文, "数据库", None)
+        更新状态 = getattr(数据库, "更新状态", None)
+        if not callable(更新状态):
+            return
+        记忆 = self._读取拒绝分组记忆()
+        记忆[键] = time.time()
+        if len(记忆) > self.拒绝分组记忆上限:
+            记忆 = dict(sorted(记忆.items(), key=lambda 项: 项[1])[-self.拒绝分组记忆上限:])
+        try:
+            更新状态(self.上下文.机器人标志, self.拒绝分组记忆状态键, {"条目": 记忆})
+            self.上下文.置脚本状态(f"已记住被安全识别拒绝的夜世界城墙分组『{键}』，24 小时内扫描时跳过")
+        except Exception:
+            pass
+
+    def _过滤已拒绝分组(self, 条目列表: list[dict]) -> list[dict]:
+        记忆 = self._读取拒绝分组记忆()
+        if not 记忆:
+            return list(条目列表)
+        保留 = []
+        for 项 in 条目列表:
+            键 = self._分组记忆键(项)
+            if 键 is not None and 键 in 记忆:
+                self.上下文.置脚本状态(f"夜世界城墙分组『{键}』24h 内被安全识别拒绝过，跳过")
+                continue
+            保留.append(项)
+        return 保留
 
     @classmethod
     def _文本包含危险词(cls, 文本) -> str | None:
@@ -605,10 +698,12 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
                 continue
             目标货币 = 识别货币 or (货币名 if 货币名 in ("金币", "圣水") else None)
             if 优先货币 in ("金币", "圣水") and 目标货币 != 优先货币:
+                self._拒绝原因为临时 = True
                 continue
             if isinstance(资源快照, dict) and 目标货币 in ("金币", "圣水") and 识别费用 is not None:
                 当前余额 = 资源快照.get(目标货币)
                 if isinstance(当前余额, (int, float)) and 当前余额 >= 0 and 识别费用 > 当前余额:
+                    self._拒绝原因为临时 = True
                     self.上下文.置脚本状态(
                         f"夜世界城墙{目标货币}升级费用（{识别费用}）高于当前余额（{int(当前余额)}），拒绝点击避免触发宝石补足"
                     )
@@ -792,6 +887,7 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
 
         升级前等级 = self._解析城墙等级(ocr结果)
         升级前资源 = self._读取最新夜世界资源()
+        self._拒绝原因为临时 = False
         面板图像 = self._获取建造菜单最新画面()
 
         命中 = self._定位夜世界城墙安全升级按钮(
@@ -810,6 +906,10 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
                 self.上下文.置脚本状态(
                     "夜世界城墙升级按钮未通过安全识别（缺少明确货币/金额、余额不足或按钮文字），拒绝点击"
                 )
+                if getattr(self, "_拒绝原因为临时", False):
+                    self.上下文.置脚本状态("拒绝原因为余额/满仓货币不匹配（临时），不记入拒绝分组")
+                else:
+                    self._记住拒绝分组(self._本次选中分组)
             return False
 
         (点击x, 点击y), 货币名 = 命中
@@ -852,6 +952,42 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
 
     _已通过建造菜单选墙 = False
 
+    @staticmethod
+    def _解析停止阈值比例(上下文, 显式值, 满仓阈值比例) -> int:
+        """rc183：触发仍要求满仓线（默认 98%），本轮持续刷到低于停止阈值（默认 90%）。"""
+        值 = 显式值
+        if 值 is None:
+            值 = getattr(getattr(上下文, "设置", None), "夜世界刷墙停止阈值比例", 90)
+        try:
+            值 = int(值)
+        except (TypeError, ValueError):
+            值 = 90
+        try:
+            上界 = int(满仓阈值比例)
+        except (TypeError, ValueError):
+            上界 = 98
+        return max(50, min(值, 上界, 98))
+
+    def _仍高于停止阈值(self, 资源: dict) -> tuple[bool, dict]:
+        """金币/圣水任一仍不低于“参考上限×停止阈值”就继续；读数无效一律停止。"""
+        满仓状态 = 夜世界资源满仓状态(
+            资源,
+            历史峰值=self.历史峰值,
+            等级=self.大厅等级,
+            阈值比例=self.满仓阈值比例,
+        )
+        上限表 = 满仓状态.get("参考上限") or {}
+        高于 = {"金币满仓": False, "圣水满仓": False}
+        for 类型 in ("金币", "圣水"):
+            上限 = int(上限表.get(类型, 0) or 0)
+            try:
+                当前 = int(资源.get(类型, 0) or 0)
+            except (TypeError, ValueError, AttributeError):
+                当前 = 0
+            if 上限 > 0 and 当前 > 0 and 当前 >= int(上限 * self.停止阈值比例 / 100.0):
+                高于[f"{类型}满仓"] = True
+        return bool(高于["金币满仓"] or 高于["圣水满仓"]), 高于
+
     def _刷墙循环(self, 当前优先货币) -> None:
         for _轮次 in range(self.最大升级块数):
             if (
@@ -882,16 +1018,13 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
             最新资源 = self._读取最新夜世界资源()
             if 最新资源 is None:
                 break
-            满仓状态 = 夜世界资源满仓状态(
-                最新资源,
-                历史峰值=self.历史峰值,
-                等级=self.大厅等级,
-                阈值比例=self.满仓阈值比例,
-            )
-            if not 满仓状态.get("任一满仓", False):
-                self.上下文.置脚本状态("夜世界资源已降至满仓线以下，结束本轮自动刷墙")
+            仍需刷墙, 高于阈值 = self._仍高于停止阈值(最新资源)
+            if not 仍需刷墙:
+                self.上下文.置脚本状态(
+                    f"夜世界资源已降至停止阈值 {self.停止阈值比例}% 以下，结束本轮自动刷墙"
+                )
                 break
-            当前优先货币 = self._选择本轮优先货币(满仓状态)
+            当前优先货币 = self._选择本轮优先货币(高于阈值)
             if self._检查建筑大师空闲() is False:
                 break
 
