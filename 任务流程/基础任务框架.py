@@ -64,7 +64,7 @@ _部落竞赛安全输入页面 = frozenset({
     "活动弹窗", "部落竞赛面板", "部落竞赛任务详情", "主世界主页",
 })
 _部落竞赛关闭X不可绕过页面 = frozenset({
-    "选择卡片弹窗", "宝箱领奖页", "多按钮弹窗",
+    "选择卡片弹窗", "宝箱领奖页", "零食提示弹窗", "多按钮弹窗",
     "断线弹窗", "系统维护", "登录页", "模拟器桌面",
     "战斗中", "战斗过渡", "战斗结算", "战斗奖励选择",
 })
@@ -162,6 +162,28 @@ class 任务上下文:
     )
     _商店词边界英文词 = frozenset({"free", "offer", "pass", "ore"})
     无宝石商店OCR节流秒 = 2.0
+    # A3/A4：新版 2★/5★ 零食包与登录 24h 魔法零食自动生效提示弹窗词表（可通过 弹窗.json 热更新）
+    零食弹窗识别词 = (
+        "零食", "魔法零食", "零食包", "战斗糕点", "戰鬥糕點",
+        "部落城堡切片", "临时仓库", "臨時倉庫", "自动生效", "自動生效",
+        "已生效", "snack", "battlebake", "clancastlecake", "magicsnack",
+    )
+    零食弹窗安全关闭词 = (
+        "确定", "確定", "继续", "繼續", "知道了", "好的",
+        "关闭", "關閉", "ok", "continue", "close",
+    )
+    零食弹窗禁点动作词 = (
+        "使用", "立即使用", "激活", "啟用", "启用",
+        "兑换", "兌換", "领取并激活", "領取並激活",
+        "丢弃", "丟棄", "出售",
+        "use", "activate", "redeem", "sell", "discard",
+    )
+    登录零食提示关键词 = (
+        "魔法零食", "自动生效", "自動生效", "已生效",
+        "零食", "战斗糕点", "戰鬥糕點", "部落城堡切片",
+        "snack", "battlebake",
+    )
+    零食弹窗最大安全关闭次数 = 2
 
     def 请求任务计划等待(self, 秒数: float, 原因: str = "") -> None:
         """请求任务计划在本轮结束后延迟再次检查。
@@ -2879,6 +2901,197 @@ class 任务上下文:
         finally:
             self._正在清理宝箱领奖页 = False
 
+    @classmethod
+    def _解析零食提示弹窗OCR(cls, 屏幕图像, OCR结果) -> dict[str, Any]:
+        """解析新版 2★/5★ 零食包与登录 24h 自动生效提示弹窗 OCR。
+
+        硬安全红线：
+        - 命中任何宝石/购买/礼包/通行证/免费等 A2 危险词时，一律拦截拒绝点击；
+        - 硬拦截「使用/立即使用/激活/兑换/领取并激活/出售/丢弃」等消耗动作按钮；
+        - 仅允许返回右上角关闭 X 或底部居中「确定/继续/知道了/好的」安全关闭坐标。
+        """
+        from 任务流程.建筑升级.升级安全识别 import 匹配商店付费危险词, _规范文本
+
+        高, 宽 = (600, 800)
+        if isinstance(屏幕图像, np.ndarray) and 屏幕图像.ndim >= 2 and 屏幕图像.size:
+            高, 宽 = 屏幕图像.shape[:2]
+        项目 = [
+            项 for 项 in (OCR结果 or [])
+            if isinstance(项, (list, tuple)) and len(项) >= 2
+        ]
+        if not 项目:
+            return {"命中": False, "可安全关闭": False, "原因": "OCR为空", "关闭点": None}
+
+        规范文本列表 = [_规范文本(项[1]) for 项 in 项目]
+        合并文本 = "".join(规范文本列表)
+        识别词 = tuple(_规范文本(词) for 词 in (getattr(cls, "零食弹窗识别词", ()) or ()) if _规范文本(词))
+        if not any(词 in 合并文本 for 词 in 识别词):
+            return {"命中": False, "可安全关闭": False, "原因": "未命中零食弹窗特征词", "关闭点": None}
+
+        硬危险词 = (
+            "宝石", "寶石", "购买", "購買", "礼包", "禮包", "特惠",
+            "通行证", "通行證", "月卡", "充值", "儲值", "商店",
+            "免费", "免費", "加速", "补足", "補足", "重置",
+        )
+        for 文本 in 规范文本列表:
+            if not 文本:
+                continue
+            for 词 in 硬危险词:
+                规范词 = _规范文本(词)
+                if 规范词 and 规范词 in 文本:
+                    return {
+                        "命中": True,
+                        "可安全关闭": False,
+                        "原因": f"命中硬危险词:{词}",
+                        "关闭点": None,
+                    }
+            商店词 = 匹配商店付费危险词(文本)
+            if 商店词:
+                return {
+                    "命中": True,
+                    "可安全关闭": False,
+                    "原因": f"命中商店付费危险词:{商店词}",
+                    "关闭点": None,
+                }
+
+        禁点词 = tuple(_规范文本(词) for 词 in (getattr(cls, "零食弹窗禁点动作词", ()) or ()) if _规范文本(词))
+        安全词 = tuple(_规范文本(词) for 词 in (getattr(cls, "零食弹窗安全关闭词", ()) or ()) if _规范文本(词))
+
+        def _取中心(项) -> tuple[int, int] | None:
+            try:
+                框 = 项[0]
+                xs = [float(点[0]) for 点 in 框]
+                ys = [float(点[1]) for 点 in 框]
+                if not xs or not ys:
+                    return None
+                return round((min(xs) + max(xs)) / 2.0), round((min(ys) + max(ys)) / 2.0)
+            except (TypeError, ValueError, IndexError):
+                return None
+
+        禁点坐标列表 = []
+        关闭X候选 = []
+        安全按钮候选 = []
+        for 项, 文本 in zip(项目, 规范文本列表):
+            if not 文本:
+                continue
+            中心 = _取中心(项)
+            if 中心 is None:
+                continue
+            x, y = 中心
+            if any(词 in 文本 for 词 in 禁点词):
+                禁点坐标列表.append((x, y, 文本))
+                continue
+            if 文本 in {"x", "×", "✕", "✖", "关闭", "關閉"} and x >= 宽 * 0.60 and y <= 高 * 0.42:
+                关闭X候选.append((x, y))
+                continue
+            if any(词 == 文本 or (len(词) >= 2 and 词 in 文本) for 词 in 安全词) and y >= 高 * 0.48:
+                安全按钮候选.append((x, y, 文本))
+
+        def _远离禁点(x: int, y: int) -> bool:
+            return all(abs(x - 禁x) > 35 or abs(y - 禁y) > 25 for 禁x, 禁y, _ in 禁点坐标列表)
+
+        for x, y in 关闭X候选:
+            if _远离禁点(x, y):
+                return {"命中": True, "可安全关闭": True, "原因": "右上关闭X", "关闭点": (x, y)}
+        for x, y, 文本 in 安全按钮候选:
+            if _远离禁点(x, y):
+                return {"命中": True, "可安全关闭": True, "原因": f"安全关闭按钮:{文本}", "关闭点": (x, y)}
+
+        原因 = "仅检测到消耗/使用动作按钮，无安全关闭点" if 禁点坐标列表 else "未定位到明确安全关闭按钮"
+        return {"命中": True, "可安全关闭": False, "原因": 原因, "关闭点": None}
+
+    def 清理零食提示弹窗(self, 屏幕图像=None) -> bool:
+        """安全关闭新版 2★/5★ 零食包弹窗或登录 24h 魔法零食自动生效提示。
+
+        严格四重安全门：
+        1. 重入保护 + 单轮最多尝试 2 次；
+        2. 中央宝石模板零命中；
+        3. OCR 排除 A2 危险词及「使用/立即使用/激活/兑换/出售」等消耗动作；
+        4. 仅点击已定位的右上角 X 或底部「确定/继续/知道了/好的」，点击后复核弹窗消失。
+        """
+        if getattr(self, "_正在清理零食提示弹窗", False):
+            return False
+        上限 = int(getattr(self, "零食弹窗最大安全关闭次数", 2) or 2)
+        已尝试 = int(getattr(self, "_零食提示弹窗安全关闭次数", 0) or 0)
+        if 已尝试 >= 上限:
+            self.置脚本状态(f"零食提示弹窗安全关闭已达上限（{上限}次），保留当前画面")
+            return False
+        self._正在清理零食提示弹窗 = True
+        try:
+            当前图像 = 屏幕图像
+            if 当前图像 is None:
+                op = getattr(self, "op", None)
+                获取图 = getattr(op, "获取屏幕图像cv", None)
+                if callable(获取图):
+                    try:
+                        当前图像 = 获取图(0, 0, 800, 600, 强制刷新=True)
+                    except TypeError:
+                        当前图像 = 获取图(0, 0, 800, 600)
+            if not isinstance(当前图像, np.ndarray) or 当前图像.ndim < 2 or not 当前图像.size:
+                return False
+
+            检查宝石 = getattr(self, "_匹配中央宝石危险模板", None)
+            if callable(检查宝石):
+                命中说明 = 检查宝石(当前图像)
+                if 命中说明:
+                    self.置脚本状态(f"[安全拦截] 零食提示弹窗检测到中央宝石危险模板（{命中说明}），禁止点击")
+                    return False
+
+            OCR引擎 = self.获取OCR引擎()
+            OCR返回 = OCR引擎(当前图像)
+            OCR结果 = OCR返回[0] if isinstance(OCR返回, tuple) else OCR返回
+            解析 = self._解析零食提示弹窗OCR(当前图像, OCR结果)
+            if not 解析.get("命中"):
+                return False
+            if not 解析.get("可安全关闭") or 解析.get("关闭点") is None:
+                self.置脚本状态(
+                    f"[安全拦截] 零食提示弹窗拒绝点击（{解析.get('原因', '未知原因')}），保留现场"
+                )
+                return False
+
+            关闭x, 关闭y = 解析["关闭点"]
+            self._零食提示弹窗安全关闭次数 = 已尝试 + 1
+            self.置脚本状态(
+                f"检测到零食提示弹窗，执行第{self._零食提示弹窗安全关闭次数}/{上限}次安全关闭"
+                f"（{解析.get('原因')} @ {关闭x},{关闭y}）"
+            )
+            点击安全 = getattr(self, "点击已确认安全按钮", None)
+            if callable(点击安全):
+                点击结果 = 点击安全(int(关闭x), int(关闭y), 延时=500)
+            else:
+                点击结果 = self.点击(int(关闭x), int(关闭y), 延时=500, 是否精确点击=True)
+            if 点击结果 is False:
+                self.置脚本状态("零食提示弹窗安全关闭点击被安全层拒绝，保留现场")
+                return False
+
+            # 点击后用新帧复核弹窗已消失
+            op = getattr(self, "op", None)
+            获取图 = getattr(op, "获取屏幕图像cv", None)
+            if callable(获取图):
+                try:
+                    复核图像 = 获取图(0, 0, 800, 600, 强制刷新=True)
+                except TypeError:
+                    复核图像 = 获取图(0, 0, 800, 600)
+                if isinstance(复核图像, np.ndarray) and 复核图像.size:
+                    复核返回 = OCR引擎(复核图像)
+                    复核结果 = 复核返回[0] if isinstance(复核返回, tuple) else 复核返回
+                    复核解析 = self._解析零食提示弹窗OCR(复核图像, 复核结果)
+                    if not 复核解析.get("命中"):
+                        self._零食提示弹窗安全关闭次数 = 0
+                        self.置脚本状态("零食提示弹窗已安全关闭并复核消失")
+                        return True
+                    self.置脚本状态("零食提示弹窗关闭后仍未消失，停止连点")
+                    return False
+            self._零食提示弹窗安全关闭次数 = 0
+            return True
+        except Exception as 异常:
+            if self.是否内存异常(异常):
+                self.触发内存保护("清理零食提示弹窗", 异常)
+            self.置脚本状态(f"零食提示弹窗安全清理异常，禁止继续点击：{异常}")
+            return False
+        finally:
+            self._正在清理零食提示弹窗 = False
+
     def 清理敲宝箱页(self, 屏幕图像=None) -> bool:
         """在确认处于敲宝箱页时安全调用奖励宝箱开箱流程（带重入锁与次数上限）。"""
         if bool(getattr(self, "_战斗中", False)):
@@ -3906,6 +4119,9 @@ class 任务上下文:
             return True
         if 结果 is not None and 结果.页面 == "宝箱领奖页":
             self.清理宝箱领奖页(getattr(self, "_点击识别截图", None))
+            return True
+        if 结果 is not None and 结果.页面 == "零食提示弹窗":
+            self.清理零食提示弹窗(getattr(self, "_点击识别截图", None))
             return True
         if (
             not getattr(self, "_战斗中", False)

@@ -365,6 +365,30 @@ class 建造菜单公共Mixin:
         "建议升级",
         "建議升級",
     )
+    建造菜单标签标题词表 = {
+        "建筑和英雄": (
+            "建筑和英雄",
+            "建築和英雄",
+            "建筑大师",
+            "建築大師",
+            "建筑升级",
+            "建築升級",
+        ),
+        "军队升级": ("军队升级", "軍隊升級", "部队升级", "部隊升級"),
+        "英雄装备": ("英雄装备", "英雄裝備"),
+        "英雄战宠": ("英雄战宠", "英雄戰寵", "战宠", "戰寵"),
+    }
+    建造菜单非建筑标签标题词 = (
+        "军队升级",
+        "軍隊升級",
+        "部队升级",
+        "部隊升級",
+        "英雄装备",
+        "英雄裝備",
+        "英雄战宠",
+        "英雄戰寵",
+    )
+    建造菜单过滤器弹出词 = ("最低花费", "最低花費", "仅显示", "僅顯示", "筛选", "篩選")
     建造菜单确认词 = ("升级", "升級", "建筑", "建築", "金", "圣水", "聖水", "x", "×")
     建造菜单危险词 = tuple(dict.fromkeys((
         "宝石",
@@ -591,14 +615,95 @@ class 建造菜单公共Mixin:
         return 恢复
 
     @classmethod
-    def 建造菜单已确认打开(cls, ocr结果) -> bool:
-        """确认右侧“建筑和英雄”建造菜单已打开。"""
+    def _识别建造菜单当前标签(cls, ocr结果) -> str | None:
+        """从建造菜单顶部标题 OCR 识别当前所在标签。"""
+        顶部文本 = []
+        全部文本 = []
+        for 项 in (ocr结果 or []):
+            if not isinstance(项, (list, tuple)) or len(项) < 2:
+                continue
+            文本 = str(项[1] or "").replace(" ", "").strip()
+            if not 文本:
+                continue
+            全部文本.append(文本)
+            try:
+                框 = 项[0]
+                ys = [float(点[1]) for 点 in 框]
+                if ys and (min(ys) + max(ys)) / 2.0 <= 60.0:
+                    顶部文本.append(文本)
+            except (TypeError, ValueError, IndexError):
+                顶部文本.append(文本)
+        for 候选列表 in (顶部文本, 全部文本):
+            for 标签名, 关键词组 in cls.建造菜单标签标题词表.items():
+                if any(词 in 文本 for 文本 in 候选列表 for 词 in 关键词组):
+                    return 标签名
+        return None
+
+    @classmethod
+    def _确认建造菜单目标标签(cls, ocr结果, 预期标签: str = "建筑和英雄") -> bool:
+        """确认建造菜单正停在指定目标标签，绝不把军队升级/英雄装备/战宠误当建筑列表。"""
+        当前标签 = cls._识别建造菜单当前标签(ocr结果)
+        if 当前标签 is not None:
+            return 当前标签 == 预期标签
+        if 预期标签 != "建筑和英雄":
+            return False
+        return cls.建造菜单已确认打开(ocr结果)
+
+    @classmethod
+    def _建造菜单过滤器已激活(cls, 屏幕图像=None, ocr结果=None) -> bool:
+        """检测建造菜单过滤器是否处于激活态或弹出筛选框（S04 灰态 S≈22，S05 橙金态 orange≈0.67）。"""
+        for 项 in (ocr结果 or []):
+            if not isinstance(项, (list, tuple)) or len(项) < 2:
+                continue
+            文本 = str(项[1] or "").replace(" ", "")
+            if any(词 in 文本 for 词 in cls.建造菜单过滤器弹出词):
+                return True
+        if not isinstance(屏幕图像, np.ndarray) or 屏幕图像.ndim < 3 or 屏幕图像.size == 0:
+            return False
+        高, 宽 = 屏幕图像.shape[:2]
+        if 高 < 40 or 宽 < 635:
+            return False
+        from 任务流程.世界跳转.新版界面坐标 import 建造菜单过滤器按钮区域, 锚定
+
+        左, 上, 右, 下 = 锚定(建造菜单过滤器按钮区域)
+        左 = max(0, min(宽 - 1, int(左)))
+        上 = max(0, min(高 - 1, int(上)))
+        右 = max(左 + 1, min(宽, int(右)))
+        下 = max(上 + 1, min(高, int(下)))
+        roi = 屏幕图像[上:下, 左:右]
+        if roi.size == 0:
+            return False
+        hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+        橙金占比 = float(((hsv[:, :, 0] <= 28) & (hsv[:, :, 1] >= 100) & (hsv[:, :, 2] >= 100)).mean())
+        return 橙金占比 >= 0.25
+
+    @classmethod
+    def _建造菜单任意标签已打开(cls, ocr结果) -> bool:
+        """任一建造菜单标签（含建筑/军队升级/英雄装备/英雄战宠）已打开即返回 True。"""
+        if cls._识别建造菜单当前标签(ocr结果) is not None:
+            return True
+        return cls.建造菜单已确认打开(ocr结果)
+
+    @classmethod
+    def 建造菜单已确认打开(cls, ocr结果, *, 预期标签: str = "建筑和英雄") -> bool:
+        """确认右侧建造菜单已打开且停在目标标签（默认“建筑和英雄”）。"""
         文本列表 = [
             str(项[1] or "").replace(" ", "")
             for 项 in (ocr结果 or [])
             if isinstance(项, (list, tuple)) and len(项) >= 2
         ]
         if not 文本列表:
+            return False
+        当前标签 = cls._识别建造菜单当前标签(ocr结果)
+        if 当前标签 is not None:
+            return 当前标签 == 预期标签
+        if 预期标签 != "建筑和英雄":
+            return False
+        if any(
+            非建筑词 in 文本
+            for 文本 in 文本列表
+            for 非建筑词 in cls.建造菜单非建筑标签标题词
+        ):
             return False
         if any(
             标题 in 文本
@@ -614,6 +719,55 @@ class 建造菜单公共Mixin:
             for 文本 in 文本列表
             for 关键词 in cls.建造菜单确认词
         )
+
+    def _公共_打开建造菜单并切换标签(
+        self,
+        上下文,
+        目标标签: str,
+        *,
+        夜世界: bool = False,
+        识别函数=None,
+    ) -> tuple[bool, list]:
+        """共享入口：打开建造菜单、排除中断/危险词并切换至指定标签。"""
+        from 任务流程.世界跳转.新版界面坐标 import 主世界建造菜单, 获取建造菜单标签坐标, 锚定
+
+        self._公共_重置建造菜单中断()
+        按钮点 = 锚定(主世界建造菜单)
+        if 上下文.点击(按钮点[0], 按钮点[1], 延时=900, 是否精确点击=True) is False:
+            return False, []
+        if self._公共_检测建造菜单中断弹窗(上下文):
+            return False, []
+        读取 = 识别函数 if callable(识别函数) else (lambda: self._公共_识别建造菜单(上下文))
+        try:
+            结果 = 读取()
+        except Exception:
+            self._公共_关闭建造菜单(上下文)
+            return False, []
+        if not self._建造菜单任意标签已打开(结果):
+            return False, []
+        if self._公共_包含危险词(结果):
+            self._公共_关闭建造菜单(上下文)
+            return False, []
+        if self._确认建造菜单目标标签(结果, 目标标签):
+            return True, list(结果 or [])
+        标签点 = 获取建造菜单标签坐标(目标标签, 夜世界=夜世界)
+        if 标签点 is None:
+            self._公共_关闭建造菜单(上下文)
+            return False, []
+        if 上下文.点击(标签点[0], 标签点[1], 延时=700, 是否精确点击=True) is False:
+            self._公共_关闭建造菜单(上下文)
+            return False, []
+        if self._公共_检测建造菜单中断弹窗(上下文):
+            return False, []
+        try:
+            结果 = 读取()
+        except Exception:
+            self._公共_关闭建造菜单(上下文)
+            return False, []
+        if self._公共_包含危险词(结果) or not self._确认建造菜单目标标签(结果, 目标标签):
+            self._公共_关闭建造菜单(上下文)
+            return False, []
+        return True, list(结果 or [])
 
     @staticmethod
     def _查找建造菜单关闭X(ocr结果) -> tuple[int, int] | None:
@@ -703,7 +857,7 @@ class 建造菜单公共Mixin:
                 结果 = self._公共_识别建造菜单(上下文)
         except Exception:
             return
-        if not self.建造菜单已确认打开(结果):
+        if not self._建造菜单任意标签已打开(结果):
             return
         定位关闭点 = getattr(self, "_定位建造菜单关闭点", None)
         if callable(定位关闭点):

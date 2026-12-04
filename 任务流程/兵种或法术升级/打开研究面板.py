@@ -43,6 +43,113 @@ class 打开研究面板任务(基础任务):
     # 目标页误判为失败。确认窗口有界且只做 OCR，不在等待期间发送任何
     # 额外输入，避免把转场帧点击到商店或宝石区域。
     研究面板确认等待秒 = 3.0
+    优先建造菜单入口 = True
+
+    def _通过建造菜单打开研究入口(self) -> str:
+        """优先通过新版建造菜单「军队升级」标签检查实验室空闲并进入研究面板。
+
+        返回：
+        - ``"已打开"``：已确认进入研究目标选择页；
+        - ``"忙碌"``：已从「军队升级」标签确认实验室无可用槽位（或仅哥布林槽），无需回退地图扫描；
+        - ``"回退"``：建造菜单未确认或未打开目标页，已安全关闭建造菜单，交给原地图路径回退。
+        """
+        if not bool(getattr(self, "优先建造菜单入口", True)):
+            return "回退"
+        if not callable(getattr(self.上下文, "点击", None)):
+            return "回退"
+        op = getattr(self.上下文, "op", None)
+        if op is None or not callable(getattr(op, "获取屏幕图像cv", None)):
+            return "回退"
+        from 任务流程.世界跳转.新版界面坐标 import 建造菜单军队升级计数区域, 锚定
+        from 任务流程.建造菜单公共 import 建造菜单公共Mixin
+
+        菜单助手 = getattr(self, "_建造菜单助手", None)
+        if 菜单助手 is None:
+            菜单助手 = 建造菜单公共Mixin()
+            self._建造菜单助手 = 菜单助手
+        打开函数 = getattr(self, "_公共_打开建造菜单并切换标签", None)
+        if not callable(打开函数):
+            打开函数 = 菜单助手._公共_打开建造菜单并切换标签
+        关闭函数 = getattr(self, "_公共_关闭建造菜单", None)
+        if not callable(关闭函数):
+            关闭函数 = 菜单助手._公共_关闭建造菜单
+        打开成功, 菜单结果 = 打开函数(
+            self.上下文,
+            "军队升级",
+            夜世界=False,
+            识别函数=lambda: self.执行OCR识别(菜单助手.建造菜单区域),
+        )
+        if not 打开成功:
+            return "回退"
+        try:
+            计数区域 = 锚定(建造菜单军队升级计数区域)
+            计数结果 = self.执行OCR识别(计数区域)
+            空闲位置, 可同时研究总数 = self.解析实验室计数(计数结果)
+            if 空闲位置 == 0:
+                self.上下文.置脚本状态(f"建造菜单军队升级确认实验室忙碌：({空闲位置}/{可同时研究总数})")
+                关闭函数(self.上下文, ESC说明="关闭建造菜单(实验室忙碌)")
+                return "忙碌"
+            if 可同时研究总数 == 2 and 空闲位置 == 1:
+                self.上下文.置脚本状态("建造菜单军队升级确认仅哥布林槽位(1/2)，实际不可用")
+                关闭函数(self.上下文, ESC说明="关闭建造菜单(哥布林槽位)")
+                return "忙碌"
+        except Exception:
+            # 计数徽章未清晰读出时，若列表顶部已有明确倒计时条（如 `1天12小时`），仍交由地图回退复核
+            pass
+
+        候选点 = self._定位建造菜单首个安全研究条目(菜单结果)
+        if 候选点 is None:
+            关闭函数(self.上下文, ESC说明="关闭建造菜单(无研究条目)")
+            return "回退"
+        setattr(self.上下文, "_研究面板已确认", True)
+        if self.上下文.点击(候选点[0], 候选点[1], 延时=450, 是否精确点击=True) is False:
+            setattr(self.上下文, "_研究面板已确认", False)
+            关闭函数(self.上下文, ESC说明="关闭建造菜单(研究条目被拦截)")
+            return "回退"
+        if self._等待研究面板确认():
+            self.上下文.置脚本状态("已通过建造菜单「军队升级」标签打开研究面板")
+            return "已打开"
+        # 点条目后可能先选中了地图上的实验室建筑，尝试再点底部研究按钮
+        研究位置 = self._查找选中实验室研究按钮()
+        if 研究位置 is not None:
+            if self.上下文.点击(*map(round, 研究位置), 延时=350, 是否精确点击=True) is not False:
+                if self._等待研究面板确认():
+                    self.上下文.置脚本状态("已通过建造菜单「军队升级」跳转实验室并打开研究面板")
+                    return "已打开"
+        setattr(self.上下文, "_研究面板已确认", False)
+        关闭函数(self.上下文, ESC说明="关闭建造菜单(研究页未确认)")
+        return "回退"
+
+    @classmethod
+    def _定位建造菜单首个安全研究条目(cls, ocr结果) -> tuple[int, int] | None:
+        """从「军队升级」标签列表中选取首个不含危险词的普通研究条目坐标。"""
+        from 任务流程.建造菜单公共 import 建造菜单公共Mixin
+
+        忽略词 = (
+            "军队升级", "軍隊升級", "建议升级", "建議升級",
+            "其他升级", "其他升級", "x", "×", "✕", "✖",
+        )
+        for 项 in ocr结果 or []:
+            if not isinstance(项, (list, tuple)) or len(项) < 2:
+                continue
+            文本 = str(项[1] or "").replace(" ", "").strip()
+            if not 文本 or 文本.lower() in 忽略词 or any(词 in 文本 for 词 in 忽略词[:6]):
+                continue
+            if 建造菜单公共Mixin._公共_文本包含危险词(文本):
+                continue
+            if re.fullmatch(r"[\d,/]+", 文本) or re.search(r"(天|小时|小時|分钟|分鐘|秒)", 文本):
+                continue
+            try:
+                框 = 项[0]
+                xs = [float(点[0]) for 点 in 框]
+                ys = [float(点[1]) for 点 in 框]
+                cx = round((min(xs) + max(xs)) / 2.0)
+                cy = round((min(ys) + max(ys)) / 2.0)
+            except (TypeError, ValueError, IndexError):
+                continue
+            if 595 <= cx <= 765 and 85 <= cy <= 510:
+                return cx, cy
+        return None
 
     def 执行(self) -> bool:
         try:
@@ -58,6 +165,11 @@ class 打开研究面板任务(基础任务):
                 self.上下文.置脚本状态(
                     "研究任务开始前未能安全关闭普通建筑详情，禁止扫描实验室"
                 )
+                return False
+            菜单入口 = self._通过建造菜单打开研究入口()
+            if 菜单入口 == "已打开":
+                return True
+            if 菜单入口 == "忙碌":
                 return False
             if self._检查实验室是否空闲():
                 return self._打开研究入口()

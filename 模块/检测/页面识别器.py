@@ -1933,8 +1933,13 @@ class 页面识别器:
             return None
 
         if "已收到" in 合并文字 and "胜利之星" in 合并文字:
+            禁点词 = (
+                "使用", "立即使用", "激活", "启用", "兑换", "领取并激活",
+                "出售", "丢弃", "购买", "宝石", "通行证", "免费",
+                "use", "activate", "redeem", "sell",
+            )
             for 项, 文本 in zip(项目, 文字):
-                if "领取" not in 文本:
+                if "领取" not in 文本 or any(词 in 文本 for 词 in 禁点词):
                     continue
                 中心 = self._OCR框中心(项)
                 if 中心 is None:
@@ -1942,6 +1947,40 @@ class 页面识别器:
                 x, y = 中心
                 if 宽 * 0.35 <= x <= 宽 * 0.70 and 高 * 0.68 <= y <= 高 * 0.90:
                     return "领取", 中心
+            return None
+
+        # A3：新版 2★（Battle Bake / 战斗糕点）与 5★（满额掠夺 + 零食包）弹窗安全关闭：
+        # 严格拦截任何「使用/激活/兑换/出售/购买/宝石/通行证/免费」按钮，仅返回安全关闭 X 或确定/继续。
+        零食特征词 = (
+            "零食", "零食包", "魔法零食", "战斗糕点", "部落城堡切片",
+            "临时仓库", "battlebake", "snack", "clancastlecake",
+        )
+        if any(词 in 合并文字 for 词 in 零食特征词):
+            硬危险词 = (
+                "宝石", "购买", "礼包", "特惠", "通行证", "月卡",
+                "充值", "商店", "免费", "加速", "补足", "重置",
+            )
+            if any(词 in 合并文字 for 词 in 硬危险词):
+                return None
+            消耗禁点词 = (
+                "使用", "立即使用", "激活", "启用", "兑换", "领取并激活",
+                "出售", "丢弃", "use", "activate", "redeem", "sell", "discard",
+            )
+            安全关闭词 = ("确定", "继续", "知道了", "好的", "关闭", "ok", "continue", "close")
+            for 项, 文本 in zip(项目, 文字):
+                if any(词 in 文本 for 词 in 消耗禁点词):
+                    continue
+                if 文本 in {"x", "×", "✕", "✖", "关闭"}:
+                    中心 = self._OCR框中心(项)
+                    if 中心 is not None and 中心[0] >= 宽 * 0.60 and 中心[1] <= 高 * 0.42:
+                        return "安全关闭零食弹窗", 中心
+            for 项, 文本 in zip(项目, 文字):
+                if any(词 in 文本 for 词 in 消耗禁点词):
+                    continue
+                if any(词 == 文本 or (len(词) >= 2 and 词 in 文本) for 词 in 安全关闭词):
+                    中心 = self._OCR框中心(项)
+                    if 中心 is not None and 中心[1] >= 高 * 0.48:
+                        return "安全关闭零食弹窗", 中心
             return None
 
         if 奖励动画处理中:
