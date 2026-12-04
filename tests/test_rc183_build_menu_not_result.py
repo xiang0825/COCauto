@@ -49,5 +49,60 @@ class 建造菜单选墙帧不是结算页测试(unittest.TestCase):
         self.assertNotEqual(结果.页面, "建造菜单候选")
 
 
+class 启动时残留建造菜单测试(unittest.TestCase):
+    """rc183 实机：刷墙中止后建造菜单残留，旧登录检测等满 200 秒超时停机。"""
+
+    def _任务(self):
+        import threading
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        from 任务流程.检测游戏登录状态 import 检测游戏登录状态任务
+
+        任务 = 检测游戏登录状态任务.__new__(检测游戏登录状态任务)
+        任务.上下文 = SimpleNamespace(
+            停止事件=threading.Event(), 置脚本状态=Mock(), 点击=Mock(return_value=True)
+        )
+        任务._启动建造菜单关闭次数 = 0
+        return 任务
+
+    def test_已确认建造菜单只点右上角关闭X且最多两次(self):
+        from types import SimpleNamespace
+
+        图 = cv2.imread(str(夹具 / 实机帧[0]))
+        任务 = self._任务()
+        页 = SimpleNamespace(页面="建造菜单展开")
+        self.assertTrue(任务._启动阶段处理建造菜单(图, 页))
+        x, y = 任务.上下文.点击.call_args.args[:2]
+        self.assertTrue(775 <= x <= 797 and 6 <= y <= 33, (x, y))
+        self.assertTrue(任务._启动阶段处理建造菜单(图, 页))
+        self.assertFalse(任务._启动阶段处理建造菜单(图, 页))
+        self.assertEqual(任务.上下文.点击.call_count, 2)
+
+    def test_其它页面或无关闭X时不点击(self):
+        from types import SimpleNamespace
+
+        import numpy as np
+
+        任务 = self._任务()
+        图 = cv2.imread(str(夹具 / 实机帧[0]))
+        self.assertFalse(任务._启动阶段处理建造菜单(图, SimpleNamespace(页面="主世界主页")))
+        self.assertFalse(
+            任务._启动阶段处理建造菜单(
+                np.zeros((600, 800, 3), np.uint8), SimpleNamespace(页面="建造菜单展开")
+            )
+        )
+        任务.上下文.点击.assert_not_called()
+
+    def test_停止事件置位时不点击(self):
+        from types import SimpleNamespace
+
+        任务 = self._任务()
+        任务.上下文.停止事件.set()
+        图 = cv2.imread(str(夹具 / 实机帧[0]))
+        self.assertTrue(任务._启动阶段处理建造菜单(图, SimpleNamespace(页面="建造菜单展开")))
+        任务.上下文.点击.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
