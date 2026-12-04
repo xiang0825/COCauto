@@ -116,3 +116,57 @@ class 入口匹配等待测试(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class 下一个按钮匹配等待测试(unittest.TestCase):
+    """点“下一个”后服务器匹配慢：等待下一个按钮不能 30 秒就判失败转待命。"""
+
+    def _运行(self, 云层帧数, 之后出现按钮=True):
+        from 任务流程.主世界打鱼 import 搜索敌人 as 模块
+        任务 = 模块.搜索目标敌人任务.__new__(模块.搜索目标敌人任务)
+        任务.模板识别 = Mock()
+        云层 = _图("cloud_search_magnifier_only_rc182.jpg")
+        黑 = np.zeros((600, 800, 3), dtype=np.uint8)
+        时钟 = [1000.0]
+        计数 = [0]
+
+        def 截图(*_a, **_k):
+            计数[0] += 1
+            return 云层 if 计数[0] <= 云层帧数 else 黑
+
+        def 延时(毫秒):
+            时钟[0] += 毫秒 / 1000.0 + 1.0
+
+        def 查找(*_a, **_k):
+            if 之后出现按钮 and 计数[0] > 云层帧数:
+                return True, None, "模板下一个.bmp", 0.9
+            return False, None, "", 0.0
+
+        上下文 = SimpleNamespace(
+            op=SimpleNamespace(获取屏幕图像cv=Mock(side_effect=截图)),
+            置脚本状态=Mock(),
+            脚本延时=Mock(side_effect=延时),
+            点击=Mock(),
+        )
+        with patch.object(模块.time, "time", side_effect=lambda: 时钟[0]), \
+                patch.object(模块.搜索页面识别器, "查找下一个按钮", side_effect=查找), \
+                patch.object(模块.搜索页面识别器, "按钮证据可信", return_value=True):
+            结果 = 任务.等待下一个按钮出现(上下文)
+        return 结果, 上下文, 时钟[0] - 1000.0
+
+    def test_匹配页超过30秒时延长等待并在按钮出现后确认(self):
+        结果, 上下文, 用时 = self._运行(云层帧数=50)  # 约 75 秒云层
+        self.assertTrue(结果)
+        self.assertGreater(用时, 30.0)
+        上下文.点击.assert_not_called()
+
+    def test_一直在匹配页时总等待有上限(self):
+        from 任务流程.主世界打鱼.搜索敌人 import 搜索目标敌人任务
+        结果, _, 用时 = self._运行(云层帧数=10_000, 之后出现按钮=False)
+        self.assertFalse(结果)
+        self.assertLess(用时, 搜索目标敌人任务.匹配等待最长秒 + 30.0)
+
+    def test_非匹配页仍按30秒超时(self):
+        结果, _, 用时 = self._运行(云层帧数=0, 之后出现按钮=False)
+        self.assertFalse(结果)
+        self.assertLess(用时, 35.0)
