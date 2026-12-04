@@ -132,6 +132,100 @@ class 夜世界20统计口径测试(unittest.TestCase):
         self.assertEqual(今日.胜, 1)
         self.assertEqual(今日.负, 1)
 
+    def test_夜世界双阶段真实样本200回放落入6星及单双阶段星数折算(self):
+        import cv2
+        from 模块.检测.OCR识别器 import 安全OCR引擎
+
+        样本路径 = Path(__file__).resolve().parent / "回放样本" / "night_200_result_20261127_195602.png"
+        原图 = cv2.imdecode(np.fromfile(str(样本路径), dtype=np.uint8), cv2.IMREAD_COLOR)
+        self.assertIsNotNone(原图)
+        if 原图.shape[:2] != (600, 800):
+            原图 = cv2.resize(原图, (800, 600), interpolation=cv2.INTER_AREA)
+
+        # 走真实 OCR + 识别结算帧 + 识别星数 + 记录战斗结果完整链路
+        任务 = 等待战斗结束并回营任务.__new__(等待战斗结束并回营任务)
+        任务.ocr引擎 = 安全OCR引擎()
+        任务._画面仍在战斗 = Mock(return_value=False)
+        任务.保存战斗结果截图 = Mock()
+        任务.更新战斗学习 = Mock(return_value={})
+        任务.生成战斗诊断 = Mock(return_value="夜世界200%真实回放")
+        上下文 = SimpleNamespace(
+            数据库=self.库,
+            机器人标志=self.机器人,
+            置脚本状态=Mock(),
+            本场实时摧毁率=40,
+            本场最高实时摧毁率=40,
+            本场目标战利品={},
+            英雄技能状态={},
+        )
+        self.assertTrue(
+            任务.记录战斗结果(上下文, 原图, 结算页已复核=True, 战斗世界="夜世界")
+        )
+
+        最新 = self.库.获取最新完整状态(self.机器人).状态数据["夜世界战斗胜率"]
+        self.assertEqual(最新["最近摧毁率"], 200)
+        self.assertEqual(最新["最近星数"], 6)
+        self.assertEqual(最新["星数分布"]["6"], 1)
+        self.assertEqual(最新["摧毁率分布"]["200%"], 1)
+
+        # 补充验证 101~199% 单阶段识别 1/2 银星折算为 4/5★，以及 <=100% 保持 0~3★
+        帧 = np.zeros((600, 800, 3), dtype=np.uint8)
+        for 识别星数, 摧毁率, 期望星数 in [
+            (1, 150, 4),
+            (2, 180, 5),
+            (2, 88, 2),
+            (3, 100, 3),
+        ]:
+            t, c = self._构造任务与上下文(识别星数, 摧毁率, "未知")
+            self.assertTrue(
+                t.记录战斗结果(c, 帧, 结算页已复核=True, 战斗世界="夜世界")
+            )
+            状态 = self.库.获取最新完整状态(self.机器人).状态数据["夜世界战斗胜率"]
+            self.assertEqual(状态["最近星数"], 期望星数)
+
+        最终 = self.库.获取最新完整状态(self.机器人).状态数据["夜世界战斗胜率"]
+        self.assertEqual(最终["星数分布"]["6"], 1)
+        self.assertEqual(最终["星数分布"]["5"], 1)
+        self.assertEqual(最终["星数分布"]["4"], 1)
+        self.assertEqual(最终["星数分布"]["3"], 1)
+        self.assertEqual(最终["星数分布"]["2"], 1)
+        self.assertEqual(最终["摧毁率分布"]["200%"], 1)
+        self.assertEqual(最终["摧毁率分布"]["101-199%"], 2)
+        self.assertEqual(最终["摧毁率分布"]["100%"], 1)
+        self.assertEqual(最终["摧毁率分布"]["50-99%"], 1)
+
+    def test_旧库夜世界战斗胜率迁移后首场均值不爆表(self):
+        # 预置旧版夜世界战斗胜率（有累计星数/累计摧毁率/识别场次，但无分布字段与新口径）
+        self.库.更新状态(
+            self.机器人,
+            "夜世界战斗胜率",
+            {
+                "完成场次": 10,
+                "识别场次": 10,
+                "胜场": 8,
+                "负场": 2,
+                "累计星数": 20,
+                "累计摧毁率": 950,
+            },
+        )
+        帧 = np.zeros((600, 800, 3), dtype=np.uint8)
+        任务, 上下文 = self._构造任务与上下文(2, 70, "未知")
+        self.assertTrue(
+            任务.记录战斗结果(上下文, 帧, 结算页已复核=True, 战斗世界="夜世界")
+        )
+
+        最新 = self.库.获取最新完整状态(self.机器人).状态数据["夜世界战斗胜率"]
+        self.assertEqual(最新["统计口径"], "夜世界2.0星数摧毁率")
+        self.assertTrue(0.0 <= 最新["平均星数"] <= 6.0, 最新["平均星数"])
+        self.assertTrue(0.0 <= 最新["平均摧毁率"] <= 200.0, 最新["平均摧毁率"])
+        self.assertEqual(最新["平均星数"], 2.0)
+        self.assertEqual(最新["平均摧毁率"], 70.0)
+        self.assertEqual(最新["星数分布"]["2"], 1)
+        self.assertEqual(最新["摧毁率分布"]["50-99%"], 1)
+        self.assertEqual(最新["旧口径迁移记录"]["识别场次"], 10)
+        self.assertEqual(最新["旧口径迁移记录"]["累计星数"], 20)
+        self.assertEqual(最新["旧口径迁移记录"]["累计摧毁率"], 950)
+
 
 if __name__ == "__main__":
     unittest.main()

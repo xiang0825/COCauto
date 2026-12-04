@@ -29,6 +29,7 @@ class 截图存储瘦身与满额停写测试(unittest.TestCase):
     def setUp(self):
         异常留证._上次留证.clear()
         异常留证._已提示容量上限目录.clear()
+        异常留证.失效目录字节缓存()
 
     def _构造上下文(self):
         上下文 = 任务上下文.__new__(任务上下文)
@@ -168,6 +169,102 @@ class 截图存储瘦身与满额停写测试(unittest.TestCase):
             self.assertIn("standby_20261203_230000_001_0001.png", 文件名列表)
             self.assertIn("standby_20261204_080000_001_0002.jpg", 文件名列表)
             self.assertIn("night_下兵_20261204_080500_001.jpg", 文件名列表)
+
+    def test_异常现场超容量且超份数时先轮转再判容量不永久锁死(self):
+        图 = _生成纹理图(120, 160)
+        with tempfile.TemporaryDirectory() as 临时目录:
+            根 = Path(临时目录)
+            # 预置 3 份旧 PNG（每份 450KB，共 1.35MB > 1.0MB 上限），保留份数为 2
+            for 序号 in (1, 2, 3):
+                旧目录 = 根 / "异常现场" / f"20261203_01010{序号}_001_旧异常"
+                旧目录.mkdir(parents=True)
+                (旧目录 / "当前.png").write_bytes(b"P" * 450_000)
+
+            日志记录: list[str] = []
+            新目录 = 异常留证.写入异常现场(
+                "20261204_080000_001_新异常",
+                "新异常",
+                "先轮转再判容量",
+                当前图像=图,
+                根目录=根,
+                保留份数=2,
+                容量上限MB=1.0,
+                日志回调=日志记录.append,
+            )
+            self.assertIsNotNone(新目录)
+            self.assertTrue((新目录 / "当前.jpg").is_file())
+            剩余 = 异常留证.列出留证目录(根)
+            self.assertEqual(len(剩余), 2)
+            self.assertIn(新目录, 剩余)
+            self.assertEqual(日志记录, [])
+
+    def test_机器人留证入口传日志回调满额停写必有日志提示(self):
+        from unittest.mock import patch
+        from 数据库.任务数据库 import 任务数据库
+        from 线程.自动化机器人 import 自动化机器人
+
+        图 = _生成纹理图(120, 160)
+        with tempfile.TemporaryDirectory() as 临时目录:
+            根 = Path(临时目录)
+            旧子目录 = 根 / "异常现场" / "20261203_010101_001_旧异常"
+            旧子目录.mkdir(parents=True)
+            (旧子目录 / "当前.png").write_bytes(b"X" * 1_200_000)
+
+            机器人 = 自动化机器人.__new__(自动化机器人)
+            机器人.机器人标志 = "robot_cb"
+            机器人.数据库 = SimpleNamespace(
+                文件路径=任务数据库.默认数据库路径(),
+                获取机器人设置=lambda _标志: SimpleNamespace(异常现场保留份数=30),
+                查询日志历史=lambda _标志, 最大条数=40: [],
+            )
+            机器人.记录日志 = Mock()
+
+            原写入 = 异常留证.写入异常现场
+
+            def 代理写入(*args, **kwargs):
+                kwargs["根目录"] = 根
+                kwargs["容量上限MB"] = 1.0
+                return 原写入(*args, **kwargs)
+
+            with patch.object(异常留证, "写入异常现场", side_effect=代理写入):
+                已入队 = 机器人.保存异常现场("未知页面", "容量超限日志回调验证", 当前图像=图)
+                self.assertTrue(已入队)
+                self.assertTrue(异常留证.等待后台空闲(5.0))
+
+            停写日志 = [
+                str(c.args[0])
+                for c in 机器人.记录日志.call_args_list
+                if "总容量已达上限" in str(c.args[0])
+            ]
+            self.assertEqual(len(停写日志), 1)
+            self.assertIn("未删除任何旧图", 停写日志[0])
+
+    def test_异常现场连续写入仅首次全扫目录后续走缓存增量更新(self):
+        from unittest.mock import patch
+
+        图 = _生成纹理图(120, 160)
+        with tempfile.TemporaryDirectory() as 临时目录:
+            根 = Path(临时目录)
+            原扫描 = 异常留证.计算目录总字节数
+            with patch.object(异常留证, "计算目录总字节数", wraps=原扫描) as 扫描监听:
+                for i in range(4):
+                    目录 = 异常留证.写入异常现场(
+                        f"20261204_08000{i}_001_缓存测试",
+                        "缓存测试",
+                        f"第{i + 1}次",
+                        当前图像=图,
+                        根目录=根,
+                        保留份数=30,
+                        容量上限MB=150.0,
+                    )
+                    self.assertIsNotNone(目录)
+                # 连续 4 次写入（无轮转删除），仅首次查询触发 1 次全目录扫描
+                self.assertEqual(扫描监听.call_count, 1)
+
+            异常根 = 异常留证.异常现场根目录(根)
+            缓存值 = 异常留证.获取目录总字节数(异常根)
+            实际值 = 原扫描(异常根)
+            self.assertEqual(缓存值, 实际值)
 
 
 if __name__ == "__main__":

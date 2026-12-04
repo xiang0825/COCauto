@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from 应用.过夜早报 import (
     生成过夜早报,
     落盘过夜早报,
+    保存过夜早报文件,
     格式化早报摘要行,
     早报文件路径,
 )
@@ -139,12 +140,12 @@ class 过夜早报测试(unittest.TestCase):
         # 07:00 未到 07:30，不自动生成
         早 = _时间戳("2026-12-04 07:00:00")
         self.assertFalse(机器人._检查晨间自动早报(上下文, 现在=早, 数据根目录=self.根))
-        self.assertFalse(早报文件路径("2026-12-04", 数据根目录=self.根).exists())
+        self.assertFalse(早报文件路径("2026-12-04", self.机器人, 数据根目录=self.根).exists())
 
         # 07:35 首次检查自动生成并落盘
         晨1 = _时间戳("2026-12-04 07:35:00")
         self.assertTrue(机器人._检查晨间自动早报(上下文, 现在=晨1, 数据根目录=self.根))
-        当日文件 = 早报文件路径("2026-12-04", 数据根目录=self.根)
+        当日文件 = 早报文件路径("2026-12-04", self.机器人, 数据根目录=self.根)
         self.assertTrue(当日文件.is_file())
         self.assertIn("COCauto 过夜挂机早报（2026-12-04）", 当日文件.read_text(encoding="utf-8"))
 
@@ -159,6 +160,82 @@ class 过夜早报测试(unittest.TestCase):
         # 历史早报文件 100% 保留，绝不删除
         self.assertTrue(历史文件.is_file())
         self.assertEqual(历史文件.read_text(encoding="utf-8"), 历史内容)
+
+    def test_不同机器人同日生成早报文件名隔离且互不覆盖(self):
+        现在 = _时间戳("2026-12-04 08:00:00")
+        _, 路径1 = 落盘过夜早报(
+            self.库, "robot_alpha", 现在=现在, 触发原因="晨间定时汇总", 数据根目录=self.根
+        )
+        _, 路径2 = 落盘过夜早报(
+            self.库, "robot/beta:2", 现在=现在, 触发原因="晨间定时汇总", 数据根目录=self.根
+        )
+        self.assertIsNotNone(路径1)
+        self.assertIsNotNone(路径2)
+        self.assertNotEqual(路径1, 路径2)
+        self.assertEqual(路径1.parent, self.根 / "早报")
+        self.assertEqual(路径2.parent, self.根 / "早报")
+        self.assertIn("robot_alpha", 路径1.name)
+        self.assertIn("robot_beta_2", 路径2.name)
+        self.assertIn("robot_alpha", 路径1.read_text(encoding="utf-8"))
+        self.assertIn("robot/beta:2", 路径2.read_text(encoding="utf-8"))
+
+    def test_同机器人同日文件已存在时绝不覆盖原文件(self):
+        现在 = _时间戳("2026-12-04 08:00:00")
+        目标 = 早报文件路径("2026-12-04", self.机器人, 数据根目录=self.根)
+        目标.parent.mkdir(parents=True, exist_ok=True)
+        原内容 = "# 已有早报绝不可覆盖\n"
+        目标.write_text(原内容, encoding="utf-8")
+
+        早报 = 生成过夜早报(self.库, self.机器人, 现在=现在, 触发原因="手动触发")
+        # 存在时跳过=True：返回原路径且原内容零修改
+        跳过路径 = 保存过夜早报文件(早报, 数据根目录=self.根, 存在时跳过=True)
+        self.assertEqual(跳过路径, 目标)
+        self.assertEqual(目标.read_text(encoding="utf-8"), 原内容)
+
+        # 存在时跳过=False：写入不冲突后缀新文件，原文件内容仍零修改
+        新路径 = 保存过夜早报文件(早报, 数据根目录=self.根, 存在时跳过=False)
+        self.assertNotEqual(新路径, 目标)
+        self.assertTrue(新路径.name.endswith("_2.md"))
+        self.assertTrue(新路径.is_file())
+        self.assertEqual(目标.read_text(encoding="utf-8"), 原内容)
+
+    def test_凌晨自动休息不占0730晨间早报去重名额(self):
+        机器人 = 自动化机器人.__new__(自动化机器人)
+        机器人.机器人标志 = self.机器人
+        机器人.数据库 = self.库
+        上下文 = SimpleNamespace(数据库=self.库, 机器人标志=self.机器人)
+
+        # 02:30 自动休息触发生成早报
+        凌晨 = _时间戳("2026-12-04 02:30:00")
+        休息结果, 休息路径 = 机器人._生成并落盘过夜早报(
+            上下文,
+            "进入自动休息窗口",
+            现在=凌晨,
+            按日去重=True,
+            数据根目录=self.根,
+        )
+        self.assertIsNotNone(休息结果)
+        self.assertIsNotNone(休息路径)
+        self.assertTrue(休息路径.is_file())
+        休息内容 = 休息路径.read_text(encoding="utf-8")
+
+        # 当天 07:35 晨间定时检查仍应正常生成并落盘（绝不跳过、绝不覆盖 02:30 文件）
+        晨1 = _时间戳("2026-12-04 07:35:00")
+        self.assertTrue(机器人._检查晨间自动早报(上下文, 现在=晨1, 数据根目录=self.根))
+        早报文件们 = sorted((self.根 / "早报").glob("morning_report_2026-12-04_*.md"))
+        self.assertEqual(len(早报文件们), 2)
+        self.assertEqual(休息路径.read_text(encoding="utf-8"), 休息内容)
+
+        # 当天 08:00 再次检查（含新机器人实例）晨间去重生效，不再重复生成
+        晨2 = _时间戳("2026-12-04 08:00:00")
+        self.assertFalse(机器人._检查晨间自动早报(上下文, 现在=晨2, 数据根目录=self.根))
+        新机器人 = 自动化机器人.__new__(自动化机器人)
+        新机器人.机器人标志 = self.机器人
+        新机器人.数据库 = self.库
+        self.assertFalse(新机器人._检查晨间自动早报(上下文, 现在=晨2, 数据根目录=self.根))
+        self.assertEqual(
+            len(list((self.根 / "早报").glob("morning_report_2026-12-04_*.md"))), 2
+        )
 
 
 if __name__ == "__main__":
