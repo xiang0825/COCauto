@@ -125,6 +125,17 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                     break
                 if 目标上限 is not None and 已升级块数 >= 目标上限:
                     break
+                # rc183：满仓刷墙每升一块后复核金/水，已降到阈值以下就不再多花一块。
+                已降到阈值以下 = getattr(上下文, "_顺手刷墙已降到阈值以下", None)
+                if 已升级块数 > 0 and callable(已降到阈值以下):
+                    try:
+                        if 已降到阈值以下():
+                            上下文.置脚本状态(
+                                f"满仓刷墙：金币/圣水已降到阈值以下，本批共升级 {已升级块数} 块后停止"
+                            )
+                            break
+                    except Exception:
+                        pass
                 if not self.刷一次墙():
                     if getattr(上下文, "刷墙需要资源", False):
                         return True
