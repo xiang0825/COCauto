@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import cv2
@@ -22,6 +23,106 @@ class 寻找战宠小屋任务(基础任务):
         # 初始化检测器
         self.战宠小屋检测器 = 线程安全YOLO检测器(onnx路径, ["战宠小屋"])
 
+    优先建造菜单入口 = True
+
+    def _通过建造菜单打开战宠界面(self) -> str:
+        """优先通过新版建造菜单「英雄战宠」标签进入战宠升级界面；未确认时安全收起并回退 YOLO。"""
+        if not bool(getattr(self, "优先建造菜单入口", True)):
+            return "回退"
+        if not callable(getattr(self.上下文, "点击", None)):
+            return "回退"
+        op = getattr(self.上下文, "op", None)
+        if op is None or not callable(getattr(op, "获取屏幕图像cv", None)):
+            return "回退"
+        from 任务流程.世界跳转.新版界面坐标 import 建造菜单战宠计数区域, 锚定
+        from 任务流程.建造菜单公共 import 建造菜单公共Mixin
+
+        菜单助手 = getattr(self, "_建造菜单助手", None)
+        if 菜单助手 is None:
+            菜单助手 = 建造菜单公共Mixin()
+            self._建造菜单助手 = 菜单助手
+        打开函数 = getattr(self, "_公共_打开建造菜单并切换标签", None)
+        if not callable(打开函数):
+            打开函数 = 菜单助手._公共_打开建造菜单并切换标签
+        关闭函数 = getattr(self, "_公共_关闭建造菜单", None)
+        if not callable(关闭函数):
+            关闭函数 = 菜单助手._公共_关闭建造菜单
+        打开成功, 菜单结果 = 打开函数(
+            self.上下文,
+            "英雄战宠",
+            夜世界=False,
+            识别函数=lambda: self.执行OCR识别(菜单助手.建造菜单区域),
+        )
+        if not 打开成功:
+            return "回退"
+        try:
+            计数结果 = self.执行OCR识别(锚定(建造菜单战宠计数区域))
+            for 项 in 计数结果 or []:
+                if not isinstance(项, (list, tuple)) or len(项) < 2:
+                    continue
+                匹配 = re.search(r"(?<!\d)([0-1])\s*/\s*([1])(?!\d)", str(项[1] or "").replace(" ", ""))
+                if 匹配 and int(匹配.group(1)) == 0:
+                    self.上下文.置脚本状态("建造菜单战宠标签确认战宠小屋升级中(0/1)，跳过")
+                    关闭函数(self.上下文, ESC说明="关闭建造菜单(战宠忙碌)")
+                    return "忙碌"
+        except Exception:
+            pass
+
+        候选点 = self._定位建造菜单首个安全战宠条目(菜单结果)
+        if 候选点 is None:
+            关闭函数(self.上下文, ESC说明="关闭建造菜单(无战宠条目)")
+            return "回退"
+        if self.上下文.点击(候选点[0], 候选点[1], 延时=450, 是否精确点击=True) is False:
+            关闭函数(self.上下文, ESC说明="关闭建造菜单(战宠条目被拦截)")
+            return "回退"
+        if self._点击打开按钮() or self._战宠升级界面已确认():
+            self.上下文.置脚本状态("已通过建造菜单「英雄战宠」标签进入战宠升级界面")
+            return "已打开"
+        关闭函数(self.上下文, ESC说明="关闭建造菜单(战宠界面未确认)")
+        return "回退"
+
+    @classmethod
+    def _定位建造菜单首个安全战宠条目(cls, ocr结果) -> tuple[int, int] | None:
+        from 任务流程.建造菜单公共 import 建造菜单公共Mixin
+
+        忽略词 = (
+            "英雄战宠", "英雄戰寵", "战宠", "戰寵",
+            "已指派", "已推派", "未指派", "x", "×", "✕", "✖",
+        )
+        for 项 in ocr结果 or []:
+            if not isinstance(项, (list, tuple)) or len(项) < 2:
+                continue
+            文本 = str(项[1] or "").replace(" ", "").strip()
+            if not 文本 or 文本.lower() in 忽略词 or any(词 in 文本 for 词 in 忽略词[:7]):
+                continue
+            if 建造菜单公共Mixin._公共_文本包含危险词(文本):
+                continue
+            if re.fullmatch(r"[\d,/]+", 文本) or re.search(r"(天|小时|小時|分钟|分鐘|秒)", 文本):
+                continue
+            try:
+                框 = 项[0]
+                xs = [float(点[0]) for 点 in 框]
+                ys = [float(点[1]) for 点 in 框]
+                cx = round((min(xs) + max(xs)) / 2.0)
+                cy = round((min(ys) + max(ys)) / 2.0)
+            except (TypeError, ValueError, IndexError):
+                continue
+            if 595 <= cx <= 765 and 85 <= cy <= 510:
+                return cx, cy
+        return None
+
+    def _战宠升级界面已确认(self) -> bool:
+        try:
+            结果 = self.执行OCR识别((80, 30, 720, 560))
+        except Exception:
+            return False
+        文本 = "".join(
+            str(项[1] or "").replace(" ", "")
+            for 项 in (结果 or [])
+            if isinstance(项, (list, tuple)) and len(项) >= 2
+        )
+        return any(词 in 文本 for 词 in ("战宠小屋", "戰寵小屋", "英雄战宠", "英雄戰寵", "宠物", "寵物"))
+
     def 执行(self) -> bool:
         """
         执行任务：寻找战宠小屋并点击打开
@@ -36,6 +137,12 @@ class 寻找战宠小屋任务(基础任务):
         # 0.55 阈值，避免把主世界其它金色图标误认为打开按钮。
         if self._点击打开按钮():
             return True
+
+        菜单入口 = self._通过建造菜单打开战宠界面()
+        if 菜单入口 == "已打开":
+            return True
+        if 菜单入口 == "忙碌":
+            return False
 
         try:
             屏幕图像 = self.上下文.op.获取屏幕图像cv(0, 0, 800, 600)
