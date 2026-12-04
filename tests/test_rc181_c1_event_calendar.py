@@ -45,7 +45,7 @@ def test_calendar_json_load_and_malformed_fallback():
     )
 
 
-def _造部落竞赛任务(时刻: datetime):
+def _造部落竞赛任务(时刻: datetime, *, 活动日历配置: dict | None = None):
     点击记录 = []
     日志 = []
     状态存储 = {}
@@ -80,6 +80,7 @@ def _造部落竞赛任务(时刻: datetime):
         配置=配置,
         时钟=lambda: 1000.0,
         现在=lambda: 时刻,
+        活动日历=活动日历配置,
     )
     return 任务, 点击记录, 日志, 状态存储
 
@@ -194,3 +195,62 @@ def test_c3_craft_event_reminder_logged_once_never_clicks():
     assert len(制作提醒日志) == 1
     assert "绝不会自动兑换" in 制作提醒日志[0]
     assert 点击次数 == []
+
+
+def test_clan_games_post_event_claim_period_keeps_reminder_without_clicking():
+    # 12-29（本月领奖期）与 2027-01-02（跨月领奖期）均判定 已结束 + 可领奖=True
+    for 时刻 in (
+        datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc),
+        datetime(2027, 1, 2, 12, 0, tzinfo=timezone.utc),
+    ):
+        状态 = 活动日历.当前活动状态("部落竞赛", 时刻)
+        assert 状态.状态 == "已结束"
+        assert 状态.可领奖 is True
+        assert 状态.距领奖截止秒 is not None and 状态.距领奖截止秒 > 0
+
+        任务, 点击记录, 日志, 存储 = _造部落竞赛任务(时刻)
+        流程调用 = []
+        任务._流程 = lambda: (流程调用.append(True), "入口不存在")[1]
+
+        assert 任务.执行() is True
+        assert 点击记录 == []
+        assert 流程调用 == []
+        assert any("可以领奖了" in 条 and "不会点领奖" in 条 for 条 in 日志)
+        assert (存储.get("部落竞赛检查记录") or {}).get("已提醒领奖") == 时刻.strftime("%Y-%m")
+
+
+def test_calendar_unmatched_fallback_probe_flag_controls_clan_games():
+    # 1) 未命中时回退探测=True：无匹配配置时回退原探测流程
+    允许回退日历 = {"版本": 1, "未命中时回退探测": True, "活动": []}
+    任务回退, _点击1, _日志1, _存储1 = _造部落竞赛任务(
+        datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc),
+        活动日历配置=允许回退日历,
+    )
+    进入流程1 = []
+    任务回退._是主世界主页 = lambda: True
+    任务回退._回到主页 = lambda: True
+    任务回退._流程 = lambda: (进入流程1.append(True), "已有任务")[1]
+    任务回退.缺少的模板 = lambda: []
+    assert 任务回退.执行() is True
+    assert 进入流程1 == [True]
+
+    # 2) 未命中时回退探测=False：无匹配配置时不回退探测、0 点击直接跳过
+    关闭回退日历 = {"版本": 1, "未命中时回退探测": False, "活动": []}
+    状态 = 活动日历.当前活动状态(
+        "部落竞赛",
+        datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc),
+        日历=关闭回退日历,
+    )
+    assert 状态.状态 == "无配置"
+    assert 状态.允许回退探测 is False
+
+    任务不回退, 点击2, 日志2, _存储2 = _造部落竞赛任务(
+        datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc),
+        活动日历配置=关闭回退日历,
+    )
+    进入流程2 = []
+    任务不回退._流程 = lambda: (进入流程2.append(True), "已有任务")[1]
+    assert 任务不回退.执行() is True
+    assert 点击2 == []
+    assert 进入流程2 == []
+    assert any("已关闭未命中回退探测" in 条 for 条 in 日志2)

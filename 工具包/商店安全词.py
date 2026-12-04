@@ -21,9 +21,10 @@ _繁简表 = str.maketrans({
 })
 
 # 全仓库统一的商店/付费/礼包/通行证/兑换危险词源（中繁英）。
-# 英文短词 pass / ore 使用词边界正则匹配，避免误杀 more / before / compass 等普通词。
+# 英文短词 pass / ore / free / offer 使用词边界正则匹配，
+# 避免误杀 more / before / compass / Freeze Spell / coffee / buffered 等普通词。
 商店付费危险词 = (
-    "免费", "免費", "free",
+    "免费", "免費",
     "礼包", "禮包", "特惠", "限时特惠", "限時特惠",
     "月卡",
     "通行证", "通行證",
@@ -34,12 +35,28 @@ _繁简表 = str.maketrans({
     "超级奖牌", "超級獎牌", "奖牌兑换", "獎牌兌換",
     "商人", "兑换", "兌換",
     "充值", "儲值",
+    "矿石礼包", "礦石禮包", "ore pack", "orepack", "ore bundle", "orebundle",
     "矿石", "礦石",
     "商店",
-    "store", "shop", "bundle", "offer", "medal", "trader", "buy",
+    "store", "shop", "bundle", "medal", "trader", "buy",
 )
 
-_英文边界危险词正则 = re.compile(r"(?<![a-z])(?:pass|ore)(?![a-z])", re.IGNORECASE)
+# 领奖页（宝箱领奖 / 胜利之星奖励）专用危险词：
+# 剔除裸“矿石 / 礦石 / ore”，只保留“矿石礼包 / ore pack / ore bundle”等付费礼包词，
+# 防止“閃耀礦石 x500 / Shiny Ore / Glowy Ore / Starry Ore”等普通矿石奖励被误杀。
+_领奖页剔除裸矿石词 = frozenset({"矿石", "礦石"})
+领奖页商店危险词 = tuple(
+    词 for 词 in 商店付费危险词 if 词 not in _领奖页剔除裸矿石词
+)
+
+_英文边界危险词正则 = re.compile(
+    r"(?<![a-z])(?:pass|ore|free|offer)(?![a-z])",
+    re.IGNORECASE,
+)
+_领奖页英文边界危险词正则 = re.compile(
+    r"(?<![a-z])(?:pass|free|offer|ore\s*(?:pack|bundle|offer|deal|shop|store))(?![a-z])",
+    re.IGNORECASE,
+)
 
 
 def _规范文本(文本) -> str:
@@ -51,6 +68,7 @@ def _规范文本(文本) -> str:
 
 
 商店付费危险词_规范 = tuple(dict.fromkeys(_规范文本(词) for 词 in 商店付费危险词))
+领奖页商店危险词_规范 = tuple(dict.fromkeys(_规范文本(词) for 词 in 领奖页商店危险词))
 
 
 def 匹配商店付费危险词(文本) -> str | None:
@@ -67,11 +85,29 @@ def 匹配商店付费危险词(文本) -> str | None:
     return None
 
 
+def 匹配领奖页危险词(文本) -> str | None:
+    """领奖页专用危险词匹配：拦截商店/礼包/矿石礼包/通行证，但放行普通矿石奖励。"""
+    原始 = str(文本 or "")
+    规范 = _规范文本(原始)
+    if 规范:
+        for 词 in 领奖页商店危险词_规范:
+            if 词 and 词 in 规范:
+                return 词
+    边界命中 = _领奖页英文边界危险词正则.search(原始)
+    if 边界命中:
+        return 边界命中.group(0).lower()
+    return None
+
+
+_右侧常驻商店HUD精确词 = frozenset({"商店", "shop", "store", "free", "免费"})
+
+
 def 是否右侧常驻商店HUD项(识别项) -> bool:
-    """判断一条 OCR 结果是否为 800×600 主页右侧常驻“商店”按钮文字（仅限精确“商店”二字）。"""
+    """判断一条 OCR 结果是否为 800×600 主页右侧常驻“商店”或“FREE/免费”红点 HUD 文字。"""
     if not isinstance(识别项, (list, tuple)) or len(识别项) < 2:
         return False
-    if _规范文本(识别项[1]) != "商店":
+    规范 = _规范文本(识别项[1])
+    if 规范 not in _右侧常驻商店HUD精确词:
         return False
     try:
         框 = 识别项[0]
@@ -81,6 +117,8 @@ def 是否右侧常驻商店HUD项(识别项) -> bool:
             return False
         cx = (min(xs) + max(xs)) / 2.0
         cy = (min(ys) + max(ys)) / 2.0
-        return cx >= 715.0 and 280.0 <= cy <= 365.0
+        if 规范 == "商店":
+            return cx >= 715.0 and 280.0 <= cy <= 365.0
+        return cx >= 705.0 and 235.0 <= cy <= 365.0
     except (TypeError, ValueError, IndexError):
         return False
