@@ -7,6 +7,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from 工具包.工具函数 import OCR区域近似不变
+
 from 任务流程.基础任务框架 import 任务上下文, 基础任务
 from 任务流程.主世界打鱼.进攻坐标逻辑计算 import (
     坐标,
@@ -1144,6 +1146,21 @@ class 搜索目标敌人任务(基础任务):
             else:
                 资源图像 = 屏幕图像
 
+        # 异常复读（强制刷新）必须真正重新 OCR，不复用上一帧读数。
+        if not 强制刷新 and isinstance(资源图像, np.ndarray) and 资源图像.size > 0:
+            上次ROI = getattr(self, "_上次敌方资源ROI", None)
+            上次引擎 = getattr(self, "_上次敌方资源OCR引擎", None)
+            上次结果 = getattr(self, "_上次敌方资源结果", None)
+            if (
+                上次引擎 is self.ocr引擎
+                and 上次结果 is not None
+                and OCR区域近似不变(资源图像, 上次ROI)
+            ):
+                from 模块 import 性能计数器 as _性能
+
+                _性能.记录命中("OCR")
+                return 上次结果
+
         OCR返回 = self.ocr引擎(资源图像)
         if isinstance(OCR返回, tuple):
             result = OCR返回[0]
@@ -1165,7 +1182,12 @@ class 搜索目标敌人任务(基础任务):
         校验 = (None, None, None)
         if isinstance(资源图像, np.ndarray) and 资源图像.ndim == 3:
             校验 = self.校验敌方资源位数(资源图像, 数值)
-        return 数值, 校验
+        结果对 = (数值, 校验)
+        if isinstance(资源图像, np.ndarray) and 资源图像.size > 0:
+            self._上次敌方资源ROI = 资源图像.copy()
+            self._上次敌方资源OCR引擎 = self.ocr引擎
+            self._上次敌方资源结果 = 结果对
+        return 结果对
 
     @打印运行耗时
     def 识别当前资源(self, 上下文, 屏幕图像=None) -> dict:
