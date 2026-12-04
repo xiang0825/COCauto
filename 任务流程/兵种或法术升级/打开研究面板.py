@@ -101,21 +101,29 @@ class 打开研究面板任务(基础任务):
         if 候选点 is None:
             关闭函数(self.上下文, ESC说明="关闭建造菜单(无研究条目)")
             return "回退"
-        setattr(self.上下文, "_研究面板已确认", True)
-        if self.上下文.点击(候选点[0], 候选点[1], 延时=450, 是否精确点击=True) is False:
+        # 在确认研究目标页打开之前，绝不提前放宽 _研究面板已确认 护栏
+        setattr(self.上下文, "_研究面板已确认", False)
+        try:
+            if self.上下文.点击(候选点[0], 候选点[1], 延时=450, 是否精确点击=True) is False:
+                setattr(self.上下文, "_研究面板已确认", False)
+                关闭函数(self.上下文, ESC说明="关闭建造菜单(研究条目被拦截)")
+                return "回退"
+            if self._等待研究面板确认():
+                setattr(self.上下文, "_研究面板已确认", True)
+                self.上下文.置脚本状态("已通过建造菜单「军队升级」标签打开研究面板")
+                return "已打开"
+            # 点条目后可能先选中了地图上的实验室建筑，尝试再点底部研究按钮
+            研究位置 = self._查找选中实验室研究按钮()
+            if 研究位置 is not None:
+                if self.上下文.点击(*map(round, 研究位置), 延时=350, 是否精确点击=True) is not False:
+                    if self._等待研究面板确认():
+                        setattr(self.上下文, "_研究面板已确认", True)
+                        self.上下文.置脚本状态("已通过建造菜单「军队升级」跳转实验室并打开研究面板")
+                        return "已打开"
+        except Exception:
             setattr(self.上下文, "_研究面板已确认", False)
-            关闭函数(self.上下文, ESC说明="关闭建造菜单(研究条目被拦截)")
+            关闭函数(self.上下文, ESC说明="关闭建造菜单(研究入口异常)")
             return "回退"
-        if self._等待研究面板确认():
-            self.上下文.置脚本状态("已通过建造菜单「军队升级」标签打开研究面板")
-            return "已打开"
-        # 点条目后可能先选中了地图上的实验室建筑，尝试再点底部研究按钮
-        研究位置 = self._查找选中实验室研究按钮()
-        if 研究位置 is not None:
-            if self.上下文.点击(*map(round, 研究位置), 延时=350, 是否精确点击=True) is not False:
-                if self._等待研究面板确认():
-                    self.上下文.置脚本状态("已通过建造菜单「军队升级」跳转实验室并打开研究面板")
-                    return "已打开"
         setattr(self.上下文, "_研究面板已确认", False)
         关闭函数(self.上下文, ESC说明="关闭建造菜单(研究页未确认)")
         return "回退"
@@ -177,6 +185,7 @@ class 打开研究面板任务(基础任务):
         except Exception as e:
             # 转场帧可能只有单个数字或 OCR 为空；无法确认实验室状态
             # 时必须安全跳过，不能把页面上的任何坐标当作研究入口。
+            setattr(self.上下文, "_研究面板已确认", False)
             self.上下文.置脚本状态(f"研究面板状态暂时无法确认，已安全跳过：{e}")
             return False
 

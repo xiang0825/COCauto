@@ -117,15 +117,22 @@ class A1新版界面回归测试(unittest.TestCase):
 
     def test_research_and_pet_via_build_menu_tabs(self):
         """打开研究面板优先走「军队升级」标签、寻找战宠小屋优先走「英雄战宠」标签，未确认时安全回退。"""
-        # 1) 研究面板通过建造菜单成功打开
+        # 1) 研究面板通过建造菜单成功打开：点击建造菜单条目前 _研究面板已确认 必须保持 False，
+        # 仅在 _等待研究面板确认 返回 True 后才置为 True
         研究任务 = 打开研究面板任务.__new__(打开研究面板任务)
+        点击时标志状态 = []
         研究任务.上下文 = SimpleNamespace(
             置脚本状态=Mock(),
-            点击=Mock(return_value=True),
             脚本延时=Mock(),
             op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=np.zeros((600, 800, 3), dtype=np.uint8))),
             _研究面板已确认=False,
         )
+
+        def _记录点击(*args, **kwargs):
+            点击时标志状态.append(bool(getattr(研究任务.上下文, "_研究面板已确认", False)))
+            return True
+
+        研究任务.上下文.点击 = Mock(side_effect=_记录点击)
         研究任务._公共_打开建造菜单并切换标签 = Mock(return_value=(
             True,
             [
@@ -140,10 +147,26 @@ class A1新版界面回归测试(unittest.TestCase):
         研究任务._检查实验室是否空闲 = Mock(return_value=False)
 
         self.assertTrue(研究任务.执行())
+        self.assertEqual(点击时标志状态, [False])
+        self.assertTrue(研究任务.上下文._研究面板已确认)
         研究任务._检查实验室是否空闲.assert_not_called()
 
-        # 2) 研究面板确认实验室忙碌(0/1)时直接关闭并返回 False，不触发地图扫描
+        # 1b) 建造菜单点击后验证失败或异常时，_研究面板已确认 始终保持 False
+        点击时标志状态.clear()
+        研究任务.上下文._研究面板已确认 = False
         研究任务._公共_关闭建造菜单 = Mock()
+        研究任务._等待研究面板确认 = Mock(return_value=False)
+        研究任务._查找选中实验室研究按钮 = Mock(return_value=None)
+        self.assertEqual(研究任务._通过建造菜单打开研究入口(), "回退")
+        self.assertEqual(点击时标志状态, [False])
+        self.assertFalse(研究任务.上下文._研究面板已确认)
+
+        研究任务._等待研究面板确认 = Mock(side_effect=RuntimeError("ocr boom"))
+        self.assertEqual(研究任务._通过建造菜单打开研究入口(), "回退")
+        self.assertFalse(研究任务.上下文._研究面板已确认)
+
+        # 2) 研究面板确认实验室忙碌(0/1)时直接关闭并返回 False，不触发地图扫描
+        研究任务._等待研究面板确认 = Mock(return_value=True)
         研究任务.执行OCR识别 = Mock(return_value=[([[654, 568], [679, 568], [679, 584], [654, 584]], "0/1", 0.99)])
         self.assertFalse(研究任务.执行())
         研究任务._公共_关闭建造菜单.assert_called()
