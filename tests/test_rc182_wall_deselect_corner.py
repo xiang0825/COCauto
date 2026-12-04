@@ -64,3 +64,38 @@ class 角落镜头取消城墙选中测试(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class 角落镜头拉远确认测试(unittest.TestCase):
+    """rc182 实机：镜头在角落时启动拉远永远“未生效”，启动护栏直接停止整个会话。"""
+
+    def _拉远(self, 前图, 后图):
+        from unittest.mock import Mock
+
+        from 任务流程.基础任务框架 import 任务上下文
+
+        日志 = []
+        ctx = 任务上下文.__new__(任务上下文)
+        ctx.设备 = SimpleNamespace(游戏内拉远视距=Mock(return_value=True))
+        ctx.op = SimpleNamespace(设备=ctx.设备, 获取屏幕图像cv=Mock(side_effect=[前图, 后图] * 3))
+        ctx.置脚本状态 = lambda s, *a, **k: 日志.append(str(s))
+        ctx.脚本延时 = Mock()
+        ctx.识图引擎 = None
+        return ctx.游戏内拉远视距(次数=5), 日志
+
+    def test_角落最远视距捏合无变化判成功(self):
+        图 = cv2.imread(str(夹具 / "night_wall_selected_corner_rc182.png"))
+        成功, 日志 = self._拉远(图, 图.copy())
+        self.assertTrue(成功, 日志)
+        self.assertTrue(any("镜头位于地图角落" in m for m in 日志), 日志)
+
+    def test_拉近到村庄上缘的森林帧不按角落放行(self):
+        图 = cv2.imread(str(夹具 / "rc179_zoom" / "home_zoomed_top_forest.jpg"))
+        self.assertIsNotNone(图)
+        成功, 日志 = self._拉远(图, 图.copy())
+        self.assertFalse(成功, 日志)
+
+    def test_对着基地的帧不按角落放行(self):
+        图 = cv2.imread(str(夹具 / "night_wall_selected_base_rc182.png"))
+        成功, _ = self._拉远(图, 图.copy())
+        self.assertFalse(成功)
