@@ -30,7 +30,12 @@ class 云层过渡页识别测试(unittest.TestCase):
         cls.识别器 = 页面识别器(模板匹配引擎(图片库路径=根 / "img"))
 
     def test_匹配云层与回营加载云层识别为搜索对手中而非战斗结算(self):
-        for 名 in ("cloud_search_with_home_button_rc182.jpg", "cloud_loading_dim_icon_rc182.jpg"):
+        for 名 in (
+            "cloud_search_with_home_button_rc182.jpg",
+            "cloud_loading_dim_icon_rc182.jpg",
+            # 网络图标弧线闪烁到几乎无橙色的一帧（实机连拍 16 帧中 6 帧如此）
+            "cloud_search_icon_blank_rc182.jpg",
+        ):
             图 = _图(名)
             self.assertGreaterEqual(self.识别器._云层过渡页分数(图), 0.90, 名)
             结果 = self.识别器.识别(图)
