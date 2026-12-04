@@ -11,12 +11,17 @@
 
 只翻译这两类命令；其余（reconnect、devices、push 等）一律走旧的子进程路径。
 
-安全语义：
-- 服务被设备端接受（第二个 ``OKAY``）之前的任何错误都抛 ``需要回退``，调用方改用
-  子进程重新执行同一命令——此时命令一定还没在设备上执行，不会出现重复点击；
-- 接受之后超时抛 ``subprocess.TimeoutExpired``，连接中断返回 ``error: closed``，
-  与旧路径的 hd-adb 超时 / transport 断开表现一致，由上层原有的恢复与熔断逻辑处理；
-- 连续回退 3 次后暂停使用套接字 60 秒（期间全部走子进程），之后自动再试。
+安全语义（以“服务请求是否已写出”为界）：
+- 连接 adb server、``host:transport`` 选设备、查询 shell_v2 特性这些阶段出错，命令还没发给
+  设备，抛 ``需要回退``，调用方改用 hd-adb 子进程执行同一命令；
+- 服务请求（``exec:``/``shell,v2,raw:``）一旦开始写出，adb server 只有在设备端确认后才回
+  ``OKAY``，等待期间超时或断开时命令**可能已经在设备上执行**，因此：
+  - 收到明确的 ``FAIL`` → 设备未执行，可以回退；
+  - 超时 → 抛 ``subprocess.TimeoutExpired``；连接中断 → 返回退出码 1、``error: closed``；
+    与 hd-adb 超时 / transport 断开的表现一致，交给上层原有的恢复与熔断逻辑，**绝不**在这里
+    重放 input tap/swipe/keyevent 等非幂等命令；
+  - 只有幂等的 ``screencap`` 例外：写出后的超时/断开抛 ``需要回退``，由子进程重试一次。
+- 连续失败 3 次后暂停使用套接字 60 秒（期间全部走子进程），之后自动再试。
 """
 from __future__ import annotations
 
@@ -51,6 +56,12 @@ def 翻译命令(参数: list[str]) -> tuple[str, str] | None:
     if 子命令 == "shell":
         return "shell", 文本
     return None
+
+
+def 可安全重放(文本: str) -> bool:
+    """只有截图是幂等的；其它命令（input tap/swipe/keyevent、am、pm……）写出后绝不重放。"""
+    词 = 文本.split()
+    return bool(词) and 词[0] == "screencap"
 
 
 class ADB套接字客户端:
@@ -143,6 +154,28 @@ class ADB套接字客户端:
         self._特性缓存[序列号] = (time.monotonic(), 支持)
         return 支持
 
+    def _请求服务(self, 连接: socket.socket, 服务: str, 截止: float) -> None:
+        """写出服务请求并等待 OKAY。
+
+        写出之后的超时抛 socket.timeout、断开抛 ConnectionError（命令可能已执行，调用方不得
+        重放）；只有明确的 FAIL 抛 需要回退（设备端拒绝，命令未执行）。
+        """
+        数据 = 服务.encode("utf-8")
+        连接.settimeout(self._剩余(截止))
+        连接.sendall(b"%04x" % len(数据) + 数据)
+        连接.settimeout(self._剩余(截止))
+        状态 = self._收满(连接, 4)
+        if 状态 == b"OKAY":
+            return
+        if 状态 == b"FAIL":
+            try:
+                长度 = int(self._收满(连接, 4), 16)
+                原因 = self._收满(连接, 长度).decode("utf-8", errors="replace")
+            except (OSError, ConnectionError, ValueError):
+                原因 = "（原因未读完）"
+            raise 需要回退(f"adb server 拒绝 {服务.split(':', 1)[0]}：{原因}")
+        raise ConnectionError(f"adb server 返回未知状态 {状态!r}")
+
     def 执行(self, 序列号: str, 参数: list[str], timeout: float, 完整命令=None) -> subprocess.CompletedProcess:
         """执行一条已翻译的命令；返回与 subprocess 相同结构的 CompletedProcess。"""
         完整命令 = list(完整命令 or ["adb", "-s", 序列号, *参数])
@@ -152,7 +185,9 @@ class ADB套接字客户端:
         if not self.可用():
             raise 需要回退("套接字通道暂停中")
         类型, 文本 = 翻译
+        可重放 = 可安全重放(文本)
         截止 = time.monotonic() + max(0.1, float(timeout))
+        # —— 阶段 1：命令尚未发出，任何错误都可以安全回退 ——
         try:
             if 类型 == "shell" and not self._支持shell_v2(序列号, float(timeout)):
                 raise 需要回退("设备不支持 shell_v2")
@@ -164,20 +199,31 @@ class ADB套接字客户端:
             try:
                 连接.settimeout(max(0.05, 截止 - time.monotonic()))
                 self._请求(连接, f"host:transport:{序列号}")
-                self._请求(连接, f"exec:{文本}" if 类型 == "exec" else f"shell,v2,raw:{文本}")
             except 需要回退:
                 self._记回退()
                 raise
-            # —— 从这里开始命令已在设备上执行，不能再回退重放 ——
+            # —— 阶段 2：从开始写出服务请求起，命令可能已在设备上执行 ——
             try:
+                self._请求服务(连接, f"exec:{文本}" if 类型 == "exec" else f"shell,v2,raw:{文本}", 截止)
                 if 类型 == "exec":
                     结果 = self._读取exec(连接, 截止)
                 else:
                     结果 = self._读取shell(连接, 截止)
+            except 需要回退:
+                self._记回退()  # 明确 FAIL：设备未执行
+                raise
             except socket.timeout as 异常:
+                self._记回退()
+                if 可重放:
+                    raise 需要回退(f"截图超时，改走子进程重试一次：{异常}") from 异常
                 raise subprocess.TimeoutExpired(完整命令, timeout) from 异常
             except (OSError, ConnectionError) as 异常:
-                结果 = (1, b"", f"error: closed ({异常})".encode())
+                self._记回退()
+                if 可重放:
+                    raise 需要回退(f"截图连接中断，改走子进程重试一次：{异常}") from 异常
+                return subprocess.CompletedProcess(
+                    完整命令, 1, b"", f"error: closed ({异常})".encode()
+                )
             退出码, 标准输出, 标准错误 = 结果
             self._记成功()
             return subprocess.CompletedProcess(完整命令, 退出码, 标准输出, 标准错误)

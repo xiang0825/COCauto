@@ -1134,7 +1134,14 @@ class 任务数据库:
         路径 = str(self.文件路径)
         if 路径 == ":memory:":
             return 路径
-        return os.path.normcase(os.path.realpath(os.path.abspath(路径)))
+        # rc180：长连接后每次操作都会取键；按路径文本缓存 realpath 结果，
+        # 文件被替换由 _文件标识（inode）负责发现，不依赖这里。
+        缓存 = self.__dict__.get("_缓存键缓存")
+        if 缓存 is not None and 缓存[0] == 路径:
+            return 缓存[1]
+        键 = os.path.normcase(os.path.realpath(os.path.abspath(路径)))
+        self.__dict__["_缓存键缓存"] = (路径, 键)
+        return 键
 
     def __init__(self, 文件路径=None):
         self.文件路径 = 文件路径 or self.默认数据库路径()
@@ -1147,6 +1154,9 @@ class 任务数据库:
         # 只有确认 journal_mode 实际切入 WAL 后才缓存该路径。
         conn.execute("PRAGMA busy_timeout=15000")
         conn.execute("PRAGMA synchronous=NORMAL")
+        # rc180：长连接不再频繁关闭，WAL 文件不会随最后一个连接关闭而截断；
+        # checkpoint 后把 -wal 截到 64MB 以内，避免长时间运行后留下巨大的 WAL。
+        conn.execute("PRAGMA journal_size_limit=67108864")
         路径文本 = str(self.文件路径)
         if 路径文本 == ":memory:":
             return

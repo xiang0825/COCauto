@@ -19,6 +19,7 @@ BlueStacks 退出时会把内存中的配置写回 ``bluestacks.conf``，所以�
 """
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -98,7 +99,15 @@ def 写入(更改: list[tuple[str, str, str | None]], 路径: Path = 默认配�
     备份 = 路径.with_name(f"{路径.name}.bak-{time.strftime('%Y%m%d-%H%M%S')}-cocauto")
     shutil.copy2(路径, 备份)
     if 新文 != 原文:
-        路径.write_text(新文, encoding="utf-8")
+        # 先写同目录临时文件再 os.replace：中途失败不会留下半截配置。
+        临时 = 路径.with_name(f"{路径.name}.tmp-cocauto")
+        try:
+            临时.write_text(新文, encoding="utf-8")
+            shutil.copymode(路径, 临时)
+            os.replace(临时, 路径)
+        finally:
+            if 临时.exists():
+                临时.unlink()
     return 备份
 
 

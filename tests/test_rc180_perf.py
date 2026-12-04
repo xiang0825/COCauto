@@ -651,10 +651,12 @@ class P8SQLite长连接测试(unittest.TestCase):
 class _假ADB服务器:
     """实现 adb server 协议的最小子集：transport / features / exec / shell,v2。"""
 
-    def __init__(self, 设备="emulator-5554", 拒绝transport=False, 挂起=False):
+    def __init__(self, 设备="emulator-5554", 拒绝transport=False, 挂起=False, 服务阶段=None):
         self.设备 = 设备
         self.拒绝transport = 拒绝transport
         self.挂起 = 挂起
+        # 服务阶段：None 正常；"不回OKAY" 收到服务后不应答；"断开" 收到服务后直接断开；"FAIL" 明确拒绝
+        self.服务阶段 = 服务阶段
         self.收到服务: list[str] = []
         self.监听 = socket.socket()
         self.监听.bind(("127.0.0.1", 0))
@@ -695,6 +697,15 @@ class _假ADB服务器:
                 连接.sendall(b"OKAY")
                 服务 = self._读请求(连接)
                 self.收到服务.append(服务)
+                if self.服务阶段 == "不回OKAY":
+                    time.sleep(3)
+                    return
+                if self.服务阶段 == "断开":
+                    return
+                if self.服务阶段 == "FAIL":
+                    原因 = b"closed"
+                    连接.sendall(b"FAIL" + b"%04x" % len(原因) + 原因)
+                    return
                 连接.sendall(b"OKAY")
                 if self.挂起:
                     time.sleep(3)
@@ -757,16 +768,85 @@ class P9ADB套接字测试(unittest.TestCase):
         with self.assertRaises(需要回退):
             关闭端口.执行("emulator-5554", ["exec-out", "screencap"], 1)
 
-    def test_服务已接受后超时抛TimeoutExpired(self):
-        from 模块.ADB套接字 import ADB套接字客户端
+    def test_服务已接受后超时_点击抛TimeoutExpired_截图可回退(self):
+        from 模块.ADB套接字 import ADB套接字客户端, 需要回退
 
         服务器 = _假ADB服务器(挂起=True)
         try:
             客户端 = ADB套接字客户端(服务器.端口)
             with self.assertRaises(subprocess.TimeoutExpired):
+                客户端.执行("emulator-5554", ["shell", "input", "tap", "1", "2"], 0.5)
+            with self.assertRaises(需要回退):
                 客户端.执行("emulator-5554", ["exec-out", "screencap"], 0.5)
         finally:
             服务器.关闭()
+
+    def test_服务请求已发出后不回OKAY_非幂等命令绝不回退(self):
+        """评审必修：exec/shell 请求写出后等 OKAY 超时，设备可能已执行，不能交给 hd-adb 重放。"""
+        from 模块.ADB套接字 import ADB套接字客户端
+
+        服务器 = _假ADB服务器(服务阶段="不回OKAY")
+        try:
+            客户端 = ADB套接字客户端(服务器.端口)
+            for 参数 in (["shell", "input", "tap", "1", "2"], ["shell", "input", "swipe", "1", "2", "3", "4"],
+                       ["shell", "input", "keyevent", "4"]):
+                开始 = time.monotonic()
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    客户端.执行("emulator-5554", 参数, 0.5)
+                self.assertLess(time.monotonic() - 开始, 2.0)
+            self.assertEqual(sum(1 for 服务 in 服务器.收到服务 if "input tap" in 服务), 1)
+        finally:
+            服务器.关闭()
+
+    def test_服务请求已发出后断开_返回error_closed不回退(self):
+        from 模块.ADB套接字 import ADB套接字客户端
+
+        服务器 = _假ADB服务器(服务阶段="断开")
+        try:
+            客户端 = ADB套接字客户端(服务器.端口)
+            结果 = 客户端.执行("emulator-5554", ["shell", "input", "tap", "1", "2"], 2)
+            self.assertEqual(结果.returncode, 1)
+            self.assertIn(b"error: closed", 结果.stderr)
+        finally:
+            服务器.关闭()
+
+    def test_服务阶段明确FAIL_可以回退(self):
+        from 模块.ADB套接字 import ADB套接字客户端, 需要回退
+
+        服务器 = _假ADB服务器(服务阶段="FAIL")
+        try:
+            客户端 = ADB套接字客户端(服务器.端口)
+            with self.assertRaises(需要回退):
+                客户端.执行("emulator-5554", ["shell", "input", "tap", "1", "2"], 2)
+        finally:
+            服务器.关闭()
+
+    def test_设备类_请求发出后失败_点击不重放_截图只重试一次(self):
+        from 模块 import ADB套接字
+
+        for 阶段 in ("不回OKAY", "断开"):
+            服务器 = _假ADB服务器(服务阶段=阶段)
+            try:
+                设备 = self._设备(服务器.端口)
+                点击 = [设备.adb路径, "-s", "emulator-5554", "shell", "input", "tap", "1", "2"]
+                截图 = [设备.adb路径, "-s", "emulator-5554", "exec-out", "screencap", "-p"]
+                with mock.patch.dict(os.environ, {"COCAUTO_ADB_SOCKET": "1"}), \
+                        mock.patch.object(设备, "_子进程运行ADB命令", return_value="旧路径") as 子进程:
+                    if 阶段 == "不回OKAY":
+                        with self.assertRaises(subprocess.TimeoutExpired):
+                            设备._运行ADB命令(点击, 0.5, binary=False, startupinfo=None, creationflags=0)
+                    else:
+                        结果 = 设备._运行ADB命令(点击, 0.5, binary=False, startupinfo=None, creationflags=0)
+                        self.assertEqual(结果.returncode, 1)
+                    子进程.assert_not_called()
+                    self.assertEqual(
+                        设备._运行ADB命令(截图, 0.5, binary=False, startupinfo=None, creationflags=0), "旧路径"
+                    )
+                    self.assertEqual(子进程.call_count, 1)
+                    self.assertEqual(子进程.call_args[0][0], 截图)
+            finally:
+                服务器.关闭()
+                ADB套接字._客户端表.pop(服务器.端口, None)
 
     def _设备(self, 端口):
         from 模块.ADB设备操作类 import ADB设备操作类

@@ -33,7 +33,7 @@ class 机器人设备唯一性测试(unittest.TestCase):
     def test_同一ADB设备被运行中机器人占用时拒绝启动(self):
         中心 = self._中心()
 
-        with self.assertRaisesRegex(RuntimeError, "已被机器人\[robot_1\]占用"):
+        with self.assertRaisesRegex(RuntimeError, r"已被机器人\[robot_1\]占用"):
             中心.启动机器人("robot_2")
 
         中心.机器人池["robot_2"].启动.assert_not_called()
