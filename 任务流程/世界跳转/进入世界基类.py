@@ -110,7 +110,13 @@ class 进入世界任务基类(基础任务):
             未知页面轮次 = 0
             上次入口坐标 = None
             同一点点击次数 = 0
-            搜索滑动序号 = 0
+            # rc182 #1：优先从上次成功命中入口前的拖动方向开始，而不是每次
+            # 从第 0 条路径盲扫；无效拖动（地图无位移）的方向本轮不再重复。
+            搜索滑动序号 = self._读取入口搜索记忆起点(上下文)
+            最近拖动序号 = None
+            无效拖动方向: set[int] = set()
+            连续无效拖动 = 0
+            本轮拖动次数 = 0
 
             while time.time() - 开始时间 < 超时时间:
                 保活 = getattr(上下文, "保活心跳", None)
@@ -187,6 +193,9 @@ class 进入世界任务基类(基础任务):
                     # 暂时保留上一世界资源栏；若立刻拖动地图，会把已经
                     # 成功切换的目标世界再次拖乱，随后永远等不到目标。
                     if self._等待目标世界确认(上下文):
+                        self._记录入口搜索成功(
+                            上下文, 最近拖动序号, 当前入口坐标, 开始时间, 本轮拖动次数
+                        )
                         上下文.置脚本状态(f"入口转场确认成功进入{self.状态文本}")
                         return True
                     continue
@@ -198,9 +207,23 @@ class 进入世界任务基类(基础任务):
                 )
                 上次入口坐标 = None
                 同一点点击次数 = 0
+                路径总数 = self._搜索路径数量()
+                if 路径总数 > 0 and len(无效拖动方向) >= 路径总数:
+                    上下文.置脚本状态(
+                        f"所有{路径总数}个拖动方向均无地图位移，提前结束本轮{self.状态文本}入口搜索"
+                    )
+                    break
+                for _ in range(max(1, 路径总数)):
+                    if 路径总数 <= 0 or (搜索滑动序号 % 路径总数) not in 无效拖动方向:
+                        break
+                    搜索滑动序号 += 1
+                本次序号 = (搜索滑动序号 % 路径总数) if 路径总数 > 0 else 0
                 滑动参数 = self._获取本轮搜索滑动配置(搜索滑动序号)
                 搜索滑动序号 += 1
+                拖动前缩略 = self._地图区缩略图(屏幕图像)
                 self.滑动屏幕(上下文, 滑动参数.起点, 滑动参数.终点)
+                本轮拖动次数 += 1
+                最近拖动序号 = 本次序号
                 # 地图拖动不是无风险动作：实机复测中穿过基地中央的轨迹
                 # 会打开野蛮人之王详情。拖动结束后立即做一次专用复核，
                 # 只允许安全关闭右上角 X；若关闭后已回到目标主页就结束
@@ -233,20 +256,35 @@ class 进入世界任务基类(基础任务):
                         )
                         return False
                 上下文.脚本延时(1000)
+                if self._拖动无地图位移(上下文, 拖动前缩略):
+                    无效拖动方向.add(本次序号)
+                    连续无效拖动 += 1
+                    上下文.置脚本状态(
+                        f"第{本次序号 + 1}条拖动路径后地图无位移（已到边缘），本轮不再重复该方向"
+                        f"（连续无效{连续无效拖动}次）"
+                    )
+                    if 连续无效拖动 >= self.入口搜索连续无效拖动上限:
+                        上下文.置脚本状态(
+                            f"连续{连续无效拖动}次拖动地图无位移，停止空拖并进入退避"
+                        )
+                        break
+                else:
+                    连续无效拖动 = 0
 
             if self.状态文本 == "夜世界":
                 setattr(上下文, "_夜世界入口暂不可用", True)
+                退避秒 = self._登记入口搜索失败并取退避秒(上下文)
                 请求等待 = getattr(上下文, "请求任务计划等待", None)
                 if callable(请求等待):
-                    请求等待(60, "夜世界入口暂不可用")
+                    请求等待(退避秒, "夜世界入口暂不可用")
                 else:
                     上下文.任务计划等待秒 = max(
-                        60.0,
+                        float(退避秒),
                         float(getattr(上下文, "任务计划等待秒", 0.0) or 0.0),
                     )
                     上下文._任务计划等待原因 = "夜世界入口暂不可用"
                 上下文.置脚本状态(
-                    "本轮未确认夜世界入口，保持主世界并退避60秒后重试；"
+                    f"本轮未确认夜世界入口，保持主世界并退避{int(退避秒)}秒后重试；"
                     "禁止继续读取夜世界资源或发送夜世界操作"
                 )
                 return False
@@ -298,6 +336,122 @@ class 进入世界任务基类(基础任务):
             if 序号 + 1 < 尝试次数:
                 上下文.脚本延时(500)
         return False
+
+    # ------------------------------------------------------------------
+    # rc182 #1：找船记忆、无效拖动检测与阶梯退避
+    # ------------------------------------------------------------------
+    入口搜索连续无效拖动上限 = 3
+    入口搜索退避阶梯 = (60, 180, 300)
+    # 拖动前后地图区缩略图平均差低于该值视为地图没有移动（到达边缘或
+    # 输入层吞掉拖动）。正常拖动整幅地图平移，差值通常远大于 10。
+    入口搜索无位移阈值 = 3.0
+    入口搜索地图区 = (120, 120, 680, 520)
+
+    def _入口搜索记忆表(self, 上下文) -> dict:
+        表 = getattr(上下文, "_世界入口搜索记忆", None)
+        if not isinstance(表, dict):
+            表 = {}
+            try:
+                setattr(上下文, "_世界入口搜索记忆", 表)
+            except Exception:
+                pass
+        return 表
+
+    def _搜索路径数量(self) -> int:
+        路径列表 = getattr(self, "世界入口搜索滑动路径", None)
+        try:
+            return len(路径列表) if 路径列表 else 0
+        except TypeError:
+            return 0
+
+    def _读取入口搜索记忆起点(self, 上下文) -> int:
+        记忆 = self._入口搜索记忆表(上下文).get(self.状态文本)
+        if not isinstance(记忆, dict):
+            return 0
+        序号 = 记忆.get("滑动序号")
+        路径总数 = self._搜索路径数量()
+        if 序号 is None or 路径总数 <= 0:
+            return 0
+        try:
+            序号 = int(序号) % 路径总数
+        except (TypeError, ValueError):
+            return 0
+        try:
+            上下文.置脚本状态(
+                f"沿用上次成功找到{self.状态文本}入口的拖动方向（第{序号 + 1}条）优先搜索"
+            )
+        except Exception:
+            pass
+        return 序号
+
+    def _记录入口搜索成功(self, 上下文, 滑动序号, 坐标, 开始时间, 拖动次数) -> None:
+        耗时 = max(0.0, time.time() - float(开始时间 or time.time()))
+        表 = self._入口搜索记忆表(上下文)
+        旧 = 表.get(self.状态文本) if isinstance(表.get(self.状态文本), dict) else {}
+        表[self.状态文本] = {
+            # 未拖动就命中时保留上次方向，避免把有效记忆清空。
+            "滑动序号": 滑动序号 if 滑动序号 is not None else 旧.get("滑动序号"),
+            "坐标": tuple(int(v) for v in 坐标) if 坐标 else None,
+            "时间": time.time(),
+            "耗时秒": round(耗时, 2),
+            "拖动次数": int(拖动次数 or 0),
+        }
+        try:
+            setattr(上下文, "_世界入口连续失败次数", 0)
+            统计 = getattr(上下文, "_世界入口找船耗时记录", None)
+            if not isinstance(统计, list):
+                统计 = []
+                setattr(上下文, "_世界入口找船耗时记录", 统计)
+            统计.append((self.状态文本, round(耗时, 2), int(拖动次数 or 0)))
+            del 统计[:-50]
+            上下文.置脚本状态(
+                f"[找船] {self.状态文本}入口命中：耗时{耗时:.1f}s，拖动{int(拖动次数 or 0)}次"
+            )
+        except Exception:
+            pass
+
+    def _登记入口搜索失败并取退避秒(self, 上下文) -> int:
+        try:
+            次数 = int(getattr(上下文, "_世界入口连续失败次数", 0) or 0) + 1
+        except (TypeError, ValueError):
+            次数 = 1
+        try:
+            setattr(上下文, "_世界入口连续失败次数", 次数)
+        except Exception:
+            pass
+        阶梯 = self.入口搜索退避阶梯
+        return int(阶梯[min(len(阶梯), 次数) - 1])
+
+    def _地图区缩略图(self, 屏幕图像):
+        if not isinstance(屏幕图像, np.ndarray) or 屏幕图像.ndim < 2 or 屏幕图像.size == 0:
+            return None
+        try:
+            import cv2
+
+            图像 = 屏幕图像
+            if 图像.shape[1] != 800 or 图像.shape[0] != 600:
+                图像 = cv2.resize(图像, (800, 600), interpolation=cv2.INTER_AREA)
+            左, 上, 右, 下 = self.入口搜索地图区
+            区域 = 图像[上:下, 左:右]
+            if 区域.ndim == 3:
+                区域 = cv2.cvtColor(区域, cv2.COLOR_BGR2GRAY)
+            return cv2.resize(区域, (70, 50), interpolation=cv2.INTER_AREA).astype(np.int16)
+        except Exception:
+            return None
+
+    def _拖动无地图位移(self, 上下文, 拖动前缩略) -> bool:
+        """拖动后地图区几乎不变即视为空拖；读图失败一律按“有位移”处理。"""
+        if 拖动前缩略 is None:
+            return False
+        try:
+            屏幕图像 = 上下文.op.获取屏幕图像cv(0, 0, 800, 600)
+        except Exception:
+            return False
+        拖动后缩略 = self._地图区缩略图(屏幕图像)
+        if 拖动后缩略 is None or 拖动后缩略.shape != 拖动前缩略.shape:
+            return False
+        差值 = float(np.mean(np.abs(拖动后缩略 - 拖动前缩略)))
+        return 差值 < float(self.入口搜索无位移阈值)
 
     def _获取本轮搜索滑动配置(self, 序号: int) -> 滑动配置:
         """返回不会触碰系统/功能栏的地图搜索方向。"""
