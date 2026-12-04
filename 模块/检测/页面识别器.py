@@ -1950,10 +1950,12 @@ class 页面识别器:
             return None
 
         # A3：新版 2★（Battle Bake / 战斗糕点）与 5★（满额掠夺 + 零食包）弹窗安全关闭：
-        # 严格拦截任何「使用/激活/兑换/出售/购买/宝石/通行证/免费」按钮，仅返回安全关闭 X 或确定/继续。
+        # 严格收窄标题特征词，严禁点击「确定/OK/使用/激活/兑换/领取并使用/出售/购买/宝石/通行证/免费」按钮，
+        # 仅返回右上关闭 X 或底部整词匹配的「取消/关闭」。
         零食特征词 = (
-            "零食", "零食包", "魔法零食", "战斗糕点", "部落城堡切片",
-            "临时仓库", "battlebake", "snack", "clancastlecake",
+            "零食包", "魔法零食包", "魔法零食已自动生效",
+            "战斗糕点", "部落城堡切片", "胜利之星奖励",
+            "battlebake", "clancastlecake", "magicsnack",
         )
         if any(词 in 合并文字 for 词 in 零食特征词):
             硬危险词 = (
@@ -1963,23 +1965,37 @@ class 页面识别器:
             if any(词 in 合并文字 for 词 in 硬危险词):
                 return None
             消耗禁点词 = (
-                "使用", "立即使用", "激活", "启用", "兑换", "领取并激活",
+                "确定", "ok", "确认", "使用", "立即使用", "确认使用",
+                "激活", "启用", "兑换", "领取并激活", "领取并使用",
                 "出售", "丢弃", "use", "activate", "redeem", "sell", "discard",
             )
-            安全关闭词 = ("确定", "继续", "知道了", "好的", "关闭", "ok", "continue", "close")
+            安全关闭词 = {"取消", "关闭", "cancel", "close"}
+            禁点坐标 = []
+            for 项, 文本 in zip(项目, 文字):
+                if any(词 in 文本 for 词 in 消耗禁点词):
+                    中心 = self._OCR框中心(项)
+                    if 中心 is not None:
+                        禁点坐标.append(中心)
+
+            def _远离禁点(坐标点):
+                return all(
+                    abs(坐标点[0] - gx) > 35 or abs(坐标点[1] - gy) > 25
+                    for gx, gy in 禁点坐标
+                )
+
             for 项, 文本 in zip(项目, 文字):
                 if any(词 in 文本 for 词 in 消耗禁点词):
                     continue
                 if 文本 in {"x", "×", "✕", "✖", "关闭"}:
                     中心 = self._OCR框中心(项)
-                    if 中心 is not None and 中心[0] >= 宽 * 0.60 and 中心[1] <= 高 * 0.42:
+                    if 中心 is not None and 中心[0] >= 宽 * 0.60 and 中心[1] <= 高 * 0.42 and _远离禁点(中心):
                         return "安全关闭零食弹窗", 中心
             for 项, 文本 in zip(项目, 文字):
                 if any(词 in 文本 for 词 in 消耗禁点词):
                     continue
-                if any(词 == 文本 or (len(词) >= 2 and 词 in 文本) for 词 in 安全关闭词):
+                if 文本 in 安全关闭词:
                     中心 = self._OCR框中心(项)
-                    if 中心 is not None and 中心[1] >= 高 * 0.48:
+                    if 中心 is not None and 中心[1] >= 高 * 0.48 and _远离禁点(中心):
                         return "安全关闭零食弹窗", 中心
             return None
 
