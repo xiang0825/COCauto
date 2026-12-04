@@ -2417,6 +2417,66 @@ class 自动化机器人:
             pass
         return 设置, 上下文
 
+    精准清零最短间隔秒 = 300.0
+
+    def _尝试精准清零页面恢复失败(self, 上下文, 任务键: str = "") -> bool:
+        """rc182 #9：进入安全待命前先记录来源/原因/时间，并只读复核两帧。
+
+        非致命（非内存/哥布林/宝石保护）且连续两帧确认干净高置信主页时，
+        直接精准清零并重新开始本轮，避免残留旧状态把已在主页的机器人
+        卡进 10 分钟待命；任何不满足条件的情况都交回原待命流程。
+        """
+        获取记录 = getattr(上下文, "获取页面恢复失败记录", None)
+        尝试清零 = getattr(上下文, "尝试在确认安全主页时清零页面恢复失败", None)
+        if not callable(获取记录) or not callable(尝试清零):
+            return False
+        记录 = 获取记录() or {}
+        try:
+            时间文本 = time.strftime(
+                "%H:%M:%S", time.localtime(float(记录.get("时间") or time.time()))
+            )
+            上下文.置脚本状态(
+                f"[页面恢复失败] 任务={任务键 or '未知'} 来源={记录.get('来源') or '未标注'} "
+                f"原因={记录.get('原因') or '未标注'} 时间={时间文本} "
+                f"致命={'是' if 记录.get('致命') else '否'}"
+            )
+        except Exception:
+            pass
+        if (
+            记录.get("致命")
+            or self.停止事件.is_set()
+            or getattr(上下文, "_宝石保护已触发", False)
+            or getattr(上下文, "_内存保护已触发", False)
+        ):
+            return False
+        # 限频：同一任务反复失败时不能靠精准清零形成快速重试环；5 分钟内
+        # 只放行一次，其余交回原有待命流程（含完整退避与复核）。
+        现在 = time.monotonic()
+        限频表 = getattr(上下文, "_精准清零最近时间", None)
+        if not isinstance(限频表, dict):
+            限频表 = {}
+            上下文._精准清零最近时间 = 限频表
+        上次 = 限频表.get(任务键)
+        if 上次 is not None and 现在 - float(上次) < self.精准清零最短间隔秒:
+            return False
+        for 序号 in range(2):
+            if self.停止事件.is_set():
+                return False
+            if 序号:
+                上下文.脚本延时(600)
+            try:
+                结果 = 上下文.识别点击画面(强制=True)
+            except Exception:
+                return False
+            if 尝试清零(结果, getattr(上下文, "_点击识别截图", None), 0.75, 2) or not getattr(
+                上下文, "页面恢复失败", False
+            ):
+                限频表[任务键] = time.monotonic()
+                return True
+            if int(getattr(上下文, "_页面恢复安全主页连帧", 0) or 0) <= 0:
+                return False
+        return False
+
     def _等待人工恢复主世界(self, 上下文, 检测登录, 允许断线重连: bool = True) -> bool:
         """安全待命入口：待命内部（如断线重连）再次触发宿主机内存保护时，
         暂停请求不能冒泡到线程顶层把线程结束，而要回到预算轮询继续等待。
@@ -4161,6 +4221,9 @@ class 自动化机器人:
                             )
                             上下文.页面恢复失败 = True
                         if getattr(上下文, "页面恢复失败", False):
+                            if self._尝试精准清零页面恢复失败(上下文, 任务键):
+                                重新开始本轮 = True
+                                break
                             if self._等待人工恢复主世界(上下文, 检测登录):
                                 上下文.页面恢复失败 = False
                                 重新开始本轮 = True
