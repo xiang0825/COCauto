@@ -266,6 +266,184 @@ class 截图存储瘦身与满额停写测试(unittest.TestCase):
             实际值 = 原扫描(异常根)
             self.assertEqual(缓存值, 实际值)
 
+    def test_异常现场满额停写后手动清理目录自动重扫恢复并复位去重提示(self):
+        import shutil
+        from unittest.mock import patch
+
+        图 = _生成纹理图(120, 160)
+        with tempfile.TemporaryDirectory() as 临时目录:
+            根 = Path(临时目录)
+            异常根 = 异常留证.异常现场根目录(根)
+            原扫描 = 异常留证.计算目录总字节数
+            日志记录: list[str] = []
+
+            with patch.object(异常留证, "计算目录总字节数", wraps=原扫描) as 扫描监听:
+                # 正常未满额连续写入两次：仅首次建缓存扫盘，第二次走缓存不重扫
+                d1 = 异常留证.写入异常现场(
+                    "20261204_090001_001_恢复测试",
+                    "恢复测试",
+                    "第1次",
+                    当前图像=图,
+                    根目录=根,
+                    容量上限MB=0.5,
+                    日志回调=日志记录.append,
+                )
+                d2 = 异常留证.写入异常现场(
+                    "20261204_090002_001_恢复测试",
+                    "恢复测试",
+                    "第2次",
+                    当前图像=图,
+                    根目录=根,
+                    容量上限MB=0.5,
+                    日志回调=日志记录.append,
+                )
+                self.assertIsNotNone(d1)
+                self.assertIsNotNone(d2)
+                self.assertEqual(扫描监听.call_count, 1)
+
+                # 写满至超限：构造占满目录的旧留证后写入触发停写与第 1 次去重提示
+                满额目录 = 异常根 / "20261204_090003_001_占满"
+                满额目录.mkdir(parents=True)
+                (满额目录 / "当前.jpg").write_bytes(b"F" * 600_000)
+                异常留证.累加目录字节缓存(异常根, 600_000)
+
+                r_full1 = 异常留证.写入异常现场(
+                    "20261204_090004_001_超限1",
+                    "恢复测试",
+                    "超限1",
+                    当前图像=图,
+                    根目录=根,
+                    容量上限MB=0.5,
+                    日志回调=日志记录.append,
+                )
+                r_full2 = 异常留证.写入异常现场(
+                    "20261204_090005_001_超限2",
+                    "恢复测试",
+                    "超限2",
+                    当前图像=图,
+                    根目录=根,
+                    容量上限MB=0.5,
+                    日志回调=日志记录.append,
+                )
+                self.assertIsNone(r_full1)
+                self.assertIsNone(r_full2)
+                self.assertEqual(len(日志记录), 1)
+                重扫前次数 = 扫描监听.call_count
+
+                # 模拟主人手动删除目录里的旧文件释放空间
+                for 子目录 in list(异常根.iterdir()):
+                    shutil.rmtree(子目录)
+
+                # 下一次写入自动强制重扫目录、恢复正常写入成功并复位去重标志
+                d_ok = 异常留证.写入异常现场(
+                    "20261204_090006_001_恢复成功",
+                    "恢复测试",
+                    "清理后恢复",
+                    当前图像=图,
+                    根目录=根,
+                    容量上限MB=0.5,
+                    日志回调=日志记录.append,
+                )
+                self.assertIsNotNone(d_ok)
+                self.assertTrue((d_ok / "当前.jpg").is_file())
+                self.assertGreater(扫描监听.call_count, 重扫前次数)
+
+                # 恢复后再正常写入一次，未满额应继续走缓存不重扫
+                恢复后扫描次数 = 扫描监听.call_count
+                d_ok2 = 异常留证.写入异常现场(
+                    "20261204_090007_001_缓存继续",
+                    "恢复测试",
+                    "恢复后缓存写入",
+                    当前图像=图,
+                    根目录=根,
+                    容量上限MB=0.5,
+                    日志回调=日志记录.append,
+                )
+                self.assertIsNotNone(d_ok2)
+                self.assertEqual(扫描监听.call_count, 恢复后扫描次数)
+
+                # 再次写满后，停写去重提示应能重新触发（累计第 2 条）
+                满额目录2 = 异常根 / "20261204_090008_001_再占满"
+                满额目录2.mkdir(parents=True)
+                (满额目录2 / "当前.jpg").write_bytes(b"G" * 600_000)
+                异常留证.累加目录字节缓存(异常根, 600_000)
+
+                r_full3 = 异常留证.写入异常现场(
+                    "20261204_090009_001_再次超限",
+                    "恢复测试",
+                    "再次超限",
+                    当前图像=图,
+                    根目录=根,
+                    容量上限MB=0.5,
+                    日志回调=日志记录.append,
+                )
+                self.assertIsNone(r_full3)
+                self.assertEqual(len(日志记录), 2)
+
+    def test_待命与夜世界现场满额停写后手动清理目录自动重扫恢复并复位去重提示(self):
+        from unittest.mock import patch
+
+        图 = _生成纹理图(120, 160)
+        with tempfile.TemporaryDirectory() as 临时目录:
+            目录 = Path(临时目录)
+            上下文 = self._构造上下文()
+            原扫描 = 异常留证.计算目录总字节数
+
+            def 统计超限日志数() -> int:
+                return sum(
+                    1
+                    for c in 上下文.置脚本状态.call_args_list
+                    if "总容量已达上限" in str(c.args[0])
+                )
+
+            with patch.object(异常留证, "计算目录总字节数", wraps=原扫描) as 扫描监听:
+                # 正常未满额连续写入（待命 + 夜世界）：仅首次建缓存扫盘
+                p1 = 上下文.保存待命现场截图("正常1", 屏幕图像=图, 截图目录=目录, 容量上限MB=0.5)
+                p2 = 保存夜世界现场截图(上下文, "正常2", 图, 截图目录=目录, 容量上限MB=0.5)
+                self.assertIsNotNone(p1)
+                self.assertIsNotNone(p2)
+                self.assertEqual(扫描监听.call_count, 1)
+
+                # 写满至超限：触发停写与第 1 次去重提示
+                大文件 = 目录 / "standby_big_001.jpg"
+                大文件.write_bytes(b"Z" * 600_000)
+                异常留证.累加目录字节缓存(目录, 600_000)
+
+                self.assertIsNone(
+                    上下文.保存待命现场截图("满额1", 屏幕图像=图, 截图目录=目录, 容量上限MB=0.5)
+                )
+                self.assertIsNone(
+                    保存夜世界现场截图(上下文, "满额2", 图, 截图目录=目录, 容量上限MB=0.5)
+                )
+                self.assertEqual(统计超限日志数(), 1)
+                重扫前次数 = 扫描监听.call_count
+
+                # 模拟主人手动删掉目录里的文件释放空间
+                for 文件 in list(目录.iterdir()):
+                    文件.unlink()
+
+                # 下一次写入自动强制重扫、恢复正常写入成功并复位去重标志
+                p3 = 保存夜世界现场截图(上下文, "清理后恢复", 图, 截图目录=目录, 容量上限MB=0.5)
+                self.assertIsNotNone(p3)
+                self.assertTrue(p3.is_file())
+                self.assertGreater(扫描监听.call_count, 重扫前次数)
+
+                # 未满额继续写入走缓存不重扫
+                恢复后扫描次数 = 扫描监听.call_count
+                p4 = 上下文.保存待命现场截图("恢复后缓存写入", 屏幕图像=图, 截图目录=目录, 容量上限MB=0.5)
+                self.assertIsNotNone(p4)
+                self.assertEqual(扫描监听.call_count, 恢复后扫描次数)
+
+                # 再次写满后去重提示应能重新触发（累计第 2 条）
+                大文件2 = 目录 / "night_big_002.jpg"
+                大文件2.write_bytes(b"Y" * 600_000)
+                异常留证.累加目录字节缓存(目录, 600_000)
+
+                self.assertIsNone(
+                    上下文.保存待命现场截图("再次满额", 屏幕图像=图, 截图目录=目录, 容量上限MB=0.5)
+                )
+                self.assertEqual(统计超限日志数(), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
