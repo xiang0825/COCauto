@@ -685,3 +685,49 @@ class 未匹配兵数量下降反馈测试(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------------------------------------------------------- 实机补充（N183B）
+class 实机补充修复测试(unittest.TestCase):
+    """N183B 05:35：夜世界“6 350 000”读成 3 500 000；选墙后火焰建筑被判“战斗中”。"""
+
+    def test_夜世界金币首位G读成6(self):
+        from 工具包.工具函数 import 单行资源识别
+        from 模块.检测.OCR识别器 import 安全OCR引擎
+
+        栏 = _图("night_resource_bar_6350000_rc183.png")
+        行高 = 栏.shape[0] // 2
+        引擎 = 安全OCR引擎()
+        self.assertEqual(单行资源识别(引擎, 栏[:行高], 裁到数字范围=True), 6_350_000)
+        self.assertEqual(单行资源识别(引擎, 栏[:行高], 允许完整识别=True, 裁到数字范围=True), 6_350_000)
+        self.assertEqual(单行资源识别(引擎, 栏[行高:行高 * 2], 裁到数字范围=True), 6_024_000)
+
+    def test_丢首位形态判定(self):
+        from 任务流程.夜世界.更新夜世界账号资源状态 import 更新夜世界资源状态任务 as 类
+
+        self.assertTrue(类._疑似丢首位(3_500_000, 6_500_000))
+        self.assertTrue(类._疑似丢首位(2_360_000, 6_236_000))
+        self.assertFalse(类._疑似丢首位(6_100_000, 6_500_000))
+        self.assertFalse(类._疑似丢首位(3_500_001, 6_500_000))
+        self.assertFalse(类._疑似丢首位(3_500_000, None))
+
+    def test_丢首位复读一致也不采用_延时重读正确则采用(self):
+        from 任务流程.夜世界.更新夜世界账号资源状态 import 更新夜世界资源状态任务
+
+        任务 = 更新夜世界资源状态任务.__new__(更新夜世界资源状态任务)
+        上下文 = SimpleNamespace(置脚本状态=Mock(), 脚本延时=Mock())
+        任务._独立复读 = Mock(side_effect=[(3_500_000, 3_500_000), (3_500_000, 3_500_000)])
+        self.assertEqual(任务._跳变复核(上下文, "金币", 3_500_000, "骤降", 6_500_000), 0)
+        任务._独立复读 = Mock(side_effect=[(3_500_000, 3_500_000), (6_350_000, 6_350_000)])
+        self.assertEqual(任务._跳变复核(上下文, "金币", 3_500_000, "骤降", 6_500_000), 6_350_000)
+
+    def test_主页黄色战斗入口撤销红色放弃按钮兜底(self):
+        from 模块.检测.模板匹配器 import 模板匹配引擎
+        from 模块.检测.页面识别器 import 页面识别器
+
+        识别器 = 页面识别器(模板匹配引擎())
+        图 = _图("night_wall_selected_fire_red_rc183.png")
+        self.assertGreaterEqual(识别器._红色放弃按钮分数(图), 0.90)  # 火焰建筑仍会拼出红块
+        for 战斗中 in (False, True):
+            self.assertEqual(识别器.识别(图, 战斗中=战斗中).页面, "夜世界主页")
+        self.assertEqual(识别器.识别(_图("night_deploy_hp_bar_rc170.png"), 战斗中=True).页面, "战斗中")
