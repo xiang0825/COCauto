@@ -45,6 +45,7 @@ class 兵种或法术升级任务(基础任务):
                 self._记录失败状态("升级操作未完成")
                 return not getattr(self.上下文, "页面恢复失败", False)
         finally:
+            setattr(self.上下文, "_研究面板已确认", False)
             setattr(self.上下文, "_研究流程中", False)
 
         # 成功后清除失败记录

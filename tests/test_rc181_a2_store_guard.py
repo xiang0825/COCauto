@@ -229,18 +229,41 @@ def test_home_click_blocks_store_free_badge_zone():
     assert any("[安全拦截]" in 条 for 条 in ctx.日志)
 
 
-def test_narrow_screen_store_zone_allows_700_300_and_blocks_store_badge():
+def test_store_zone_aspect_ratios_cover_16_9_and_preserve_700_on_4_3_and_5_4():
+    from 任务流程.世界跳转.新版界面坐标 import 计算主世界商店入口禁区
+
     try:
-        for 分辨率 in ((1024, 768), (1280, 1024), (1280, 720)):
+        # 16:9（如 1920×1080 / 1280×720）：禁区左缘 <= 725，稳妥覆盖实机商店按钮 x727–787, y261–341
+        for 分辨率 in ((1920, 1080), (1280, 720)):
             画面几何.记录设备尺寸(*分辨率)
+            x1, y1, x2, y2 = 计算主世界商店入口禁区()
+            assert x1 <= 725, f"{分辨率} 禁区左缘应 <= 725，实际 {x1}"
+            assert y1 <= 261 and y2 >= 341 and x2 == 800
+
             ctx = _造轻量上下文(页面名="主世界主页", 可信度=0.95)
             ctx.检查宝石商店危险页面 = lambda *a, **k: False
 
-            # 正常坐标 (700, 300) 在窄屏和常规屏下均不得被误拦
+            assert ctx.点击(727, 300, 延时=0, 是否精确点击=True) is False, f"{分辨率} 应拦截 (727, 300)"
+            assert ctx.点击(760, 300, 延时=0, 是否精确点击=True) is False, f"{分辨率} 应拦截 (760, 300)"
+            assert ctx.点击(750, 260, 延时=0, 是否精确点击=True) is False, f"{分辨率} 应拦截 FREE 红点"
             assert ctx.点击(700, 300, 延时=0, 是否精确点击=True) is True, f"{分辨率} 不应误拦 (700, 300)"
-            # 右侧商店入口与 FREE 红点均稳妥拦截
+
+        # 4:3（800×600 / 1024×768）与 5:4（1280×1024）：左缘 > 700，放行 (700, 300) 且拦截右侧商店入口
+        for 分辨率 in ((800, 600), (1024, 768), (1280, 1024)):
+            画面几何.记录设备尺寸(*分辨率)
+            x1, y1, x2, y2 = 计算主世界商店入口禁区()
+            assert x1 > 700, f"{分辨率} 禁区左缘应 > 700，实际 {x1}"
+            assert y1 <= 261 and y2 >= 341 and x2 == 800
+
+            ctx = _造轻量上下文(页面名="主世界主页", 可信度=0.95)
+            ctx.检查宝石商店危险页面 = lambda *a, **k: False
+
+            assert ctx.点击(700, 300, 延时=0, 是否精确点击=True) is True, f"{分辨率} 不应误拦 (700, 300)"
             assert ctx.点击(760, 300, 延时=0, 是否精确点击=True) is False, f"{分辨率} 应拦截商店入口"
             assert ctx.点击(750, 260, 延时=0, 是否精确点击=True) is False, f"{分辨率} 应拦截 FREE 红点"
+
+        # 同一 4:3 宽高比下 800×600 与 1024×768 语义一致
+        assert 计算主世界商店入口禁区((800, 600)) == 计算主世界商店入口禁区((1024, 768))
     finally:
         画面几何.清除设备尺寸()
 
@@ -364,3 +387,79 @@ def test_normal_build_menu_and_home_clicks_not_regressed():
         (_造框(735, 305, 785, 335), "商店"),
     ]
     assert 建造菜单公共Mixin._公共_包含危险词(ocr建造, 排除右侧商店HUD=True) is None
+
+
+def test_research_upgrade_clears_panel_and_flow_flags_on_generic_exception(monkeypatch):
+    import 任务流程.兵种或法术升级 as 研究模块
+    from 任务流程.兵种或法术升级.打开要升级的兵种或法术 import 打开要升级的兵种或法术任务
+
+    ctx = _造轻量上下文(页面名="主世界主页", 可信度=0.95)
+    ctx.机器人标志 = "bot_test"
+    设置 = SimpleNamespace(欲升级的兵种或法术="雷龙", 研究升级检查间隔=1.0)
+    ctx.数据库 = SimpleNamespace(
+        获取机器人设置=lambda _id: 设置,
+        获取最新完整状态=lambda _id: SimpleNamespace(状态数据={}),
+        更新状态=lambda *_a, **_k: None,
+    )
+
+    class _假打开研究面板:
+        def __init__(self, 上下文):
+            self.上下文 = 上下文
+
+        def 执行(self):
+            assert getattr(self.上下文, "_研究流程中", False) is True
+            setattr(self.上下文, "_研究面板已确认", True)
+            return True
+
+    monkeypatch.setattr(研究模块, "打开研究面板任务", _假打开研究面板)
+    monkeypatch.setattr(
+        打开要升级的兵种或法术任务,
+        "执行OCR识别",
+        lambda self, *_a, **_k: (_ for _ in ()).throw(RuntimeError("模拟通用异常")),
+    )
+    monkeypatch.setattr(打开要升级的兵种或法术任务, "异常处理", lambda self, _e: None)
+
+    研究模块.兵种或法术升级任务(ctx).执行()
+
+    assert getattr(ctx, "_研究面板已确认", None) is False
+    assert getattr(ctx, "_研究流程中", None) is False
+    assert ctx._当前处于已确认任务面板豁免() is False
+
+
+def test_pet_upgrade_exempts_during_flow_clears_on_exit_and_ignores_dead_flag(monkeypatch):
+    import 任务流程.战宠升级 as 战宠模块
+
+    ctx = _造轻量上下文(页面名="主世界主页", 可信度=0.95)
+    ctx.机器人标志 = "bot_test"
+    设置 = SimpleNamespace(欲升级的战宠="独角", 战宠升级检查间隔=1.0)
+    ctx.数据库 = SimpleNamespace(
+        获取机器人设置=lambda _id: 设置,
+        获取最新完整状态=lambda _id: SimpleNamespace(状态数据={}),
+        更新状态=lambda *_a, **_k: None,
+    )
+
+    流程内状态 = {}
+
+    class _假寻找战宠小屋:
+        def __init__(self, 上下文):
+            self.上下文 = 上下文
+
+        def 执行(self):
+            流程内状态["流程中"] = getattr(self.上下文, "_战宠流程中", False)
+            流程内状态["豁免"] = self.上下文._当前处于已确认任务面板豁免()
+            raise RuntimeError("模拟战宠流程异常")
+
+    monkeypatch.setattr(战宠模块, "寻找战宠小屋任务", _假寻找战宠小屋)
+
+    try:
+        战宠模块.战宠升级任务(ctx).执行()
+    except RuntimeError:
+        pass
+
+    assert 流程内状态 == {"流程中": True, "豁免": True}
+    assert getattr(ctx, "_战宠流程中", None) is False
+    assert ctx._当前处于已确认任务面板豁免() is False
+
+    # 已删除未使用的 _战宠面板已确认 死状态，单独置位不会误豁免
+    setattr(ctx, "_战宠面板已确认", True)
+    assert ctx._当前处于已确认任务面板豁免() is False
