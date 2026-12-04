@@ -53,7 +53,7 @@ def 保存夜世界现场截图(
         if 屏幕图像 is None or not hasattr(屏幕图像, "shape"):
             return None
 
-        from 应用.异常留证 import 获取目录总字节数, 累加目录字节缓存
+        from 应用.异常留证 import 检查目录容量是否超限, 累加目录字节缓存
         from 工具包.运行路径 import 解析数据子路径
 
         目录 = 截图目录 or getattr(上下文, "_夜世界现场截图目录", None)
@@ -65,15 +65,17 @@ def 保存夜世界现场截图(
         else:
             有效容量上限MB = float(容量上限MB)
         if 有效容量上限MB > 0:
-            目录总字节 = 获取目录总字节数(目标目录)
-            if 目录总字节 >= int(有效容量上限MB * 1024 * 1024):
-                已提示集合 = getattr(上下文, "_已提示待命容量上限目录", None)
-                if not isinstance(已提示集合, set):
-                    已提示集合 = set()
-                    try:
-                        上下文._已提示待命容量上限目录 = 已提示集合
-                    except Exception:
-                        pass
+            已提示集合 = getattr(上下文, "_已提示待命容量上限目录", None)
+            if not isinstance(已提示集合, set):
+                已提示集合 = set()
+                try:
+                    上下文._已提示待命容量上限目录 = 已提示集合
+                except Exception:
+                    pass
+            容量超限, 目录总字节 = 检查目录容量是否超限(
+                目标目录, 有效容量上限MB, 已提示目录集合=已提示集合
+            )
+            if 容量超限:
                 目录键 = os.path.normcase(os.path.abspath(str(目标目录)))
                 if 目录键 not in 已提示集合:
                     已提示集合.add(目录键)

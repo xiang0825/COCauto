@@ -42,19 +42,60 @@ def _目录缓存键(目录: Path) -> str:
     return os.path.normcase(os.path.abspath(str(目录)))
 
 
-def 获取目录总字节数(目录: Path, *, 强制刷新: bool = False) -> int:
-    """按目录路径缓存总字节数；仅首次（或强制刷新时）扫描目录，后续走增量更新。"""
+def _获取目录总字节数及来源(目录: Path, *, 强制刷新: bool = False) -> tuple[int, bool]:
+    """返回 ``(目录总字节数, 是否命中缓存)``。"""
     目标 = Path(目录)
     键 = _目录缓存键(目标)
     if not 强制刷新:
         with _留证锁:
             缓存值 = _目录字节缓存.get(键)
         if 缓存值 is not None:
-            return 缓存值
+            return 缓存值, True
     总字节 = 计算目录总字节数(目标)
     with _留证锁:
         _目录字节缓存[键] = 总字节
+    return 总字节, False
+
+
+def 获取目录总字节数(目录: Path, *, 强制刷新: bool = False) -> int:
+    """按目录路径缓存总字节数；仅首次（或强制刷新时）扫描目录，后续走增量更新。"""
+    总字节, _ = _获取目录总字节数及来源(目录, 强制刷新=强制刷新)
     return 总字节
+
+
+def 检查目录容量是否超限(
+    目录: Path,
+    容量上限MB: float,
+    *,
+    已提示目录集合: Optional[set[str]] = None,
+) -> tuple[bool, int]:
+    """检查目录总字节数是否达到容量上限。
+
+    - 正常未超限时继续走缓存，不重复扫盘；
+    - 缓存值达到或超过容量上限时，强制重扫该目录一次并更新缓存；
+    - 重扫后仍超限返回 ``(True, 当前字节)``；
+    - 低于上限时自动复位该目录的停写去重标志并返回 ``(False, 当前字节)``。
+    """
+    try:
+        上限值 = float(容量上限MB)
+    except (TypeError, ValueError):
+        return False, 0
+    if 上限值 <= 0:
+        return False, 0
+    目标 = Path(目录)
+    上限字节 = int(上限值 * 1024 * 1024)
+    当前字节, 来自缓存 = _获取目录总字节数及来源(目标)
+    if 当前字节 >= 上限字节 and 来自缓存:
+        当前字节 = 获取目录总字节数(目标, 强制刷新=True)
+    if 当前字节 >= 上限字节:
+        return True, 当前字节
+    键 = _目录缓存键(目标)
+    if 已提示目录集合 is None:
+        with _留证锁:
+            _已提示容量上限目录.discard(键)
+    else:
+        已提示目录集合.discard(键)
+    return False, 当前字节
 
 
 def 累加目录字节缓存(目录: Path, 增量字节: int) -> Optional[int]:
@@ -366,8 +407,8 @@ def 写入异常现场(
         except (TypeError, ValueError):
             上限值 = 默认容量上限MB
         if 上限值 > 0:
-            当前字节 = 获取目录总字节数(根)
-            if 当前字节 >= int(上限值 * 1024 * 1024):
+            容量超限, 当前字节 = 检查目录容量是否超限(根, 上限值)
+            if 容量超限:
                 _触发容量上限去重提示(根, 当前字节, 上限值, 日志回调=日志回调)
                 return None
         目录 = 根 / 目录名称
