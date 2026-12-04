@@ -270,3 +270,28 @@ class 夜世界20统计口径测试(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class 夜世界本场进入第二段证据测试(unittest.TestCase):
+    """rc182 实机：两段合计 120% 但银星模板漏检，旧逻辑记成 1★；本场确已打到第二段应折算为 3★。"""
+
+    setUp = 夜世界20统计口径测试.setUp
+    tearDown = 夜世界20统计口径测试.tearDown
+    _构造任务与上下文 = 夜世界20统计口径测试._构造任务与上下文
+
+    def test_进入第二段标志作为两段折算证据(self):
+        帧 = np.zeros((600, 800, 3), dtype=np.uint8)
+        for 已进入第二场, 期望星数 in ((True, 3), (False, 1)):
+            任务, 上下文 = self._构造任务与上下文(0, 120, "未知")
+            上下文._夜世界本场已进入第二场 = 已进入第二场
+            self.assertTrue(任务.记录战斗结果(上下文, 帧, 结算页已复核=True, 战斗世界="夜世界"))
+            最新 = self.库.获取最新完整状态(self.机器人).状态数据["夜世界战斗胜率"]
+            self.assertEqual(最新["最近星数"], 期望星数, 已进入第二场)
+
+    def test_下兵第一段重置第二段标志(self):
+        import importlib
+        import inspect
+
+        下兵类 = importlib.import_module("任务流程.夜世界.夜世界打鱼.下兵").下兵
+        源码 = inspect.getsource(下兵类.执行)
+        self.assertIn('self.上下文._夜世界本场已进入第二场 = bool(getattr(self, "第二场", False))', 源码)

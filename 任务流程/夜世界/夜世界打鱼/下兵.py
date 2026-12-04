@@ -102,6 +102,8 @@ class 下兵(夜世界基础任务):
                 重置复核()
             if not getattr(self, "第二场", False):
                 self._重置夜世界本场投放记录()
+            # rc182：本场是否真的打到第二段，作为结算两段星数折算的证据。
+            self.上下文._夜世界本场已进入第二场 = bool(getattr(self, "第二场", False))
             self.上下文.脚本延时(random.randint(300, 600))
             if not self._等待真实战斗画面():
                 if self._战斗结算已确认:
