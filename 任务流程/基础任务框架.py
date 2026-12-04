@@ -1239,6 +1239,121 @@ class 任务上下文:
         )
         return False
 
+    # rc182：进攻前视距自检。CoC 的进攻侦察视角沿用主页缩放，主页被拉近时
+    # 搜敌会一直“未识别到资源建筑”；手势无效（游戏触控卡住）时最多每 30 分钟
+    # 切后台重置一次触控。
+    主页视距触控重置冷却秒 = 1800.0
+    主页视距触控重置等待主页秒 = 40.0
+
+    def _视距自检取新帧(self):
+        获取截图 = getattr(getattr(self, "op", None), "获取屏幕图像cv", None)
+        if not callable(获取截图):
+            return None
+        try:
+            try:
+                return 获取截图(0, 0, 800, 600, 强制刷新=True)
+            except TypeError:
+                return 获取截图(0, 0, 800, 600)
+        except Exception:
+            return None
+
+    def _视距自检已达最远(self, 图像) -> tuple[bool, str]:
+        if 图像 is None or not hasattr(图像, "shape"):
+            return False, "截帧失败"
+        已达最远, 详情 = self.评估最远视距外围地形(图像)
+        return bool(已达最远 or self.镜头位于地图左上角外围(详情)), 详情
+
+    def _视距自检确认主世界主页(self) -> bool:
+        识别 = getattr(self, "识别点击画面", None)
+        if not callable(识别):
+            return False
+        try:
+            try:
+                结果 = 识别(强制=True)
+            except TypeError:
+                结果 = 识别()
+        except Exception:
+            return False
+        return (
+            getattr(结果, "页面", "") == "主世界主页"
+            and getattr(结果, "世界", "") == "主世界"
+            and float(getattr(结果, "可信度", 0.0) or 0.0) >= 0.70
+        )
+
+    def 确保主页最远视距(self) -> bool:
+        """进攻前确认主世界主页处于最远视距；拉近则拉远，捏合无效时重置一次游戏触控。
+
+        只在已确认的主世界主页执行；只用双指捏合与（受冷却限制的）切后台/拉回前台，
+        绝不点击。判定只认新帧的外围地形特征，不认多尺度缩放比（触控卡住时平移
+        会被误读成 0.25 缩放）。返回是否确认最远视距；失败不阻断进攻（由调用方决定）。
+        """
+        if bool(getattr(self, "_宝石保护已触发", False)) or bool(getattr(self, "_内存保护已触发", False)):
+            return False
+        if self.停止事件 is not None and self.停止事件.is_set():
+            return False
+        已达最远, 详情 = self._视距自检已达最远(self._视距自检取新帧())
+        if 已达最远:
+            return True
+        if not self._视距自检确认主世界主页():
+            return False
+        self.置脚本状态(f"[视距自检] 进攻前主页未在最远视距（{详情}），先双指拉远")
+        try:
+            self.游戏内拉远视距(次数=3)
+        except Exception as 异常:
+            self.置脚本状态(f"[视距自检] 拉远手势异常：{异常}")
+        已达最远, 详情 = self._视距自检已达最远(self._视距自检取新帧())
+        if 已达最远:
+            self.置脚本状态("[视距自检] 已拉回最远视距（新帧外围地形确认）")
+            return True
+
+        距上次 = time.perf_counter() - float(getattr(self, "_主页视距触控重置时间", -1e12))
+        if 距上次 < self.主页视距触控重置冷却秒:
+            self.置脚本状态(
+                f"[视距自检] 拉远后仍未确认最远视距（{详情}）；触控重置冷却中"
+                f"（剩余{int(self.主页视距触控重置冷却秒 - 距上次)}秒），本轮照常继续"
+            )
+            return False
+        设备 = getattr(self, "设备", None) or getattr(getattr(self, "op", None), "设备", None)
+        重置 = getattr(设备, "重置游戏触控状态", None)
+        if not callable(重置):
+            self.置脚本状态(f"[视距自检] 拉远后仍未确认最远视距（{详情}）；当前连接不支持触控重置")
+            return False
+        if self.停止事件 is not None and self.停止事件.is_set():
+            return False
+        self._主页视距触控重置时间 = time.perf_counter()
+        self.置脚本状态(
+            f"[视距自检] 双指拉远对画面无效（{详情}），疑似游戏触控状态卡住："
+            "切后台再拉回前台重置触控（不结束游戏进程）"
+        )
+        try:
+            已重置, 原因 = 重置()
+        except Exception as 异常:
+            已重置, 原因 = False, f"异常：{异常}"
+        self.置脚本状态(f"[视距自检] 触控重置：{原因}")
+        if not 已重置:
+            return False
+        截止 = time.perf_counter() + float(self.主页视距触控重置等待主页秒)
+        连续主页 = 0
+        while time.perf_counter() < 截止 and 连续主页 < 2:
+            if self.停止事件 is not None and self.停止事件.is_set():
+                return False
+            self.脚本延时(1000)
+            连续主页 = 连续主页 + 1 if self._视距自检确认主世界主页() else 0
+        if 连续主页 < 2:
+            self.置脚本状态("[视距自检] 触控重置后未在时限内复核到主世界主页，交给后续页面恢复")
+            return False
+        try:
+            self.游戏内拉远视距(次数=3)
+        except Exception as 异常:
+            self.置脚本状态(f"[视距自检] 重置后拉远手势异常：{异常}")
+        已达最远, 详情 = self._视距自检已达最远(self._视距自检取新帧())
+        self.置脚本状态(
+            "[视距自检] 触控重置后已拉回最远视距（新帧外围地形确认）"
+            if 已达最远
+            else f"[视距自检] 触控重置后仍未确认最远视距（{详情}）"
+        )
+        return 已达最远
+
     def 安全重启游戏应用(self) -> bool:
         """仅在确认 CoC 不在前台时通过 ``am start`` 拉回前台，严禁 force-stop/kill。
 

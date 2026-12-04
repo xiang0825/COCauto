@@ -3817,6 +3817,40 @@ class ADB设备操作类:
                 time.sleep(间隔毫秒 / 1000)
         return True
 
+    def 重置游戏触控状态(self, 包名: str | None = None) -> tuple[bool, str]:
+        """把前台 CoC 切到后台再 ``am start`` 拉回，让游戏重置内部触控状态；严禁 force-stop/kill。
+
+        rc182 实机：人工 ``input swipe`` 与机器人 sendevent 拖动重叠后，游戏内部残留
+        一个“未抬起”的触点，此后所有双指捏合都被当成单指平移，视距无法拉远
+        （进攻侦察页同样拉近，搜敌一直识别不到资源建筑）。``input motionevent CANCEL``
+        无效；只有 Activity onPause/onResume 能清掉。HOME 在 ``禁止系统按键码`` 中，
+        这里是唯一受控例外：仅当目标游戏已在前台时发送，随后立即 ``am start`` 拉回，
+        并复核前台包名；调用方负责冷却与主页确认。
+        """
+        self._验证目标()
+        目标包名 = str(包名 or self._目标包名 or "").strip()
+        if not 目标包名:
+            return False, "游戏包名为空，不做触控重置"
+        try:
+            当前前台 = str(self.获取当前前台包名(强制刷新=True) or "").strip()
+        except Exception as 异常:
+            return False, f"前台包名查询失败，不做触控重置：{异常}"
+        if 当前前台 != 目标包名:
+            return False, f"游戏不在前台（当前：{当前前台 or '未知'}），不做触控重置"
+        self._验证输入前台()
+        self.执行(["shell", "input", *self._输入显示参数(), "keyevent", "3"], timeout=8)
+        time.sleep(2.0)
+        self.打开应用(目标包名)
+        for _ in range(5):
+            time.sleep(1.0)
+            try:
+                if str(self.获取当前前台包名(强制刷新=True) or "").strip() == 目标包名:
+                    return True, "已切后台并 am start 拉回前台（未结束进程）"
+            except Exception:
+                continue
+        self.打开应用(目标包名)
+        return False, "切后台后未能确认游戏回到前台，已再次 am start"
+
     def 安全拉起游戏应用(self, 包名: str | None = None) -> tuple[bool, str]:
         """仅在确认目标游戏不在前台时，通过 ``am start`` 拉回前台；严禁 force-stop/kill。
 
