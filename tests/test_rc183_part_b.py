@@ -226,6 +226,14 @@ def _菜单OCR(条目):
 
 
 class 墙组列表位置记忆测试(unittest.TestCase):
+    def setUp(self):
+        from 任务流程.升级城墙 import 城墙升级任务
+
+        # 记忆预滑默认关闭（实机更慢）；这些用例验证开启时的行为
+        补丁 = patch.object(城墙升级任务, "启用墙组滑动记忆", True)
+        补丁.start()
+        self.addCleanup(补丁.stop)
+
     def _任务(self, OCR序列):
         from 任务流程.升级城墙 import 城墙升级任务
 
@@ -302,6 +310,16 @@ class 墙组列表位置记忆测试(unittest.TestCase):
         上下文._主世界墙组滑动次数 = 2
         self.assertFalse(任务.通过建造菜单选中城墙(上下文))
         任务._点击建造菜单安全点.assert_not_called()
+
+
+class 墙组记忆默认关闭测试(unittest.TestCase):
+    def test_默认关闭记忆预滑_从顶部逐屏扫描(self):
+        from 任务流程.升级城墙 import 城墙升级任务
+
+        self.assertFalse(城墙升级任务.启用墙组滑动记忆)
+        self.assertEqual(
+            城墙升级任务._读取墙组滑动记忆(SimpleNamespace(_主世界墙组滑动次数=6)), 0
+        )
 
 
 class 批内只复位一次视距测试(unittest.TestCase):
