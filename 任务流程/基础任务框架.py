@@ -2778,6 +2778,39 @@ class 任务上下文:
                 self.置脚本状态(f"部落竞赛面板清理异常，未继续点击：{异常}")
             return False
 
+    def _活动关闭点新帧复核(self, 关闭点, 关闭说明: str) -> bool:
+        """两张新帧都在 ±16px 内复现同一类右上角 X，且页面不是夜世界。"""
+        检测 = (
+            self._检测主世界建筑详情关闭点
+            if 关闭说明 == "主世界建筑详情面板"
+            else self._检测主世界活动弹窗关闭点
+        )
+        for 序号 in range(2):
+            if 序号:
+                self.脚本延时(350)
+            try:
+                画面 = self.op.获取屏幕图像cv(0, 0, 800, 600, 强制刷新=True)
+            except TypeError:
+                画面 = self.op.获取屏幕图像cv(0, 0, 800, 600)
+            if 画面 is None:
+                return False
+            try:
+                结果 = self._获取点击页面识别器().识别(画面, 战斗中=False)
+            except Exception:
+                return False
+            if getattr(结果, "世界", "") == "夜世界" or getattr(结果, "页面", "") in {
+                "夜世界主页", "断线弹窗", "战斗中", "战斗结算",
+            }:
+                return False
+            新点 = 检测(画面)
+            if (
+                新点 is None
+                or abs(int(新点[0]) - int(关闭点[0])) > 16
+                or abs(int(新点[1]) - int(关闭点[1])) > 16
+            ):
+                return False
+        return True
+
     def 清理主世界活动弹窗(self, 屏幕图像=None) -> bool:
         """关闭已确认的主世界活动弹窗；识别不清时绝不点击。"""
         if bool(getattr(self, "_战斗中", False)):
@@ -2921,6 +2954,15 @@ class 任务上下文:
                 self.页面恢复失败 = True
                 self.置脚本状态(
                     "英雄侧栏外侧安全收起后仍可见，禁止后续点击"
+                )
+                return False
+            # rc183 实机 H183D：断线重载后传入的是载入过渡帧，X 判定在旧帧上，
+            # 实际点击时游戏已进入夜世界主页，(708,108) 落在宝石栏 → 打开商店。
+            # 点击前必须两张新帧在同一位置复现同一类 X，且不是夜世界。
+            if not self._活动关闭点新帧复核(关闭点, 关闭说明):
+                self.置脚本状态(
+                    f"{关闭说明}右上角X未在两张新帧同一位置复现（或已是夜世界），"
+                    "拒绝点击，重新识别"
                 )
                 return False
             self.置脚本状态(
