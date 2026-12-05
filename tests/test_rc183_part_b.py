@@ -266,19 +266,35 @@ class 墙组列表位置记忆测试(unittest.TestCase):
         self.assertEqual(任务2._识别建造菜单.call_count, 3)
         self.assertEqual(上下文._主世界墙组滑动次数, 3)
 
-    def test_记忆位置滑过头时回滚重扫(self):
+    def test_记忆位置滑过头时先向上回看(self):
+        末尾 = _菜单OCR([("建筑工人小屋", 200, "")])
+        其它 = _菜单OCR([("法师塔", 240, "3,000,000")])
+        墙 = _菜单OCR([("城墙x24", 300, "5,000,000")])
+        任务, 上下文 = self._任务([末尾, 末尾, 末尾, 其它, 墙])
+        上下文._主世界墙组滑动次数 = 6
+        # 预滑 5 屏 + 再下 1 屏都没有墙（滑过头）→ 向上回看 2 屏找到；
+        # 不再滑到底再甩回顶部重新扫描
+        self.assertTrue(任务.通过建造菜单选中城墙(上下文))
+        向上 = [c for c in 任务._快速滑动建造菜单.call_args_list if c.args[1] == (692, 140)]
+        向下 = [c for c in 任务._快速滑动建造菜单.call_args_list if c.args[1] == (692, 500)]
+        self.assertEqual(len(向下), 6)
+        self.assertEqual(len(向上), 2)
+        self.assertEqual(任务._识别建造菜单.call_count, 5)
+        self.assertFalse(any("回滚到列表顶部" in str(c.args[0]) for c in 上下文.置脚本状态.call_args_list))
+        self.assertEqual(上下文._主世界墙组滑动次数, 4)
+        任务._点击建造菜单安全点.assert_called_once()
+
+    def test_向上回看到顶仍无墙_从当前位置向下扫描(self):
         末尾 = _菜单OCR([("建筑工人小屋", 200, "")])
         墙 = _菜单OCR([("城墙x24", 300, "5,000,000")])
-        任务, 上下文 = self._任务([末尾, 末尾, 末尾, 墙])
+        任务, 上下文 = self._任务([末尾, 末尾, 末尾, 末尾, 墙])
         上下文._主世界墙组滑动次数 = 6
-        # 预滑后已在列表末尾、再滑一屏文本不变 → 判定滑过头 → 回滚后看到墙
+        # 预滑+下一屏都没墙；向上一屏文本不变 → 停止回看 → 向下一屏看到墙
         self.assertTrue(任务.通过建造菜单选中城墙(上下文))
-        回滚 = [c for c in 任务._快速滑动建造菜单.call_args_list if c.args[1] == (692, 140)]
-        向下 = [c for c in 任务._快速滑动建造菜单.call_args_list if c.args[1] == (692, 500)]
-        self.assertEqual(len(回滚), 5 + 2)
-        self.assertEqual(len(向下), 5 + 1)
-        self.assertTrue(any("回滚到列表顶部" in str(c.args[0]) for c in 上下文.置脚本状态.call_args_list))
-        self.assertEqual(上下文._主世界墙组滑动次数, 0)
+        向上 = [c for c in 任务._快速滑动建造菜单.call_args_list if c.args[1] == (692, 140)]
+        self.assertEqual(len(向上), 1)
+        self.assertEqual(上下文._主世界墙组滑动次数, 6)
+        任务._点击建造菜单安全点.assert_called_once()
 
     def test_记忆不放宽危险词检查(self):
         危险 = _菜单OCR([("城墙x24 宝石", 300, "5,000,000")])
