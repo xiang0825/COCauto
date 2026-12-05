@@ -1687,6 +1687,7 @@ class 页面识别器:
             ).astype(np.uint8)
             if not 绿色.size:
                 return None
+            原始绿色 = 绿色
             绿色 = cv2.morphologyEx(
                 绿色,
                 cv2.MORPH_CLOSE,
@@ -1696,6 +1697,15 @@ class 页面识别器:
             候选 = []
             for x, y, 按钮宽, 按钮高, 面积 in 统计[1:]:
                 中心y = 上 + y + 按钮高 / 2
+                # rc183 实机 H183E：夜世界海岸暗色松树经闭运算拼成按钮大小的
+                # 连通块（原始绿色填充约 0.2、亮度约 104），被当成“确定”反复点击。
+                # 真实确定按钮是实心亮绿矩形（填充 ≥0.83、亮度约 214）。
+                框内原始 = 原始绿色[y:y + 按钮高, x:x + 按钮宽]
+                if 框内原始.size == 0 or float(框内原始.mean()) < 0.60:
+                    continue
+                框内亮度 = 区域[y:y + 按钮高, x:x + 按钮宽, 2][框内原始 > 0]
+                if 框内亮度.size == 0 or float(框内亮度.mean()) < 160:
+                    continue
                 if (
                     面积 >= max(500, int(宽 * 高 * 0.005))
                     and 按钮宽 >= int(宽 * 0.12)
