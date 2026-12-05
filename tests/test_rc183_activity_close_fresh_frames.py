@@ -69,3 +69,36 @@ class 活动弹窗新帧复核测试(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class 登录阶段活动X未复现不停机测试(unittest.TestCase):
+    def _任务(self, 清理结果, 未复现):
+        import threading
+
+        from 任务流程.检测游戏登录状态 import 检测游戏登录状态任务
+
+        任务 = 检测游戏登录状态任务.__new__(检测游戏登录状态任务)
+
+        def 清理(_图):
+            任务.上下文._活动关闭点未复现 = 未复现
+            return 清理结果
+
+        任务.上下文 = SimpleNamespace(
+            置脚本状态=Mock(), 脚本延时=Mock(), 页面恢复失败=False,
+            停止事件=threading.Event(), 清理主世界活动弹窗=清理,
+        )
+        return 任务
+
+    def test_X未在新帧复现_继续观察不停机(self):
+        任务 = self._任务(False, True)
+        with patch.object(任务上下文, "_检测主世界活动弹窗关闭点", staticmethod(lambda 图: (708, 108))):
+            self.assertTrue(任务._启动阶段处理主世界活动弹窗(np.zeros((600, 800, 3), dtype=np.uint8)))
+        self.assertFalse(任务.上下文.停止事件.is_set())
+        self.assertFalse(任务.上下文.页面恢复失败)
+
+    def test_真正关闭失败仍停机(self):
+        任务 = self._任务(False, False)
+        with patch.object(任务上下文, "_检测主世界活动弹窗关闭点", staticmethod(lambda 图: (708, 108))):
+            self.assertTrue(任务._启动阶段处理主世界活动弹窗(np.zeros((600, 800, 3), dtype=np.uint8)))
+        self.assertTrue(任务.上下文.停止事件.is_set())
+        self.assertTrue(任务.上下文.页面恢复失败)
