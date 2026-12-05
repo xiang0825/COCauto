@@ -352,6 +352,7 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
     拒绝分组记忆上限 = 20
     _本次选中分组: str | None = None
     _拒绝原因为临时 = False
+    _刚记住拒绝分组 = False
     _已跳过拒绝分组 = False
 
     @staticmethod
@@ -395,6 +396,7 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
             记忆 = dict(sorted(记忆.items(), key=lambda 项: 项[1])[-self.拒绝分组记忆上限:])
         try:
             更新状态(self.上下文.机器人标志, self.拒绝分组记忆状态键, {"条目": 记忆})
+            self._刚记住拒绝分组 = True
             self.上下文.置脚本状态(f"已记住被安全识别拒绝的夜世界城墙分组『{键}』，24 小时内扫描时跳过")
         except Exception:
             pass
@@ -859,8 +861,23 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
             self.上下文.置脚本状态("夜世界刷墙点击确认后确认框仍在，未确认升级成功")
             return False
         if not self._已确认升级变化(验证OCR, 升级前等级=升级前等级, 升级前资源=升级前资源):
-            self.上下文.置脚本状态("夜世界刷墙确认框已消失，但未检测到墙等级或资源变化，不计入升级成功")
-            return False
+            # rc183 实机 N183C 05:52：确认后立即复核时面板等级仍是旧值、数据库资源也
+            # 尚未刷新（实际已扣 150,000），被判“未升级”并中止整轮。等动画结束后
+            # 再取一次新面板 OCR + 新资源 OCR 复核；仍无变化才判失败。
+            self.上下文.脚本延时(900)
+            self._保活("夜世界刷墙确认后延时复核")
+            try:
+                更新夜世界资源状态任务(self.上下文).执行()
+            except Exception:
+                pass
+            验证OCR = self.执行OCR识别((0, 0, 800, 600)) or []
+            if self._包含危险词(验证OCR) is not None or self._是确认弹窗文本(验证OCR):
+                self.上下文.置脚本状态("夜世界刷墙延时复核仍见确认框/危险词，未确认升级成功")
+                return False
+            if not self._已确认升级变化(验证OCR, 升级前等级=升级前等级, 升级前资源=升级前资源):
+                self.上下文.置脚本状态("夜世界刷墙确认框已消失，但未检测到墙等级或资源变化，不计入升级成功")
+                return False
+            self.上下文.置脚本状态("夜世界刷墙延时复核确认升级生效（墙等级或资源已变化）")
         return True
 
     def _升级已选中夜世界城墙(self, 优先货币: str | None = None) -> bool:
@@ -989,7 +1006,10 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
         return bool(高于["金币满仓"] or 高于["圣水满仓"]), 高于
 
     def _刷墙循环(self, 当前优先货币) -> None:
-        for _轮次 in range(self.最大升级块数):
+        已因新记忆重试 = False
+        for _轮次 in range(self.最大升级块数 + 1):
+            if self.已升级块数 >= self.最大升级块数:
+                break
             if (
                 self._是否已停止()
                 or self.安全中止
@@ -1000,7 +1020,14 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
             if not self.通过建造菜单选中夜世界城墙():
                 break
             self._已通过建造菜单选墙 = True
+            self._刚记住拒绝分组 = False
             if not self._升级已选中夜世界城墙(优先货币=当前优先货币):
+                if getattr(self, "_刚记住拒绝分组", False) and not 已因新记忆重试:
+                    # 刚把被拒分组写入记忆：本轮立即重开建造菜单（会跳过该组）再试一次，
+                    # 不必白等下一轮。只重试一次，且仍走完整的面板安全识别。
+                    已因新记忆重试 = True
+                    self.上下文.置脚本状态("已记住被拒分组，本轮跳过该组重新选墙一次")
+                    continue
                 break
 
             self.已升级块数 += 1

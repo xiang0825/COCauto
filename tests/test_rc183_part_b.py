@@ -731,3 +731,34 @@ class 实机补充修复测试(unittest.TestCase):
         for 战斗中 in (False, True):
             self.assertEqual(识别器.识别(图, 战斗中=战斗中).页面, "夜世界主页")
         self.assertEqual(识别器.识别(_图("night_deploy_hp_bar_rc170.png"), 战斗中=True).页面, "战斗中")
+
+
+class 新记忆后本轮重试测试(unittest.TestCase):
+    def test_刚记住被拒分组本轮重选一次(self):
+        任务 = _夜墙任务([{"金币": 5_000_000, "圣水": 5_000_000}])
+        结果 = iter([False, True])
+
+        def _升级(**_kw):
+            ok = next(结果)
+            if not ok:
+                任务._刚记住拒绝分组 = True
+            return ok
+
+        任务._升级已选中夜世界城墙 = Mock(side_effect=_升级)
+        with patch("任务流程.夜世界.升级夜世界城墙.更新夜世界资源状态任务") as 更新:
+            更新.return_value.执行.return_value = True
+            任务._刷墙循环(None)
+        self.assertEqual(任务.通过建造菜单选中夜世界城墙.call_count, 2)
+        self.assertEqual(任务.已升级块数, 1)
+
+    def test_临时原因拒绝不重试_且块数上限不变(self):
+        任务 = _夜墙任务([{"金币": 6_500_000, "圣水": 6_500_000}])
+        任务._升级已选中夜世界城墙 = Mock(return_value=False)
+        任务._刷墙循环(None)
+        self.assertEqual(任务.通过建造菜单选中夜世界城墙.call_count, 1)
+        任务 = _夜墙任务([{"金币": 6_500_000, "圣水": 6_500_000}])
+        任务.最大升级块数 = 3
+        with patch("任务流程.夜世界.升级夜世界城墙.更新夜世界资源状态任务") as 更新:
+            更新.return_value.执行.return_value = True
+            任务._刷墙循环(None)
+        self.assertEqual(任务.已升级块数, 3)
