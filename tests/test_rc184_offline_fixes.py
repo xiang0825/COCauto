@@ -456,7 +456,24 @@ class 项目6b_夜世界开局与缩放卡触控受控重置测试(unittest.Test
         )
         with patch("任务流程.建造菜单公共._点外围地形取消选中", return_value=True):
             self.assertTrue(选墙后复位视距并取消选中(ctx, "夜世界刷墙"))
-        ctx.尝试触控重置后复核主页拉远.assert_called_once_with("夜世界刷墙视距复位", 拉远次数=5)
+        ctx.尝试触控重置后复核主页拉远.assert_called_once_with(
+            "夜世界刷墙视距复位", 期望世界="夜世界", 拉远次数=5
+        )
+
+        ctx2 = SimpleNamespace(
+            置脚本状态=Mock(),
+            停止事件=threading.Event(),
+            识别点击画面=Mock(return_value=SimpleNamespace(页面="主世界主页", 世界="主世界", 可信度=0.90)),
+            游戏内拉远视距=Mock(return_value=False),
+            尝试触控重置后复核主页拉远=Mock(return_value=True),
+            点击=Mock(return_value=True),
+            op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=np.zeros((600, 800, 3), dtype=np.uint8))),
+        )
+        with patch("任务流程.建造菜单公共._点外围地形取消选中", return_value=True):
+            self.assertTrue(选墙后复位视距并取消选中(ctx2, "主世界刷墙"))
+        ctx2.尝试触控重置后复核主页拉远.assert_called_once_with(
+            "主世界刷墙视距复位", 期望世界="主世界", 拉远次数=5
+        )
 
 
 if __name__ == "__main__":
