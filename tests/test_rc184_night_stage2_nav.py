@@ -337,6 +337,370 @@ class 夜世界二阶段安全导航恢复测试(unittest.TestCase):
             (),
         )
 
+    def test_真实建造菜单链路_ROI提取_翻页重截图与切回一阶段(self):
+        """端到端走真实 _公共_打开建造菜单并切换标签 / _提取建造菜单ROI / _公共_快速滑动建造菜单 / 重截图。"""
+        模块 = importlib.import_module("任务流程.世界跳转.进入世界基类")
+        时钟 = SimpleNamespace(当前时间=0.0)
+        二阶段图_首页 = _合成夜世界二阶段画面()
+        二阶段图_翻页后 = _合成夜世界二阶段画面()
+        二阶段图_翻页后[100:200, 600:780] = (115, 92, 80)
+        一阶段有船图 = _画红白飞艇(320, 260, _合成夜世界一阶段画面())
+        状态 = {"阶段": 2, "世界": "夜世界", "已翻页": False}
+
+        def 延时(毫秒: int):
+            时钟.当前时间 += 毫秒 / 1000.0
+
+        取图调用 = []
+
+        def 取图(*args, **kwargs):
+            取图调用.append((args, kwargs))
+            if 状态["阶段"] == 1:
+                return 一阶段有船图
+            return 二阶段图_翻页后 if 状态["已翻页"] else 二阶段图_首页
+
+        def 识别画面(强制=False):
+            if 状态["世界"] == "主世界":
+                return SimpleNamespace(页面="主世界主页", 世界="主世界", 可信度=0.95)
+            return SimpleNamespace(页面="夜世界主页", 世界="夜世界", 可信度=0.92)
+
+        滑动记录 = []
+
+        def 滑动(起点, 终点):
+            滑动记录.append((起点, 终点))
+            状态["已翻页"] = True
+
+        点击记录 = []
+
+        def 点击(x, y, **_k):
+            点击记录.append((int(x), int(y)))
+            if (int(x), int(y)) == (328, 280):
+                状态["世界"] = "主世界"
+            return True
+
+        def 安全点击(x, y, **_k):
+            点击记录.append(("安全", int(x), int(y)))
+            状态["阶段"] = 1
+            return True
+
+        # OCR 接收的是建造菜单 ROI (585..800, 0..540) 局部图，返回 ROI 局部坐标
+        def 假ocr(roi图):
+            # 确认 ROI 尺寸与 _提取建造菜单ROI 一致：(540, 215, 3)
+            self.assertEqual(roi图.shape[:2], (540, 215))
+            if not 状态["已翻页"]:
+                return (
+                    [
+                        ([[15, 10], [130, 10], [130, 35], [15, 35]], "建筑和英雄", 0.99),
+                        ([[15, 120], [150, 120], [150, 150], [15, 150]], "奥仔前哨", 0.99),
+                        ([[170, 10], [200, 10], [200, 35], [170, 35]], "×", 0.99),
+                    ],
+                    0.01,
+                )
+            return (
+                [
+                    ([[15, 10], [130, 10], [130, 35], [15, 35]], "建筑和英雄", 0.99),
+                    ([[15, 180], [175, 180], [175, 210], [15, 210]], "建筑大师大本营", 0.99),
+                    ([[170, 10], [200, 10], [200, 35], [170, 35]], "×", 0.99),
+                ],
+                0.01,
+            )
+
+        上下文 = SimpleNamespace(
+            op=SimpleNamespace(获取屏幕图像cv=Mock(side_effect=取图)),
+            脚本延时=延时,
+            置脚本状态=Mock(),
+            停止事件=threading.Event(),
+            页面恢复失败=False,
+            _宝石保护已触发=False,
+            _内存保护已触发=False,
+            识别点击画面=Mock(side_effect=识别画面),
+            点击=Mock(side_effect=点击),
+            点击已确认安全按钮=Mock(side_effect=安全点击),
+            滑动屏幕=Mock(side_effect=滑动),
+        )
+        任务 = _构造到主世界任务(上下文)
+        任务.ocr引擎 = 假ocr
+        任务.是否在目标世界 = Mock(side_effect=lambda: 状态["世界"] == "主世界")
+        任务.识别当前世界 = Mock(side_effect=lambda: SimpleNamespace(当前世界=状态["世界"]))
+        任务.模板识别.执行最佳匹配 = Mock(
+            side_effect=lambda *_a, **_k: (
+                (0.92, (240, 260), "夜世界的船1.bmp") if 状态["阶段"] == 1 else (0.0, (0, 0), None)
+            )
+        )
+        任务.模板识别._安全加载模板 = Mock(return_value=np.zeros((18, 18, 3), dtype=np.uint8))
+
+        原时间 = 模块.time.time
+        模块.time.time = lambda: 时钟.当前时间
+        try:
+            with patch("任务流程.世界跳转.到主世界任务.选墙后复位视距并取消选中", return_value=True) as 复位mock:
+                结果 = 任务.执行()
+        finally:
+            模块.time.time = 原时间
+
+        self.assertTrue(结果)
+        self.assertEqual(状态["阶段"], 1)
+        self.assertEqual(状态["世界"], "主世界")
+        # 真实调用了带起终点坐标的翻页滑动
+        self.assertEqual(滑动记录, [((692, 500), (692, 140))])
+        # 至少存在带 强制刷新=True 的建造菜单重截图
+        self.assertTrue(any(kwargs.get("强制刷新") is True for _, kwargs in 取图调用))
+        # ROI 局部坐标 (15..175, 180..210) 还原全局中心为 (585+95, 195) = (680, 195)
+        self.assertIn(("安全", 680, 195), 点击记录)
+        复位mock.assert_called_once()
+
+    def test_真实建造菜单翻页到底部无变化时停止并真实关闭菜单(self):
+        二阶段图 = _合成夜世界二阶段画面()
+        点击记录 = []
+        滑动记录 = []
+
+        def 假ocr(roi图):
+            self.assertEqual(roi图.shape[:2], (540, 215))
+            return (
+                [
+                    ([[15, 10], [130, 10], [130, 35], [15, 35]], "建筑和英雄", 0.99),
+                    ([[15, 120], [150, 120], [150, 150], [15, 150]], "奥仔前哨", 0.99),
+                    ([[180, 10], [205, 10], [205, 35], [180, 35]], "×", 0.99),
+                ],
+                0.01,
+            )
+
+        上下文 = SimpleNamespace(
+            op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=二阶段图)),
+            脚本延时=Mock(),
+            置脚本状态=Mock(),
+            停止事件=threading.Event(),
+            页面恢复失败=False,
+            _宝石保护已触发=False,
+            _内存保护已触发=False,
+            识别点击画面=Mock(
+                return_value=SimpleNamespace(页面="夜世界主页", 世界="夜世界", 可信度=0.92)
+            ),
+            点击=Mock(side_effect=lambda x, y, **_k: (点击记录.append((int(x), int(y))), True)[1]),
+            滑动屏幕=Mock(side_effect=lambda s, e: 滑动记录.append((s, e))),
+        )
+        任务 = _构造到主世界任务(上下文)
+        任务.ocr引擎 = 假ocr
+        任务.夜世界二阶段建造菜单最大翻页 = 3
+
+        结果 = 任务._通过建造菜单切回夜世界一阶段(上下文)
+
+        self.assertEqual(结果, "失败")
+        # 翻页 1 次后文本指纹无变化即检测到到底部，不再无意义继续翻页
+        self.assertEqual(len(滑动记录), 1)
+        # _公共_关闭建造菜单 真实通过 _提取建造菜单ROI 与 OCR 找到关闭 X (585+192=777, 22) 并点击
+        self.assertTrue(any(x >= 740 and y <= 60 for x, y in 点击记录))
+
+    def test_宝石保护与内存保护触发时立即拦截不点击(self):
+        二阶段图 = _合成夜世界二阶段画面()
+        内存标志 = threading.Event()
+        内存标志.set()
+
+        场景表 = [
+            ("宝石保护属性", {"_宝石保护已触发": True, "_内存保护已触发": False}),
+            ("内存保护布尔属性", {"_宝石保护已触发": False, "_内存保护已触发": True}),
+            ("内存保护Event标志", {"_宝石保护已触发": False, "_内存保护已触发": False, "内存保护标志": 内存标志}),
+        ]
+        for 名称, 属性 in 场景表:
+            with self.subTest(场景=名称):
+                上下文 = SimpleNamespace(
+                    op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=二阶段图)),
+                    脚本延时=Mock(),
+                    置脚本状态=Mock(),
+                    停止事件=threading.Event(),
+                    页面恢复失败=False,
+                    识别点击画面=Mock(
+                        return_value=SimpleNamespace(页面="夜世界主页", 世界="夜世界", 可信度=0.95)
+                    ),
+                    点击=Mock(return_value=True),
+                    **属性,
+                )
+                任务 = _构造到主世界任务(上下文)
+                任务.是否在目标世界 = Mock(return_value=False)
+                任务.识别当前世界 = Mock(return_value=SimpleNamespace(当前世界="夜世界"))
+                任务._公共_打开建造菜单并切换标签 = Mock()
+
+                self.assertEqual(任务._尝试从夜世界二阶段切回一阶段(上下文, 二阶段图), "中止")
+                self.assertFalse(任务.执行())
+                任务._公共_打开建造菜单并切换标签.assert_not_called()
+                上下文.点击.assert_not_called()
+
+    def test_取消选中失败置位城墙选中未取消时立即中止不点击入口(self):
+        二阶段图 = _合成夜世界二阶段画面()
+        一阶段有船图 = _画红白飞艇(320, 260, _合成夜世界一阶段画面())
+        状态 = {"阶段": 2}
+
+        def 取图(*_a, **_k):
+            return 二阶段图 if 状态["阶段"] == 2 else 一阶段有船图
+
+        def 安全点击(*_a, **_k):
+            状态["阶段"] = 1
+            return True
+
+        def 假复位失败(上下文, *_a, **_k):
+            上下文._城墙选中未取消 = True
+            return False
+
+        上下文 = SimpleNamespace(
+            op=SimpleNamespace(获取屏幕图像cv=Mock(side_effect=取图)),
+            脚本延时=Mock(),
+            置脚本状态=Mock(),
+            停止事件=threading.Event(),
+            页面恢复失败=False,
+            _城墙选中未取消=False,
+            识别点击画面=Mock(
+                return_value=SimpleNamespace(页面="夜世界主页", 世界="夜世界", 可信度=0.92)
+            ),
+            点击=Mock(return_value=True),
+            点击已确认安全按钮=Mock(side_effect=安全点击),
+        )
+        任务 = _构造到主世界任务(上下文)
+        任务.是否在目标世界 = Mock(return_value=False)
+        任务.识别当前世界 = Mock(return_value=SimpleNamespace(当前世界="夜世界"))
+        任务._公共_打开建造菜单并切换标签 = Mock(
+            return_value=(
+                True,
+                [
+                    ([[600, 180], [760, 180], [760, 210], [600, 210]], "建筑大师大本营", 0.99),
+                ],
+            )
+        )
+        任务.模板识别.执行最佳匹配 = Mock(
+            side_effect=lambda *_a, **_k: (
+                (0.95, (240, 260), "夜世界的船1.bmp") if 状态["阶段"] == 1 else (0.0, (0, 0), None)
+            )
+        )
+        任务.模板识别._安全加载模板 = Mock(return_value=np.zeros((18, 18, 3), dtype=np.uint8))
+
+        with patch("任务流程.世界跳转.到主世界任务.选墙后复位视距并取消选中", side_effect=假复位失败):
+            结果 = 任务.执行()
+
+        self.assertFalse(结果)
+        self.assertTrue(上下文._城墙选中未取消)
+        # 绝不能带着未收起的操作条去点击世界入口
+        上下文.点击.assert_not_called()
+
+    def test_基类循环内切回返回成功但城墙选中未取消仍立即中止不点船(self):
+        二阶段图 = _合成夜世界二阶段画面()
+        一阶段有船图 = _画红白飞艇(320, 260, _合成夜世界一阶段画面())
+        状态 = {"阶段": 2}
+
+        上下文 = SimpleNamespace(
+            op=SimpleNamespace(
+                获取屏幕图像cv=Mock(side_effect=lambda *_a, **_k: 二阶段图 if 状态["阶段"] == 2 else 一阶段有船图)
+            ),
+            脚本延时=Mock(),
+            置脚本状态=Mock(),
+            停止事件=threading.Event(),
+            页面恢复失败=False,
+            _城墙选中未取消=False,
+            识别点击画面=Mock(
+                return_value=SimpleNamespace(页面="夜世界主页", 世界="夜世界", 可信度=0.92)
+            ),
+            点击=Mock(return_value=True),
+        )
+        任务 = _构造到主世界任务(上下文)
+        任务.是否在目标世界 = Mock(return_value=False)
+        任务.识别当前世界 = Mock(return_value=SimpleNamespace(当前世界="夜世界"))
+
+        def 假切回返回成功但留选中(ctx, _图):
+            状态["阶段"] = 1
+            ctx._城墙选中未取消 = True
+            return "成功"
+
+        任务._尝试从夜世界二阶段切回一阶段 = Mock(side_effect=假切回返回成功但留选中)
+        任务.模板识别.执行最佳匹配 = Mock(
+            side_effect=lambda *_a, **_k: (
+                (0.95, (240, 260), "夜世界的船1.bmp") if 状态["阶段"] == 1 else (0.0, (0, 0), None)
+            )
+        )
+        任务.模板识别._安全加载模板 = Mock(return_value=np.zeros((18, 18, 3), dtype=np.uint8))
+
+        self.assertFalse(任务.执行())
+        上下文.点击.assert_not_called()
+
+    def test_灰蓝雪景一阶段本帧已找到飞艇时不误触发二阶段切回(self):
+        灰蓝有船图 = _画红白飞艇(320, 260, _合成夜世界二阶段画面())
+        状态 = {"世界": "夜世界"}
+
+        def 点击(x, y, **_k):
+            状态["世界"] = "主世界"
+            return True
+
+        上下文 = SimpleNamespace(
+            op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=灰蓝有船图)),
+            脚本延时=Mock(),
+            置脚本状态=Mock(),
+            停止事件=threading.Event(),
+            页面恢复失败=False,
+            识别点击画面=Mock(
+                side_effect=lambda **_k: SimpleNamespace(
+                    页面=f"{状态['世界']}主页", 世界=状态["世界"], 可信度=0.95
+                )
+            ),
+            点击=Mock(side_effect=点击),
+        )
+        任务 = _构造到主世界任务(上下文)
+        # 确认该图在地形启发式下会命中灰蓝岩阈值
+        self.assertTrue(任务._是否处于夜世界二阶段(灰蓝有船图))
+        任务.是否在目标世界 = Mock(side_effect=lambda: 状态["世界"] == "主世界")
+        任务.识别当前世界 = Mock(side_effect=lambda: SimpleNamespace(当前世界=状态["世界"]))
+        任务._尝试从夜世界二阶段切回一阶段 = Mock(
+            side_effect=AssertionError("本帧已找到合法飞艇，不应误触发二阶段切回")
+        )
+        任务.模板识别.执行最佳匹配 = Mock(return_value=(0.93, (240, 260), "夜世界的船1.bmp"))
+        任务.模板识别._安全加载模板 = Mock(return_value=np.zeros((18, 18, 3), dtype=np.uint8))
+
+        self.assertTrue(任务.执行())
+        上下文.点击.assert_called_once_with(328, 280)
+        任务._尝试从夜世界二阶段切回一阶段.assert_not_called()
+
+    def test_已尝试备用锚点条目跳过不重复点击(self):
+        二阶段图 = _合成夜世界二阶段画面()
+        一阶段图 = _合成夜世界一阶段画面()
+        状态 = {"阶段": 2}
+        点击坐标 = []
+
+        def 安全点击(x, y, **_k):
+            点击坐标.append((int(x), int(y)))
+            # 第 1 个备用条目“圣水收集器”(670, 135) 摆在二阶段，不切阶段；
+            # 第 2 个备用条目“金矿”(670, 195) 摆在一阶段，成功切回。
+            if (int(x), int(y)) == (670, 195):
+                状态["阶段"] = 1
+            return True
+
+        上下文 = SimpleNamespace(
+            op=SimpleNamespace(
+                获取屏幕图像cv=Mock(side_effect=lambda *_a, **_k: 二阶段图 if 状态["阶段"] == 2 else 一阶段图)
+            ),
+            脚本延时=Mock(),
+            置脚本状态=Mock(),
+            停止事件=threading.Event(),
+            页面恢复失败=False,
+            识别点击画面=Mock(
+                return_value=SimpleNamespace(页面="夜世界主页", 世界="夜世界", 可信度=0.92)
+            ),
+            点击=Mock(return_value=True),
+            点击已确认安全按钮=Mock(side_effect=安全点击),
+        )
+        任务 = _构造到主世界任务(上下文)
+        任务.识别当前世界 = Mock(return_value=SimpleNamespace(当前世界="夜世界"))
+        任务._公共_打开建造菜单并切换标签 = Mock(
+            return_value=(
+                True,
+                [
+                    ([[600, 120], [740, 120], [740, 150], [600, 150]], "圣水收集器", 0.99),
+                    ([[600, 180], [740, 180], [740, 210], [600, 210]], "金矿", 0.99),
+                ],
+            )
+        )
+
+        with patch("任务流程.世界跳转.到主世界任务.选墙后复位视距并取消选中", return_value=True):
+            第一次 = 任务._通过建造菜单切回夜世界一阶段(上下文)
+            第二次 = 任务._通过建造菜单切回夜世界一阶段(上下文)
+
+        self.assertEqual(第一次, "失败")
+        self.assertEqual(第二次, "成功")
+        self.assertEqual(点击坐标, [(670, 135), (670, 195)])
+
 
 if __name__ == "__main__":
     unittest.main()
