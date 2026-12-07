@@ -701,6 +701,150 @@ class 夜世界二阶段安全导航恢复测试(unittest.TestCase):
         self.assertEqual(第二次, "成功")
         self.assertEqual(点击坐标, [(670, 135), (670, 195)])
 
+    def test_满级号建造菜单防御建筑锚点命中且排除博仔棚屋新建筑与奥仔哨站(self):
+        # 实机满级号建造菜单仅列出未满级防御建筑，且可能包含“博仔棚屋+新”和“奥仔哨站”。
+        ocr结果 = [
+            ([[600, 145], [700, 145], [700, 168], [600, 168]], "博仔棚屋", 0.99),
+            ([[615, 166], [640, 166], [640, 182], [615, 182]], "新", 0.99),
+            ([[600, 200], [700, 200], [700, 224], [600, 224]], "奥仔哨站", 0.99),
+            # 假设“加农炮”行下方紧邻“新”标签，也必须跳过。
+            ([[600, 240], [700, 240], [700, 264], [600, 264]], "加农炮", 0.99),
+            ([[615, 260], [640, 260], [640, 276], [615, 276]], "新", 0.99),
+            ([[600, 300], [720, 300], [720, 324], [600, 324]], "撼地巨石×2", 0.99),
+        ]
+        命中 = 到主世界任务._查找夜世界一阶段菜单条目(ocr结果)
+        self.assertIsNotNone(命中)
+        self.assertEqual(命中[1], "撼地巨石×2")
+
+    def test_点击一阶段条目后先关闭建造抽屉再复位视距并取消选中(self):
+        一阶段图 = _合成夜世界一阶段画面()
+        调用顺序 = []
+        上下文 = SimpleNamespace(
+            op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=一阶段图)),
+            脚本延时=Mock(),
+            置脚本状态=Mock(),
+            停止事件=threading.Event(),
+            页面恢复失败=False,
+            识别点击画面=Mock(
+                return_value=SimpleNamespace(页面="夜世界主页", 世界="夜世界", 可信度=0.92)
+            ),
+            点击=Mock(return_value=True),
+            点击已确认安全按钮=Mock(side_effect=lambda *_a, **_k: (调用顺序.append("点条目"), True)[1]),
+        )
+        任务 = _构造到主世界任务(上下文)
+        任务.识别当前世界 = Mock(return_value=SimpleNamespace(当前世界="夜世界"))
+        任务._公共_打开建造菜单并切换标签 = Mock(
+            return_value=(
+                True,
+                [([[600, 100], [720, 100], [720, 125], [600, 125]], "加农炮", 0.99)],
+            )
+        )
+        任务._公共_关闭建造菜单 = Mock(side_effect=lambda *_a, **_k: 调用顺序.append("关菜单"))
+        任务._公共_识别建造菜单 = Mock(return_value=[])
+
+        with patch(
+            "任务流程.世界跳转.到主世界任务.选墙后复位视距并取消选中",
+            side_effect=lambda *_a, **_k: (调用顺序.append("复位取消选中"), True)[1],
+        ):
+            结果 = 任务._通过建造菜单切回夜世界一阶段(上下文)
+
+        self.assertEqual(结果, "成功")
+        self.assertEqual(调用顺序, ["点条目", "关菜单", "复位取消选中"])
+
+    def test_二阶段低分假船候选不压过二阶段切回(self):
+        二阶段图 = _合成夜世界二阶段画面()
+        一阶段图 = _合成夜世界一阶段画面()
+        状态 = {"阶段": 2, "世界": "夜世界"}
+
+        def 切回(_上下文, _图):
+            状态["阶段"] = 1
+            return "成功"
+
+        def 点击(_x, _y):
+            状态["世界"] = "主世界"
+            return True
+
+        上下文 = SimpleNamespace(
+            op=SimpleNamespace(
+                获取屏幕图像cv=Mock(side_effect=lambda *_a, **_k: 二阶段图 if 状态["阶段"] == 2 else 一阶段图)
+            ),
+            脚本延时=Mock(),
+            置脚本状态=Mock(),
+            停止事件=threading.Event(),
+            页面恢复失败=False,
+            点击=Mock(side_effect=点击),
+        )
+        任务 = _构造到主世界任务(上下文)
+        任务.是否在目标世界 = Mock(side_effect=lambda: 状态["世界"] == "主世界")
+        任务.识别当前世界 = Mock(side_effect=lambda: SimpleNamespace(当前世界=状态["世界"]))
+        # 二阶段时返回 0.79 低分假船候选（应被二阶段过滤），切回一阶段后返回 0.93 真飞艇。
+        任务.查找世界入口 = Mock(
+            side_effect=lambda _图: (True, (320, 420), 0.79)
+            if 状态["阶段"] == 2
+            else (True, (328, 280), 0.93)
+        )
+        任务._尝试从夜世界二阶段切回一阶段 = Mock(side_effect=切回)
+
+        self.assertTrue(任务.执行())
+        任务._尝试从夜世界二阶段切回一阶段.assert_called_once()
+        上下文.点击.assert_called_once_with(328, 280)
+
+    def test_建造菜单展开态优先于活动弹窗与主世界主页且兼容抗锯齿红X(self):
+        from 模块.检测.页面识别器 import 页面识别器
+
+        # 构造一张带有 800x600 抗锯齿红 X（暗像素占比约 0.085）和右侧抽屉结构的画面
+        图 = np.zeros((600, 800, 3), dtype=np.uint8)
+        # 标题栏灰褐（S<=75, V∈[45,165]）
+        图[4:36, 628:766] = (80, 90, 100)
+        # 列表棕褐（H∈[6,30], S∈[30,170], V∈[40,195]）+ 8 条暗色水平分隔线
+        图[44:530, 586:796] = (70, 105, 145)
+        for y in range(80, 500, 50):
+            图[y : y + 3, 586:796] = (20, 30, 40)
+        # 底栏灰褐
+        图[542:596, 588:796] = (75, 80, 85)
+        # 右上角红 X（红底占比 > 0.30，暗描边占比约 0.085 ∈ [0.06, 0.10)）
+        图[6:32, 774:797] = (30, 30, 210)
+        图[15:18, 776:795] = (20, 20, 20)  # 3*19=57 像素 / (30*27=810) ≈ 0.070
+
+        关闭框 = 页面识别器.定位建造菜单关闭按钮(图)
+        self.assertIsNotNone(关闭框)
+
+        识别器 = 页面识别器(None)
+        with patch.object(识别器, "_检测活动弹窗关闭点", return_value=(660, 55)), patch.object(
+            识别器, "_强战斗视觉证据", return_value=False
+        ):
+            结果 = 识别器._识别单帧(图, 战斗中=False)
+        self.assertEqual(结果.页面, "建造菜单候选")
+
+    def test_夜世界二阶段刷墙后安全山洞岩空白点取消选中且不盲点高纹理建筑(self):
+        from 任务流程.建造菜单公共 import _查找夜世界二阶段山洞岩空白点, _点外围地形取消选中
+
+        # 构造纯夜世界二阶段灰蓝岩画面（中心区与左上安全窗口均为平滑灰蓝岩）
+        二阶段纯岩图 = _合成夜世界二阶段画面()
+        点 = _查找夜世界二阶段山洞岩空白点(二阶段纯岩图)
+        self.assertIsNotNone(点)
+        self.assertGreaterEqual(点[0], 120)
+        self.assertLessEqual(点[0], 340)
+        self.assertGreaterEqual(点[1], 12)
+        self.assertLessEqual(点[1], 240)
+
+        # 若左上安全窗口全被高纹理/高饱和建筑覆盖，必须 fail-closed 返回 None
+        杂乱图 = 二阶段纯岩图.copy()
+        rng = np.random.default_rng(42)
+        杂乱图[0:260, 100:360] = rng.integers(0, 256, size=(260, 260, 3), dtype=np.uint8)
+        self.assertIsNone(_查找夜世界二阶段山洞岩空白点(杂乱图))
+
+        # 端到端通过 _点外围地形取消选中（场景包含“夜世界”）安全点击该点
+        日志列表 = []
+        上下文 = SimpleNamespace(
+            op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=二阶段纯岩图)),
+            点击=Mock(return_value=True),
+        )
+        ok = _点外围地形取消选中(上下文, "夜世界刷墙", 日志列表.append)
+        self.assertTrue(ok)
+        上下文.点击.assert_called_once_with(点[0], 点[1], 延时=300, 是否精确点击=True)
+        self.assertTrue(any("夜世界二阶段灰蓝岩地貌" in s for s in 日志列表))
+
 
 if __name__ == "__main__":
     unittest.main()

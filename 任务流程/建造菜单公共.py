@@ -384,6 +384,61 @@ def _镜头位于地图左上角外围(详情: str) -> bool:
     return 任务上下文.镜头位于地图左上角外围(详情)
 
 
+def _查找夜世界二阶段山洞岩空白点(图像) -> tuple[int, int] | None:
+    """在夜世界二阶段（奥仔哨站/山洞灰蓝岩地貌）严格避开 HUD 与建筑寻找纯岩石空白点。
+
+    仅在整图中心区确认为夜世界二阶段灰蓝岩地貌时启用；候选 24×24 块必须同时满足：
+    1. 灰蓝岩像素占比 >= 0.95；
+    2. 灰度标准差 <= 18.0（纯平滑空地，排除建筑/边缘/按钮）；
+    3. 高饱和像素(S>=150)占比 <= 0.01（排除宝石/资源/特效）。
+    未命中返回 None（fail-closed），绝不缩小 HUD/宝石禁区或盲点建筑。
+    """
+    if not isinstance(图像, np.ndarray) or 图像.ndim != 3 or 图像.shape[2] < 3:
+        return None
+    try:
+        图 = 图像
+        if 图.shape[1] != 800 or 图.shape[0] != 600:
+            图 = cv2.resize(图, (800, 600), interpolation=cv2.INTER_AREA)
+        中心区 = 图[100:460, 120:680]
+        if 中心区.size == 0:
+            return None
+        中心hsv = cv2.cvtColor(中心区, cv2.COLOR_BGR2HSV)
+        ch, cs, cv_ = 中心hsv[:, :, 0], 中心hsv[:, :, 1], 中心hsv[:, :, 2]
+        绿草 = float(((ch >= 42) & (ch <= 92) & (cs >= 40) & (cv_ >= 45) & (cv_ <= 175)).mean())
+        山洞岩 = float(
+            ((ch >= 96) & (ch <= 128) & (cs >= 25) & (cs <= 140) & (cv_ >= 40) & (cv_ <= 165)).mean()
+        )
+        if not (山洞岩 >= 0.30 and 绿草 <= 0.12 and 山洞岩 >= 绿草 * 3.0):
+            return None
+
+        hsv = cv2.cvtColor(图, cv2.COLOR_BGR2HSV)
+        灰度 = cv2.cvtColor(图, cv2.COLOR_BGR2GRAY)
+        h, s, v = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+        岩掩码 = (h >= 96) & (h <= 128) & (s >= 25) & (s <= 140) & (v >= 40) & (v <= 165)
+        高饱和 = s >= 150
+
+        # 严格避开左侧 HUD(x<115)、右上资源/宝石栏(x>500,y<140)与底部操作条(y>350)
+        安全窗口 = ((120, 12, 340, 140), (120, 140, 250, 240))
+        最佳: tuple[float, tuple[int, int]] | None = None
+        for x1, y1, x2, y2 in 安全窗口:
+            for y in range(y1, y2 - 24, 12):
+                for x in range(x1, x2 - 24, 12):
+                    岩占比 = float(岩掩码[y : y + 24, x : x + 24].mean())
+                    if 岩占比 < 0.95:
+                        continue
+                    if float(高饱和[y : y + 24, x : x + 24].mean()) > 0.01:
+                        continue
+                    标准差 = float(灰度[y : y + 24, x : x + 24].std())
+                    if 标准差 > 18.0:
+                        continue
+                    得分 = 岩占比 - 标准差 / 100.0
+                    if 最佳 is None or 得分 > 最佳[0]:
+                        最佳 = (得分, (x + 12, y + 12))
+        return 最佳[1] if 最佳 is not None else None
+    except Exception:
+        return None
+
+
 def _点外围地形取消选中(上下文, 场景: str, 日志, *, 仅角落: bool = False) -> bool:
     点击 = getattr(上下文, "点击", None)
     if not callable(点击):
@@ -407,6 +462,10 @@ def _点外围地形取消选中(上下文, 场景: str, 日志, *, 仅角落: b
                 日志(f"{场景}后镜头位于地图角落（{详情}），仅在外围地形窗口{角落窗口}取消选中")
         else:
             点 = None
+    if 点 is None and "夜世界" in str(场景 or ""):
+        点 = _查找夜世界二阶段山洞岩空白点(图像)
+        if 点 is not None:
+            日志(f"{场景}后处于夜世界二阶段灰蓝岩地貌，在安全外围山洞岩空白点{点}取消选中")
     if 点 is None:
         日志(f"{场景}后未找到确认是外围地形的空白点，不发送取消选中点击")
         return False
