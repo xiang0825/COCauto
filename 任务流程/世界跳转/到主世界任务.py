@@ -1,8 +1,13 @@
+import cv2
+import numpy as np
+
 from 任务流程.世界跳转.进入世界基类 import 进入世界任务基类, 滑动配置
 from 任务流程.基础任务框架 import 任务上下文
+from 任务流程.建造菜单公共 import 建造菜单公共Mixin, 选墙后复位视距并取消选中
+from 任务流程.建筑升级.升级安全识别 import _规范文本, 匹配商店付费危险词
 
 
-class 到主世界任务(进入世界任务基类):
+class 到主世界任务(建造菜单公共Mixin, 进入世界任务基类):
     # 世界切换入口是夜世界海岸上的红白飞艇，不是右侧阵型编辑器。
     # 只扫描地图区，排除右上资源栏和右侧 HUD，避免资源纹理被旧船
     # 模板误判后把输入送到资源/编辑器按钮。
@@ -53,3 +58,366 @@ class 到主世界任务(进入世界任务基类):
             状态文本="主世界",
             滑动参数= 滑动配置((595,182),(135,250),)
         )
+
+    # ------------------------------------------------------------------
+    # rc184：夜世界二阶段（奥仔前哨/山洞区域）识别与安全切回一阶段导航
+    # ------------------------------------------------------------------
+    夜世界二阶段地形区域 = (120, 100, 680, 460)
+    夜世界二阶段山洞岩最低占比 = 0.30
+    夜世界二阶段绿草最高占比 = 0.12
+    夜世界二阶段岩草最小倍数 = 3.0
+    夜世界一阶段绿草最低占比 = 0.25
+    夜世界一阶段山洞岩最高占比 = 0.25
+
+    山洞入口模板路径 = ""
+    山洞入口搜索区域 = (80, 60, 740, 540)
+    山洞入口最低分数 = 0.80
+    夜世界二阶段建造菜单最大翻页 = 2
+
+    # 仅允许点击明确位于夜世界一阶段的安全建筑条目，绝不包含奥仔前哨/城墙/商店/宝石词。
+    夜世界一阶段优先锚点词 = (
+        "建筑大师大本营",
+        "时光钟楼",
+        "星空实验室",
+        "战争机器",
+        "建筑大师兵营",
+        "builderhall",
+        "clocktower",
+        "starlaboratory",
+        "battlemachine",
+        "builderbarracks",
+    )
+    夜世界一阶段备用锚点词 = (
+        "圣水收集器",
+        "金矿",
+        "储金罐",
+        "圣水瓶",
+        "多管迫击炮",
+        "熔岩火炮",
+        "巨型加农炮",
+        "超级特斯拉电磁塔",
+        "熔岩发射器",
+        "elixircollector",
+        "goldmine",
+        "goldstorage",
+        "elixirstorage",
+    )
+    夜世界二阶段排除条目词 = (
+        "奥仔",
+        "前哨",
+        "治疗小屋",
+        "城墙",
+        "围墙",
+        "戒指",
+        "宝石",
+        "购买",
+        "跳过",
+        "重置",
+        "加速",
+        "立即完成",
+        "商店",
+        "otto",
+        "outpost",
+        "wall",
+        "ring",
+        "gem",
+        "shop",
+        "buy",
+        "skip",
+        "boost",
+    )
+
+    @classmethod
+    def _计算夜世界地形占比(cls, 屏幕图像) -> tuple[float, float]:
+        """返回 800×600 地图中心区的 (绿草占比, 山洞灰蓝岩占比)。"""
+        if not isinstance(屏幕图像, np.ndarray) or 屏幕图像.ndim != 3 or 屏幕图像.shape[2] < 3:
+            return 0.0, 0.0
+        try:
+            图像 = 屏幕图像
+            if 图像.shape[1] != 800 or 图像.shape[0] != 600:
+                图像 = cv2.resize(图像, (800, 600), interpolation=cv2.INTER_AREA)
+            左, 上, 右, 下 = cls.夜世界二阶段地形区域
+            区域 = 图像[上:下, 左:右]
+            if 区域.size == 0:
+                return 0.0, 0.0
+            hsv = cv2.cvtColor(区域, cv2.COLOR_BGR2HSV)
+            h, s, v = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+            绿草 = float(((h >= 42) & (h <= 92) & (s >= 40) & (v >= 45) & (v <= 175)).mean())
+            山洞岩 = float(
+                ((h >= 96) & (h <= 128) & (s >= 25) & (s <= 140) & (v >= 40) & (v <= 165)).mean()
+            )
+            return 绿草, 山洞岩
+        except Exception:
+            return 0.0, 0.0
+
+    def _是否处于夜世界二阶段(self, 屏幕图像) -> bool:
+        """识别夜世界二阶段（奥仔前哨/山洞灰蓝岩地貌，非一阶段绿草海岸）。"""
+        绿草, 山洞岩 = self._计算夜世界地形占比(屏幕图像)
+        return (
+            山洞岩 >= self.夜世界二阶段山洞岩最低占比
+            and 绿草 <= self.夜世界二阶段绿草最高占比
+            and 山洞岩 >= 绿草 * self.夜世界二阶段岩草最小倍数
+        )
+
+    def _是否处于夜世界一阶段(self, 屏幕图像) -> bool:
+        """确认已回到夜世界一阶段（绿草地形占优且非山洞地貌）。"""
+        绿草, 山洞岩 = self._计算夜世界地形占比(屏幕图像)
+        return (
+            绿草 >= self.夜世界一阶段绿草最低占比
+            and 山洞岩 <= self.夜世界一阶段山洞岩最高占比
+        )
+
+    def _二阶段切回安全前置检查(self, 上下文) -> bool:
+        """发送任何二阶段切回操作前，严格确认无停止信号、无危险弹窗、处于干净夜世界主页。"""
+        停止 = getattr(上下文, "停止事件", None)
+        try:
+            if 停止 is not None and 停止.is_set():
+                上下文.置脚本状态("夜世界二阶段切回中止：收到停止信号")
+                return False
+        except Exception:
+            pass
+        if getattr(上下文, "页面恢复失败", False):
+            上下文.置脚本状态("夜世界二阶段切回中止：页面恢复失败标记已置位")
+            return False
+        if getattr(上下文, "宝石保护已触发", False):
+            上下文.置脚本状态("夜世界二阶段切回中止：宝石保护已触发")
+            return False
+        识别 = getattr(上下文, "识别点击画面", None)
+        if callable(识别):
+            try:
+                try:
+                    结果 = 识别(强制=True)
+                except TypeError:
+                    结果 = 识别()
+            except Exception as 异常:
+                上下文.置脚本状态(f"夜世界二阶段切回中止：页面安全复核异常({异常})")
+                return False
+            页面 = str(getattr(结果, "页面", "") or "")
+            世界 = str(getattr(结果, "世界", "") or "")
+            可信度 = float(getattr(结果, "可信度", 0.0) or 0.0)
+            if 页面 != "夜世界主页" or 世界 != "夜世界" or 可信度 < 0.70:
+                上下文.置脚本状态(
+                    f"夜世界二阶段切回中止：当前页面为{页面 or '未知'}（世界={世界 or '未知'}，"
+                    f"置信度={可信度:.2f}），非干净夜世界主页，禁止点击"
+                )
+                return False
+        return True
+
+    def _查找夜世界山洞入口(self, 屏幕图像) -> tuple[bool, tuple[int, int], float]:
+        """如已配置山洞入口模板，仅在非 HUD 地图区执行高置信度匹配。"""
+        模板路径 = str(getattr(self, "山洞入口模板路径", "") or "").strip()
+        if not 模板路径 or not isinstance(屏幕图像, np.ndarray) or 屏幕图像.ndim < 2:
+            return False, (0, 0), 0.0
+        最佳匹配 = getattr(getattr(self, "模板识别", None), "执行最佳匹配", None)
+        if not callable(最佳匹配):
+            return False, (0, 0), 0.0
+        try:
+            图像 = 屏幕图像
+            if 图像.shape[1] != 800 or 图像.shape[0] != 600:
+                图像 = cv2.resize(图像, (800, 600), interpolation=cv2.INTER_AREA)
+            左, 上, 右, 下 = [int(v) for v in self.山洞入口搜索区域]
+            区域 = 图像[上:下, 左:右]
+            if 区域.size == 0:
+                return False, (0, 0), 0.0
+            分数, 中心, 命中路径 = 最佳匹配(区域, 模板路径)
+            分数 = float(分数)
+            if 分数 < float(self.山洞入口最低分数):
+                return False, (0, 0), 分数
+            中心x = int(中心[0]) + 左
+            中心y = int(中心[1]) + 上
+            命中框 = self._船模板命中框(中心x, 中心y, 命中路径)
+            if self._命中框压HUD(命中框) or not self._入口点击点不在HUD(
+                中心x, 中心y, (中心x, 中心y)
+            ):
+                self._记录入口拒绝(
+                    f"夜世界山洞入口候选{中心x},{中心y}与固定 HUD 重叠，拒绝点击"
+                )
+                return False, (0, 0), 分数
+            return True, (中心x, 中心y), 分数
+        except Exception:
+            return False, (0, 0), 0.0
+
+    @classmethod
+    def _查找夜世界一阶段菜单条目(cls, ocr结果) -> tuple[tuple[int, int], str] | None:
+        """从建造菜单 OCR 结果中挑选位于夜世界一阶段的安全建筑条目坐标。"""
+        优先命中 = None
+        备用命中 = None
+        优先集 = tuple(_规范文本(词) for 词 in cls.夜世界一阶段优先锚点词)
+        备用集 = tuple(_规范文本(词) for 词 in cls.夜世界一阶段备用锚点词)
+        排除集 = tuple(_规范文本(词) for 词 in cls.夜世界二阶段排除条目词)
+
+        for 项 in ocr结果 or []:
+            if not isinstance(项, (list, tuple)) or len(项) < 2:
+                continue
+            原文 = str(项[1] or "").strip()
+            规范 = _规范文本(原文)
+            if not 规范:
+                continue
+            if 匹配商店付费危险词(原文) or any(词 in 规范 for 词 in 排除集):
+                continue
+            try:
+                框 = 项[0]
+                xs = [float(点[0]) for 点 in 框]
+                ys = [float(点[1]) for 点 in 框]
+                if not xs or not ys:
+                    continue
+                cx = int(round((min(xs) + max(xs)) / 2.0))
+                cy = int(round((min(ys) + max(ys)) / 2.0))
+            except (TypeError, ValueError, IndexError):
+                continue
+            # 严格限定在右侧建造菜单内容列表区，避开右上关闭 X 与底部标签栏。
+            if not (585 <= cx <= 795 and 70 <= cy <= 515):
+                continue
+            if any(词 in 规范 for 词 in 优先集):
+                优先命中 = ((cx, cy), 原文)
+                break
+            if 备用命中 is None and any(词 in 规范 for 词 in 备用集):
+                备用命中 = ((cx, cy), 原文)
+        return 优先命中 or 备用命中
+
+    def _等待夜世界一阶段确认(self, 上下文, 尝试次数: int = 4) -> bool:
+        """等待并确认画面已切换回夜世界一阶段（或已直接进入主世界）。"""
+        尝试次数 = max(1, int(尝试次数))
+        for 序号 in range(尝试次数):
+            停止 = getattr(上下文, "停止事件", None)
+            try:
+                if 停止 is not None and 停止.is_set():
+                    return False
+            except Exception:
+                pass
+            try:
+                新图 = 上下文.op.获取屏幕图像cv(0, 0, 800, 600)
+            except Exception:
+                新图 = None
+            try:
+                if self.识别当前世界().当前世界 == "主世界":
+                    return True
+            except Exception:
+                pass
+            if self._页面级确认目标世界(上下文):
+                return True
+            if (
+                新图 is not None
+                and self._是否处于夜世界一阶段(新图)
+                and not self._是否处于夜世界二阶段(新图)
+            ):
+                识别 = getattr(上下文, "识别点击画面", None)
+                if callable(识别):
+                    try:
+                        try:
+                            页 = 识别(强制=True)
+                        except TypeError:
+                            页 = 识别()
+                        页面名 = str(getattr(页, "页面", "") or "")
+                        if 页面名 not in {"夜世界主页", "主世界主页"}:
+                            if 序号 + 1 < 尝试次数:
+                                上下文.脚本延时(500)
+                            continue
+                    except Exception:
+                        pass
+                return True
+            if 序号 + 1 < 尝试次数:
+                上下文.脚本延时(500)
+        return False
+
+    def _通过建造菜单切回夜世界一阶段(self, 上下文) -> str:
+        """通过建筑大师建造菜单定位一阶段建筑安全跳转回一阶段，并立即取消选中拉远视距。"""
+        if not self._二阶段切回安全前置检查(上下文):
+            return "中止"
+        已打开, 结果 = self._公共_打开建造菜单并切换标签(
+            上下文, "建筑和英雄", 夜世界=True
+        )
+        if getattr(self, "_建造菜单中断原因", "") or getattr(上下文, "页面恢复失败", False):
+            return "中止"
+        if not 已打开:
+            上下文.置脚本状态("夜世界二阶段切回：未能确认打开建造菜单，本轮放弃菜单跳转")
+            return "失败"
+
+        命中条目 = self._查找夜世界一阶段菜单条目(结果)
+        最大翻页 = max(0, int(getattr(self, "夜世界二阶段建造菜单最大翻页", 2) or 0))
+        for 翻页序号 in range(最大翻页):
+            if 命中条目 is not None:
+                break
+            停止 = getattr(上下文, "停止事件", None)
+            try:
+                if 停止 is not None and 停止.is_set():
+                    self._公共_关闭建造菜单(上下文, ESC说明="停止信号关闭建造菜单")
+                    return "中止"
+            except Exception:
+                pass
+            保活 = getattr(上下文, "保活心跳", None)
+            if callable(保活):
+                保活(f"夜世界二阶段建造菜单翻页({翻页序号 + 1}/{最大翻页})")
+            try:
+                滚动后图像 = self._公共_快速滑动建造菜单(上下文)
+                if 滚动后图像 is None:
+                    break
+                结果 = self._公共_识别建造菜单(上下文, 屏幕图像=滚动后图像)
+            except Exception:
+                break
+            if self._公共_检测建造菜单中断弹窗(上下文):
+                return "中止"
+            if self._公共_包含危险词(结果):
+                self._公共_关闭建造菜单(上下文, ESC说明="建造菜单出现危险词安全关闭")
+                return "中止"
+            if not self._建造菜单任意标签已打开(结果):
+                break
+            命中条目 = self._查找夜世界一阶段菜单条目(结果)
+
+        if 命中条目 is None:
+            self._公共_关闭建造菜单(
+                上下文, ESC说明="夜世界二阶段切回未找到一阶段条目关闭建造菜单"
+            )
+            上下文.置脚本状态("夜世界二阶段切回：建造菜单中未发现可安全跳转的一阶段建筑")
+            return "失败"
+
+        (cx, cy), 条目文本 = 命中条目
+        上下文.置脚本状态(
+            f"夜世界二阶段切回：通过建造菜单条目「{条目文本}」({cx},{cy})跳转回夜世界一阶段"
+        )
+        if not self._公共_点击建造菜单安全点(上下文, cx, cy, 延时=900):
+            self._公共_关闭建造菜单(上下文, ESC说明="夜世界二阶段点击一阶段条目失败关闭菜单")
+            return "中止"
+
+        # 点击建造菜单条目会选中对应一阶段建筑，立即复位最远视距并取消选中，避免底部操作条干扰找船。
+        选墙后复位视距并取消选中(
+            上下文, "夜世界二阶段切回一阶段", 检查刷墙中止=False
+        )
+        关闭升级面板 = getattr(上下文, "关闭升级详情弹窗", None)
+        if callable(关闭升级面板):
+            try:
+                关闭升级面板()
+            except Exception:
+                pass
+        关闭英雄详情 = getattr(上下文, "关闭意外英雄升级详情弹窗", None)
+        if callable(关闭英雄详情):
+            try:
+                关闭英雄详情()
+            except Exception:
+                pass
+        if getattr(上下文, "页面恢复失败", False):
+            return "中止"
+        return "成功" if self._等待夜世界一阶段确认(上下文) else "失败"
+
+    def _尝试从夜世界二阶段切回一阶段(self, 上下文, 屏幕图像) -> str:
+        """优先尝试经护栏保护的山洞入口点击，未命中时回退至建造菜单一阶段锚点跳转。"""
+        if not self._二阶段切回安全前置检查(上下文):
+            return "中止"
+
+        山洞命中, (cx, cy), 分数 = self._查找夜世界山洞入口(屏幕图像)
+        if 山洞命中:
+            上下文.置脚本状态(
+                f"已定位夜世界山洞入口（分数{分数:.2f}，坐标{cx},{cy}），尝试切回一阶段"
+            )
+            点击结果 = 上下文.点击(cx, cy)
+            if 点击结果 is False:
+                上下文.页面恢复失败 = True
+                上下文.置脚本状态(
+                    f"夜世界山洞入口{cx},{cy}未被输入层接受，停止继续切回"
+                )
+                return "中止"
+            上下文.脚本延时(800)
+            if self._等待夜世界一阶段确认(上下文):
+                return "成功"
+
+        return self._通过建造菜单切回夜世界一阶段(上下文)
