@@ -58,6 +58,7 @@ class 到主世界任务(建造菜单公共Mixin, 进入世界任务基类):
             状态文本="主世界",
             滑动参数= 滑动配置((595,182),(135,250),)
         )
+        self._二阶段已尝试菜单条目: set[str] = set()
 
     # ------------------------------------------------------------------
     # rc184：夜世界二阶段（奥仔前哨/山洞区域）识别与安全切回一阶段导航
@@ -73,6 +74,27 @@ class 到主世界任务(建造菜单公共Mixin, 进入世界任务基类):
     山洞入口搜索区域 = (80, 60, 740, 540)
     山洞入口最低分数 = 0.80
     夜世界二阶段建造菜单最大翻页 = 2
+    建造菜单翻页起点 = (692, 500)
+    建造菜单翻页终点 = (692, 140)
+    建造菜单翻页时长毫秒 = 420
+
+    def _提取建造菜单ROI(self, 图像):
+        return self._公共_提取建造菜单ROI(图像)
+
+    def _获取已尝试菜单条目集合(self) -> set[str]:
+        集合 = getattr(self, "_二阶段已尝试菜单条目", None)
+        if not isinstance(集合, set):
+            集合 = set()
+            self._二阶段已尝试菜单条目 = 集合
+        return 集合
+
+    @staticmethod
+    def _建造菜单文本指纹(ocr结果) -> tuple[str, ...]:
+        return tuple(
+            str(项[1]).strip()
+            for 项 in (ocr结果 or [])
+            if isinstance(项, (list, tuple)) and len(项) >= 2 and str(项[1] or "").strip()
+        )
 
     # 仅允许点击明确位于夜世界一阶段的安全建筑条目，绝不包含奥仔前哨/城墙/商店/宝石词。
     夜世界一阶段优先锚点词 = (
@@ -168,19 +190,10 @@ class 到主世界任务(建造菜单公共Mixin, 进入世界任务基类):
         )
 
     def _二阶段切回安全前置检查(self, 上下文) -> bool:
-        """发送任何二阶段切回操作前，严格确认无停止信号、无危险弹窗、处于干净夜世界主页。"""
-        停止 = getattr(上下文, "停止事件", None)
-        try:
-            if 停止 is not None and 停止.is_set():
-                上下文.置脚本状态("夜世界二阶段切回中止：收到停止信号")
-                return False
-        except Exception:
-            pass
-        if getattr(上下文, "页面恢复失败", False):
-            上下文.置脚本状态("夜世界二阶段切回中止：页面恢复失败标记已置位")
-            return False
-        if getattr(上下文, "宝石保护已触发", False):
-            上下文.置脚本状态("夜世界二阶段切回中止：宝石保护已触发")
+        """发送任何二阶段切回操作前，严格确认无停止信号、无保护触发、无危险弹窗、处于干净夜世界主页。"""
+        中止原因 = self._检查安全中止原因(上下文)
+        if 中止原因 is not None:
+            上下文.置脚本状态(f"夜世界二阶段切回中止：{中止原因}")
             return False
         识别 = getattr(上下文, "识别点击画面", None)
         if callable(识别):
@@ -238,20 +251,25 @@ class 到主世界任务(建造菜单公共Mixin, 进入世界任务基类):
             return False, (0, 0), 0.0
 
     @classmethod
-    def _查找夜世界一阶段菜单条目(cls, ocr结果) -> tuple[tuple[int, int], str] | None:
-        """从建造菜单 OCR 结果中挑选位于夜世界一阶段的安全建筑条目坐标。"""
+    def _查找夜世界一阶段菜单条目(
+        cls, ocr结果, 已尝试条目=None
+    ) -> tuple[tuple[int, int], str] | None:
+        """从建造菜单 OCR 结果中挑选位于夜世界一阶段的安全建筑条目坐标，跳过已尝试条目。"""
         优先命中 = None
         备用命中 = None
         优先集 = tuple(_规范文本(词) for 词 in cls.夜世界一阶段优先锚点词)
         备用集 = tuple(_规范文本(词) for 词 in cls.夜世界一阶段备用锚点词)
         排除集 = tuple(_规范文本(词) for 词 in cls.夜世界二阶段排除条目词)
+        已尝试集 = {
+            _规范文本(项) for 项 in (已尝试条目 or ()) if _规范文本(项)
+        }
 
         for 项 in ocr结果 or []:
             if not isinstance(项, (list, tuple)) or len(项) < 2:
                 continue
             原文 = str(项[1] or "").strip()
             规范 = _规范文本(原文)
-            if not 规范:
+            if not 规范 or 规范 in 已尝试集:
                 continue
             if 匹配商店付费危险词(原文) or any(词 in 规范 for 词 in 排除集):
                 continue
@@ -279,12 +297,8 @@ class 到主世界任务(建造菜单公共Mixin, 进入世界任务基类):
         """等待并确认画面已切换回夜世界一阶段（或已直接进入主世界）。"""
         尝试次数 = max(1, int(尝试次数))
         for 序号 in range(尝试次数):
-            停止 = getattr(上下文, "停止事件", None)
-            try:
-                if 停止 is not None and 停止.is_set():
-                    return False
-            except Exception:
-                pass
+            if self._检查安全中止原因(上下文) is not None:
+                return False
             try:
                 新图 = 上下文.op.获取屏幕图像cv(0, 0, 800, 600)
             except Exception:
@@ -327,17 +341,21 @@ class 到主世界任务(建造菜单公共Mixin, 进入世界任务基类):
         已打开, 结果 = self._公共_打开建造菜单并切换标签(
             上下文, "建筑和英雄", 夜世界=True
         )
-        if getattr(self, "_建造菜单中断原因", "") or getattr(上下文, "页面恢复失败", False):
+        if getattr(self, "_建造菜单中断原因", "") or self._检查安全中止原因(上下文) is not None:
             return "中止"
         if not 已打开:
             上下文.置脚本状态("夜世界二阶段切回：未能确认打开建造菜单，本轮放弃菜单跳转")
             return "失败"
 
-        命中条目 = self._查找夜世界一阶段菜单条目(结果)
+        已尝试条目 = self._获取已尝试菜单条目集合()
+        命中条目 = self._查找夜世界一阶段菜单条目(结果, 已尝试条目=已尝试条目)
+        上次文本 = self._建造菜单文本指纹(结果)
         最大翻页 = max(0, int(getattr(self, "夜世界二阶段建造菜单最大翻页", 2) or 0))
         for 翻页序号 in range(最大翻页):
             if 命中条目 is not None:
                 break
+            if bool(getattr(上下文, "_宝石保护已触发", False)) or self._存在内存保护(上下文):
+                return "中止"
             停止 = getattr(上下文, "停止事件", None)
             try:
                 if 停止 is not None and 停止.is_set():
@@ -345,11 +363,22 @@ class 到主世界任务(建造菜单公共Mixin, 进入世界任务基类):
                     return "中止"
             except Exception:
                 pass
+            if getattr(上下文, "页面恢复失败", False):
+                return "中止"
             保活 = getattr(上下文, "保活心跳", None)
             if callable(保活):
                 保活(f"夜世界二阶段建造菜单翻页({翻页序号 + 1}/{最大翻页})")
             try:
-                滚动后图像 = self._公共_快速滑动建造菜单(上下文)
+                self._公共_快速滑动建造菜单(
+                    上下文,
+                    self.建造菜单翻页起点,
+                    self.建造菜单翻页终点,
+                    时长毫秒=self.建造菜单翻页时长毫秒,
+                    保活说明=f"夜世界二阶段建造菜单翻页({翻页序号 + 1}/{最大翻页})",
+                )
+                if getattr(self, "_建造菜单中断原因", "") or self._检查安全中止原因(上下文) is not None:
+                    return "中止"
+                滚动后图像 = self._公共_取最新画面兼容(上下文)
                 if 滚动后图像 is None:
                     break
                 结果 = self._公共_识别建造菜单(上下文, 屏幕图像=滚动后图像)
@@ -362,7 +391,11 @@ class 到主世界任务(建造菜单公共Mixin, 进入世界任务基类):
                 return "中止"
             if not self._建造菜单任意标签已打开(结果):
                 break
-            命中条目 = self._查找夜世界一阶段菜单条目(结果)
+            当前文本 = self._建造菜单文本指纹(结果)
+            if not 当前文本 or (上次文本 and 当前文本 == 上次文本):
+                break
+            上次文本 = 当前文本
+            命中条目 = self._查找夜世界一阶段菜单条目(结果, 已尝试条目=已尝试条目)
 
         if 命中条目 is None:
             self._公共_关闭建造菜单(
@@ -372,6 +405,9 @@ class 到主世界任务(建造菜单公共Mixin, 进入世界任务基类):
             return "失败"
 
         (cx, cy), 条目文本 = 命中条目
+        条目键 = _规范文本(条目文本)
+        if 条目键:
+            已尝试条目.add(条目键)
         上下文.置脚本状态(
             f"夜世界二阶段切回：通过建造菜单条目「{条目文本}」({cx},{cy})跳转回夜世界一阶段"
         )
@@ -397,7 +433,17 @@ class 到主世界任务(建造菜单公共Mixin, 进入世界任务基类):
                 pass
         if getattr(上下文, "页面恢复失败", False):
             return "中止"
-        return "成功" if self._等待夜世界一阶段确认(上下文) else "失败"
+        if bool(getattr(上下文, "_城墙选中未取消", False)):
+            上下文.置脚本状态(
+                "夜世界二阶段切回中止：选中一阶段建筑后未能取消选中，禁止带着底部操作条找船"
+            )
+            return "中止"
+        if self._检查安全中止原因(上下文) is not None:
+            return "中止"
+        if self._等待夜世界一阶段确认(上下文):
+            已尝试条目.clear()
+            return "成功"
+        return "失败"
 
     def _尝试从夜世界二阶段切回一阶段(self, 上下文, 屏幕图像) -> str:
         """优先尝试经护栏保护的山洞入口点击，未命中时回退至建造菜单一阶段锚点跳转。"""
