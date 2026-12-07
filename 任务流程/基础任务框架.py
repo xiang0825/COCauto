@@ -1120,6 +1120,24 @@ class 任务上下文:
         )
 
     @classmethod
+    def 镜头位于地图角落外围窗口(cls, 地形详情: str) -> tuple[str, ...]:
+        """返回已确认大片外围地形覆盖的角落安全窗口（仅限上/右，避开左下码头与 HUD）。"""
+        占比 = {k: float(v) for k, v in re.findall(r"(上|左下|左|右)=([0-9.]+)", 地形详情 or "")}
+        阈值 = cls.角落外围地形最低占比
+        上够 = 占比.get("上", 0.0) >= 阈值
+        右够 = 占比.get("右", 0.0) >= 阈值
+        左够 = max(占比.get("左", 0.0), 占比.get("左下", 0.0)) >= 阈值
+        if 上够 and 右够:
+            return ("上", "右")
+        if 上够 and 左够:
+            return ("上",)
+        if 上够:
+            return ("上",)
+        if 右够:
+            return ("右",)
+        return ()
+
+    @classmethod
     def 评估拉远前后画面无变化(cls, 缩放前图像, 缩放后图像) -> tuple[bool, float]:
         """中央地图区下采样后的归一化相关；≥阈值说明手势后画面没有进一步缩放/平移。"""
         try:
@@ -1404,6 +1422,64 @@ class 任务上下文:
         except Exception as 异常:
             return False, f"异常：{异常}"
 
+    def _视距自检确认安全主页(self, 期望世界: str | None = None) -> bool:
+        识别 = getattr(self, "识别点击画面", None)
+        if not callable(识别):
+            return False
+        try:
+            try:
+                结果 = 识别(强制=True)
+            except TypeError:
+                结果 = 识别()
+        except Exception:
+            return False
+        页面 = str(getattr(结果, "页面", "") or "")
+        世界 = str(getattr(结果, "世界", "") or "")
+        可信度 = float(getattr(结果, "可信度", 0.0) or 0.0)
+        if 期望世界 == "主世界":
+            return 页面 == "主世界主页" and 世界 == "主世界" and 可信度 >= 0.70
+        if 期望世界 == "夜世界":
+            return 页面 == "夜世界主页" and 世界 == "夜世界" and 可信度 >= 0.70
+        return (
+            (页面 == "主世界主页" and 世界 == "主世界" and 可信度 >= 0.70)
+            or (页面 == "夜世界主页" and 世界 == "夜世界" and 可信度 >= 0.70)
+        )
+
+    def 尝试触控重置后复核主页拉远(
+        self,
+        来源: str,
+        *,
+        期望世界: str | None = None,
+        拉远次数: int = 5,
+    ) -> bool:
+        """经统一受控入口重置游戏触控后，双帧复核主页并重试双指拉远（支持主世界与夜世界）。"""
+        已重置, 原因 = self.受控重置游戏触控状态(来源)
+        self.置脚本状态(f"[视距自检] {来源}触控重置：{原因}")
+        if not 已重置:
+            return False
+        截止 = time.perf_counter() + float(self.主页视距触控重置等待主页秒)
+        连续主页 = 0
+        while time.perf_counter() < 截止 and 连续主页 < 2:
+            if self.停止事件 is not None and self.停止事件.is_set():
+                return False
+            self.脚本延时(1000)
+            连续主页 = 连续主页 + 1 if self._视距自检确认安全主页(期望世界) else 0
+        if 连续主页 < 2:
+            self.置脚本状态(f"[视距自检] {来源}触控重置后未在时限内复核到安全主页，交给后续页面恢复")
+            self._记录触控重置结果(False, f"{来源}重置后未复核到安全主页")
+            return False
+        已拉远 = False
+        try:
+            已拉远 = bool(self.游戏内拉远视距(次数=拉远次数))
+        except Exception as 异常:
+            self.置脚本状态(f"[视距自检] {来源}重置后拉远手势异常：{异常}")
+        if not 已拉远:
+            已拉远, 详情 = self._视距自检已达最远(self._视距自检取新帧())
+        else:
+            详情 = "游戏内拉远视距已确认生效"
+        self._记录触控重置结果(已拉远, 详情)
+        return 已拉远
+
     def _记录触控重置结果(self, 已修复: bool, 详情: str) -> None:
         """统计连续无效的触控重置；连续无效达阈值即本会话停用，避免反复切后台。"""
         if 已修复:
@@ -1547,6 +1623,17 @@ class 任务上下文:
         """
         if 屏幕图像 is None or not hasattr(屏幕图像, "shape"):
             return None
+        # rc184：战斗结算页含「奖励：」与底部居中绿色「回营」按钮，极易触发
+        # 中央教程气泡误判（12-06 14:59–16:23 连续误点 160 次）。先用轻量页面
+        # 识别排除战斗结算页，再结合下方 OCR 结算特征双重拦截。
+        try:
+            获取识别器 = getattr(self, "_获取点击页面识别器", None)
+            if callable(获取识别器):
+                页面结果 = 获取识别器().识别(屏幕图像, 战斗中=False)
+                if getattr(页面结果, "页面", "") == "战斗结算":
+                    return None
+        except Exception:
+            pass
         try:
             高, 宽 = 屏幕图像.shape[:2]
             if 高 < 120 or 宽 < 240:
@@ -1600,6 +1687,25 @@ class 任务上下文:
         except Exception as 异常:
             if self.是否内存异常(异常):
                 self.触发内存保护("中央提示OCR", 异常)
+            return None
+
+        # 排除主世界/夜世界战斗结算页特征：结算页会同时出现「奖励：」与
+        # 底部绿色「回营」按钮、摧毁率/损耗的部队/获得战利品等文案，绝不是教程气泡。
+        结算排除词 = (
+            "回营", "回營", "returnhome", "获得战利品", "獲得戰利品",
+            "损耗的部队", "損耗的部隊", "摧毁率", "摧毀率", "维政中",
+            "战斗结算", "戰鬥結算", "你赢了", "你贏了", "你输了", "你輸了",
+        )
+        全部规范文本 = [
+            self._规范升级弹窗OCR文本(项[1])
+            for 项 in OCR结果
+            if isinstance(项, (list, tuple)) and len(项) >= 2
+        ]
+        if any(
+            any(排除词 in 文本 for 排除词 in 结算排除词)
+            for 文本 in 全部规范文本
+            if 文本
+        ):
             return None
 
         提示关键词 = (
@@ -2844,6 +2950,12 @@ class 任务上下文:
                     OCR结果 = OCR返回[0] if isinstance(OCR返回, tuple) else OCR返回
                     活动OCR确认 = self._OCR确认主世界活动弹窗(OCR结果)
                     if not 活动OCR确认:
+                        # rc184：断线重连后若传入的是过渡帧或已进入夜世界/星级奖励页，
+                        # 标记未复现以便登录阶段继续观察，避免误判“关闭失败”立即停机。
+                        if getattr(页面结果, "页面", "") in {
+                            "夜世界主页", "战斗星级奖励", "未知",
+                        } or getattr(页面结果, "世界", "") == "夜世界":
+                            self._活动关闭点未复现 = True
                         return False
                     self.置脚本状态(
                         "轻量页面识别命中升级详情几何特征，但 OCR 确认是活动面板；"
@@ -2968,6 +3080,24 @@ class 任务上下文:
                     "拒绝点击，重新识别"
                 )
                 return False
+            # rc184：同坐标连续关闭节流保护，避免断线重连后活动弹窗反复点同一
+            # 右上角 X（如 708,108）4–5 次落到下方宝石/资源栏误开商店。
+            现在时间 = time.monotonic()
+            关闭记录 = [
+                项 for 项 in (getattr(self, "_活动弹窗关闭点击记录", None) or [])
+                if 现在时间 - 项[0] <= 20.0
+            ]
+            同点次数 = sum(
+                1 for _, 旧x, 旧y in 关闭记录
+                if abs(旧x - 关闭点[0]) <= 16 and abs(旧y - 关闭点[1]) <= 16
+            )
+            if 同点次数 >= 3:
+                self._活动关闭点未复现 = True
+                self.置脚本状态(
+                    f"{关闭说明}右上角X（{关闭点[0]},{关闭点[1]}）20秒内已点击{同点次数}次仍未消失，"
+                    "停止重复点击以防误触底层资源/商店栏"
+                )
+                return False
             self.置脚本状态(
                 f"检测到{关闭说明}，安全关闭右上角X：{关闭点[0]},{关闭点[1]}"
             )
@@ -2977,6 +3107,8 @@ class 任务上下文:
                 self.页面恢复失败 = True
                 self.置脚本状态("活动弹窗关闭输入未通过安全复核，禁止继续点击")
                 return False
+            关闭记录.append((time.monotonic(), 关闭点[0], 关闭点[1]))
+            self._活动弹窗关闭点击记录 = 关闭记录
             清理缓存 = getattr(self.op, "清理截图缓存", None)
             if callable(清理缓存):
                 清理缓存()
@@ -3402,6 +3534,24 @@ class 任务上下文:
         if not any(词 in 合并文本 for 词 in 识别词):
             return {"命中": False, "可安全关闭": False, "原因": "未命中零食弹窗特征词", "关闭点": None}
 
+        # rc184：夜世界/主世界「战斗星级奖励」弹窗可能包含「胜利之星奖励」或
+        # 背景右下角「商店」按钮。若画面仅含星级奖励文案而不含任何明确零食关键词，
+        # 不应按零食弹窗拦截，交由星级奖励专用安全流程处理（绝不削弱真实零食弹窗的硬危险词防线）。
+        明确零食词 = (
+            "零食", "糕点", "糕點", "切片", "自动生效", "自動生效",
+            "battlebake", "clancastlecake", "magicsnack",
+        )
+        if (
+            not any(_规范文本(词) in 合并文本 for 词 in 明确零食词)
+            and any(_规范文本(词) in 合并文本 for 词 in ("战斗星级奖励", "戰鬥星級獎勵", "星级奖励", "星級獎勵"))
+        ):
+            return {
+                "命中": False,
+                "可安全关闭": False,
+                "原因": "属于战斗星级奖励弹窗，非零食提示弹窗",
+                "关闭点": None,
+            }
+
         硬危险词 = (
             "宝石", "寶石", "购买", "購買", "礼包", "禮包", "特惠",
             "通行证", "通行證", "月卡", "充值", "儲值", "商店",
@@ -3514,6 +3664,16 @@ class 任务上下文:
                         当前图像 = 获取图(0, 0, 800, 600)
             if not isinstance(当前图像, np.ndarray) or 当前图像.ndim < 2 or not 当前图像.size:
                 return False
+
+            # 战斗星级奖励弹窗交由专用安全确认流程处理，不在此处误拦截。
+            获取识别器 = getattr(self, "_获取点击页面识别器", None)
+            if callable(获取识别器):
+                try:
+                    页面结果 = 获取识别器().识别(当前图像, 战斗中=False)
+                    if getattr(页面结果, "页面", "") == "战斗星级奖励":
+                        return False
+                except Exception:
+                    pass
 
             检查宝石 = getattr(self, "_匹配中央宝石危险模板", None)
             if callable(检查宝石):
