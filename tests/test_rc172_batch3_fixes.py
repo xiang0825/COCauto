@@ -266,18 +266,18 @@ class T10夜世界圣水车增强测试(unittest.TestCase):
     def test_海岸船锚点原尺度未命中时多尺度安全兜底(self):
         任务 = self._构造任务()
         屏幕 = np.zeros((600, 800, 3), dtype=np.uint8)
-        # 在还原后的多尺度锚点 (704, 196) 绘制红白船体与水面，满足 rc185 颜色复核
-        cx, cy = 704, 196
+        # 在还原后的多尺度锚点 (624, 196) 绘制红白船体与水面，满足 rc185 颜色复核且避开右上宝石/护盾 HUD
+        cx, cy = 624, 196
         屏幕[cy - 60:cy + 60, cx - 60:cx + 60] = (140, 60, 20)
         for 偏移 in range(-20, 20, 8):
             x = cx + 偏移
             屏幕[cy - 20:cy + 20, x:x + 4] = (30, 30, 220)
             屏幕[cy - 20:cy + 20, x + 4:x + 8] = (240, 240, 240)
         任务.上下文.op.获取屏幕图像cv.return_value = 屏幕
-        任务.模板识别.执行最佳匹配.return_value = (0.64, (610, 120), "夜世界的船1.bmp")
+        任务.模板识别.执行最佳匹配.return_value = (0.64, (530, 168), "夜世界的船1.bmp")
         任务.模板识别.执行多尺度最佳匹配.return_value = (
             0.86,
-            (624, 148),
+            (544, 196),
             "夜世界的船3.bmp",
             (0.90, 0.90),
         )
@@ -285,7 +285,7 @@ class T10夜世界圣水车增强测试(unittest.TestCase):
         命中, (x, y), 分数 = 任务._查找海岸船锚点()
 
         self.assertTrue(命中)
-        self.assertEqual((x, y), (704, 196))
+        self.assertEqual((x, y), (624, 196))
         self.assertAlmostEqual(分数, 0.86)
         任务.模板识别.执行多尺度最佳匹配.assert_called_once()
 
@@ -323,8 +323,8 @@ class T10夜世界圣水车增强测试(unittest.TestCase):
         self.assertFalse(任务.执行())
         self.assertTrue(任务._本轮未发现可收集圣水车)
         任务.上下文.点击.assert_not_called()
-        self.assertEqual(任务._边缘拖动.call_count, 4)
-        self.assertGreaterEqual(任务.上下文.保活心跳.call_count, 5)
+        self.assertEqual(任务._边缘拖动.call_count, 8)
+        self.assertGreaterEqual(任务.上下文.保活心跳.call_count, 9)
 
 
 if __name__ == "__main__":

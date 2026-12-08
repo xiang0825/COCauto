@@ -402,27 +402,99 @@ class 问题3_圣水车船锚颜色校验与顶边右拖位移检测测试(unitt
         任务.模板识别.执行多尺度最佳匹配 = Mock(return_value=(0.0, (0, 0), None))
 
         # 1) (135, 153) 分数 0.80 -> x < 180 直接拒绝
-        任务.模板识别.执行最佳匹配 = Mock(return_value=(0.80, (55, 105), "夜世界的船5.bmp"))
+        任务.模板识别.执行最佳匹配 = Mock(return_value=(0.80, (55, 153), "夜世界的船5.bmp"))
         命中, _, _ = 任务._查找海岸船锚点()
         self.assertFalse(命中)
 
         # 2) (660, 180) 分数 0.85 但纯岩石无红白船体颜色 -> 拒绝
-        任务.模板识别.执行最佳匹配 = Mock(return_value=(0.85, (580, 132), "夜世界的船5.bmp"))
+        任务.模板识别.执行最佳匹配 = Mock(return_value=(0.85, (580, 180), "夜世界的船5.bmp"))
         命中2, _, _ = 任务._查找海岸船锚点()
         self.assertFalse(命中2)
 
         # 3) (660, 180) 分数 0.92 且含真实红白帆+水面 -> 接受
         ctx.op.获取屏幕图像cv.return_value = _画红白飞艇(660, 180, _合成一阶段绿草图())
-        任务.模板识别.执行最佳匹配 = Mock(return_value=(0.92, (580, 132), "夜世界的船1.bmp"))
+        任务.模板识别.执行最佳匹配 = Mock(return_value=(0.92, (580, 180), "夜世界的船1.bmp"))
         命中3, 坐标3, _ = 任务._查找海岸船锚点()
         self.assertTrue(命中3)
         self.assertEqual(坐标3, (660, 180))
+
+        # 4) 顶部 y=6..80 真红白船帆（避开右上资源栏）-> 接受；落入右上资源栏/宝石栏 HUD -> 严格拒绝
+        ctx.op.获取屏幕图像cv.return_value = _画红白飞艇(520, 42, _合成一阶段绿草图())
+        任务.模板识别.执行最佳匹配 = Mock(return_value=(0.88, (440, 42), "夜世界的船1.bmp"))
+        命中4, 坐标4, _ = 任务._查找海岸船锚点()
+        self.assertTrue(命中4)
+        self.assertEqual(坐标4, (520, 42))
+
+        ctx.op.获取屏幕图像cv.return_value = _画红白飞艇(660, 60, _合成一阶段绿草图())
+        任务.模板识别.执行最佳匹配 = Mock(return_value=(0.95, (580, 60), "夜世界的船1.bmp"))
+        命中_hud, _, _ = 任务._查找海岸船锚点()
+        self.assertFalse(命中_hud)
+
+    def test_圣水车搜索路径8步收敛东北海岸不偏西北海峡且二阶段前置安全处理(self):
+        路径 = 收集圣水车任务.圣水车搜索拖动路径
+        self.assertEqual(收集圣水车任务.最大边缘拖动次数, 8)
+        self.assertEqual(len(路径), 8)
+        for 配置 in 路径:
+            self.assertGreater(配置.起点[0], 130)
+            self.assertGreater(配置.终点[0], 130)
+            self.assertGreaterEqual(配置.起点[1], 140)
+            self.assertLessEqual(配置.起点[1], 460)
+            self.assertGreaterEqual(配置.终点[1], 140)
+            self.assertLessEqual(配置.终点[1], 460)
+        # 前 4 步单调向东北/向东收敛（dx < 0, dy >= 0），绝不向西北偏移（无 dx > 0 且 dy > 0）
+        for 配置 in 路径[:4]:
+            self.assertLess(配置.终点[0] - 配置.起点[0], 0)
+            self.assertGreaterEqual(配置.终点[1] - 配置.起点[1], 0)
+        for 配置 in 路径:
+            dx = 配置.终点[0] - 配置.起点[0]
+            dy = 配置.终点[1] - 配置.起点[1]
+            self.assertFalse(dx > 0 and dy > 0, f"搜索路径不应向西北海峡偏移: {配置}")
+
+        # 二阶段调用前置：切回失败时不空拖，清晰标记 _本轮未发现可收集圣水车 并返回 False
+        ctx = SimpleNamespace(
+            停止事件=threading.Event(),
+            置脚本状态=Mock(),
+            保活心跳=Mock(),
+            脚本延时=Mock(),
+            op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=_合成二阶段岩图())),
+        )
+        任务 = 收集圣水车任务.__new__(收集圣水车任务)
+        任务.上下文 = ctx
+        任务._夜世界仍在前台 = Mock(return_value=True)
+        任务._尝试切回夜世界一阶段 = Mock(return_value="失败")
+        任务._边缘拖动 = Mock(return_value=True)
+        self.assertFalse(任务.执行())
+        任务._尝试切回夜世界一阶段.assert_called_once()
+        任务._边缘拖动.assert_not_called()
+        self.assertTrue(任务._本轮未发现可收集圣水车)
+
+    def test_船锚西南紫水车定位优先于木栈道近偏移且落入左HUD时先右拖避让(self):
+        # 构造带绿草岸线 + 西南紫色圣水车(220, 390) + 船锚(500, 140) 的画面
+        画面 = _画红白飞艇(500, 140, _合成一阶段绿草图())
+        cv2.circle(画面, (220, 368), 12, (180, 50, 210), -1)  # 紫色气泡 (H≈145)
+        ctx = SimpleNamespace(
+            op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=画面)),
+            置脚本状态=Mock(),
+        )
+        任务 = 收集圣水车任务.__new__(收集圣水车任务)
+        任务.上下文 = ctx
+        候选 = 任务._生成圣水车候选点(500, 140)
+        self.assertTrue(候选)
+        self.assertEqual(候选[0][2], "船锚西南紫水车定位")
+        self.assertAlmostEqual(候选[0][0], 220, delta=6)
+        self.assertAlmostEqual(候选[0][1], 390, delta=6)
+
+        # 当船锚偏左(339, 140)导致紫水车落在左侧 HUD (51, 390) 时，安全候选为空但允许HUD内可检出
+        左画面 = _画红白飞艇(339, 140, _合成一阶段绿草图())
+        cv2.circle(左画面, (51, 368), 12, (180, 50, 210), -1)
+        self.assertEqual(任务._定位船西南紫水车(左画面, 339, 140, 允许HUD内=False), [])
+        self.assertTrue(任务._定位船西南紫水车(左画面, 339, 140, 允许HUD内=True))
 
     def test_右拖顶死左边界无位移时第2次自动切回东北搜索路径且不缩小HUD(self):
         self.assertTrue(点在主页HUD内(12, 207))
         self.assertTrue(点在主页HUD内(31, 231))
 
-        静止图 = _合成二阶段岩图()
+        静止图 = _合成一阶段绿草图()
         ctx = SimpleNamespace(
             停止事件=threading.Event(),
             置脚本状态=Mock(),
