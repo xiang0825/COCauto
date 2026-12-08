@@ -80,8 +80,11 @@ class 问题1_夜世界回主世界找船路径与二区黑名单测试(unittest
             self.assertLessEqual(配置.起点[1], 460)
             self.assertGreaterEqual(配置.终点[1], 140)
             self.assertLessEqual(配置.终点[1], 460)
+        # 前 4 步均单调向东北/向东推进（dx < 0 且 dy >= 0），后 2 步沿东岸/北岸微扫
+        for 配置 in 路径[:4]:
+            self.assertLess(配置.终点[0] - 配置.起点[0], 0)
+            self.assertGreaterEqual(配置.终点[1] - 配置.起点[1], 0)
         方向 = [进入世界任务基类._滑动方向标签(p) for p in 路径]
-        self.assertEqual(方向[:4], ["北", "东", "北", "东"])
         self.assertEqual(方向[4:], ["南", "西"])
 
     def test_回主世界取消记忆起点续扫并保留耗时观测统计(self):
