@@ -983,18 +983,49 @@ class 建造菜单公共Mixin:
             return None
         return None
 
-    def _公共_确认建造菜单面板可关闭(self, 上下文) -> None:
+    def _公共_确认建造菜单面板可关闭(self, 上下文) -> str:
         """驱动页面识别器以连续两张新帧确认建造菜单展开，供普通带护栏点击关闭 X 放行。"""
         识别 = getattr(上下文, "识别点击画面", None)
         if not callable(识别):
-            return
+            return ""
         for _ in range(2):
             try:
                 页面 = 识别(强制=True)
             except Exception:
-                return
-            if getattr(页面, "页面", "") == "建造菜单展开":
-                return
+                return ""
+            页面名 = str(getattr(页面, "页面", "") or "")
+            if 页面名 in {"建造菜单展开", "主世界主页", "夜世界主页"}:
+                return 页面名
+        return ""
+
+    @staticmethod
+    def _公共_建造菜单已回主页(上下文, *, 允许短暂复核: bool = False) -> str:
+        """发送安全返回键前复核是否已回到主/夜世界主页，避免菜单已关闭时误发 ESC。"""
+        识别 = getattr(上下文, "识别点击画面", None)
+        if not callable(识别):
+            return ""
+        try:
+            页面 = 识别(强制=True)
+            页面名 = str(getattr(页面, "页面", "") or "")
+        except Exception:
+            return ""
+        if 页面名 in {"主世界主页", "夜世界主页"}:
+            return 页面名
+        if 允许短暂复核 and 页面名 == "未知":
+            延时 = getattr(上下文, "脚本延时", None)
+            if callable(延时):
+                try:
+                    延时(300)
+                except Exception:
+                    pass
+            try:
+                页面 = 识别(强制=True)
+                页面名 = str(getattr(页面, "页面", "") or "")
+            except Exception:
+                return ""
+            if 页面名 in {"主世界主页", "夜世界主页"}:
+                return 页面名
+        return ""
 
     def _公共_关闭建造菜单(
         self,
@@ -1031,6 +1062,15 @@ class 建造菜单公共Mixin:
         if 关闭点 is not None:
             self._公共_确认建造菜单面板可关闭(上下文)
             if 上下文.点击(关闭点[0], 关闭点[1], 延时=关闭延时, 是否精确点击=True) is not False:
+                return
+            # rc186（16:11:44）：关闭 X 点击在关抽屉过渡帧被护栏阻断后，抽屉往往已自动
+            # 收起回到主/夜世界主页；此时再兜底调用安全返回键会被拒绝并置 页面恢复失败=True。
+            # 仅在点击关闭 X 未放行后复核当前页面：若已回到主/夜世界主页则直接安全返回。
+            已回主页 = self._公共_建造菜单已回主页(上下文, 允许短暂复核=True)
+            if 已回主页:
+                置状态 = getattr(上下文, "置脚本状态", None)
+                if callable(置状态):
+                    置状态(f"建造菜单已关闭并回到{已回主页}，无需发送安全返回键")
                 return
         安全返回键 = getattr(上下文, "安全返回键", None)
         if callable(安全返回键):
