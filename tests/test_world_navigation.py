@@ -362,13 +362,17 @@ class 世界跳转测试(unittest.TestCase):
         self.assertEqual(第五路径.起点[1], 第五路径.终点[1])
 
     def test_世界入口搜索只沿地图边缘拖动(self):
+        允许横坐标 = {
+            到主世界任务: (180, 220, 640, 660),
+            到夜世界任务: (100, 150, 180, 650, 700),
+        }
         for 任务类型 in (到主世界任务, 到夜世界任务):
             任务 = object.__new__(任务类型)
             路径 = getattr(任务, "世界入口搜索滑动路径")
             self.assertGreaterEqual(len(路径), 4)
             for 配置 in 路径:
-                self.assertIn(配置.起点[0], (100, 150, 180, 650, 700))
-                self.assertIn(配置.终点[0], (100, 150, 180, 650, 700))
+                self.assertIn(配置.起点[0], 允许横坐标[任务类型])
+                self.assertIn(配置.终点[0], 允许横坐标[任务类型])
                 self.assertGreaterEqual(配置.起点[1], 140)
                 self.assertLessEqual(配置.起点[1], 460)
                 self.assertGreaterEqual(配置.终点[1], 140)

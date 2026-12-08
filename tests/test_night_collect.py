@@ -131,6 +131,13 @@ class 夜世界圣水车测试(unittest.TestCase):
 
     def test_海岸船锚点限制地图区域并还原坐标(self):
         屏幕 = np.zeros((600, 800, 3), dtype=np.uint8)
+        # 在还原后的锚点 (596, 109) 附近绘制红白船体与水面，满足 rc185 红白颜色证据校验
+        cx, cy = 596, 109
+        屏幕[cy - 60:cy + 60, cx - 60:cx + 60] = (140, 60, 20)
+        for 偏移 in range(-20, 20, 8):
+            x = cx + 偏移
+            屏幕[cy - 20:cy + 20, x:x + 4] = (30, 30, 220)
+            屏幕[cy - 20:cy + 20, x + 4:x + 8] = (240, 240, 240)
         上下文 = SimpleNamespace(
             op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=屏幕)),
             置脚本状态=Mock(),
