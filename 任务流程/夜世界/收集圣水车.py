@@ -42,21 +42,28 @@ class 收集圣水车任务(夜世界基础任务):
         (1.10, 1.10),
         (1.20, 1.20),
     )
+    船锚点多尺度比例 = (0.70, 0.80, 0.90, 1.00, 1.15, 1.30)
     # 模板中心（气泡与车之间）到车体可点击位置的偏移（逻辑画布）。
     圣水车点击偏移 = (2, 18)
     # 默认拉远镜头下圣水车在画面上方之外；只允许沿地图边缘的有限拖动，
     # 每次拖动后都重新确认仍在夜世界、未误开详情。
-    最大边缘拖动次数 = 4
+    最大边缘拖动次数 = 8
     圣水车搜索拖动路径 = (
-        # rc185：前 3 步采用东北斜向+向东单调收敛至右上角海岸（即使起点位于最左上角顶边，
-        # 每步仍向东推进 480px，避免纯向北顶边浪费配额）；第 4 步沿东海岸向南微扫，
-        # 覆盖紧邻东北岩岸南侧的圣水车与木船码头。
+        # rc185：前 3 步东北斜向 + 第 4 步向东单调收敛至东北海岸（与回主世界找船路径一致，
+        # 即使从左下/左上/刚回一区出发也能稳定抵达东北海岸）；第 5–6 步沿东海岸向南扫，
+        # 覆盖码头木船与圣水车；第 7–8 步在过冲到东海深水时微向西南/西回拉至岸边，
+        # 全程严格在安全地图带 x=180..660，绝不向西北海峡偏移。
+        滑动配置((660, 150), (180, 450)),
+        滑动配置((660, 150), (180, 450)),
         滑动配置((660, 150), (180, 450)),
         滑动配置((660, 260), (180, 260)),
-        滑动配置((660, 150), (180, 450)),
         滑动配置((660, 430), (660, 170)),
+        滑动配置((660, 430), (660, 170)),
+        滑动配置((220, 430), (620, 190)),
+        滑动配置((220, 260), (620, 260)),
     )
     船锚点最小横坐标 = 180
+    船锚点最小纵坐标 = 6
     右拖有效最小右移像素 = 25
     地图无位移阈值 = 3.0
 
@@ -75,12 +82,13 @@ class 收集圣水车任务(夜世界基础任务):
             self._本轮圣水车为空 = False
             self._收集已点击 = False
             找不到夜世界船的次数 = 0
-            最大扫描次数 = 5
+            最大扫描次数 = self.最大边缘拖动次数 + 1
             已拖动次数 = 0
             搜索路径序号 = 0
             右拖已失效 = False
             上次右拖前锚点: tuple[int, int] | None = None
             上次右拖前缩略 = None
+            已检查一阶段前置 = False
 
             while 找不到夜世界船的次数 < 最大扫描次数:
                 self._保活心跳(f"收集圣水车扫描({找不到夜世界船的次数 + 1}/{最大扫描次数})")
@@ -93,6 +101,10 @@ class 收集圣水车任务(夜世界基础任务):
                         级别="警告",
                     )
                     return False
+                if not 已检查一阶段前置:
+                    已检查一阶段前置 = True
+                    if not self._确认处于夜世界一阶段():
+                        return False
 
                 # 新版：直接定位“圣水车+可收集气泡”。命中后点击车体并
                 # 必须通过“聖水車”标题 OCR 才会点收集按钮。
@@ -144,6 +156,57 @@ class 收集圣水车任务(夜世界基础任务):
                         "点击船旁圣水车候选点并用标题 OCR 确认"
                     )
                     from 模块.画面几何 import 点在主页HUD内
+
+                    # rc185：若已确认红白船锚，但船西南侧的真实紫水车落入左侧 HUD 禁区，
+                    # 或船体位置偏下/偏左（y>320 或 x<380）导致西南车位尚未完全进入安全视野，
+                    # 先平移镜头把船移至右上方安全位（把圣水车拉进画面中央），避免落回近偏移误点木栈道切回主世界。
+                    if (
+                        not 右拖已失效
+                        and 已拖动次数 < self.最大边缘拖动次数
+                        and 找不到夜世界船的次数 + 1 < 最大扫描次数
+                    ):
+                        try:
+                            当前屏 = self.上下文.op.获取屏幕图像cv(0, 0, 800, 600)
+                        except Exception:
+                            当前屏 = None
+                        安全紫车 = self._定位船西南紫水车(当前屏, x, y, 允许HUD内=False)
+                        全部紫车 = (
+                            self._定位船西南紫水车(当前屏, x, y, 允许HUD内=True)
+                            if not 安全紫车
+                            else []
+                        )
+                        紫车在左HUD = bool(全部紫车 and all(点[0] <= 180 for 点 in 全部紫车))
+                        船位裁切西南车 = (
+                            not 安全紫车
+                            and isinstance(当前屏, np.ndarray)
+                            and 当前屏.ndim == 3
+                            and 当前屏.size > 0
+                            and (x < 380 or y > 320)
+                            and self._船锚颜色可信(当前屏, x, y)
+                            and self._评估圣水车候选视觉分(当前屏, x - 132, y + 34) < 0.08
+                        )
+                        if 紫车在左HUD or 船位裁切西南车:
+                            当前缩略 = self._抓取地图缩略图()
+                            if y > 320:
+                                避让路径 = 滑动配置((340, 380), (430, 270))
+                                避让说明 = f"船锚({x},{y})偏下且西南圣水车未入安全区，向西南平移镜头把圣水车拉入中央"
+                            else:
+                                避让路径 = 滑动配置((320, 290), (430, 290))
+                                避让说明 = f"船锚({x},{y})偏左且西南圣水车落入左侧 HUD，向右平移镜头把圣水车移入安全区"
+                            上次右拖前锚点 = (int(x), int(y))
+                            上次右拖前缩略 = 当前缩略
+                            已拖动次数 += 1
+                            找不到夜世界船的次数 += 1
+                            self.上下文.置脚本状态(
+                                f"{避让说明}（{已拖动次数}/{self.最大边缘拖动次数}）"
+                            )
+                            if not self._边缘拖动(避让路径):
+                                return False
+                            if 上次右拖前缩略 is not None:
+                                拖后缩略 = self._抓取地图缩略图()
+                                if self._地图缩略图无位移(上次右拖前缩略, 拖后缩略):
+                                    右拖已失效 = True
+                            continue
 
                     候选点 = self._生成圣水车候选点(x, y)
                     已尝试数 = 0
@@ -387,22 +450,78 @@ class 收集圣水车任务(夜世界基础任务):
         except Exception:
             return False
 
+    def _确认处于夜世界一阶段(self) -> bool:
+        """若当前处于夜世界二阶段（奥仔前哨），尝试安全切回一阶段；失败则跳过不在二阶段空拖。"""
+        try:
+            op = getattr(self.上下文, "op", None)
+            if op is None or not callable(getattr(op, "获取屏幕图像cv", None)):
+                return True
+            屏幕 = op.获取屏幕图像cv(0, 0, 800, 600)
+            if not isinstance(屏幕, np.ndarray) or 屏幕.ndim != 3 or 屏幕.size == 0:
+                return True
+            from 任务流程.世界跳转.到主世界任务 import 到主世界任务
+
+            绿草, 山洞岩 = 到主世界任务._计算夜世界地形占比(屏幕)
+            是二阶段 = (
+                山洞岩 >= 到主世界任务.夜世界二阶段山洞岩最低占比
+                and 绿草 <= 到主世界任务.夜世界二阶段绿草最高占比
+                and 山洞岩 >= 绿草 * 到主世界任务.夜世界二阶段岩草最小倍数
+            )
+            if not 是二阶段:
+                return True
+            self.上下文.置脚本状态(
+                f"收集圣水车前置检测到夜世界二阶段（绿草={绿草:.2f}, 山洞岩={山洞岩:.2f}），"
+                "尝试安全切回一阶段后再搜索圣水车"
+            )
+            切回结果 = self._尝试切回夜世界一阶段()
+            if 切回结果 == "成功":
+                self.上下文.置脚本状态("已从夜世界二阶段安全切回一阶段，继续搜索圣水车")
+                return True
+            self._本轮未发现可收集圣水车 = True
+            self.上下文.置脚本状态(
+                f"当前处于夜世界二阶段且切回一阶段未成功（{切回结果}），"
+                "本轮跳过圣水车收集，不在二阶段空拖",
+                级别="警告",
+            )
+            return False
+        except Exception as 异常:
+            self._本轮未发现可收集圣水车 = True
+            self.上下文.置脚本状态(
+                f"圣水车一阶段前置检查异常，跳过本轮收集：{异常}",
+                级别="警告",
+            )
+            return False
+
+    def _尝试切回夜世界一阶段(self) -> str:
+        """复用 到主世界任务 的安全建造菜单导航切回夜世界一阶段。"""
+        try:
+            from 任务流程.世界跳转.到主世界任务 import 到主世界任务
+
+            导航 = 到主世界任务(self.上下文)
+            return str(导航._通过建造菜单切回夜世界一阶段(self.上下文) or "失败")
+        except Exception:
+            return "失败"
+
     def _查找海岸船锚点(self):
         """在已确认的夜世界地图区寻找船，只返回安全的海岸锚点。
 
         旧实现对整张画面调用 ``是否出现图片``。船模板很小，资源栏和
         建筑纹理也能得到相似分数，且船移动到顶部时会被 UI 遮挡。这里
-        限制到游戏地图区，再用最佳模板分数、几何范围（x>=180）和
-        红白船体/帆颜色证据共同确认；返回的船坐标只用于推导船旁圣水车
-        位置，绝不把船本身当作收集按钮。
+        限制到游戏地图区（对齐 ``到主世界任务`` 顶部 y=0..590 扫描范围，
+        避免拉远后贴顶边的真船帆 y=6..80 被裁掉），再用最佳模板分数、
+        几何范围（x>=180, y>=6）、HUD/危险区排除和红白船体/帆颜色证据
+        共同确认；返回的船坐标只用于推导船旁圣水车位置，绝不把船本身
+        当作收集按钮。
         """
         try:
+            from 模块.画面几何 import 点在主页HUD内
+
             屏幕 = self.上下文.op.获取屏幕图像cv(0, 0, 800, 600)
             if not isinstance(屏幕, np.ndarray) or 屏幕.ndim < 2 or not 屏幕.size:
                 return False, (0, 0), 0.0
             高, 宽 = 屏幕.shape[:2]
-            左, 上 = max(0, int(宽 * 0.10)), max(0, int(高 * 0.08))
-            右, 下 = min(宽, int(宽 * 0.94)), min(高, int(高 * 0.94))
+            左, 上 = max(0, int(宽 * 0.10)), 0
+            右, 下 = min(宽, int(宽 * 0.95)), min(高, int(高 * 0.98))
             区域 = 屏幕[上:下, 左:右]
             最佳匹配 = getattr(self.模板识别, "执行最佳匹配", None)
             if not callable(最佳匹配) or 区域.size == 0:
@@ -412,41 +531,82 @@ class 收集圣水车任务(夜世界基础任务):
             全局x = int(round(float(中心[0]))) + 左
             全局y = int(round(float(中心[1]))) + 上
 
-            def _有效船锚点(匹配分: float, 坐标x: int, 坐标y: int) -> bool:
+            def _有效船锚点(
+                匹配分: float, 坐标x: int, 坐标y: int, *, 静默拒绝: bool = False
+            ) -> bool:
                 if not (
                     匹配分 >= 0.78
                     and self.船锚点最小横坐标 <= 坐标x <= 730
-                    and int(高 * 0.17) <= 坐标y <= 560
+                    and self.船锚点最小纵坐标 <= 坐标y <= 560
                 ):
                     return False
+                if 点在主页HUD内(坐标x, 坐标y, 边距=0) or self.是否在危险区域内(坐标x, 坐标y):
+                    return False
                 if not self._船锚颜色可信(屏幕, 坐标x, 坐标y):
-                    self.上下文.置脚本状态(
-                        f"海岸船锚候选{坐标x},{坐标y}（分数{匹配分:.2f}）缺少红白船体颜色证据，拒绝作为锚点"
-                    )
+                    if not 静默拒绝:
+                        self.上下文.置脚本状态(
+                            f"海岸船锚候选{坐标x},{坐标y}（分数{匹配分:.2f}）缺少红白船体颜色证据，拒绝作为锚点"
+                        )
                     return False
                 return True
 
-            if not _有效船锚点(分数, 全局x, 全局y):
-                多尺度匹配 = getattr(self.模板识别, "执行多尺度最佳匹配", None)
-                if callable(多尺度匹配):
-                    try:
-                        多尺度结果 = 多尺度匹配(
-                            区域,
-                            self.船模板路径,
-                            尺度列表=self.船锚点缩放尺度,
-                            包含原尺度=False,
-                        )
-                        if isinstance(多尺度结果, (tuple, list)) and len(多尺度结果) >= 2:
-                            多尺度分 = float(多尺度结果[0])
-                            多尺度中心 = 多尺度结果[1]
-                            备选x = int(round(float(多尺度中心[0]))) + 左
-                            备选y = int(round(float(多尺度中心[1]))) + 上
-                            if _有效船锚点(多尺度分, 备选x, 备选y):
-                                return True, (备选x, 备选y), 多尺度分
-                    except (AttributeError, TypeError, ValueError, IndexError, cv2.error):
-                        pass
-                return False, (0, 0), 分数
-            return True, (全局x, 全局y), 分数
+            if _有效船锚点(分数, 全局x, 全局y):
+                return True, (全局x, 全局y), 分数
+
+            多尺度匹配 = getattr(self.模板识别, "执行多尺度最佳匹配", None)
+            if callable(多尺度匹配):
+                try:
+                    多尺度结果 = 多尺度匹配(
+                        区域,
+                        self.船模板路径,
+                        尺度列表=self.船锚点缩放尺度,
+                        包含原尺度=False,
+                    )
+                    if isinstance(多尺度结果, (tuple, list)) and len(多尺度结果) >= 2:
+                        多尺度分 = float(多尺度结果[0])
+                        多尺度中心 = 多尺度结果[1]
+                        备选x = int(round(float(多尺度中心[0]))) + 左
+                        备选y = int(round(float(多尺度中心[1]))) + 上
+                        if _有效船锚点(多尺度分, 备选x, 备选y):
+                            return True, (备选x, 备选y), 多尺度分
+                except (AttributeError, TypeError, ValueError, IndexError, cv2.error):
+                    pass
+
+            # 逐模板、逐尺度回退：防止岩石/岸线等无红白船色纹理在全局 max 中
+            # 压过拉远视角下的真实红白木船（与 进入世界基类._多尺度入口匹配 对齐）。
+            加载模板 = getattr(self.模板识别, "_安全加载模板", None)
+            if callable(加载模板):
+                路径列表 = (
+                    self.船模板路径.split("|")
+                    if isinstance(self.船模板路径, str)
+                    else list(self.船模板路径)
+                )
+                最佳有效 = None
+                for 路径 in 路径列表:
+                    模板 = 加载模板(str(路径).strip())
+                    if 模板 is None or not isinstance(模板, np.ndarray) or 模板.size == 0:
+                        continue
+                    模板高, 模板宽 = 模板.shape[:2]
+                    for 比例 in self.船锚点多尺度比例:
+                        宽缩 = max(5, int(round(模板宽 * 比例)))
+                        高缩 = max(5, int(round(模板高 * 比例)))
+                        if 宽缩 >= 区域.shape[1] or 高缩 >= 区域.shape[0]:
+                            continue
+                        插值 = cv2.INTER_AREA if 比例 < 1.0 else cv2.INTER_CUBIC
+                        缩放模板 = cv2.resize(模板, (宽缩, 高缩), interpolation=插值)
+                        匹配图 = cv2.matchTemplate(区域, 缩放模板, cv2.TM_CCOEFF_NORMED)
+                        _, 候选分, _, 位置 = cv2.minMaxLoc(匹配图)
+                        候选分 = float(候选分)
+                        if 候选分 < 0.78:
+                            continue
+                        候选x = 左 + int(位置[0]) + 宽缩 // 2
+                        候选y = 上 + int(位置[1]) + 高缩 // 2
+                        if _有效船锚点(候选分, 候选x, 候选y, 静默拒绝=True):
+                            if 最佳有效 is None or 候选分 > 最佳有效[0]:
+                                最佳有效 = (候选分, 候选x, 候选y)
+                if 最佳有效 is not None:
+                    return True, (最佳有效[1], 最佳有效[2]), 最佳有效[0]
+            return False, (0, 0), 分数
         except (AttributeError, TypeError, ValueError, cv2.error):
             return False, (0, 0), 0.0
 
@@ -627,8 +787,13 @@ class 收集圣水车任务(夜世界基础任务):
             屏幕 = None
 
         候选: list[tuple[int, int, str]] = []
-        # 实机验证过的船模板相对位置必须优先，不能让地图中的紫色建筑
-        # 气泡抢先被点击；紫色气泡不是圣水车，可能只会打开建筑详情页。
+        # rc185：已确认红白海岸船锚后，优先在船体西南象限（避开木栈道与海水）定位
+        # 位于绿草岸边的紫色圣水车/气泡；避免高倍率缩放下固定近偏移误点木栈道切回主世界。
+        西南紫车 = self._定位船西南紫水车(屏幕, 船x, 船y)
+        for 车x, 车y in 西南紫车:
+            候选.append((车x, 车y, "船锚西南紫水车定位"))
+
+        # 实机验证过的船模板相对位置保留兼容：
         # 新版 16:9 拉远视角下实测车体相对船锚点集中在 (-132,+34) 与
         # (-144,+28)，同时保留旧 4:3/MuMu 偏移 (-118,+46) 与 (-104,+58)。
         for dx, dy, 来源 in (
@@ -651,10 +816,74 @@ class 收集圣水车任务(夜世界基础任务):
                 continue
             已有.add(关键)
             视觉分 = self._评估圣水车候选视觉分(屏幕, 候选x, 候选y)
-            安全候选.append((视觉分, 序, 候选x, 候选y, 来源))
-        if any(项[0] > 0.05 for 项 in 安全候选):
-            安全候选.sort(key=lambda 项: (-项[0], 项[1]))
-        return [(项[2], 项[3], 项[4]) for 项 in 安全候选]
+            优先权 = 1 if 来源 == "船锚西南紫水车定位" else 0
+            安全候选.append((优先权, 视觉分, 序, 候选x, 候选y, 来源))
+        if any(项[0] > 0 or 项[1] > 0.05 for 项 in 安全候选):
+            安全候选.sort(key=lambda 项: (-项[0], -项[1], 项[2]))
+        return [(项[3], 项[4], 项[5]) for 项 in 安全候选]
+
+    def _定位船西南紫水车(
+        self, 屏幕, 船x: int, 船y: int, *, 允许HUD内: bool = False
+    ) -> list[tuple[int, int]]:
+        """在已确认红白船锚的西南岸边象限定位绿草旁的紫色圣水车/气泡。"""
+        if not isinstance(屏幕, np.ndarray) or 屏幕.ndim != 3 or 屏幕.size == 0:
+            return []
+        try:
+            from 模块.画面几何 import 点在主页HUD内
+
+            高, 宽 = 屏幕.shape[:2]
+            x左 = max(0, int(船x) - 340)
+            x右 = min(宽, max(x左 + 1, int(船x) - 90))
+            y上 = max(0, int(船y) + 10)
+            y下 = min(高, max(y上 + 1, int(船y) + 330))
+            区域 = 屏幕[y上:y下, x左:x右]
+            if 区域.size == 0:
+                return []
+            hsv = cv2.cvtColor(区域, cv2.COLOR_BGR2HSV)
+            紫色 = cv2.inRange(
+                hsv,
+                np.array((125, 80, 65), dtype=np.uint8),
+                np.array((175, 255, 255), dtype=np.uint8),
+            )
+            紫色 = cv2.morphologyEx(
+                紫色,
+                cv2.MORPH_CLOSE,
+                cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)),
+            )
+            数量, _, 统计, 重心 = cv2.connectedComponentsWithStats(紫色, 8)
+            结果: list[tuple[float, int, int]] = []
+            for 索引 in range(1, 数量):
+                _, _, 方宽, 方高, 面积 = [int(v) for v in 统计[索引]]
+                if 面积 < 45 or 方宽 < 6 or 方高 < 6 or 方宽 > 90 or 方高 > 90:
+                    continue
+                gx = int(round(重心[索引][0])) + x左
+                gy = int(round(重心[索引][1])) + y上
+                # 气泡下方约 22px 为车体；同时核验 48x48 邻域存在绿草岸线（排除纯水面/栈道）
+                车x = max(12, min(宽 - 12, gx))
+                车y = max(12, min(高 - 12, gy + 22))
+                邻左, 邻右 = max(0, 车x - 28), min(宽, 车x + 28)
+                邻上, 邻下 = max(0, 车y - 28), min(高, 车y + 28)
+                邻域 = 屏幕[邻上:邻下, 邻左:邻右]
+                if 邻域.size == 0:
+                    continue
+                邻hsv = cv2.cvtColor(邻域, cv2.COLOR_BGR2HSV)
+                草地占比 = float(
+                    (
+                        (邻hsv[:, :, 0] >= 35)
+                        & (邻hsv[:, :, 0] <= 92)
+                        & (邻hsv[:, :, 1] >= 40)
+                        & (邻hsv[:, :, 2] >= 35)
+                    ).mean()
+                )
+                if 草地占比 < 0.08:
+                    continue
+                if not 允许HUD内 and (点在主页HUD内(车x, 车y) or self.是否在危险区域内(车x, 车y)):
+                    continue
+                结果.append((float(面积) * (1.0 + 草地占比), 车x, 车y))
+            结果.sort(reverse=True)
+            return [(x, y) for _, x, y in 结果[:2]]
+        except Exception:
+            return []
 
     def _生成动态紫色候选点(self):
         """只扫描当前画面的紫色资源气泡，不依赖旧船模板。"""

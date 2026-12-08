@@ -146,7 +146,7 @@ class 夜世界圣水车测试(unittest.TestCase):
         任务.上下文 = 上下文
         任务.船模板路径 = "船.bmp"
         任务.模板识别 = Mock()
-        任务.模板识别.执行最佳匹配.return_value = (0.91, (516, 61), "船.bmp")
+        任务.模板识别.执行最佳匹配.return_value = (0.91, (516, 109), "船.bmp")
 
         命中, 坐标, 分数 = 任务._查找海岸船锚点()
 
@@ -238,8 +238,8 @@ class 夜世界圣水车测试(unittest.TestCase):
         任务.上下文.点击.assert_called_once_with(200, 200)
         self.assertTrue(any("回到主世界" in c.args[0] for c in 任务.上下文.置脚本状态.call_args_list))
 
-    def test_未定位圣水车最多四次边缘拖动后有界退出(self):
-        """未命中时只允许最多 4 次边缘拖动，之后有界退出，不卡住任务线程。"""
+    def test_未定位圣水车最多八次边缘拖动后有界退出(self):
+        """未命中时只允许最多 8 次边缘拖动，之后有界退出，不卡住任务线程。"""
         屏幕 = np.zeros((600, 800, 3), dtype=np.uint8)
         任务 = self._任务(屏幕)
         任务._夜世界仍在前台 = Mock(return_value=True)
@@ -252,8 +252,8 @@ class 夜世界圣水车测试(unittest.TestCase):
         任务.上下文.点击 = Mock()
 
         self.assertFalse(任务.执行())
-        self.assertEqual(任务._查找海岸船锚点.call_count, 5)
-        self.assertEqual(任务._边缘拖动.call_count, 4)
+        self.assertEqual(任务._查找海岸船锚点.call_count, 9)
+        self.assertEqual(任务._边缘拖动.call_count, 8)
         for 调用 in 任务._边缘拖动.call_args_list:
             self.assertIn(调用.args[0], 收集圣水车任务.圣水车搜索拖动路径)
         任务.上下文.滑动屏幕.assert_not_called()
