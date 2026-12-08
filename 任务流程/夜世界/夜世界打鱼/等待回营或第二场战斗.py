@@ -465,10 +465,13 @@ class 等待回营或第二次战斗(夜世界基础任务):
             else:
                 from 模块.检测.页面识别器 import 页面识别器
                 识别器 = 页面识别器(self.模板识别)
-            页面结果 = 识别器.识别(屏幕图像, 战斗中=True)
+            允许单帧 = bool(
+                getattr(self, "允许单帧战斗信号", False)
+                or getattr(self, "_夜世界结算统计已记录", False)
+            )
+            页面结果 = 识别器.识别(屏幕图像, 战斗中=not 允许单帧)
             if getattr(页面结果, "页面", "") != "战斗结算":
                 return None
-            允许单帧 = bool(getattr(self, "允许单帧战斗信号", False))
             try:
                 坐标 = 识别器.定位结算回营按钮(屏幕图像, 允许单帧战斗信号=允许单帧)
             except TypeError:

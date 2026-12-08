@@ -179,6 +179,7 @@ class TestRc178NightWallMenuOffset(unittest.TestCase):
             ([_roi项(610, 12, 735, 36, "建筑和英雄"), _roi项(616, 368, 704, 392, "城墙×5"), _roi项(710, 390, 780, 406, "50000")], None),
             ([_roi项(610, 12, 735, 36, "建筑和英雄"), _roi项(616, 308, 704, 332, "城墙×5"), _roi项(710, 330, 780, 346, "50000")], None),
             ([], None),
+            ([], None),
         ]
         mock_ocr = MagicMock(side_effect=ocr返回值)
         任务.__dict__["ocr引擎"] = mock_ocr
@@ -186,7 +187,7 @@ class TestRc178NightWallMenuOffset(unittest.TestCase):
         self.assertTrue(任务.通过建造菜单选中夜世界城墙())
         # 必须点击最新鲜稳定帧的精确中心 (660, 320)，而不是漂移前的 (660, 380)！
         self.assertEqual(ctx.安全点击记录, [(660, 320)])
-        self.assertEqual(mock_ocr.call_count, 4)
+        self.assertEqual(mock_ocr.call_count, 5)
 
 
 class TestRc178MainWallMenuOffset(unittest.TestCase):

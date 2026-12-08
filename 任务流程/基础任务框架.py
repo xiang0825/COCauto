@@ -917,6 +917,12 @@ class 任务上下文:
         "左下": (70, 330, 250, 440),
         "右": (560, 200, 800, 440),
     }
+    # rc185：已最远视距且左外围>=0.70 时启用的左上角安全外围窗口（远离左下码头与左侧 HUD x<115）。
+    _角落扩展外围窗口 = {
+        "左上": (120, 12, 240, 120),
+    }
+    左上角落外围地形最低占比 = 0.70
+    左上角落空白块最大纹理标准差 = 25.0
     # 最远视距时整个村庄宽度都在画面内，左右两侧必然露出外围地形；
     # 上下方向会随平移被裁掉，所以不作要求。拉近到边缘时只有一侧有地形。
     最远视距右侧地形最低占比 = 0.18
@@ -1078,18 +1084,31 @@ class 任务上下文:
         try:
             地形, 有效 = cls._最远视距外围地形掩码(屏幕图像)
             配置 = cls._读取外围地形配置()
+            缩图 = None
+            灰度图 = None
             高饱和图 = None
             高饱和上限 = float(配置["空白块高饱和最大占比"])
-            if 配置["雪景启用"]:
+            需要缩图 = bool(配置["雪景启用"]) or (窗口 is not None and "左上" in 窗口)
+            if 需要缩图:
                 缩图 = cv2.resize(屏幕图像, (800, 600), interpolation=cv2.INTER_AREA)
+            if 配置["雪景启用"] and 缩图 is not None:
                 原饱和 = cv2.cvtColor(缩图, cv2.COLOR_BGR2HSV)[..., 1]
                 高饱和图 = (原饱和 >= int(配置["礼物高饱和阈值"])).astype(np.uint8)
+            if 窗口 is not None and "左上" in 窗口 and 缩图 is not None:
+                灰度图 = cv2.cvtColor(缩图, cv2.COLOR_BGR2GRAY)
         except Exception:
             return None
-        for 窗口名, 最低纯度 in (("上", 0.98), ("右", 0.98), ("上", 0.93), ("右", 0.93)):
+        搜索列表 = [("上", 0.98), ("右", 0.98), ("上", 0.93), ("右", 0.93)]
+        if 窗口 is not None and "左上" in 窗口:
+            搜索列表.append(("左上", 0.98))
+        for 窗口名, 最低纯度 in 搜索列表:
             if 窗口 is not None and 窗口名 not in 窗口:
                 continue
-            x1, y1, x2, y2 = cls._最远视距地形窗口[窗口名]
+            x1, y1, x2, y2 = (
+                cls._最远视距地形窗口[窗口名]
+                if 窗口名 in cls._最远视距地形窗口
+                else cls._角落扩展外围窗口[窗口名]
+            )
             最佳 = None
             for y in range(y1 + 22, y2 - 17, 6):
                 for x in range(x1 + 20, x2 - 19, 6):
@@ -1097,6 +1116,10 @@ class 任务上下文:
                     块有效 = 有效[y - 18:y + 18, x - 18:x + 18]
                     if 块有效.min() == 0 or 块.mean() < 最低纯度:
                         continue
+                    if 窗口名 == "左上" and 灰度图 is not None:
+                        纹理标准差 = float(灰度图[y - 18:y + 18, x - 18:x + 18].std())
+                        if 纹理标准差 > float(cls.左上角落空白块最大纹理标准差):
+                            continue
                     if 高饱和图 is not None:
                         彩点占比 = float(高饱和图[y - 18:y + 18, x - 18:x + 18].mean())
                         if 彩点占比 > 高饱和上限:
@@ -1120,8 +1143,10 @@ class 任务上下文:
         )
 
     @classmethod
-    def 镜头位于地图角落外围窗口(cls, 地形详情: str) -> tuple[str, ...]:
-        """返回已确认大片外围地形覆盖的角落安全窗口（仅限上/右，避开左下码头与 HUD）。"""
+    def 镜头位于地图角落外围窗口(
+        cls, 地形详情: str, *, 已最远视距: bool = False
+    ) -> tuple[str, ...]:
+        """返回已确认大片外围地形覆盖的角落安全窗口（避开左下码头与 HUD）。"""
         占比 = {k: float(v) for k, v in re.findall(r"(上|左下|左|右)=([0-9.]+)", 地形详情 or "")}
         阈值 = cls.角落外围地形最低占比
         上够 = 占比.get("上", 0.0) >= 阈值
@@ -1132,6 +1157,8 @@ class 任务上下文:
             return ("上",)
         if 右够:
             return ("右",)
+        if 已最远视距 and 占比.get("左", 0.0) >= cls.左上角落外围地形最低占比:
+            return ("左上",)
         return ()
 
     @classmethod

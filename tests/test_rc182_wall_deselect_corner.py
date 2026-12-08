@@ -56,10 +56,18 @@ class 角落镜头取消城墙选中测试(unittest.TestCase):
         self.assertTrue(ctx._城墙选中未取消)
 
     def test_拉远已确认但未见左右地形且镜头对着基地仍不点击(self):
-        ctx = _上下文("night_wall_selected_base_rc182.png", 拉远结果=True)
-        选墙后复位视距并取消选中(ctx, "夜世界刷墙", 检查刷墙中止=False)
-        self.assertEqual(ctx.点击记录, [])
-        self.assertTrue(ctx._城墙选中未取消)
+        # night_wall_selected_base_rc182.png 实为夜世界二阶段山洞灰蓝岩画面（rock=0.612），
+        # rc184/rc185 在「夜世界刷墙」场景允许命中安全山洞岩空白点取消选中；
+        # 非夜世界二阶段场景（如主世界刷墙）仍严格不点击。
+        ctx_main = _上下文("night_wall_selected_base_rc182.png", 拉远结果=True)
+        选墙后复位视距并取消选中(ctx_main, "主世界刷墙", 检查刷墙中止=False)
+        self.assertEqual(ctx_main.点击记录, [])
+        self.assertTrue(ctx_main._城墙选中未取消)
+
+        ctx_bb = _上下文("night_wall_selected_base_rc182.png", 拉远结果=True)
+        选墙后复位视距并取消选中(ctx_bb, "夜世界刷墙", 检查刷墙中止=False)
+        self.assertEqual(len(ctx_bb.点击记录), 1)
+        self.assertFalse(ctx_bb._城墙选中未取消)
 
 
 if __name__ == "__main__":

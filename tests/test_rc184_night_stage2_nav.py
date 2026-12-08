@@ -828,10 +828,11 @@ class 夜世界二阶段安全导航恢复测试(unittest.TestCase):
         self.assertGreaterEqual(点[1], 12)
         self.assertLessEqual(点[1], 240)
 
-        # 若左上安全窗口全被高纹理/高饱和建筑覆盖，必须 fail-closed 返回 None
+        # 若全部安全窗口（左上与右侧）均被高纹理/高饱和建筑覆盖，必须 fail-closed 返回 None
         杂乱图 = 二阶段纯岩图.copy()
         rng = np.random.default_rng(42)
         杂乱图[0:260, 100:360] = rng.integers(0, 256, size=(260, 260, 3), dtype=np.uint8)
+        杂乱图[190:350, 550:700] = rng.integers(0, 256, size=(160, 150, 3), dtype=np.uint8)
         self.assertIsNone(_查找夜世界二阶段山洞岩空白点(杂乱图))
 
         # 端到端通过 _点外围地形取消选中（场景包含“夜世界”）安全点击该点

@@ -319,10 +319,26 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
                 self.上下文.置脚本状态(
                     f"夜世界建造菜单找到城墙：{目标文本}（费用 {目标.get('费用') or '未知'}，坐标={目标['坐标']}）"
                 )
-                if not self._点击建造菜单安全点(*目标["坐标"], 延时=1000):
+                # rc185：跨山洞飞行到二区城墙动画需 1.2~1.5s，延时提高至 1600ms，
+                # 关闭抽屉后最多复核 2 次确认抽屉彻底收起。
+                if not self._点击建造菜单安全点(*目标["坐标"], 延时=1600):
                     return False
                 self._本次选中分组 = self._分组记忆键(目标)
-                self._关闭建造菜单()
+                for 关闭尝试 in range(2):
+                    self._关闭建造菜单()
+                    if self._是否已停止() or getattr(self.上下文, "页面恢复失败", False):
+                        return False
+                    try:
+                        复核图 = self._获取建造菜单最新画面()
+                        if 复核图 is None:
+                            break
+                        if self._建造菜单任意标签已打开(self._识别建造菜单(屏幕图像=复核图)):
+                            if 关闭尝试 == 0:
+                                self.上下文.脚本延时(600)
+                                continue
+                    except Exception:
+                        break
+                    break
                 return True
             if 当前文本 == 上次文本:
                 已扫完列表 = True
@@ -349,11 +365,15 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
     # 绝不放宽任何点击护栏：未记忆的分组仍走完整的面板安全识别。
     拒绝分组记忆状态键 = "夜世界拒绝城墙分组记忆"
     拒绝分组记忆有效秒 = 24 * 3600.0
+    未确认城墙冷却秒 = 60 * 60.0
+    未确认城墙本轮阈值 = 2
+    未确认城墙跨轮阈值 = 3
     拒绝分组记忆上限 = 20
     _本次选中分组: str | None = None
     _拒绝原因为临时 = False
     _刚记住拒绝分组 = False
     _已跳过拒绝分组 = False
+    _需要二区原地重选城墙 = False
 
     @staticmethod
     def _分组记忆键(条目: dict) -> str | None:
@@ -363,7 +383,7 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
             return None
         return f"{文本}|{费用}"
 
-    def _读取拒绝分组记忆(self) -> dict[str, float]:
+    def _读取拒绝分组记忆(self) -> dict[str, float | dict]:
         数据库 = getattr(self.上下文, "数据库", None)
         获取状态 = getattr(数据库, "获取最新完整状态", None)
         if not callable(获取状态):
@@ -375,15 +395,20 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
             if not isinstance(条目, dict):
                 return {}
             现在 = time.time()
-            return {
-                str(键): float(时间)
-                for 键, 时间 in 条目.items()
-                if isinstance(时间, (int, float)) and 0 <= 现在 - float(时间) < self.拒绝分组记忆有效秒
-            }
+            有效表: dict[str, float | dict] = {}
+            for 键, 值 in 条目.items():
+                if isinstance(值, dict):
+                    时间戳 = 值.get("时间")
+                    有效秒 = float(值.get("有效秒", self.拒绝分组记忆有效秒) or self.拒绝分组记忆有效秒)
+                    if isinstance(时间戳, (int, float)) and 0 <= 现在 - float(时间戳) < 有效秒:
+                        有效表[str(键)] = {"时间": float(时间戳), "有效秒": 有效秒}
+                elif isinstance(值, (int, float)) and 0 <= 现在 - float(值) < self.拒绝分组记忆有效秒:
+                    有效表[str(键)] = float(值)
+            return 有效表
         except Exception:
             return {}
 
-    def _记住拒绝分组(self, 键: str | None) -> None:
+    def _记住拒绝分组(self, 键: str | None, *, 有效秒: float | None = None, 原因说明: str = "") -> None:
         if not 键:
             return
         数据库 = getattr(self.上下文, "数据库", None)
@@ -391,15 +416,77 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
         if not callable(更新状态):
             return
         记忆 = self._读取拒绝分组记忆()
-        记忆[键] = time.time()
+        现在 = time.time()
+        if 有效秒 is None:
+            记忆[键] = 现在
+            时长文案 = "24 小时"
+        else:
+            实际有效秒 = max(60.0, float(有效秒))
+            记忆[键] = {"时间": 现在, "有效秒": 实际有效秒}
+            时长文案 = f"{max(1, int(round(实际有效秒 / 60.0)))} 分钟"
         if len(记忆) > self.拒绝分组记忆上限:
-            记忆 = dict(sorted(记忆.items(), key=lambda 项: 项[1])[-self.拒绝分组记忆上限:])
+            def _取时间戳(项):
+                值 = 项[1]
+                return float(值.get("时间", 0.0)) if isinstance(值, dict) else float(值)
+            记忆 = dict(sorted(记忆.items(), key=_取时间戳)[-self.拒绝分组记忆上限:])
         try:
             更新状态(self.上下文.机器人标志, self.拒绝分组记忆状态键, {"条目": 记忆})
             self._刚记住拒绝分组 = True
-            self.上下文.置脚本状态(f"已记住被安全识别拒绝的夜世界城墙分组『{键}』，24 小时内扫描时跳过")
+            前缀 = 原因说明 or "被安全识别拒绝的夜世界城墙分组"
+            self.上下文.置脚本状态(f"已记住{前缀}『{键}』，{时长文案}内扫描时跳过")
         except Exception:
             pass
+
+    @staticmethod
+    def _提取底部操作条OCR摘要(ocr结果) -> str:
+        """提取 y>=360 底部操作条区 OCR 摘要，便于实机确认未命中城墙标题的真实原因。"""
+        片段: list[str] = []
+        for 项 in ocr结果 or []:
+            if not isinstance(项, (list, tuple)) or len(项) < 2:
+                continue
+            文本 = str(项[1] or "").strip()
+            if not 文本:
+                continue
+            try:
+                框 = 项[0]
+                ys = [float(点[1]) for 点 in 框]
+                cy = (min(ys) + max(ys)) / 2.0 if ys else 0.0
+            except (TypeError, ValueError, IndexError):
+                cy = 0.0
+            if cy >= 360:
+                片段.append(f"{文本}@{int(round(cy))}")
+        return "|".join(片段[:12]) if 片段 else "无"
+
+    def _记录未确认城墙失败(self, 键: str | None) -> bool:
+        """累计本轮/跨轮未确认是城墙的失败次数；达阈值自动写入 60 分钟短期冷却记忆。"""
+        if not 键:
+            return False
+        本轮表 = getattr(self, "_本轮未确认城墙计数", None)
+        if not isinstance(本轮表, dict):
+            本轮表 = {}
+            self._本轮未确认城墙计数 = 本轮表
+        本轮次数 = int(本轮表.get(键, 0) or 0) + 1
+        本轮表[键] = 本轮次数
+
+        跨轮表 = getattr(self.上下文, "_夜世界城墙未确认跨轮计数", None)
+        if not isinstance(跨轮表, dict):
+            跨轮表 = {}
+            try:
+                self.上下文._夜世界城墙未确认跨轮计数 = 跨轮表
+            except Exception:
+                pass
+        跨轮次数 = int(跨轮表.get(键, 0) or 0) + 1
+        跨轮表[键] = 跨轮次数
+
+        if 本轮次数 >= self.未确认城墙本轮阈值 or 跨轮次数 >= self.未确认城墙跨轮阈值:
+            跨轮表[键] = 0
+            self._记住拒绝分组(
+                键,
+                有效秒=self.未确认城墙冷却秒,
+                原因说明=f"连续未确认是城墙的夜世界分组（本轮{本轮次数}次/跨轮{跨轮次数}次）",
+            )
+            return True
+        return False
 
     def _过滤已拒绝分组(self, 条目列表: list[dict]) -> list[dict]:
         记忆 = self._读取拒绝分组记忆()
@@ -901,7 +988,25 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
             and 城墙升级任务.文本是否城墙(项[1])
             for 项 in ocr结果
         ):
-            self.上下文.置脚本状态("建造菜单选中目标未确认是夜世界城墙，取消升级")
+            from 任务流程.世界跳转.到主世界任务 import 到主世界任务
+            from 任务流程.建造菜单公共 import 存在建筑选中操作条
+
+            当前图像 = self._获取建造菜单最新画面()
+            底部摘要 = self._提取底部操作条OCR摘要(ocr结果)
+            有操作条 = 存在建筑选中操作条(self.上下文, 图像=当前图像)
+            绿草, 山洞岩 = 到主世界任务._计算夜世界地形占比(当前图像)
+            处于二区 = (
+                山洞岩 >= 到主世界任务.夜世界二阶段山洞岩最低占比
+                and 绿草 <= 到主世界任务.夜世界二阶段绿草最高占比
+                and 山洞岩 >= 绿草 * 到主世界任务.夜世界二阶段岩草最小倍数
+            )
+            self.上下文.置脚本状态(
+                "建造菜单选中目标未确认是夜世界城墙，取消升级"
+                f"（底部y>=360 OCR=[{底部摘要}]，存在选中操作条={有操作条}，二区={处于二区}）"
+            )
+            已入冷却 = self._记录未确认城墙失败(self._本次选中分组)
+            if 处于二区 and 有操作条 is False and not 已入冷却:
+                self._需要二区原地重选城墙 = True
             return False
 
         if self._建筑大师不可用(ocr结果):
@@ -1014,7 +1119,9 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
 
     def _刷墙循环(self, 当前优先货币) -> None:
         已因新记忆重试 = False
-        for _轮次 in range(self.最大升级块数 + 1):
+        已二区原地重选 = False
+        self._本轮未确认城墙计数 = {}
+        for _轮次 in range(self.最大升级块数 + 2):
             if self.已升级块数 >= self.最大升级块数:
                 break
             if (
@@ -1028,8 +1135,17 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
                 break
             self._已通过建造菜单选墙 = True
             self._刚记住拒绝分组 = False
+            self._需要二区原地重选城墙 = False
             if not self._升级已选中夜世界城墙(优先货币=当前优先货币):
-                if getattr(self, "_刚记住拒绝分组", False) and not 已因新记忆重试:
+                if getattr(self, "_需要二区原地重选城墙", False) and not 已二区原地重选:
+                    已二区原地重选 = True
+                    self._需要二区原地重选城墙 = False
+                    self.上下文.置脚本状态(
+                        "当前处于夜世界二区且跨山洞转场后未见选中操作条，"
+                        "在二区原地重开建造菜单再选一次城墙（1/1）"
+                    )
+                    continue
+                if getattr(self, "_刚记住拒绝分组", False) and not 已因新记忆重试 and not 已二区原地重选:
                     # 刚把被拒分组写入记忆：本轮立即重开建造菜单（会跳过该组）再试一次，
                     # 不必白等下一轮。只重试一次，且仍走完整的面板安全识别。
                     已因新记忆重试 = True

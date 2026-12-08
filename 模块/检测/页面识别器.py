@@ -1182,13 +1182,14 @@ class 页面识别器:
                     cv2.getStructuringElement(cv2.MORPH_RECT, (2, 2)),
                 )
                 _, _, 统计, _ = cv2.connectedComponentsWithStats(处理掩码, 8)
+                最大字符宽 = max(20, int(宽 * 0.045))
                 字符 = []
                 for x, y, 连通宽, 连通高, 面积 in 统计[1:]:
                     if (
                         面积 >= 20
                         and 连通高 >= max(12, int(高 * 0.018))
                         and 连通高 <= int(高 * 0.14)
-                        and 连通宽 >= 3
+                        and 3 <= 连通宽 <= 最大字符宽
                         and y <= int(高 * 0.14)
                     ):
                         字符.append((x + 左, y, 连通宽, 连通高))
