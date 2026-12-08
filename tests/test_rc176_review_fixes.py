@@ -258,7 +258,11 @@ class TestIssue2BuildMenuCloseAndSafeButtonLocks(unittest.TestCase):
         ctx1.安全返回键.assert_not_called()
 
         # 场景2：菜单仍开且识别到关闭 X -> 走普通带护栏点击，绝不走 点击已确认安全按钮
-        ctx2 = _造上下文()
+        ctx2 = _造上下文(
+            识别点击画面=lambda 强制=True: SimpleNamespace(
+                页面="建造菜单展开", 世界="夜世界", 可信度=0.95
+            )
+        )
         ctx2.安全返回键 = MagicMock(return_value=True)
         任务2 = 升级夜世界城墙任务(ctx2)
         任务2._识别建造菜单 = MagicMock(
@@ -273,7 +277,11 @@ class TestIssue2BuildMenuCloseAndSafeButtonLocks(unittest.TestCase):
         ctx2.安全返回键.assert_not_called()
 
         # 场景3：菜单仍开但未识别到 X -> 走安全返回键 ESC，绝不走 点击已确认安全按钮
-        ctx3 = _造上下文()
+        ctx3 = _造上下文(
+            识别点击画面=lambda 强制=True: SimpleNamespace(
+                页面="建造菜单展开", 世界="夜世界", 可信度=0.95
+            )
+        )
         ctx3.安全返回键 = MagicMock(return_value=True)
         任务3 = 升级夜世界城墙任务(ctx3)
         任务3._识别建造菜单 = MagicMock(
@@ -300,7 +308,11 @@ class TestIssue2BuildMenuCloseAndSafeButtonLocks(unittest.TestCase):
         ctx1.安全返回键.assert_not_called()
 
         # 仍开且有 X：走普通带护栏点击
-        ctx2 = _造上下文()
+        ctx2 = _造上下文(
+            识别点击画面=lambda 强制=True: SimpleNamespace(
+                页面="建造菜单展开", 世界="主世界", 可信度=0.95
+            )
+        )
         ctx2.安全返回键 = MagicMock(return_value=True)
         任务._识别建造菜单 = MagicMock(
             return_value=[
@@ -313,7 +325,11 @@ class TestIssue2BuildMenuCloseAndSafeButtonLocks(unittest.TestCase):
         self.assertEqual(ctx2.安全点击记录, [])
 
         # 仍开无 X：走安全返回键 ESC
-        ctx3 = _造上下文()
+        ctx3 = _造上下文(
+            识别点击画面=lambda 强制=True: SimpleNamespace(
+                页面="建造菜单展开", 世界="主世界", 可信度=0.95
+            )
+        )
         ctx3.安全返回键 = MagicMock(return_value=True)
         任务._识别建造菜单 = MagicMock(
             return_value=[

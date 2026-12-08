@@ -142,7 +142,32 @@ class TestRC186BuildMenuCloseGuard(unittest.TestCase):
         ctx.安全返回键.assert_not_called()
         self.assertFalse(ctx.页面恢复失败)
 
-    def test_关闭建造菜单点击被拒后直接复核已回主世界主页时不调安全返回键(self):
+    def test_关闭建造菜单确认已回主页时直接返回不点关闭点不调安全返回键(self):
+        for 主页名 in ("主世界主页", "夜世界主页"):
+            with self.subTest(主页名=主页名):
+                任务 = 城墙升级任务.__new__(城墙升级任务)
+                任务._建造菜单中断原因 = ""
+                任务._识别建造菜单 = MagicMock(
+                    return_value=[
+                        _ocr项(610, 10, 730, 35, "建筑和英雄"),
+                        _ocr项(774, 10, 794, 30, "X"),
+                    ]
+                )
+                ctx = SimpleNamespace(
+                    页面恢复失败=False,
+                    置脚本状态=MagicMock(),
+                    脚本延时=MagicMock(),
+                    识别点击画面=MagicMock(return_value=SimpleNamespace(页面=主页名)),
+                    点击=MagicMock(return_value=True),
+                    安全返回键=MagicMock(return_value=False),
+                )
+                任务._关闭建造菜单(ctx)
+                ctx.点击.assert_not_called()
+                ctx.安全返回键.assert_not_called()
+                ctx.置脚本状态.assert_called_once()
+                self.assertFalse(ctx.页面恢复失败)
+
+    def test_关闭建造菜单确认未知后点关闭点被拒直接复核已回主页时不调安全返回键(self):
         任务 = 城墙升级任务.__new__(城墙升级任务)
         任务._建造菜单中断原因 = ""
         任务._识别建造菜单 = MagicMock(
@@ -151,18 +176,69 @@ class TestRC186BuildMenuCloseGuard(unittest.TestCase):
                 _ocr项(774, 10, 794, 30, "X"),
             ]
         )
+        页面序列 = [
+            SimpleNamespace(页面="未知"),
+            SimpleNamespace(页面="未知"),
+            SimpleNamespace(页面="主世界主页"),
+        ]
         ctx = SimpleNamespace(
             页面恢复失败=False,
             置脚本状态=MagicMock(),
             脚本延时=MagicMock(),
-            识别点击画面=MagicMock(return_value=SimpleNamespace(页面="主世界主页")),
+            识别点击画面=MagicMock(side_effect=页面序列),
             点击=MagicMock(return_value=False),
             安全返回键=MagicMock(return_value=False),
         )
         任务._关闭建造菜单(ctx)
         ctx.点击.assert_called_once()
         ctx.安全返回键.assert_not_called()
+        ctx.脚本延时.assert_not_called()
         self.assertFalse(ctx.页面恢复失败)
+
+    def test_关闭建造菜单无关闭点时复核已回主页则不调安全返回键(self):
+        for 主页名 in ("主世界主页", "夜世界主页"):
+            with self.subTest(主页名=主页名):
+                任务 = 城墙升级任务.__new__(城墙升级任务)
+                任务._建造菜单中断原因 = ""
+                任务._识别建造菜单 = MagicMock(
+                    return_value=[
+                        _ocr项(610, 10, 730, 35, "建筑和英雄"),
+                    ]
+                )
+                任务._定位建造菜单关闭点 = MagicMock(return_value=None)
+                ctx = SimpleNamespace(
+                    页面恢复失败=False,
+                    置脚本状态=MagicMock(),
+                    脚本延时=MagicMock(),
+                    识别点击画面=MagicMock(return_value=SimpleNamespace(页面=主页名)),
+                    点击=MagicMock(return_value=True),
+                    安全返回键=MagicMock(return_value=False),
+                )
+                任务._关闭建造菜单(ctx)
+                ctx.点击.assert_not_called()
+                ctx.安全返回键.assert_not_called()
+                ctx.置脚本状态.assert_called_once()
+                self.assertFalse(ctx.页面恢复失败)
+
+    def test_关闭建造菜单无关闭点且仍在建造菜单展开时仍走安全返回键(self):
+        任务 = 城墙升级任务.__new__(城墙升级任务)
+        任务._建造菜单中断原因 = ""
+        任务._识别建造菜单 = MagicMock(
+            return_value=[
+                _ocr项(610, 10, 730, 35, "建筑和英雄"),
+            ]
+        )
+        任务._定位建造菜单关闭点 = MagicMock(return_value=None)
+        ctx = SimpleNamespace(
+            页面恢复失败=False,
+            置脚本状态=MagicMock(),
+            脚本延时=MagicMock(),
+            识别点击画面=MagicMock(return_value=SimpleNamespace(页面="建造菜单展开")),
+            点击=MagicMock(return_value=False),
+            安全返回键=MagicMock(return_value=True),
+        )
+        任务._关闭建造菜单(ctx)
+        ctx.安全返回键.assert_called_once_with("关闭主世界建造菜单", 已确认可关闭面板=True)
 
     def test_关闭建造菜单点击被拒且仍在建造菜单展开时仍走安全返回键(self):
         任务 = 城墙升级任务.__new__(城墙升级任务)

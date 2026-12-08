@@ -472,7 +472,11 @@ class 夜世界二阶段安全导航恢复测试(unittest.TestCase):
             _宝石保护已触发=False,
             _内存保护已触发=False,
             识别点击画面=Mock(
-                return_value=SimpleNamespace(页面="夜世界主页", 世界="夜世界", 可信度=0.92)
+                side_effect=lambda **_k: SimpleNamespace(
+                    页面="建造菜单展开" if 点击记录 else "夜世界主页",
+                    世界="夜世界",
+                    可信度=0.92,
+                )
             ),
             点击=Mock(side_effect=lambda x, y, **_k: (点击记录.append((int(x), int(y))), True)[1]),
             滑动屏幕=Mock(side_effect=lambda s, e: 滑动记录.append((s, e))),
