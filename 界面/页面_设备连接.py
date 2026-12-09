@@ -83,6 +83,22 @@ class 设备连接页(页面基类):
         self.自动检测.setChecked(True)
         self.自动检测.toggled.connect(self._自动检测变化)
         卡.布局.addWidget(self.自动检测)
+        self.允许实体设备 = QCheckBox("允许连接实体 Android 手机（免 Root，默认关闭）")
+        self.允许实体设备.setChecked(False)
+        self.允许实体设备.setToolTip(
+            "开启后允许通过标准 Android SDK ADB + scrcpy-server 控制实体手机；需二次确认。"
+        )
+        self.允许实体设备.toggled.connect(self._允许实体设备变化)
+        卡.布局.addWidget(self.允许实体设备)
+        self.自动调整16比9 = QCheckBox("实体手机运行任务时自动临时切换 16:9 分辨率（停止自动恢复）")
+        self.自动调整16比9.setChecked(True)
+        self.自动调整16比9.setEnabled(False)
+        self.自动调整16比9.toggled.connect(self._自动调整16比9变化)
+        卡.布局.addWidget(self.自动调整16比9)
+        self.恢复分辨率按钮 = QPushButton("一键恢复手机分辨率")
+        self.恢复分辨率按钮.setToolTip("立即执行 wm size reset 与 wm density reset，恢复手机默认显示比例")
+        self.恢复分辨率按钮.clicked.connect(self._恢复手机分辨率)
+        卡.布局.addLayout(横排(self.恢复分辨率按钮, None))
         return 卡
 
     def _构建高级卡(self) -> 卡片:
@@ -160,6 +176,13 @@ class 设备连接页(页面基类):
         self.自动检测.blockSignals(True)
         self.自动检测.setChecked(表单.自动检测路径)
         self.自动检测.blockSignals(False)
+        self.允许实体设备.blockSignals(True)
+        self.允许实体设备.setChecked(表单.允许实体设备)
+        self.允许实体设备.blockSignals(False)
+        self.自动调整16比9.blockSignals(True)
+        self.自动调整16比9.setChecked(表单.自动调整16比9分辨率)
+        self.自动调整16比9.setEnabled(表单.允许实体设备)
+        self.自动调整16比9.blockSignals(False)
         self.设备.blockSignals(True)
         self.设备.clear()
         if 表单.设备序列号:
@@ -170,6 +193,8 @@ class 设备连接页(页面基类):
         self.已确认.blockSignals(False)
         if 表单.设备序列号 and 表单.已确认模拟器:
             self.当前连接.setText(f"当前：{表单.设备序列号}（已确认为模拟器）")
+        elif 表单.设备序列号 and 表单.允许实体设备:
+            self.当前连接.setText(f"当前：{表单.设备序列号}（已授权实体 Android 手机）")
         elif 表单.设备序列号:
             self.当前连接.setText(f"当前：{表单.设备序列号}（尚未确认为模拟器）")
         else:
@@ -181,6 +206,8 @@ class 设备连接页(页面基类):
             自动检测路径=self.自动检测.isChecked(),
             设备序列号=self.设备.currentText().strip(),
             已确认模拟器=self.已确认.isChecked(),
+            允许实体设备=self.允许实体设备.isChecked(),
+            自动调整16比9分辨率=self.自动调整16比9.isChecked(),
         )
 
     def _后台(self, 提示: str, 工作, 完成, 显示=None):
@@ -246,7 +273,16 @@ class 设备连接页(页面基类):
         if 项 is None:
             return
         条目 = 项.data(_条目角色)
-        if 条目.类型 == "设备" and not 确认(
+        if 条目.类型 == "实体手机":
+            if not self.允许实体设备.isChecked():
+                提示错误(self, "禁止连接实体手机", "请先开启并二次确认“允许连接实体 Android 手机”。")
+                return
+            if not 确认(
+                self, "确认连接实体手机",
+                f"确认绑定实体 Android 手机 {条目.序列号}？\n运行期间将仅在 CoC 位于前台时执行点击与双指缩放。",
+            ):
+                return
+        elif 条目.类型 == "设备" and not self.允许实体设备.isChecked() and not 确认(
             self, "确认目标",
             f"{条目.序列号} 不是从已知模拟器端口发现的设备。\n确认它是 Android 模拟器（不是实体手机）？",
         ):
@@ -256,7 +292,13 @@ class 设备连接页(页面基类):
 
     def _保存检测(self, 条目):
         try:
-            服务模块.使用检测结果(self.控制器.数据库, self._机器人ID, self._检测adb, 条目.序列号)
+            服务模块.使用检测结果(
+                self.控制器.数据库,
+                self._机器人ID,
+                self._检测adb,
+                条目.序列号,
+                是实体手机=(条目.类型 == "实体手机"),
+            )
         except Exception as 异常:
             提示错误(self, "保存失败", str(异常))
             return
@@ -269,9 +311,55 @@ class 设备连接页(页面基类):
         except Exception as 异常:
             提示错误(self, "保存失败", str(异常))
 
+    def _允许实体设备变化(self, 选中):
+        if 选中:
+            if not 确认(
+                self,
+                "确认开启实体 Android 手机控制",
+                "开启后将允许通过标准 Android SDK ADB 与 scrcpy-server 控制真实 Android 手机。\n"
+                "请确认：\n"
+                "1. 已连接专用于挂机的 Android 手机并开启 USB 调试（国产机需开 USB 调试安全设置）；\n"
+                "2. 默认会在任务运行期间临时切换 16:9 分辨率并在停止/异常时自动恢复。\n\n"
+                "确认开启实体手机模式？",
+            ):
+                self.允许实体设备.blockSignals(True)
+                self.允许实体设备.setChecked(False)
+                self.允许实体设备.blockSignals(False)
+                self.自动调整16比9.setEnabled(False)
+                return
+        try:
+            服务模块.设置允许实体设备(self.控制器.数据库, self._机器人ID, 选中)
+        except Exception as 异常:
+            提示错误(self, "保存失败", str(异常))
+            self._刷新当前连接()
+            return
+        self.自动调整16比9.setEnabled(bool(选中))
+        self._刷新当前连接()
+        self.上下文.记录操作(f"{'开启' if 选中 else '关闭'}实体 Android 手机控制")
+
+    def _自动调整16比9变化(self, 选中):
+        try:
+            服务模块.设置自动调整16比9(self.控制器.数据库, self._机器人ID, 选中)
+        except Exception as 异常:
+            提示错误(self, "保存失败", str(异常))
+
+    def _恢复手机分辨率(self):
+        表单 = self._表单()
+        机器人ID = self._机器人ID
+        self._后台(
+            "正在恢复手机默认分辨率…",
+            lambda: self._服务.恢复手机分辨率(机器人ID, 表单),
+            self.状态.setText,
+        )
+
     def _重启ADB(self):
         路径 = self._检测adb or self.adb路径.text().strip()
-        self._后台("正在重启 ADB 服务…", lambda: 服务模块.重启ADB(路径), self.状态.setText)
+        允许实体 = self.允许实体设备.isChecked()
+        self._后台(
+            "正在重启 ADB 服务…",
+            lambda: 服务模块.重启ADB(路径, 允许实体设备=允许实体),
+            self.状态.setText,
+        )
 
     # ================================================================ 手动
     def _切换高级(self, 展开):
@@ -304,7 +392,12 @@ class 设备连接页(页面基类):
 
         self._后台(
             "正在扫描 ADB 设备…",
-            lambda: 设备服务.扫描(表单.adb路径, True, 表单.设备序列号),
+            lambda: 设备服务.扫描(
+                表单.adb路径,
+                True,
+                表单.设备序列号,
+                允许实体设备=表单.允许实体设备,
+            ),
             完成,
         )
 
@@ -317,7 +410,16 @@ class 设备连接页(页面基类):
             self.adb路径.setText(路径)
             self.状态.setText(f"{文本}；请点“扫描”并选择设备。")
 
-        self._后台(f"正在连接 {地址}…", lambda: 设备服务.连接网络地址(表单.adb路径, True, 地址), 完成)
+        self._后台(
+            f"正在连接 {地址}…",
+            lambda: 设备服务.连接网络地址(
+                表单.adb路径,
+                True,
+                地址,
+                允许实体设备=表单.允许实体设备,
+            ),
+            完成,
+        )
 
     def _设备变化(self, 序列号):
         self.已确认.setChecked(False)
@@ -329,7 +431,11 @@ class 设备连接页(页面基类):
         if 选中 and not self.设备.currentText().strip():
             self.已确认.setChecked(False)
             self.状态.setText("请先扫描并选择一个 ADB 设备。")
-        elif 选中 and getattr(self._设备信息.get(self.设备.currentText()), "疑似实体设备", False):
+        elif (
+            选中
+            and not self.允许实体设备.isChecked()
+            and getattr(self._设备信息.get(self.设备.currentText()), "疑似实体设备", False)
+        ):
             self.状态.setText("注意：该设备看起来像实体手机。只有模拟器才允许被控制。")
 
     def 保存(self):

@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import atexit
 import os
 import ctypes
 import ipaddress
@@ -15,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import weakref
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable
@@ -338,9 +340,15 @@ class ADB设备操作类:
             内存保护提交额度阈值MB: int = 1536,
             启用截图测速: bool | None = None,
             日志回调: Callable[[str], None] | None = None,
+            允许实体设备: bool = False,
     ):
         self.自动检测路径 = bool(自动检测路径)
-        self.adb路径 = self.解析ADB路径(adb路径, 自动检测=self.自动检测路径)
+        self.允许实体设备 = bool(允许实体设备)
+        self.adb路径 = self.解析ADB路径(
+            adb路径,
+            自动检测=self.自动检测路径,
+            允许实体设备=self.允许实体设备,
+        )
         self.设备序列号 = (设备序列号 or "").strip()
         self._runner = runner
         self.内存保护提交额度阈值MB = self._规范化内存保护提交额度阈值MB(
@@ -435,6 +443,9 @@ class ADB设备操作类:
         self._截图后端连续失败: dict[str, int] = {}
         self._截图后端冷却秒数 = 15.0
         self._测速采样帧数 = 2
+        self._原始分辨率状态: dict[str, Any] | None = None
+        self._分辨率操作锁 = threading.RLock()
+        self._分辨率恢复已注册atexit = False
         锁键 =(os.path.normcase(os.path.abspath(self.adb路径)), self.设备序列号)
         with self._设备命令锁容器锁:
             self._命令锁 = self._设备命令锁容器.setdefault(锁键, threading.RLock())
@@ -447,25 +458,36 @@ class ADB设备操作类:
         return 环境
 
     @staticmethod
-    def _候选ADB路径() -> list[Path]:
-        """返回常见模拟器和 Android SDK 的 adb 客户端位置。"""
+    def _候选ADB路径(允许实体设备: bool = False) -> list[Path]:
+        """返回常见模拟器和 Android SDK 的 adb 客户端位置。
+
+        默认模式（允许实体设备=False）保持原有优先级（macOS 下 BlueStacks hd-adb 优先）；
+        显式开启允许实体设备=True 时，优先选择标准 Android SDK adb（如
+        ``~/Library/Android/sdk/platform-tools/adb``），避免 hd-adb 与 USB 真机不兼容。
+        """
         adb文件名 = "adb.exe" if os.name == "nt" else "adb"
         候选: list[Path] = []
         if sys.platform == "darwin":
             用户目录 = Path.home()
-            候选.extend([
-                # 1. BlueStacks Air (macOS) 自带 hd-adb
-                Path("/Applications/BlueStacks.app/Contents/MacOS/hd-adb"),
-                用户目录 / "Applications" / "BlueStacks.app" / "Contents" / "MacOS" / "hd-adb",
-                # 2. Android SDK platform-tools
+            标准候选: list[Path] = [
                 用户目录 / "Library" / "Android" / "sdk" / "platform-tools" / "adb",
-            ])
-            # 3. PATH 中的 adb
+            ]
+            if os.environ.get("ANDROID_HOME"):
+                标准候选.append(Path(os.environ["ANDROID_HOME"]) / "platform-tools" / adb文件名)
+            if os.environ.get("ANDROID_SDK_ROOT"):
+                标准候选.append(Path(os.environ["ANDROID_SDK_ROOT"]) / "platform-tools" / adb文件名)
             系统路径 = shutil.which("adb")
             if 系统路径:
-                候选.append(Path(系统路径))
-            候选.extend([
-                # 4. 其他已有 macOS 候选路径：MuMuPlayer / MuMuPlayer Pro / Homebrew
+                标准候选.append(Path(系统路径))
+            标准候选.extend([
+                Path("/opt/homebrew/bin/adb"),
+                Path("/usr/local/bin/adb"),
+            ])
+            模拟器候选: list[Path] = [
+                # BlueStacks Air (macOS) 自带 hd-adb
+                Path("/Applications/BlueStacks.app/Contents/MacOS/hd-adb"),
+                用户目录 / "Applications" / "BlueStacks.app" / "Contents" / "MacOS" / "hd-adb",
+                # MuMuPlayer / MuMuPlayer Pro
                 Path("/Applications/MuMuPlayer.app/Contents/MacOS/tools/adb"),
                 Path("/Applications/MuMuPlayer.app/Contents/MacOS/MuMuEmulator.app/Contents/MacOS/tools/adb"),
                 Path("/Applications/MuMuPlayerPro.app/Contents/MacOS/tools/adb"),
@@ -473,14 +495,47 @@ class ADB设备操作类:
                 Path("/Applications/MuMuAndroidDevice.app/Contents/MacOS/tools/adb"),
                 用户目录 / "Applications" / "MuMuPlayer.app" / "Contents" / "MacOS" / "tools" / "adb",
                 用户目录 / "Applications" / "MuMuPlayerPro.app" / "Contents" / "MacOS" / "tools" / "adb",
-                Path("/opt/homebrew/bin/adb"),
-                Path("/usr/local/bin/adb"),
-            ])
+            ]
+            if 允许实体设备:
+                候选.extend(标准候选)
+                候选.extend(模拟器候选)
+            else:
+                候选.extend([
+                    # 1. BlueStacks Air (macOS) 自带 hd-adb
+                    Path("/Applications/BlueStacks.app/Contents/MacOS/hd-adb"),
+                    用户目录 / "Applications" / "BlueStacks.app" / "Contents" / "MacOS" / "hd-adb",
+                    # 2. Android SDK platform-tools
+                    用户目录 / "Library" / "Android" / "sdk" / "platform-tools" / "adb",
+                ])
+                # 3. PATH 中的 adb
+                if 系统路径:
+                    候选.append(Path(系统路径))
+                候选.extend([
+                    # 4. 其他已有 macOS 候选路径：MuMuPlayer / MuMuPlayer Pro / Homebrew
+                    Path("/Applications/MuMuPlayer.app/Contents/MacOS/tools/adb"),
+                    Path("/Applications/MuMuPlayer.app/Contents/MacOS/MuMuEmulator.app/Contents/MacOS/tools/adb"),
+                    Path("/Applications/MuMuPlayerPro.app/Contents/MacOS/tools/adb"),
+                    Path("/Applications/MuMuPlayerPro.app/Contents/MacOS/MuMuEmulator.app/Contents/MacOS/tools/adb"),
+                    Path("/Applications/MuMuAndroidDevice.app/Contents/MacOS/tools/adb"),
+                    用户目录 / "Applications" / "MuMuPlayer.app" / "Contents" / "MacOS" / "tools" / "adb",
+                    用户目录 / "Applications" / "MuMuPlayerPro.app" / "Contents" / "MacOS" / "tools" / "adb",
+                    Path("/opt/homebrew/bin/adb"),
+                    Path("/usr/local/bin/adb"),
+                ])
         else:
             程序文件目录 = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
             程序文件目录x86 = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
             本地应用目录 = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
             用户应用目录 = Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming")))
+            if 允许实体设备:
+                候选.append(本地应用目录 / "Android" / "Sdk" / "platform-tools" / adb文件名)
+                if os.environ.get("ANDROID_HOME"):
+                    候选.append(Path(os.environ["ANDROID_HOME"]) / "platform-tools" / adb文件名)
+                if os.environ.get("ANDROID_SDK_ROOT"):
+                    候选.append(Path(os.environ["ANDROID_SDK_ROOT"]) / "platform-tools" / adb文件名)
+                系统路径 = shutil.which("adb")
+                if 系统路径:
+                    候选.append(Path(系统路径))
             候选.extend([
                 # BlueStacks
                 程序文件目录 / "BlueStacks_nxt" / "HD-Adb.exe",
@@ -531,8 +586,13 @@ class ADB设备操作类:
         return 去重
 
     @classmethod
-    def 查找ADB路径(cls, adb路径: str = "", 自动检测: bool = True) -> list[str]:
-        """查找可用的 adb.exe；显式路径优先，自动检测时再查常见模拟器目录。"""
+    def 查找ADB路径(
+        cls,
+        adb路径: str = "",
+        自动检测: bool = True,
+        允许实体设备: bool = False,
+    ) -> list[str]:
+        """查找可用的 adb.exe；显式路径优先，自动检测时再查常见模拟器/SDK 目录。"""
         候选 = (adb路径 or os.environ.get("ANDROID_ADB", "")).strip().strip('"')
         if 候选:
             路径 = Path(候选)
@@ -547,7 +607,7 @@ class ADB设备操作类:
         if not 自动检测:
             raise ADB错误("未启用 ADB 自动检测，请填写模拟器自带的 adb.exe 路径。")
         可执行路径 = []
-        for 路径 in cls._候选ADB路径():
+        for 路径 in cls._候选ADB路径(允许实体设备=允许实体设备):
             if 路径.is_file():
                 可执行路径.append(str(路径.resolve()))
         系统路径 = shutil.which("adb")
@@ -559,8 +619,13 @@ class ADB设备操作类:
         raise ADB错误("找不到 adb.exe。请在“模拟器连接”页选择模拟器自带的 adb.exe。")
 
     @classmethod
-    def 解析ADB路径(cls, adb路径: str = "", 自动检测: bool = True) -> str:
-        return cls.查找ADB路径(adb路径, 自动检测=自动检测)[0]
+    def 解析ADB路径(
+        cls,
+        adb路径: str = "",
+        自动检测: bool = True,
+        允许实体设备: bool = False,
+    ) -> str:
+        return cls.查找ADB路径(adb路径, 自动检测=自动检测, 允许实体设备=允许实体设备)[0]
 
     @staticmethod
     def 构造设备命令(adb路径: str, 序列号: str, 参数: Iterable[str]) -> list[str]:
@@ -849,14 +914,46 @@ class ADB设备操作类:
                 pass
             time.sleep(0.35)
 
+    @staticmethod
+    def _是局域网网络地址(序列号: str) -> bool:
+        """判断序列号是否为合法的本机或局域网 host:port（拒绝公网 IP）。"""
+        文本 = str(序列号 or "").strip()
+        if ":" not in 文本 or 文本.count(":") != 1:
+            return False
+        主机, 端口文本 = 文本.rsplit(":", 1)
+        主机 = 主机.strip().lower()
+        try:
+            端口 = int(端口文本)
+        except ValueError:
+            return False
+        if not (1 <= 端口 <= 65535) or not 主机:
+            return False
+        if 主机 == "localhost" or re.fullmatch(r"[a-z0-9][a-z0-9.-]*\.local", 主机):
+            return True
+        try:
+            地址 = ipaddress.ip_address(主机)
+        except ValueError:
+            return False
+        return bool(地址.is_private or 地址.is_loopback or 地址.is_link_local)
+
+    def _是可重连网络地址(self, 序列号: str | None = None) -> bool:
+        目标 = self.设备序列号 if 序列号 is None else str(序列号 or "").strip()
+        if self.允许实体设备:
+            return self._是局域网网络地址(目标)
+        return bool(re.fullmatch(r"(?:127\.0\.0\.1|localhost):\d+", 目标))
+
     def _连接已保存网络设备(self) -> None:
-        """MuMu/BlueStacks 本机网络 ADB 从设备列表消失时，仅重连保存的本机地址。"""
-        是本机BlueStacks = ADB设备信息(self.设备序列号, "device", "").是本机BlueStacks候选端口
-        if (
-            not (self._是MuMu连接() or 是本机BlueStacks)
-            or not re.fullmatch(r"(?:127\.0\.0\.1|localhost):\d+", self.设备序列号)
-        ):
-            return
+        """网络 ADB 从设备列表消失时重连已保存地址；默认仅本机模拟器，允许实体设备时兼容局域网 host:port。"""
+        if self.允许实体设备:
+            if not self._是局域网网络地址(self.设备序列号):
+                return
+        else:
+            是本机BlueStacks = ADB设备信息(self.设备序列号, "device", "").是本机BlueStacks候选端口
+            if (
+                not (self._是MuMu连接() or 是本机BlueStacks)
+                or not re.fullmatch(r"(?:127\.0\.0\.1|localhost):\d+", self.设备序列号)
+            ):
+                return
         startupinfo = None
         creationflags = 0
         if os.name == "nt":
@@ -1150,15 +1247,20 @@ class ADB设备操作类:
             包名: str = "com.supercell.clashofclans",
             runner: Callable = subprocess.run,
             自动检测路径: bool = True,
+            允许实体设备: bool = False,
     ) -> ADB设备信息:
-        """在未保存 serial 时安全选择当前运行目标游戏的模拟器。
+        """在未保存 serial 时安全选择当前运行目标游戏的设备。
 
-        只允许状态为 ``device`` 且不像实体手机的设备参与候选。候选评分
-        依次考虑目标包是否已安装、目标包是否在前台。若最高分并列则
-        拒绝自动选择，避免把输入发到另一台
-        模拟器；调用方可以让用户在连接页手动确认。
+        默认只允许状态为 ``device`` 且不像实体手机的设备参与候选；仅当显式传入
+        ``允许实体设备=True`` 时才放行实体手机。候选评分依次考虑目标包是否已安装、
+        目标包是否在前台。若最高分并列则拒绝自动选择，避免把输入发到另一台设备；
+        调用方可以让用户在连接页手动确认。
         """
-        已解析路径 = cls.解析ADB路径(adb路径, 自动检测=自动检测路径)
+        已解析路径 = cls.解析ADB路径(
+            adb路径,
+            自动检测=自动检测路径,
+            允许实体设备=允许实体设备,
+        )
         设备列表 = cls.扫描设备(
             已解析路径,
             runner=runner,
@@ -1166,7 +1268,7 @@ class ADB设备操作类:
         )
         候选 = [
             设备 for 设备 in 设备列表
-            if 设备.状态 == "device" and not 设备.疑似实体设备
+            if 设备.状态 == "device" and (允许实体设备 or not 设备.疑似实体设备)
         ]
         if not 候选:
             可用 = "、".join(设备.显示文本 for 设备 in 设备列表) or "无"
@@ -1427,8 +1529,8 @@ class ADB设备操作类:
                     自动检测路径=self.自动检测路径,
                 )
                 当前设备 = next((设备 for 设备 in 设备列表 if 设备.序列号 == self.设备序列号), None)
-            elif re.fullmatch(r"(?:127\.0\.0\.1|localhost):\d+", self.设备序列号):
-                # 已有其他设备在线时，网络 MuMu 只尝试连接保存的本机地址，
+            elif self._是可重连网络地址(self.设备序列号):
+                # 已有其他设备在线时，仅尝试重连已保存的网络地址，
                 # 不重启共享的 adb server。
                 self._连接已保存网络设备()
                 设备列表 = self.扫描设备(
@@ -1444,14 +1546,15 @@ class ADB设备操作类:
         ):
             # 模拟器重启、版本升级或端口转发变化后，MuMu 可能把同一台
             # 实例重新登记成 emulator-5556 等 serial。只有在包名/前台
-            # 评分能够唯一选出一台模拟器时才自动切换，绝不按列表第一项
-            # 猜测，也不触碰实体 Android 设备。
+            # 评分能够唯一选出一台允许的设备时才自动切换，绝不按列表第一项
+            # 猜测；默认模式下仍绝不触碰实体 Android 设备。
             try:
                 新设备 = self.自动选择游戏设备(
                     self.adb路径,
                     self._目标包名,
                     runner=self._runner,
                     自动检测路径=False,
+                    允许实体设备=self.允许实体设备,
                 )
             except (ADB错误, OSError, subprocess.TimeoutExpired):
                 新设备 = None
@@ -1482,7 +1585,7 @@ class ADB设备操作类:
             )
         if 当前设备.状态 != "device":
             raise ADB错误(f"所选设备状态为“{当前设备.状态}”；请检查模拟器 ADB 调试授权。")
-        if 当前设备.疑似实体设备:
+        if 当前设备.疑似实体设备 and not self.允许实体设备:
             raise ADB错误(
                 f"目标 {当前设备.序列号} 报告为实体 Android 设备（{当前设备.描述}），"
                 "为避免触碰真实手机，已阻止截图和控制。请连接 MuMu、雷电或 BlueStacks 模拟器。"
@@ -1554,6 +1657,29 @@ class ADB设备操作类:
         路径 = str(self.adb路径 or "").lower().replace("\\", "/")
         可执行名 = 路径.rsplit("/", 1)[-1]
         return "bluestacks" in 路径 or 可执行名 in {"hd-adb", "hd-adb.exe"}
+
+    def _是实体设备连接(self) -> bool:
+        """当前连接是否为显式授权的实体 Android 手机。"""
+        if not getattr(self, "允许实体设备", False):
+            return False
+        最近设备 = getattr(self, "_最近在线确认设备", None)
+        if 最近设备 is not None and 最近设备.疑似实体设备:
+            return True
+        if self._是MuMu连接() or self._是BlueStacks连接():
+            return False
+        序列号 = self.设备序列号.strip().lower()
+        if not 序列号:
+            return False
+        if re.fullmatch(r"emulator-\d+", 序列号):
+            return False
+        if 序列号.startswith(("127.0.0.1:", "localhost:")):
+            try:
+                端口 = int(序列号.rsplit(":", 1)[1])
+            except (ValueError, IndexError):
+                端口 = -1
+            if (16384 <= 端口 <= 16499) or (5555 <= 端口 <= 5585):
+                return False
+        return True
 
     @staticmethod
     def _解析多点触控事件设备(文本: str) -> tuple[str, int, int] | None:
@@ -3578,6 +3704,146 @@ class ADB设备操作类:
         self._屏幕尺寸 = None
         self._最近截图尺寸 = None
 
+    @staticmethod
+    def _解析WM尺寸状态(文本: str) -> dict[str, tuple[int, int] | None]:
+        物理 = None
+        覆写 = None
+        for 行 in str(文本 or "").splitlines():
+            匹配物理 = re.search(r"Physical\s+size\s*:\s*(\d+)\s*x\s*(\d+)", 行, re.IGNORECASE)
+            if 匹配物理:
+                物理 = (int(匹配物理.group(1)), int(匹配物理.group(2)))
+            匹配覆写 = re.search(r"Override\s+size\s*:\s*(\d+)\s*x\s*(\d+)", 行, re.IGNORECASE)
+            if 匹配覆写:
+                覆写 = (int(匹配覆写.group(1)), int(匹配覆写.group(2)))
+        return {"physical_size": 物理, "override_size": 覆写}
+
+    @staticmethod
+    def _解析WM密度状态(文本: str) -> dict[str, int | None]:
+        物理 = None
+        覆写 = None
+        for 行 in str(文本 or "").splitlines():
+            匹配物理 = re.search(r"Physical\s+density\s*:\s*(\d+)", 行, re.IGNORECASE)
+            if 匹配物理:
+                物理 = int(匹配物理.group(1))
+            匹配覆写 = re.search(r"Override\s+density\s*:\s*(\d+)", 行, re.IGNORECASE)
+            if 匹配覆写:
+                覆写 = int(匹配覆写.group(1))
+        return {"physical_density": 物理, "override_density": 覆写}
+
+    def _注册分辨率退出恢复(self) -> None:
+        if self._分辨率恢复已注册atexit:
+            return
+        弱引用 = weakref.ref(self)
+
+        def _退出兜底() -> None:
+            实例 = 弱引用()
+            if 实例 is not None:
+                try:
+                    实例.恢复原始分辨率()
+                except Exception:
+                    pass
+
+        atexit.register(_退出兜底)
+        self._分辨率恢复已注册atexit = True
+
+    def 应用16比9临时分辨率(
+        self,
+        目标短边: int = 1080,
+        目标长边: int = 1920,
+        目标密度: int = 320,
+    ) -> bool:
+        """为非 16:9 实体手机临时覆写 ``wm size 1080x1920`` 与 ``wm density 320``。
+
+        - 若当前分辨率已是 16:9（允许 2% 误差），不执行任何覆写并返回 False。
+        - 执行前保存原始 ``Physical/Override size & density`` 并注册 ``atexit`` 兜底恢复。
+        - 若设置密度失败，立即回滚分辨率后再抛出异常。
+        - 重复调用幂等，已应用时直接返回 True。
+        """
+        with self._分辨率操作锁:
+            self._验证目标()
+            if self._原始分辨率状态 and self._原始分辨率状态.get("已应用16比9"):
+                return True
+
+            尺寸输出 = self.执行(["shell", "wm", "size"], timeout=8)
+            if isinstance(尺寸输出, bytes):
+                尺寸输出 = 尺寸输出.decode("utf-8", errors="replace")
+            密度输出 = self.执行(["shell", "wm", "density"], timeout=8)
+            if isinstance(密度输出, bytes):
+                密度输出 = 密度输出.decode("utf-8", errors="replace")
+
+            尺寸状态 = self._解析WM尺寸状态(尺寸输出)
+            密度状态 = self._解析WM密度状态(密度输出)
+            当前尺寸 = 尺寸状态["override_size"] or 尺寸状态["physical_size"]
+            if 当前尺寸 is None:
+                raise ADB错误(f"无法解析设备当前 wm size 输出：{尺寸输出.strip() or '空'}")
+
+            宽, 高 = 当前尺寸
+            短边 = min(宽, 高)
+            长边 = max(宽, 高)
+            if 短边 > 0 and abs((长边 / float(短边)) - (16.0 / 9.0)) <= 0.02:
+                return False
+
+            目标短边, 目标长边, 目标密度 = int(目标短边), int(目标长边), int(目标密度)
+            基础尺寸 = 尺寸状态["physical_size"] or 当前尺寸
+            if 基础尺寸[0] > 基础尺寸[1]:
+                目标宽, 目标高 = 目标长边, 目标短边
+            else:
+                目标宽, 目标高 = 目标短边, 目标长边
+
+            self._原始分辨率状态 = {
+                "physical_size": 尺寸状态["physical_size"],
+                "override_size": 尺寸状态["override_size"],
+                "physical_density": 密度状态["physical_density"],
+                "override_density": 密度状态["override_density"],
+                "已应用16比9": False,
+            }
+            self._注册分辨率退出恢复()
+            try:
+                self.执行(["shell", "wm", "size", f"{目标宽}x{目标高}"], timeout=8)
+                self._原始分辨率状态["已应用16比9"] = True
+                self.执行(["shell", "wm", "density", str(目标密度)], timeout=8)
+            except Exception:
+                try:
+                    self.恢复原始分辨率()
+                except Exception:
+                    pass
+                raise
+
+            self._屏幕尺寸 = None
+            self._最近截图尺寸 = None
+            return True
+
+    def 恢复原始分辨率(self, *, 强制重置: bool = False) -> bool:
+        """幂等恢复设备分辨率与 DPI（用于任务结束、异常退出、atexit 或 UI 一键恢复）。"""
+        with self._分辨率操作锁:
+            状态 = self._原始分辨率状态
+            if 状态 is None and not 强制重置:
+                return False
+            if 状态 is not None and not 强制重置 and not 状态.get("已应用16比9"):
+                self._原始分辨率状态 = None
+                return False
+
+            self._验证目标()
+            原覆写尺寸 = None if (强制重置 or 状态 is None) else 状态.get("override_size")
+            原覆写密度 = None if (强制重置 or 状态 is None) else 状态.get("override_density")
+            if 原覆写尺寸:
+                self.执行(
+                    ["shell", "wm", "size", f"{int(原覆写尺寸[0])}x{int(原覆写尺寸[1])}"],
+                    timeout=8,
+                )
+            else:
+                self.执行(["shell", "wm", "size", "reset"], timeout=8)
+
+            if 原覆写密度:
+                self.执行(["shell", "wm", "density", str(int(原覆写密度))], timeout=8)
+            else:
+                self.执行(["shell", "wm", "density", "reset"], timeout=8)
+
+            self._原始分辨率状态 = None
+            self._屏幕尺寸 = None
+            self._最近截图尺寸 = None
+            return True
+
     def 是否已启动(self) -> bool:
         return self.获取属性("sys.boot_completed") == "1"
 
@@ -3861,8 +4127,28 @@ class ADB设备操作类:
                     time.sleep(0.08)
             return True
 
-        # 非 MuMu/BlueStacks 设备保留旧兼容路径；当前项目的 MuMu 与
-        # BlueStacks Air 均走上面的真实多点触控实现，不再把无效 F5 当成成功。
+        if self._是实体设备连接():
+            self._验证输入前台()
+            屏幕宽度, 屏幕高度 = self.取屏幕尺寸()
+            from 模块.Scrcpy控制 import Scrcpy错误, 双指拉远视距 as scrcpy双指拉远视距
+
+            try:
+                return scrcpy双指拉远视距(
+                    self.adb路径,
+                    self.设备序列号,
+                    屏幕宽度,
+                    屏幕高度,
+                    次数=次数,
+                    间隔毫秒=间隔毫秒,
+                    前置检查=self._验证输入前台,
+                    adb环境=self._ADB子进程环境(),
+                    runner=self._runner,
+                )
+            except Scrcpy错误 as 异常:
+                raise ADB错误(f"实体手机 Scrcpy 双指拉远视距失败：{异常}") from 异常
+
+        # 非 MuMu/BlueStacks/实体手机设备保留旧兼容路径；当前项目的 MuMu、
+        # BlueStacks Air 与实体手机均走上面的真实多点触控实现，不再把无效 F5 当成成功。
         间隔毫秒 = max(80, min(500, int(间隔毫秒)))
         for 序号 in range(次数):
             self._验证输入前台()

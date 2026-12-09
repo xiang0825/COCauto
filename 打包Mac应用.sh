@@ -89,6 +89,7 @@ for required_rel in (
     "模块/检测/YOLO检测器/模型/best.onnx",
     "任务流程/战宠升级/模型/战宠小屋检测模块.onnx",
     "任务流程/战宠升级/img.png",
+    "资源/工具/scrcpy-server.jar",
 ):
     if find_bundled(required_rel) is None:
         raise SystemExit(f"缺少运行时资源：{required_rel}")
