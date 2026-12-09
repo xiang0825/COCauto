@@ -160,7 +160,11 @@ class 打包校验测试(unittest.TestCase):
 
     def test_spec收集资源目录下的json(self):
         文本 = (根 / "自动脚本.spec").read_text(encoding="utf-8")
-        self.assertIn('收集数据文件("资源", 扩展名={".json", ".png", ".bmp"})', 文本)
+        self.assertIn('收集数据文件("资源"', 文本)
+        self.assertIn('".json"', 文本)
+        self.assertIn('".png"', 文本)
+        self.assertIn('".bmp"', 文本)
+        self.assertIn('".jar"', 文本)
 
 
 if __name__ == "__main__":
