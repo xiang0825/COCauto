@@ -379,15 +379,334 @@ class 原生画面映射:
         return 输出
 
 
+# ---------------------------------------------------------------- 长屏手机（20:9 等）
+#
+# 长屏横向多出时，固定的竖直接缝会把地图、敌方村庄和居中的兵栏切掉一条
+# （ELP-NX9 2700×1224 上接缝处丢 157px，实测兵栏整张卡牌消失、下兵点被拒）。
+# 实机观察（HONOR ELP-NX9，Android 17，2700×1224）：
+#   * UI（HUD、兵栏、弹窗、结算页）按高度缩放，与同高 16:9 设备同尺寸；
+#     贴左/贴右 HUD 两侧各内缩一段（实测 105px，≈ HUD 区最大长宽比
+#     2490/1224），居中 UI 以屏幕中线居中；
+#   * 地图（主页与战斗）以屏幕中心为基准放大，整幅屏宽看到的地图宽度与
+#     16:9 相同：最远视距下与 rc179 的 16:9 校准帧（phase7/deselected）比对，
+#     按 k = 原生宽 / 虚拟宽 = 2700/2176 = 1.241 缩小后 ORB 尺度 0.98~0.99；
+#     上下各少看到一条（虚拟画面上下约 119px 填黑）；
+#   * 截图是 Display P3 色域（raw 头 dataspace=2），颜色阈值按 sRGB 校准，
+#     由 ADB 层用 ``显示P3转sRGB`` 转换（地图/布局判别前后各自一致）；
+#   * 主页的“进攻”左侧面板整块贴左。
+# 因此虚拟 16:9 画面分两层：
+#   * 地图层：原生画面按 1/k 缩小后以中心对齐（上下超出原生的行填黑），
+#     地图尺寸与 16:9 校准画面一致（最远视距外围地形、建筑大小、下兵带宽）；
+#   * UI 层：当前布局的 UI 矩形不缩放，从左/中/右偏移处整块贴回。
+# 布局由原生画面的少量像素统计逐帧判断（主页 / 左侧面板 / 战斗 / 通用），
+# 点击按同一布局反算——每个虚拟像素看到的内容都在 ``虚拟到原生`` 给出的
+# 原生坐标上（地图层为缩放采样中心），识别与点击自洽。
+
+# HONOR ELP-NX9（2700×1224，20:9）实测：HUD 区宽 2490 = 2700 − 2×105。
+HUD最大长宽比 = 2490.0 / 1224.0
+
+
+def _sRGB查找表():
+    import numpy as np
+
+    x = np.arange(256, dtype=np.float64) / 255.0
+    解码 = np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4).astype(np.float32)
+    线性 = np.arange(4096, dtype=np.float64) / 4095.0
+    编码 = np.where(线性 <= 0.0031308, 线性 * 12.92, 1.055 * 线性 ** (1 / 2.4) - 0.055)
+    编码 = np.clip(np.round(编码 * 255.0), 0, 255).astype(np.uint8)
+    # Display P3 → sRGB（D65，线性 RGB），换成 OpenCV 的 BGR 通道顺序。
+    矩阵RGB = np.array(
+        [[1.2249, -0.2247, 0.0], [-0.0420, 1.0419, 0.0], [-0.0197, -0.0786, 1.0979]], dtype=np.float32
+    )
+    次序 = [2, 1, 0]
+    return 解码, 编码, 矩阵RGB[np.ix_(次序, 次序)]
+
+
+_P3查找表 = None
+
+
+def 显示P3转sRGB(图像):
+    """把 Display P3 色域的 BGR 截图转换为 sRGB（同尺寸 uint8）。
+
+    Android 宽色域手机的 screencap 按 Display P3 输出，同一颜色的数值饱和度
+    比 sRGB 低（实测草地 S 138 vs 模拟器 164），按 sRGB 校准的 HSV 阈值
+    （外围地形、按钮颜色等）会系统性失效。
+    """
+    import cv2
+    import numpy as np
+
+    global _P3查找表
+    if _P3查找表 is None:
+        _P3查找表 = _sRGB查找表()
+    解码, 编码, 矩阵 = _P3查找表
+    if 图像 is None or getattr(图像, "ndim", 0) != 3 or 图像.shape[2] != 3 or 图像.dtype != np.uint8:
+        return 图像
+    线性 = cv2.transform(解码[图像], 矩阵)
+    np.clip(线性, 0.0, 1.0, out=线性)
+    return 编码[(线性 * 4095.0 + 0.5).astype(np.uint16)]
+
+
+def 估算边缘内缩(原生宽, 原生高) -> int:
+    """长屏横向多出时，CoC HUD 两侧对称内缩的原生像素数（其它情况为 0）。"""
+    尺寸 = _规范尺寸(原生宽, 原生高)
+    if 尺寸 is None:
+        return 0
+    宽, 高 = 尺寸
+    HUD宽 = int(round(高 * HUD最大长宽比))
+    return max(0, (宽 - HUD宽) // 2)
+
+
+_左, _中, _右 = "左", "中", "右"
+_主页左HUD = ((0, 0, 155, 455, _左), (0, 455, 340, 600, _左))
+_主页右HUD = ((610, 0, 800, 220, _右), (690, 220, 800, 455, _右), (565, 455, 800, 600, _右))
+# 各布局：(默认来源, UI 矩形)。默认来源“地图”=缩放地图层，“居中”=不缩放居中裁剪。
+# UI 矩形为 16:9 校准 800×600 逻辑坐标 (左, 上, 右, 下, 锚)，靠前的优先。
+长屏布局 = {
+    # 主世界/夜世界主页：地图缩放；贴边 HUD 与 主页HUD区域 一致（含可折叠活动托盘），
+    # 底部中间（选中建筑后的按钮行与名称）按居中 UI 处理。
+    "主页": ("地图", _主页左HUD + _主页右HUD + ((340, 455, 565, 600, _中),)),
+    # 主世界点“进攻”后的左侧选择面板（整块贴左，右侧主页 HUD 不变，其余压暗）。
+    "左侧面板": ("居中", ((0, 0, 480, 600, _左),) + _主页右HUD),
+    # 战斗/搜索对手：地图缩放；战利品、放弃/结束按钮、摧毁率/下一个贴边，
+    # 顶部倒计时与底部兵栏居中不缩放。
+    "战斗": ("地图", (
+        (0, 0, 135, 200, _左), (0, 380, 105, 490, _左), (660, 380, 800, 490, _右),
+        (250, 0, 550, 125, _中), (0, 450, 800, 600, _中),
+    )),
+    # 弹窗/结算/未知：整幅居中不缩放，只贴回角落 HUD；居中弹窗（含右上关闭按钮）完整。
+    "通用": ("居中", ((0, 0, 135, 175, _左), (0, 400, 105, 490, _左), (665, 400, 800, 490, _右))),
+}
+长屏布局名称 = tuple(长屏布局)
+
+# 布局判别（逻辑坐标）：主页左下“进攻”与右下“建造”黄色按钮；战斗左下红色放弃/结束按钮。
+_主页进攻按钮 = (18, 480, 88, 580)
+_主页建造按钮 = (712, 480, 782, 580)
+_黄色按钮最低占比 = 0.30
+_战斗放弃按钮 = (15, 430, 95, 468)
+_红色按钮最低占比 = 0.30
+# 左侧面板判别：面板内容区未压暗时 75 分位明度实测 ≥213，压暗的主页/弹窗约 100。
+_面板亮度区逻辑 = (20, 100, 300, 400)
+_面板最低明度 = 170
+
+
+class 长屏画面映射:
+    """长屏原生截图 ↔ 虚拟 16:9：缩放地图层 + 按布局贴回的不缩放 UI 层（纯计算）。"""
+
+    def __init__(
+        self,
+        原生宽: int,
+        原生高: int,
+        *,
+        边缘内缩: int | None = None,
+        地图缩放: float | None = None,
+        布局: str = "通用",
+    ):
+        尺寸 = _规范尺寸(原生宽, 原生高)
+        if 尺寸 is None:
+            raise ValueError(f"原生尺寸非法：{原生宽}×{原生高}")
+        宽, 高 = 尺寸
+        self.原生宽, self.原生高 = 宽, 高
+        self.缩放基准 = "高度"
+        self.虚拟高 = 高
+        self.虚拟宽 = int(round(高 * 校准长宽比))
+        多出 = 宽 - self.虚拟宽
+        if 多出 <= 0:
+            raise ValueError(f"{宽}×{高} 不比 16:9 宽，不适用长屏映射")
+        if 边缘内缩 is None:
+            边缘内缩 = 估算边缘内缩(宽, 高)
+        self.边缘内缩 = max(0, min(int(边缘内缩), 多出 // 2))
+        self.左偏移 = self.边缘内缩
+        self.中偏移 = int(round(多出 / 2.0))
+        self.右偏移 = 多出 - self.边缘内缩
+        # 地图层：原生整幅按 1/k 缩小到 (缩宽, 缩高)，再以中心对齐放进虚拟画面。
+        if 地图缩放 is None:
+            地图缩放 = 宽 / float(self.虚拟宽)
+        # 地图层不能比原生画面宽（≥1），也不超过整幅原生宽 / 虚拟宽。
+        self.地图缩放 = max(1.0, min(float(地图缩放), 宽 / float(self.虚拟宽)))
+        self.缩宽 = max(1, int(round(宽 / self.地图缩放)))
+        self.缩高 = max(1, int(round(高 / self.地图缩放)))
+        self._缩比x = 宽 / float(self.缩宽)
+        self._缩比y = 高 / float(self.缩高)
+        self._地图dx = (self.缩宽 - self.虚拟宽) // 2      # 缩小图中裁剪起点
+        self._地图dy = (self.虚拟高 - self.缩高) // 2      # 虚拟画面中贴入起点
+        # 兼容旧接口（平板分段模型的属性）：名义上整幅居中。
+        self.x分段 = ((0, self.虚拟宽, self.中偏移),)
+        self.y分段 = ((0, self.虚拟高, 0),)
+        sx, sy = self.虚拟宽 / float(参考宽度), self.虚拟高 / float(参考高度)
+        偏移表 = {_左: self.左偏移, _中: self.中偏移, _右: self.右偏移}
+
+        def _像素(区):
+            x1, y1, x2, y2 = 区[:4]
+            return (int(round(x1 * sx)), int(round(y1 * sy)), int(round(x2 * sx)), int(round(y2 * sy)))
+
+        self._布局表 = {
+            名: (默认, tuple(_像素(r) + (偏移表[r[4]],) for r in 矩形组))
+            for 名, (默认, 矩形组) in 长屏布局.items()
+        }
+        self._按钮像素 = (_像素(_主页进攻按钮), _像素(_主页建造按钮))
+        self._放弃按钮像素 = _像素(_战斗放弃按钮)
+        self._面板亮度区 = _像素(_面板亮度区逻辑)
+        self.布局 = "通用"
+        self.设置布局(布局)
+
+    @property
+    def 原生尺寸(self) -> tuple[int, int]:
+        return self.原生宽, self.原生高
+
+    @property
+    def 虚拟尺寸(self) -> tuple[int, int]:
+        return self.虚拟宽, self.虚拟高
+
+    def 设置布局(self, 布局: str) -> None:
+        if 布局 not in self._布局表:
+            raise ValueError(f"未知长屏布局：{布局}")
+        self.布局 = 布局
+
+    def _来源(self, x: int, y: int, 布局: str | None = None):
+        """返回该虚拟像素的来源：整数偏移（不缩放 UI/居中）或 None（地图层）。"""
+        默认, 矩形组 = self._布局表[布局 or self.布局]
+        for x1, y1, x2, y2, 偏移 in 矩形组:
+            if x1 <= x < x2 and y1 <= y < y2:
+                return 偏移
+        return None if 默认 == "地图" else self.中偏移
+
+    def _地图到原生(self, x: int, y: int) -> tuple[int, int]:
+        # 与 cv2.resize 的采样中心一致：dst i ↔ src (i + 0.5)·比例 − 0.5
+        缩x = x + self._地图dx
+        缩y = y - self._地图dy
+        return (
+            int(round((缩x + 0.5) * self._缩比x - 0.5)),
+            int(round((缩y + 0.5) * self._缩比y - 0.5)),
+        )
+
+    def 虚拟到原生(self, x, y) -> tuple[int, int]:
+        """虚拟 16:9 像素坐标 → 原生像素坐标（按当前布局，夹紧在屏幕内）。"""
+        x0, y0 = int(round(float(x))), int(round(float(y)))
+        x0 = max(0, min(self.虚拟宽 - 1, x0))
+        y0 = max(0, min(self.虚拟高 - 1, y0))
+        偏移 = self._来源(x0, y0)
+        if 偏移 is None:
+            原x, 原y = self._地图到原生(x0, y0)
+        else:
+            原x, 原y = x0 + 偏移, y0
+        return max(0, min(self.原生宽 - 1, 原x)), max(0, min(self.原生高 - 1, 原y))
+
+    def 原生到虚拟(self, x, y) -> tuple[int, int]:
+        """原生像素坐标 → 虚拟坐标；同一原生像素出现多次时取离居中位置最近者。"""
+        原x, 原y = int(round(float(x))), int(round(float(y)))
+        y0 = max(0, min(self.虚拟高 - 1, 原y))
+        候选 = [
+            (原x - 偏移, y0)
+            for 偏移 in {self.左偏移, self.中偏移, self.右偏移}
+            if 0 <= 原x - 偏移 < self.虚拟宽 and self._来源(原x - 偏移, y0) == 偏移
+        ]
+        居中 = (原x - self.中偏移, y0)
+        if 候选:
+            # 不缩放出现的位置可精确往返，优先于地图层的缩放采样位置。
+            return min(候选, key=lambda 点: abs(点[0] - 居中[0]))
+        地x = int(round((原x + 0.5) / self._缩比x - 0.5)) - self._地图dx
+        地y = int(round((原y + 0.5) / self._缩比y - 0.5)) + self._地图dy
+        if 0 <= 地x < self.虚拟宽 and 0 <= 地y < self.虚拟高 and self._来源(地x, 地y) is None:
+            return 地x, 地y
+        return max(0, min(self.虚拟宽 - 1, 居中[0])), 居中[1]
+
+    @staticmethod
+    def _hsv块(图像, 区, 偏移: int):
+        import cv2
+        import numpy as np
+
+        x1, y1, x2, y2 = 区
+        块 = 图像[y1:y2, x1 + 偏移:x2 + 偏移]
+        if 块.size == 0 or 块.ndim != 3 or 块.shape[2] < 3:
+            return None
+        return cv2.cvtColor(np.ascontiguousarray(块[..., :3]), cv2.COLOR_BGR2HSV)
+
+    def _黄色占比(self, 图像, 区, 偏移: int, 明度: tuple[int, int] = (170, 256)) -> float:
+        hsv = self._hsv块(图像, 区, 偏移)
+        if hsv is None:
+            return 0.0
+        黄 = (
+            (hsv[..., 0] >= 15) & (hsv[..., 0] <= 35) & (hsv[..., 1] >= 120)
+            & (hsv[..., 2] >= 明度[0]) & (hsv[..., 2] < 明度[1])
+        )
+        return float(黄.mean())
+
+    def _红色占比(self, 图像, 区, 偏移: int) -> float:
+        hsv = self._hsv块(图像, 区, 偏移)
+        if hsv is None:
+            return 0.0
+        红 = ((hsv[..., 0] <= 8) | (hsv[..., 0] >= 170)) & (hsv[..., 1] >= 150) & (hsv[..., 2] >= 150)
+        return float(红.mean())
+
+    def 识别布局(self, 图像) -> str:
+        """按原生画面判断布局：主页 / 左侧面板 / 战斗 / 通用。
+
+        * 主页：两侧下角各有一块高亮黄色按钮（左下进攻、右下建造）；
+        * 左侧面板：主世界“进攻”选择面板贴左且不压暗，右侧主页 HUD 被压暗
+          （建造按钮成暗黄色），左侧面板区域仍然明亮；
+        * 战斗：左下贴边的红色放弃/结束战斗按钮（未压暗）；
+        * 其它（居中弹窗把两侧一起压暗、结算页等）一律“通用”。
+        """
+        import numpy as np
+
+        进攻区, 建造区 = self._按钮像素
+        try:
+            if self._黄色占比(图像, 建造区, self.右偏移) >= _黄色按钮最低占比:
+                if self._黄色占比(图像, 进攻区, self.左偏移) >= _黄色按钮最低占比:
+                    return "主页"
+                return "通用"
+            if self._红色占比(图像, self._放弃按钮像素, self.左偏移) >= _红色按钮最低占比:
+                return "战斗"
+            if self._黄色占比(图像, 建造区, self.右偏移, 明度=(70, 170)) >= _黄色按钮最低占比:
+                面板 = self._hsv块(图像, self._面板亮度区, self.左偏移)
+                if 面板 is not None and float(np.percentile(面板[..., 2], 75)) >= _面板最低明度:
+                    return "左侧面板"
+        except Exception:
+            return "通用"
+        return "通用"
+
+    def 合成虚拟画面(self, 图像, 布局: str | None = None):
+        """按布局合成虚拟 16:9：默认层（缩放地图或居中裁剪）+ 不缩放 UI 矩形。"""
+        import cv2
+        import numpy as np
+
+        高, 宽 = 图像.shape[:2]
+        if (宽, 高) != (self.原生宽, self.原生高):
+            raise ValueError(f"截图尺寸 {宽}×{高} 与映射原生尺寸 {self.原生宽}×{self.原生高} 不一致")
+        self.设置布局(布局 or self.识别布局(图像))
+        默认, 矩形组 = self._布局表[self.布局]
+        if 默认 == "地图":
+            缩图 = cv2.resize(图像, (self.缩宽, self.缩高), interpolation=cv2.INTER_AREA)
+            输出 = np.zeros((self.虚拟高, self.虚拟宽) + 图像.shape[2:], dtype=图像.dtype)
+            y起 = max(0, self._地图dy)
+            y止 = min(self.虚拟高, self._地图dy + self.缩高)
+            输出[y起:y止] = 缩图[y起 - self._地图dy:y止 - self._地图dy, self._地图dx:self._地图dx + self.虚拟宽]
+        else:
+            输出 = np.array(图像[:, self.中偏移:self.中偏移 + self.虚拟宽], copy=True, order="C")
+        # 靠前的矩形优先：倒序贴，前面的覆盖后面的。
+        for x1, y1, x2, y2, 偏移 in reversed(矩形组):
+            输出[y1:y2, x1:x2] = 图像[y1:y2, x1 + 偏移:x2 + 偏移]
+        return 输出
+
+
 def 计算原生画面映射(
     原生宽,
     原生高,
     *,
     缩放基准: str = 默认缩放基准,
     分界比例: tuple[float, float] = 默认分界比例,
-) -> "原生画面映射 | None":
-    """非 16:9 的原生画面返回映射；16:9（含容差）或非法尺寸返回 None（保持原线性映射）。"""
+    边缘内缩: int | None = None,
+):
+    """非 16:9 的原生画面返回映射；16:9（含容差）或非法尺寸返回 None（保持原线性映射）。
+
+    比 16:9 更宽的长屏手机按高度基准使用 ``长屏画面映射``（居中 + 贴边 HUD），
+    其它（平板多出高度、或显式按宽度基准）沿用三段分段模型。
+    """
     尺寸 = _规范尺寸(原生宽, 原生高)
     if 尺寸 is None or 是16比9(*尺寸):
         return None
+    宽, 高 = 尺寸
+    按高 = 缩放基准 == "高度" or (缩放基准 == "最小边" and 宽 / 高 >= 校准长宽比)
+    if 按高 and 宽 > int(round(高 * 校准长宽比)):
+        return 长屏画面映射(宽, 高, 边缘内缩=边缘内缩)
     return 原生画面映射(尺寸[0], 尺寸[1], 缩放基准=缩放基准, 分界比例=分界比例)
