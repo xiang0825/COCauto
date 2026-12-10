@@ -33,7 +33,8 @@ SCRCPY_SERVER下载地址 = (
 )
 SCRCPY_SERVER_SHA256 = "764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536"
 SCRCPY_SERVER文件名 = "scrcpy-server.jar"
-SCRCPY_设备端路径 = "/data/local/tmp/scrcpy-server.jar"
+# 独立文件名：不与用户自己的 scrcpy 共用 /data/local/tmp/scrcpy-server.jar。
+SCRCPY_设备端路径 = "/data/local/tmp/coc-scrcpy-server.jar"
 
 ADB服务器端口 = 5038
 
@@ -50,6 +51,10 @@ _TOUCH_EVENT_STRUCT = struct.Struct(">BBqiiHHHii")
 _活跃会话锁 = threading.Lock()
 _活跃会话集合: "weakref.WeakSet[Scrcpy控制会话]" = weakref.WeakSet()
 _atexit已注册 = False
+
+# 本进程内已确认手机端 jar 与本地 SHA256 一致的 (adb路径, 序列号)，避免每次双指缩放都重新推送。
+_已部署设备锁 = threading.Lock()
+_已部署设备: set[tuple[str, str]] = set()
 
 
 class Scrcpy错误(RuntimeError):
@@ -360,8 +365,40 @@ class Scrcpy控制会话:
             "control=true",
             "send_device_meta=false",
             "send_dummy_byte=true",
-            "cleanup=true",
+            # cleanup=true 会让服务端启动即删除 jar；本模块不改任何显示/电源设置，
+            # 无需 CleanUp 进程，保留 jar 以便下次直接复用。
+            "cleanup=false",
+            "power_on=false",
+            "clipboard_autosync=false",
         )
+
+    def _部署键(self) -> tuple[str, str]:
+        return (self.adb路径, self.设备序列号)
+
+    def _手机端jar已是当前版本(self) -> bool:
+        with _已部署设备锁:
+            if self._部署键() in _已部署设备:
+                return True
+        try:
+            结果 = self._执行ADB(
+                "shell", "sha256sum", SCRCPY_设备端路径, "2>/dev/null", "||", "true",
+                timeout=min(10.0, self._命令超时秒),
+            )
+        except Scrcpy错误:
+            return False
+        输出 = str(getattr(结果, "stdout", "") or "").strip().lower()
+        if 输出.split()[:1] == [SCRCPY_SERVER_SHA256]:
+            with _已部署设备锁:
+                _已部署设备.add(self._部署键())
+            return True
+        return False
+
+    def _部署服务端(self, 本地jar: Path) -> None:
+        if self._手机端jar已是当前版本():
+            return
+        self._执行ADB("push", str(本地jar), SCRCPY_设备端路径, timeout=self._命令超时秒)
+        with _已部署设备锁:
+            _已部署设备.add(self._部署键())
 
     def 启动(self) -> "Scrcpy控制会话":
         self._已关闭 = False
@@ -370,7 +407,7 @@ class Scrcpy控制会话:
             if self._校验SHA256:
                 校验Scrcpy服务端文件(本地jar)
 
-            self._执行ADB("push", str(本地jar), SCRCPY_设备端路径, timeout=self._命令超时秒)
+            self._部署服务端(本地jar)
 
             self._本地端口 = int(self._port_allocator())
             self._执行ADB(
@@ -397,6 +434,9 @@ class Scrcpy控制会话:
             self._等待控制通道就绪()
             return self
         except Exception:
+            # 启动失败时不再信任缓存（手机端 jar 可能已被清理），下次重新校验/推送。
+            with _已部署设备锁:
+                _已部署设备.discard(self._部署键())
             self.关闭()
             raise
 
