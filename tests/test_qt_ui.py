@@ -104,14 +104,14 @@ class 主窗口测试(unittest.TestCase):
         self.assertNotEqual(self.窗口._配色.名称, 原)
 
     def test_任务列表八项全部可见(self):
-        """旧版通用设置列表把任务列表挤到只剩 3 行；现在 800×540 下 8 项都要露出来。"""
-        from 数据库.任务数据库 import 任务计划定义列表
+        """左栏只列任务组（MAA 式），800×540 下每一组都要露出来。"""
+        from 数据库.任务数据库 import 任务组定义列表
 
         for _ in range(2):
             self.窗口.resize(800, 540)
             self.应用.processEvents()
             列表 = self.运行页.计划.任务列表
-            self.assertEqual(列表.count(), len(任务计划定义列表))
+            self.assertEqual(列表.count(), len(任务组定义列表))
             视口 = 列表.viewport().rect()
             for 行 in range(列表.count()):
                 区域 = 列表.visualItemRect(列表.item(行))
@@ -150,9 +150,8 @@ class 主窗口测试(unittest.TestCase):
 
     def test_开始前先保存尚未提交的任务设置(self):
         计划 = self.运行页.计划
-        from 数据库.任务数据库 import 默认任务计划顺序
-
-        计划.任务列表.item(默认任务计划顺序.index("main_resource")).setCheckState(Qt.Checked)
+        计划.选择任务("main_resource")
+        计划.子开关["main_resource"].setChecked(True)
         self.assertTrue(计划.有未保存修改)
         self.窗口._主按钮点击()
         self.监控中心.启动机器人.assert_called_once_with("robot_1")
@@ -317,17 +316,30 @@ class 主窗口测试(unittest.TestCase):
 
     def test_调整顺序与全选会保存(self):
         计划 = self.运行页.计划
-        from 数据库.任务数据库 import 默认任务计划顺序
+        from 数据库.任务数据库 import 任务组顺序
 
-        墙行 = 默认任务计划顺序.index("wall")
-        计划.任务列表.setCurrentRow(墙行)
+        组顺序 = 任务组顺序(self.数据库.获取机器人设置("robot_1").任务计划顺序)
+        行 = 组顺序.index("upgrade")
+        计划.任务列表.setCurrentRow(行)
         计划._移动(-1)
         计划.保存()
-        self.assertEqual(self.数据库.获取机器人设置("robot_1").任务计划顺序[墙行 - 1], "wall")
+        新顺序 = self.数据库.获取机器人设置("robot_1").任务计划顺序
+        self.assertEqual(任务组顺序(新顺序)[行 - 1], "upgrade")
+        # 子任务按组连续排列
+        from 数据库.任务数据库 import 子任务所属组
+        分段 = [子任务所属组[键] for 键 in 新顺序]
+        self.assertEqual(len([i for i in range(1, len(分段)) if 分段[i] != 分段[i - 1]]), len(组顺序) - 1)
+        计划._全部勾选(False)
+        计划.保存()
+        self.assertEqual(set(self.数据库.获取机器人设置("robot_1").已停用任务组), set(组顺序))
         计划._全部勾选(True)
+        计划.选择任务("wall")
+        计划.子开关["wall"].setChecked(True)
         计划.保存()
         设置 = self.数据库.获取机器人设置("robot_1")
-        self.assertTrue(设置.是否刷主世界 and 设置.开启刷墙)
+        self.assertEqual(设置.已停用任务组, [])
+        self.assertTrue(设置.开启刷墙)
+        self.assertIn("1/", 计划.任务列表.item(计划.任务列表.currentRow()).text())
 
     # ------------------------------------------------------------ 数据与日志
     def test_今日数据条显示统计与竞赛积分(self):
@@ -463,11 +475,14 @@ class 主窗口测试(unittest.TestCase):
         计划 = self.运行页.计划
         self.assertEqual(计划.运行任务键, "wall")
         文本 = [计划.任务列表.item(行).text() for 行 in range(计划.任务列表.count())]
-        self.assertTrue(any("刷墙" in 项 and "执行中" in 项 for 项 in 文本), 文本)
+        self.assertTrue(any("升级与研究" in 项 and "执行中" in 项 for 项 in 文本), 文本)
+        计划.选择任务("wall")
+        self.assertIn("执行中", 计划.子开关["wall"].text())
         self.实例.当前状态 = "已停止"
         self.窗口._每秒刷新()
         self.assertIsNone(计划.运行任务键)
         self.assertFalse(any("执行中" in 计划.任务列表.item(行).text() for 行 in range(计划.任务列表.count())))
+        self.assertNotIn("执行中", 计划.子开关["wall"].text())
 
     def test_布尔参数使用滑动开关(self):
         from 界面.高级主题 import 滑动开关

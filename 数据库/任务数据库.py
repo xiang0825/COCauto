@@ -8,7 +8,7 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Iterable, Optional
 
 @dataclass
 class 任务日志:
@@ -50,6 +50,73 @@ class 任务计划定义:
 )
 任务计划定义映射 = {定义.键: 定义 for 定义 in 任务计划定义列表}
 默认任务计划顺序 = [定义.键 for 定义 in 任务计划定义列表]
+
+@dataclass(frozen=True)
+class 任务组定义:
+    """界面上的“大任务”（MAA 式）：一组子任务共用一个开关和一页设置。
+
+    调度仍按子任务键执行；组只决定显示、顺序和总开关（``已停用任务组``）。
+    """
+
+    键: str
+    名称: str
+    子任务: tuple[str, ...]
+    说明: str
+
+
+任务组定义列表 = (
+    任务组定义("main", "主世界", ("event", "main_star_bonus", "main_resource"),
+               "主世界搜敌进攻；可先拿满每日星级奖励、顺带接部落竞赛任务。"),
+    任务组定义("night", "夜世界", ("night_star_bonus", "night_resource"),
+               "夜世界进攻；可先打满每日星星奖励。"),
+    任务组定义("upgrade", "升级与研究", ("wall", "building", "hero", "pet", "research", "keep_busy"),
+               "刷墙、建筑/英雄/战宠升级和实验室研究，资源够时执行。"),
+    任务组定义("capital", "部落都城", ("capital_donate", "capital_raid"),
+               "捐都城金币、突袭周末出击（需先实机校准）。"),
+)
+任务组定义映射 = {组.键: 组 for 组 in 任务组定义列表}
+子任务所属组 = {子: 组.键 for 组 in 任务组定义列表 for 子 in 组.子任务}
+# 组内显示用的短名称（组名已经说明了世界/类别）。
+子任务短名 = {
+    "event": "部落竞赛接任务",
+    "main_star_bonus": "每天先拿满星级奖励",
+    "main_resource": "刷资源",
+    "night_star_bonus": "每天先打满星星奖励",
+    "night_resource": "刷资源",
+    "wall": "刷墙",
+    "building": "按游戏建议升级建筑",
+    "hero": "指定英雄/建筑升级",
+    "pet": "指定战宠升级",
+    "research": "指定兵种/法术研究",
+    "keep_busy": "实验室和工人不闲",
+    "capital_donate": "捐都城金币",
+    "capital_raid": "突袭周末出击",
+}
+
+
+def 按组展开顺序(组顺序: Iterable[str]) -> list[str]:
+    """把组顺序展开成子任务执行顺序；缺的组按默认顺序补在后面。"""
+    结果: list[str] = []
+    已见 = []
+    for 组键 in list(组顺序) + [组.键 for 组 in 任务组定义列表]:
+        if 组键 in 任务组定义映射 and 组键 not in 已见:
+            已见.append(组键)
+            结果.extend(任务组定义映射[组键].子任务)
+    return 结果
+
+
+def 任务组顺序(任务顺序: Iterable[str]) -> list[str]:
+    """按子任务首次出现的位置推出组顺序。"""
+    结果: list[str] = []
+    for 键 in 任务顺序:
+        组 = 子任务所属组.get(键)
+        if 组 and 组 not in 结果:
+            结果.append(组)
+    for 组 in 任务组定义列表:
+        if 组.键 not in 结果:
+            结果.append(组.键)
+    return 结果
+
 
 # 旧配置缺少这些新任务时，插到指定任务之前而不是追加到末尾。
 # 部落竞赛要先接任务再打鱼，否则本轮打鱼不计积分。
@@ -125,6 +192,8 @@ def 任务计划是否启用(设置, 任务键: str) -> bool:
     """按集中定义判断任务是否具备执行条件。"""
     定义 = 任务计划定义映射.get(任务键)
     if 定义 is None:
+        return False
+    if 子任务所属组.get(任务键) in set(getattr(设置, "已停用任务组", None) or ()):
         return False
     值 = getattr(设置, 定义.开关字段, None)
     return bool(值 if 定义.类型 != "list" else (值 or []))
@@ -480,6 +549,10 @@ class 机器人设置:
         metadata={"显示名称": "每日最多场次", "描述": "奖励弹窗漏识别时的保护上限", "UI类型": "hidden"},
     )
 
+    已停用任务组: list = field(
+        default_factory=list,
+        metadata={"显示名称": "已停用的任务组", "描述": "主界面大任务的总开关（子任务勾选保留）", "UI类型": "hidden"},
+    )
     是否主世界星级奖励: bool = field(
         default=False,
         metadata={"显示名称": "主世界每日拿满星级奖励", "描述": "每天先在主世界打到胜利之星奖励领取为止", "UI类型": "bool"},
