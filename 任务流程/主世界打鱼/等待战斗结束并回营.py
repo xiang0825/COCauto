@@ -645,6 +645,24 @@ class 等待战斗结束并回营任务(基础任务):
             return None
         return None
 
+    @staticmethod
+    def _检查并选择战斗奖励(上下文) -> bool:
+        选择 = getattr(上下文, "尝试选择战斗奖励", None)
+        识别 = getattr(上下文, "识别点击画面", None)
+        if not callable(选择) or not callable(识别):
+            return False
+        try:
+            结果 = 识别()
+        except Exception:
+            return False
+        if getattr(结果, "页面", "") != "战斗奖励选择":
+            return False
+        try:
+            return bool(选择())
+        except Exception as 异常:
+            上下文.置脚本状态(f"等待回营期间选择战斗奖励异常：{异常}")
+            return False
+
     def 等待回营地按钮出现(self, 上下文) -> bool:
         """使用模板匹配检测下一个按钮"""
 
@@ -657,6 +675,7 @@ class 等待战斗结束并回营任务(基础任务):
         开始时间 = time.time()
         上次等待心跳 = time.monotonic()
         上次断线检查 = float("-inf")
+        上次奖励检查 = float("-inf")
         断线恢复次数 = 0
         断线后结果可能丢失 = False
         已报告延长等待 = False
@@ -740,6 +759,18 @@ class 等待战斗结束并回营任务(基础任务):
                 )
                 continue
             上次处理帧标识 = 新帧标识
+            # 战斗选项活动：摧毁率到里程碑时战场上弹出“选择一项奖励！”，
+            # 不选的话剩余战斗时间全浪费、奖励也拿不到。低频复核页面，
+            # 只在框架 OCR 确认标题后才点卡片。
+            if (
+                not 是否已点击回营
+                and not 安全观察模式
+                and 当前单调时间 - 上次奖励检查 >= 2.0
+            ):
+                上次奖励检查 = 当前单调时间
+                if self._检查并选择战斗奖励(上下文):
+                    上次处理帧标识 = None
+                    continue
             # 断线遮罩会露出底层战斗倒计时和放弃按钮。先以独立的弹窗
             # 几何/文字证据复核，再判断底层战斗 HUD；正常战斗每2秒才
             # 检测一次，避免高频整屏分配增加内存与截图延迟。

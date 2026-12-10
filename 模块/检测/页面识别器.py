@@ -204,6 +204,17 @@ class 页面识别器:
             蓝色 = cv2.morphologyEx(蓝色, cv2.MORPH_CLOSE, 核心, iterations=2)
             左按钮 = 最大按钮(橙色, (30, 375, 265, 510), (45, 245))
             右按钮 = 最大按钮(蓝色, (255, 375, 565, 510), (270, 550))
+            if 右按钮 is None:
+                # 2026-12 实机：排位报名截止/未开放时右侧按钮是灰色
+                # “参加锦标赛”。灰色块只在左侧橙色普通按钮成立时作为
+                # 第二证据，返回坐标仍只指向左侧普通对战。
+                灰色 = cv2.inRange(
+                    hsv,
+                    np.array([0, 0, 95], dtype=np.uint8),
+                    np.array([180, 14, 235], dtype=np.uint8),
+                )
+                灰色 = cv2.morphologyEx(灰色, cv2.MORPH_CLOSE, 核心, iterations=2)
+                右按钮 = 最大按钮(灰色, (255, 375, 565, 510), (270, 550))
             if 左按钮 is None or 右按钮 is None:
                 return None
             _, 左x, 左y = 左按钮

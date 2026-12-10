@@ -646,6 +646,80 @@ class 任务上下文:
         except Exception:
             return None
 
+    def _战斗奖励OCR(self, 区域) -> list:
+        """任务上下文自己的局部 OCR（执行OCR识别 属于任务类，不在上下文上）。"""
+        x1, y1, x2, y2 = 区域
+        图像 = self.op.获取屏幕图像cv(x1, y1, x2, y2)
+        返回 = self.获取OCR引擎()(图像)
+        if isinstance(返回, tuple):
+            返回 = 返回[0]
+        return list(返回 or [])
+
+    def 尝试选择战斗奖励(self) -> bool:
+        """战斗中出现“选择一项奖励！”时，按策略点一张卡片继续战斗。
+
+        只有 OCR 明确读到标题才会点击；卡片点击走已确认安全按钮通道
+        （普通点击会被奖励页输入护栏拦下）。点击后复核弹窗消失才返回
+        True；任何不确定都返回 False，调用方保持原有的阻断/等待逻辑。
+        """
+        if not getattr(self, "自动选择战斗奖励", True):
+            return False
+        if getattr(self, "_战斗奖励选择尝试次数", 0) >= 3:
+            return False
+        self._战斗奖励选择尝试次数 = getattr(self, "_战斗奖励选择尝试次数", 0) + 1
+        from 模块 import 战斗奖励选择 as 奖励
+
+        左, 上, _右, _下 = 奖励.OCR区域
+        try:
+            OCR结果 = self._战斗奖励OCR(奖励.OCR区域)
+        except Exception as 异常:
+            self.置脚本状态(f"战斗奖励卡片 OCR 失败，保持阻断：{异常}")
+            return False
+        if not 奖励.标题确认(OCR结果, (左, 上)):
+            self.置脚本状态("奖励页候选未读到“选择一项奖励”标题，不点击卡片")
+            return False
+        卡片列表 = 奖励.解析奖励卡片(OCR结果, (左, 上))
+        选中 = 奖励.选择奖励卡片(卡片列表)
+        if 选中 is None:
+            # 标题已确认但卡片文字没读出来：三张卡都是奖励，点中间那张
+            # 也不会花费任何资源，比让整场战斗空等到结束更好。
+            选中 = 奖励.奖励卡片(序号=1, 中心X=奖励.卡片中心X[1])
+        说明 = "；".join(奖励.卡片说明(卡) for 卡 in 卡片列表) or "未读出卡片文字"
+        self.置脚本状态(
+            f"战斗奖励三选一：{说明} → 选择第{选中.序号 + 1}张（{奖励.卡片说明(选中)}）"
+        )
+        if not self.点击已确认安全按钮(*选中.点击坐标, 延时=300):
+            return False
+        延时函数 = getattr(self, "脚本延时", None)
+        for 序号 in range(6):
+            if callable(延时函数):
+                延时函数(700 if 序号 == 0 else 400)
+            self._点击识别截图 = None
+            self._点击识别截图时间 = 0.0
+            try:
+                结果 = self.识别点击画面()
+            except Exception:
+                结果 = None
+            页面 = getattr(结果, "页面", "") if 结果 is not None else ""
+            if 页面 and 页面 != "战斗奖励选择":
+                self._战斗奖励弹窗已确认 = False
+                self._战斗奖励弹窗已记录 = False
+                self.置脚本状态(f"战斗奖励已选择，弹窗关闭（当前={页面}），继续战斗")
+                self._战斗奖励选择尝试次数 = 0
+                return True
+        try:
+            复核 = self._战斗奖励OCR(奖励.标题区域)
+        except Exception:
+            复核 = None
+        if 复核 is not None and not 奖励.标题确认(复核, 奖励.标题区域[:2]):
+            self._战斗奖励弹窗已确认 = False
+            self._战斗奖励弹窗已记录 = False
+            self.置脚本状态("战斗奖励已选择，标题已消失，继续战斗")
+            self._战斗奖励选择尝试次数 = 0
+            return True
+        self.置脚本状态("已点击奖励卡片但弹窗仍在，保持阻断并等待")
+        return False
+
     def _结算后战斗输入可放行(self, 页面结果) -> bool:
         """本场见过结算页后，只有连续强战斗帧才恢复战斗输入。
 
@@ -731,6 +805,7 @@ class 任务上下文:
         self._战斗过渡已阻止日志 = False
         self._战斗护栏失败已记录 = False
         self._战斗奖励弹窗已记录 = False
+        self._战斗奖励选择尝试次数 = 0
         self._战斗结算待确认次数 = 0
         try:
             self.置脚本状态(
@@ -5356,10 +5431,12 @@ class 任务上下文:
                     self._战斗奖励弹窗已确认 = False
                     self.置脚本状态("奖励候选跨帧复核为搜敌过渡，继续等待游戏匹配")
                     return True
-                # 奖励卡片覆盖在战场上，不能把普通地图点击继续发出去；
-                # 奖励内容来自测试服/活动版本，当前没有安全的自动选择规则。
-                # 这里只阻断当前输入并交给进攻/回营状态机继续观察；不要
-                # 立刻设置停止事件，因为真实结算动画可能还没有渲染出“回营”。
+                # 奖励卡片覆盖在战场上：先 OCR 确认标题并按策略选一张卡，
+                # 弹窗关闭后放行本次输入继续战斗。确认不了时仍只阻断当前
+                # 输入，交给进攻/回营状态机继续观察；不要立刻设置停止事件，
+                # 因为真实结算动画可能还没有渲染出“回营”。
+                if self.尝试选择战斗奖励():
+                    return False
                 self._战斗奖励弹窗已确认 = True
                 if not getattr(self, "_战斗奖励弹窗已记录", False):
                     self.置脚本状态(
