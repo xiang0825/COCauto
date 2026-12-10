@@ -466,18 +466,18 @@ def test_实体机游戏内拉远视距走Scrcpy分支(monkeypatch, tmp_path):
         return True
 
     monkeypatch.setattr(Scrcpy控制, "双指拉远视距", 假scrcpy)
-    # 原生 2000×1200 平板：scrcpy 注入必须用原生尺寸，而不是虚拟 16:9 尺寸。
+    # 原生 2700×1224 长屏手机：scrcpy 注入必须用原生尺寸，而不是虚拟 16:9 尺寸。
     import numpy as np
 
-    原生图 = np.zeros((1200, 2000, 3), dtype=np.uint8)
+    原生图 = np.zeros((1224, 2700, 3), dtype=np.uint8)
     monkeypatch.setattr(
         设备, "获取屏幕图像cv",
-        lambda *a, **k: (设备._原生画面转虚拟16比9(原生图), 设备.记录截图尺寸(2133, 1200))[0],
+        lambda *a, **k: (设备._原生画面转虚拟16比9(原生图), 设备.记录截图尺寸(2176, 1224))[0],
     )
     assert 设备.游戏内拉远视距(次数=2, 间隔毫秒=120) is True
     assert len(调用记录) == 1
     assert 调用记录[0]["serial"] == "R58N123456A"
-    assert (调用记录[0]["w"], 调用记录[0]["h"]) == (2000, 1200)
+    assert (调用记录[0]["w"], 调用记录[0]["h"]) == (2700, 1224)
     assert 调用记录[0]["adb环境"]["ANDROID_ADB_SERVER_PORT"] == "5038"
 
 
@@ -728,7 +728,7 @@ def test_保存的手机掉线时绝不自动换到另一台手机(tmp_path):
         str(adb文件), "AE6RUT5303001758", runner=假runner, 自动检测路径=True, 允许实体设备=True,
     )
     设备.设置目标包名("com.supercell.clashofclans")
-    with pytest.raises(ADB错误, match="未出现在当前 ADB 设备列表"):
+    with pytest.raises(ADB错误, match="未出现在 CoC 专用 ADB"):
         设备.确认在线()
     assert 设备.设备序列号 == "AE6RUT5303001758"
 
@@ -756,3 +756,50 @@ def test_模拟器serial漂移时开关打开也只换到模拟器(tmp_path):
     设备._确认BlueStacks竖屏原生 = lambda *a, **k: False
     在线 = 设备.确认在线()
     assert 在线.序列号 == "emulator-5556"
+
+
+def test_专用server看不到USB时重启一次后找到手机(tmp_path, monkeypatch):
+    """5038 被 BlueStacks hd-adb 的 server 占用时只列出模拟器；重启后 USB 手机出现。"""
+    adb文件 = _构造伪ADB文件(tmp_path)
+    状态 = {"已重启": False, "命令": []}
+
+    def 假runner(cmd, **kwargs):
+        状态["命令"].append(cmd[-1])
+        if cmd[-1] == "kill-server":
+            状态["已重启"] = True
+            return _完成结果()
+        if cmd[-2:] == ["devices", "-l"]:
+            行 = "emulator-5554 device product:p3sxxx model:SM_G998B device:p3s\n"
+            if 状态["已重启"]:
+                行 += "ALNYUN3322G01202 device usb:17825792X product:HEY-W09 model:HEY_W09 device:HNHEY-Q\n"
+            return _完成结果(stdout="List of devices attached\n" + 行)
+        return _完成结果()
+
+    monkeypatch.setattr(ADB设备操作类, "_全局最近ADB服务重置时间", float("-inf"))
+    设备 = ADB设备操作类(
+        str(adb文件), "ALNYUN3322G01202", runner=假runner, 自动检测路径=False, 允许实体设备=True,
+    )
+    设备._最近ADB服务重置时间 = float("-inf")
+    在线 = 设备.确认在线()
+    assert 在线.序列号 == "ALNYUN3322G01202"
+    assert 状态["命令"].count("kill-server") == 1
+
+
+def test_开关关闭时不为USB手机重启server(tmp_path, monkeypatch):
+    adb文件 = _构造伪ADB文件(tmp_path)
+    命令 = []
+
+    def 假runner(cmd, **kwargs):
+        命令.append(cmd[-1])
+        if cmd[-2:] == ["devices", "-l"]:
+            return _完成结果(stdout="List of devices attached\nemulator-5554 device product:p3sxxx model:SM_G998B\n")
+        return _完成结果()
+
+    monkeypatch.setattr(ADB设备操作类, "_全局最近ADB服务重置时间", float("-inf"))
+    设备 = ADB设备操作类(
+        str(adb文件), "ALNYUN3322G01202", runner=假runner, 自动检测路径=False, 允许实体设备=False,
+    )
+    设备._最近ADB服务重置时间 = float("-inf")
+    with pytest.raises(ADB错误):
+        设备.确认在线()
+    assert "kill-server" not in 命令

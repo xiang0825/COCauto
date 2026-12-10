@@ -1565,6 +1565,21 @@ class ADB设备操作类:
                     自动检测路径=self.自动检测路径,
                 )
                 当前设备 = next((设备 for 设备 in 设备列表 if 设备.序列号 == self.设备序列号), None)
+            elif (
+                self.允许实体设备
+                and self._已保存序列号是USB硬件序列号()
+                and not any(re.search(r"(?:^|\s)usb:", 设备.描述 or "") for 设备 in 设备列表)
+            ):
+                # 列表里一台 USB 设备都没有：5038 端口的 server 很可能是
+                # BlueStacks hd-adb 拉起的，它只连本机模拟器、看不到 USB 手机。
+                # 用自己的 adb 重启专用 server（有全局冷却），模拟器会自动重新出现。
+                self._重置ADB服务()
+                设备列表 = self.扫描设备(
+                    self.adb路径,
+                    runner=self._runner,
+                    自动检测路径=self.自动检测路径,
+                )
+                当前设备 = next((设备 for 设备 in 设备列表 if 设备.序列号 == self.设备序列号), None)
             elif self._是可重连网络地址(self.设备序列号):
                 # 已有其他设备在线时，仅尝试重连已保存的网络地址，
                 # 不重启共享的 adb server。
@@ -1617,6 +1632,14 @@ class ADB设备操作类:
                 当前设备 = 新设备
         if 当前设备 is None:
             可用设备 = "、".join(设备.显示文本 for 设备 in 设备列表) or "无"
+            if self.允许实体设备 and self._已保存序列号是USB硬件序列号():
+                raise ADB错误(
+                    f"实体手机 {self.设备序列号} 未出现在 CoC 专用 ADB（端口 {self.ADB服务器端口}）设备列表中；"
+                    f"当前可用设备：{可用设备}。请确认手机已用数据线连接、已允许 USB 调试；"
+                    "若电脑上还开着 Android Studio、scrcpy 或其它 adb 工具，它们的 adb server"
+                    "（默认端口 5037）会独占 USB 手机，请先关闭（或执行 adb kill-server）再启动。"
+                    "程序不会把操作发送到其他设备。"
+                )
             raise ADB错误(
                 f"所选设备 {self.设备序列号} 未出现在当前 ADB 设备列表中；"
                 f"当前可用设备：{可用设备}。请重新扫描并选择 MuMu 模拟器，"
@@ -3536,6 +3559,19 @@ class ADB设备操作类:
             return 图像
         if self._原生屏幕尺寸 != (宽, 高) or (映射 is not None and 映射.原生尺寸 != (宽, 高)):
             映射 = 计算原生画面映射(宽, 高)
+            from 模块.画面几何 import 长屏画面映射
+
+            if 映射 is not None and not isinstance(映射, 长屏画面映射):
+                # 比 16:9 窄的平板（HONOR HEY-W09 2000×1200 实测）：CoC 的 UI
+                # 约为 720p 参考的 1.40 倍，按宽度映射是 1.56 倍、按高度 1.67 倍，
+                # 不缩放拷贝的 UI 层与 16:9 校准不符——兵卡间距错位（下兵点空）、
+                # 圣水车候选落到建筑“升级”按钮上。UI 缩放校准完成前一律拒绝控制。
+                self._原生画面映射 = None
+                self._原生屏幕尺寸 = None
+                raise ADB错误(
+                    f"实体设备画面 {宽}×{高} 比 16:9 窄（平板），当前版本尚未校准平板的 UI 缩放，"
+                    "为避免点错按钮（如误点升级），已拒绝控制。请使用 16:9 或长屏手机，或使用模拟器。"
+                )
             self._原生画面映射 = 映射
             self._原生屏幕尺寸 = (宽, 高)
             if 映射 is not None:

@@ -193,6 +193,7 @@ class 页面识别测试(unittest.TestCase):
         上下文 = SimpleNamespace(
             数据库=Mock(),
             机器人标志="robot_test",
+            op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=屏幕)),
             清理主世界活动弹窗=Mock(return_value=True),
             置脚本状态=Mock(),
             脚本延时=Mock(),
@@ -206,6 +207,27 @@ class 页面识别测试(unittest.TestCase):
         上下文.清理主世界活动弹窗.assert_called_once_with(屏幕)
         self.assertFalse(上下文.停止事件.is_set())
         self.assertTrue(any("军队配置页" in 调用.args[0] for 调用 in 上下文.置脚本状态.call_args_list))
+
+    def test_启动时军队配置页单帧命中但新帧不是配置页时不点击(self):
+        """实体平板重新载入后的过渡帧单帧命中，新帧已是夜世界主页。"""
+        屏幕 = np.zeros((600, 800, 3), dtype=np.uint8)
+        屏幕[80:530, 96:704] = (180, 180, 180)
+        屏幕[490:570, 560:760] = (0, 200, 100)
+        主页 = np.zeros((600, 800, 3), dtype=np.uint8)
+        上下文 = SimpleNamespace(
+            数据库=Mock(),
+            机器人标志="robot_test",
+            op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=主页)),
+            关闭军队配置页=Mock(return_value=True),
+            置脚本状态=Mock(),
+            脚本延时=Mock(),
+            页面恢复失败=False,
+            停止事件=threading.Event(),
+        )
+        任务 = 检测游戏登录状态任务(上下文)
+        self.assertFalse(任务._启动阶段处理军队配置页(屏幕))
+        上下文.关闭军队配置页.assert_not_called()
+        self.assertFalse(上下文.停止事件.is_set())
 
     def test_实机军队配置页右上角关闭点可被识别(self):
         屏幕 = self._读取截图("army_config_current2.png")
@@ -223,6 +245,7 @@ class 页面识别测试(unittest.TestCase):
         上下文 = SimpleNamespace(
             数据库=Mock(),
             机器人标志="robot_test",
+            op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=屏幕)),
             关闭军队配置页=Mock(return_value=True),
             清理主世界活动弹窗=Mock(return_value=False),
             置脚本状态=Mock(),
