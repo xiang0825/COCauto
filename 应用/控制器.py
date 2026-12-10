@@ -203,7 +203,7 @@ class 应用控制器:
         if self.状态 == 状态停止中 or (
             self.状态 == 状态已停止 and self._任务线程存活()
         ):
-            raise RuntimeError("任务正在停止中（等待上一轮线程退出），请稍后再开始")
+            raise RuntimeError("任务正在停止中（等待上一轮线程退出），请稍后再开始；若长时间（超过约1分钟）仍显示“停止中”，说明上一轮卡在设备调用里，请重启本程序")
         if not self._清理锁.acquire(blocking=False):
             raise 日志清理中错误("正在导出并清空上次的运行日志，请几秒后再开始")
         try:

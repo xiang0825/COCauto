@@ -260,7 +260,7 @@ class 自动化机器人:
             启停锁 = threading.RLock()
             self._启停锁 = 启停锁
         if not 启停锁.acquire(timeout=0.5):
-            raise RuntimeError("任务正在停止中（等待上一轮线程退出），请稍后再开始")
+            raise RuntimeError("任务正在停止中（等待上一轮线程退出），请稍后再开始；若长时间（超过约1分钟）仍显示“停止中”，说明上一轮卡在设备调用里，请重启本程序")
         try:
             if self._旧任务线程仍存活():
                 if not self.停止事件.is_set():
@@ -268,7 +268,7 @@ class 自动化机器人:
                     return
                 # 停止事件已置位但旧线程仍在收尾：绝不能 clear 共享停止事件，
                 # 否则旧线程会丢失停止信号并与新线程并发操作同一设备。
-                raise RuntimeError("上一轮任务线程仍在停止中，请等待其完全退出后再开始")
+                raise RuntimeError("上一轮任务线程仍在停止中，请等待其完全退出后再开始；若长时间（超过约1分钟）仍显示“停止中”，说明上一轮卡在设备调用里，请重启本程序")
             self._启动_已加锁()
         finally:
             启停锁.release()
