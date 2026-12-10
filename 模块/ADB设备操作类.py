@@ -9,6 +9,7 @@ import ctypes
 import ipaddress
 import logging
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -665,6 +666,18 @@ class ADB设备操作类:
             return None
         宽, 高 = map(int, 匹配项[-1])
         return (宽, 高) if 宽 > 0 and 高 > 0 else None
+
+    @staticmethod
+    def _设备shell脚本参数(脚本: str) -> list[str]:
+        """把多条命令脚本作为 ``sh -c`` 的单个参数传给设备。
+
+        ``adb shell`` 只把参数用空格拼接后交给设备端 sh 解析，不做转义：旧写法
+        ``["shell", "sh", "-c", 脚本]`` 在设备上变成 ``sh -c input tap 1 2; ...``，
+        ``sh -c`` 只执行第一个单词（无参数的 ``input``/``sendevent`` 报错），
+        每批连续点击第一下丢失、双指捏合的首个复位事件丢失（rc188 实机
+        ``sendevent: Need 4 arguments``）。这里整体引号包裹。
+        """
+        return ["shell", "sh -c " + shlex.quote(str(脚本))]
 
     def 执行(self, 参数: Iterable[str], *, timeout: float = 10, binary: bool = False):
         参数 = list(参数)
@@ -2318,7 +2331,7 @@ class ADB设备操作类:
         """执行已通过前台校验的 MuMu display 专属触摸脚本。"""
         if not 脚本:
             return
-        self.执行(["shell", "sh", "-c", 脚本], timeout=timeout)
+        self.执行(self._设备shell脚本参数(脚本), timeout=timeout)
 
     def _验证输入前台(self) -> None:
         """拒绝把触控/按键发给启动器或其他 Android 应用。"""
@@ -3356,7 +3369,7 @@ class ADB设备操作类:
             f"{输入前缀}tap {x} {y}{间隔命令 if 序号 < len(点位) - 1 else ''}"
             for 序号, (x, y) in enumerate(点位)
         )
-        self.执行(["shell", "sh", "-c", 脚本], timeout=max(8, len(点位) * 2))
+        self.执行(self._设备shell脚本参数(脚本), timeout=max(8, len(点位) * 2))
         return True
 
     def 长按触控(self, x: int, y: int, 时长毫秒: int = 220) -> bool:
@@ -3811,7 +3824,7 @@ class ADB设备操作类:
                 屏幕高度,
                 次数,
             )
-            self.执行(["shell", "sh", "-c", 脚本], timeout=max(15, 次数 * 15))
+            self.执行(self._设备shell脚本参数(脚本), timeout=max(15, 次数 * 15))
             return True
 
         if self._是Mac版BlueStacks连接():
@@ -3835,7 +3848,7 @@ class ADB设备操作类:
                 )
                 当前基数 = 1600 + ((当前基数 - 1600 + 2) % 50000)
                 self._BlueStacks捏合追踪序号 = 当前基数
-                self.执行(["shell", "sh", "-c", 脚本], timeout=20)
+                self.执行(self._设备shell脚本参数(脚本), timeout=20)
                 if 序号 + 1 < 次数:
                     time.sleep(0.08)
             return True

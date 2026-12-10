@@ -138,10 +138,13 @@ class 等待回营或第二次战斗(夜世界基础任务):
                     上次处理帧标识 = None
                     continue
 
-                if not getattr(self, "只等待回营", False) and (
+                if not getattr(self, "只等待回营", False) and not getattr(
+                    self, "_第二场已下兵", False
+                ) and (
                     (页面 == "战斗中" and (
                         self.是否出现换兵种箭头()
                         or self._第二场开始倒计时已出现()
+                        or self._第二场兵栏已就绪()
                     ))
                     or (not 有页面识别 and self.是否出现换兵种箭头())
                 ):
@@ -156,6 +159,11 @@ class 等待回营或第二次战斗(夜世界基础任务):
                     self.上下文.置脚本状态("第二次战斗")
                     self.上下文.置脚本状态("开始下兵逻辑",3*60)
                     self._夜世界结算统计已记录 = False
+                    # 第二场只下一次：结束瞬间箭头/倒计时残留不得重复进入下兵。
+                    self._第二场已下兵 = True
+                    # 实机：第二场开始时官方倍速按钮复位为 1x，倍速状态按段重置。
+                    self._已切到四倍速 = False
+                    self._倍速点击次数 = 0
                     self._切换节流场景("活跃")
                     try:
                         if not 下兵(self.上下文, 第二场=True).执行():
@@ -167,6 +175,9 @@ class 等待回营或第二次战斗(夜世界基础任务):
                     finally:
                         self._切换节流场景("战斗等待")
                     上次处理帧标识 = None
+
+                if 页面 == "战斗中":
+                    self._尝试切换四倍速()
 
                 if self.尝试点击回营按钮():
                     return True
@@ -194,6 +205,129 @@ class 等待回营或第二次战斗(夜世界基础任务):
             return 识别(), True
         except Exception:
             return None, True
+
+    # ── 官方最后阶段倍速按钮（rc188 实机）──────────────────────────────
+    # 兵力用完/最后约 1 分钟时右侧出现绿色圆角按钮，白字 "1x"；点按切换倍速。
+    # 只在高置信战斗帧、按钮绿色结构成立且 OCR 读到 1x/2x 时点击，读到 4x 即
+    # 停止并保持本场 4 倍速；每场最多点击 4 次，绝不点其它区域。
+    倍速按钮区域 = (740, 305, 795, 375)
+    倍速按钮点击点 = (767, 340)
+    倍速按钮绿色最低占比 = 0.45
+    倍速每场最多点击 = 4
+    倍速点击最小间隔秒 = 1.2
+
+    @classmethod
+    def 倍速按钮可见(cls, 图像) -> bool:
+        try:
+            import cv2
+            import numpy as np
+
+            if 图像 is None or getattr(图像, "ndim", 0) != 3:
+                return False
+            if 图像.shape[:2] != (600, 800):
+                图像 = cv2.resize(图像, (800, 600), interpolation=cv2.INTER_AREA)
+            x0, y0, x1, y1 = cls.倍速按钮区域
+            hsv = cv2.cvtColor(图像[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
+            绿 = (
+                (hsv[:, :, 0] >= 30) & (hsv[:, :, 0] <= 60)
+                & (hsv[:, :, 1] >= 110) & (hsv[:, :, 2] >= 140)
+            )
+            return float(np.mean(绿)) >= cls.倍速按钮绿色最低占比
+        except Exception:
+            return False
+
+    @staticmethod
+    def 解析倍速文字(文字: str) -> int | None:
+        import re
+
+        文字 = str(文字 or "").replace(" ", "").replace("×", "x").replace("X", "x")
+        匹配 = re.fullmatch(r"([124])x", 文字)
+        return int(匹配.group(1)) if 匹配 else None
+
+    def _读取倍速档位(self) -> int | None:
+        识别 = getattr(self, "执行OCR识别", None)
+        if not callable(识别):
+            return None
+        try:
+            结果 = 识别(self.倍速按钮区域) or []
+        except Exception:
+            return None
+        for 项 in 结果:
+            try:
+                文字 = 项[1][0] if isinstance(项[1], (list, tuple)) else 项[1]
+            except (TypeError, IndexError, KeyError):
+                continue
+            档位 = self.解析倍速文字(文字)
+            if 档位 is not None:
+                return 档位
+        return None
+
+    def _尝试切换四倍速(self) -> bool:
+        """官方倍速按钮出现时切到 4 倍速并保持；返回本次是否点击。"""
+        if getattr(self, "_已切到四倍速", False):
+            return False
+        已点 = int(getattr(self, "_倍速点击次数", 0) or 0)
+        if 已点 >= int(self.倍速每场最多点击):
+            return False
+        现在 = time.monotonic()
+        if 现在 - float(getattr(self, "_上次倍速点击时间", 0.0) or 0.0) < float(self.倍速点击最小间隔秒):
+            return False
+        结果 = getattr(self.上下文, "_最近点击页面结果", None)
+        try:
+            可信度 = float(getattr(结果, "可信度", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            可信度 = 0.0
+        if str(getattr(结果, "页面", "") or "") != "战斗中" or 可信度 < 0.85:
+            return False
+        帧 = getattr(self.上下文, "_点击识别截图", None)
+        if not self.倍速按钮可见(帧):
+            return False
+        档位 = self._读取倍速档位()
+        if 档位 is None:
+            return False
+        if 档位 == 4:
+            self._已切到四倍速 = True
+            self.上下文.置脚本状态("夜世界已处于 4 倍速，本场保持不再点击倍速按钮")
+            return False
+        x, y = self.倍速按钮点击点
+        if self.上下文.点击(x, y, 是否精确点击=True) is False:
+            self._倍速点击次数 = int(self.倍速每场最多点击)
+            self.上下文.置脚本状态("夜世界倍速按钮点击被安全输入层拒绝，本场不再尝试")
+            return False
+        self._倍速点击次数 = 已点 + 1
+        self._上次倍速点击时间 = time.monotonic()
+        self.上下文.置脚本状态(
+            f"夜世界官方倍速按钮当前 {档位}x，点击切换（{self._倍速点击次数}/{int(self.倍速每场最多点击)}），目标 4x"
+        )
+        return True
+
+    第二场兵栏确认帧数 = 2
+
+    def _第二场兵栏已就绪(self) -> bool:
+        """箭头与倒计时 OCR 都漏检时的兜底：只读当前战斗帧兵栏。
+
+        第一场下兵完成后，英雄卡已上抬（存活）或灰色（阵亡），兵卡全灰；
+        第二场开始后英雄卡回到未下场位置且有彩色可用兵卡。连续多帧同时
+        满足才判定进入第二场，单帧抖动不触发。
+        """
+        帧 = getattr(self.上下文, "_点击识别截图", None)
+        if 帧 is None or getattr(帧, "ndim", 0) != 3:
+            self._第二场兵栏连续帧 = 0
+            return False
+        try:
+            就绪 = bool(下兵._英雄仍未下场(帧)) and bool(下兵.识别彩色兵卡(帧))
+        except Exception:
+            就绪 = False
+        if not 就绪:
+            self._第二场兵栏连续帧 = 0
+            return False
+        self._第二场兵栏连续帧 = int(getattr(self, "_第二场兵栏连续帧", 0) or 0) + 1
+        if self._第二场兵栏连续帧 >= int(self.第二场兵栏确认帧数):
+            self.上下文.置脚本状态(
+                "夜世界箭头/倒计时未识别，但连续帧确认英雄卡复位且有彩色可用兵卡，判定进入第二场"
+            )
+            return True
+        return False
 
     # 第二场开始前顶部显示“離戰鬥開始剩下 / 离战斗开始剩下”，第一场进行中
     # 显示“结束剩下”。OCR 只作箭头模板漏检时的辅助证据，并节流调用。

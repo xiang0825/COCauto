@@ -643,7 +643,8 @@ Input Reader State:
         设备.设置目标包名("com.supercell.clashofclans")
         self.assertTrue(设备.游戏内拉远视距(次数=1))
         self.assertEqual(runner.命令[-1][1:4], ["-s", "127.0.0.1:16416", "shell"])
-        self.assertEqual(runner.命令[-1][4:6], ["sh", "-c"])
+        self.assertEqual(len(runner.命令[-1]), 5)
+        self.assertTrue(runner.命令[-1][4].startswith("sh -c '"))
         self.assertIn("sendevent /dev/input/event16", runner.命令[-1][-1])
 
     def test_设备授权状态异常时不发送输入(self):
@@ -789,8 +790,8 @@ Input Reader State:
             self.assertTrue(设备.连续触控([(12, 34), (12, 34)], 间隔毫秒=8))
         self.assertEqual(
             runner.命令[-1][1:],
-             ["-s", "emulator-5554", "shell", "sh", "-c",
-              "input tap 12 34; sleep 0.040; input tap 12 34"],
+             ["-s", "emulator-5554", "shell",
+              "sh -c 'input tap 12 34; sleep 0.040; input tap 12 34'"],
         )
 
     def test_ADB长按使用同点swipe(self):

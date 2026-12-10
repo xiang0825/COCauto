@@ -550,6 +550,12 @@ class 部落竞赛任务(基础任务):
         except TypeError:
             return self.上下文.op.获取屏幕图像cv(0, 0, 800, 600)
 
+    # 类级默认值：回放/测试或旧调用方用 __new__ 绕过 __init__ 时，OCR 慢
+    # （≥5 秒写耗时日志）走到 _日志 → _心跳秒，不能因缺少 _截止/_时钟 抛
+    # AttributeError（rc187 回放用例在 OCR 慢时 2 处失败）。
+    _截止: float = 0.0
+    _时钟 = staticmethod(time.monotonic)
+
     # 同一进程里只允许一次未返回的 OCR：超时后被放弃的识别线程还在跑时，
     # 不再并发调用同一个 native 引擎。
     _OCR进行中: threading.Thread | None = None
