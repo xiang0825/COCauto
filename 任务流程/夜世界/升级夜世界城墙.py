@@ -369,9 +369,11 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
     未确认城墙本轮阈值 = 2
     未确认城墙跨轮阈值 = 3
     拒绝分组记忆上限 = 20
+    本轮临时跳过最大重试次数 = 3
     _本次选中分组: str | None = None
     _拒绝原因为临时 = False
     _刚记住拒绝分组 = False
+    _刚临时跳过分组 = False
     _已跳过拒绝分组 = False
     _需要二区原地重选城墙 = False
 
@@ -490,13 +492,17 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
 
     def _过滤已拒绝分组(self, 条目列表: list[dict]) -> list[dict]:
         记忆 = self._读取拒绝分组记忆()
-        if not 记忆:
+        本轮临时跳过 = getattr(self, "_本轮临时跳过分组", None) or set()
+        if not 记忆 and not 本轮临时跳过:
             return list(条目列表)
         保留 = []
         for 项 in 条目列表:
             键 = self._分组记忆键(项)
             if 键 is not None and 键 in 记忆:
                 self.上下文.置脚本状态(f"夜世界城墙分组『{键}』24h 内被安全识别拒绝过，跳过")
+                continue
+            if 键 is not None and 键 in 本轮临时跳过:
+                self.上下文.置脚本状态(f"夜世界城墙分组『{键}』本轮因余额/满仓货币不匹配临时跳过")
                 continue
             保留.append(项)
         return 保留
@@ -1037,6 +1043,13 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
                 )
                 if getattr(self, "_拒绝原因为临时", False):
                     self.上下文.置脚本状态("拒绝原因为余额/满仓货币不匹配（临时），不记入拒绝分组")
+                    if self._本次选中分组:
+                        临时集 = getattr(self, "_本轮临时跳过分组", None)
+                        if not isinstance(临时集, set):
+                            临时集 = set()
+                            self._本轮临时跳过分组 = 临时集
+                        临时集.add(self._本次选中分组)
+                        self._刚临时跳过分组 = True
                 else:
                     self._记住拒绝分组(self._本次选中分组)
             return False
@@ -1120,8 +1133,10 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
     def _刷墙循环(self, 当前优先货币) -> None:
         已因新记忆重试 = False
         已二区原地重选 = False
+        本轮临时跳过重试次数 = 0
         self._本轮未确认城墙计数 = {}
-        for _轮次 in range(self.最大升级块数 + 2):
+        self._本轮临时跳过分组 = set()
+        for _轮次 in range(self.最大升级块数 + 2 + self.本轮临时跳过最大重试次数):
             if self.已升级块数 >= self.最大升级块数:
                 break
             if (
@@ -1135,6 +1150,7 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
                 break
             self._已通过建造菜单选墙 = True
             self._刚记住拒绝分组 = False
+            self._刚临时跳过分组 = False
             self._需要二区原地重选城墙 = False
             if not self._升级已选中夜世界城墙(优先货币=当前优先货币):
                 if getattr(self, "_需要二区原地重选城墙", False) and not 已二区原地重选:
@@ -1143,6 +1159,16 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
                     self.上下文.置脚本状态(
                         "当前处于夜世界二区且跨山洞转场后未见选中操作条，"
                         "在二区原地重开建造菜单再选一次城墙（1/1）"
+                    )
+                    continue
+                if (
+                    getattr(self, "_刚临时跳过分组", False)
+                    and 本轮临时跳过重试次数 < self.本轮临时跳过最大重试次数
+                ):
+                    本轮临时跳过重试次数 += 1
+                    self.上下文.置脚本状态(
+                        f"本轮临时跳过货币不匹配城墙分组『{self._本次选中分组}』，"
+                        f"继续筛选下一档城墙（{本轮临时跳过重试次数}/{self.本轮临时跳过最大重试次数}）"
                     )
                     continue
                 if getattr(self, "_刚记住拒绝分组", False) and not 已因新记忆重试 and not 已二区原地重选:
