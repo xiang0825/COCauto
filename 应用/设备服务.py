@@ -24,7 +24,6 @@ class 连接表单:
     设备序列号: str
     已确认模拟器: bool
     允许实体设备: bool = False
-    自动调整16比9分辨率: bool = True
 
 
 @dataclass(frozen=True)
@@ -45,7 +44,6 @@ class 设备服务:
             设备序列号=设置.ADB设备序列号 or "",
             已确认模拟器=bool(设置.ADB已确认模拟器),
             允许实体设备=bool(getattr(设置, "ADB允许实体设备", False)),
-            自动调整16比9分辨率=bool(getattr(设置, "ADB自动调整16比9分辨率", True)),
         )
 
     @staticmethod
@@ -128,30 +126,8 @@ class 设备服务:
         设置.ADB设备序列号 = 序列号
         设置.ADB已确认模拟器 = bool(表单.已确认模拟器 and 设置.ADB设备序列号)
         设置.ADB允许实体设备 = bool(表单.允许实体设备)
-        设置.ADB自动调整16比9分辨率 = bool(表单.自动调整16比9分辨率)
         self.数据库.保存机器人设置(机器人ID, 设置)
         return adb路径
-
-    def 恢复手机分辨率(
-        self,
-        机器人ID: str | None,
-        表单: 连接表单 | None = None,
-    ) -> str:
-        """一键执行 wm size reset 与 wm density reset，恢复手机默认分辨率。"""
-        目标表单 = 表单 if 表单 is not None else (
-            self.读取表单(机器人ID) if 机器人ID else None
-        )
-        if 目标表单 is None:
-            raise ADB错误("缺少设备连接配置。")
-        if not 目标表单.允许实体设备:
-            # 模拟器流程保持不变：关闭实体手机开关时绝不向模拟器发送 wm 命令。
-            raise ADB错误("仅在开启“允许连接实体 Android 手机”后才可恢复手机分辨率。")
-        设备 = self._已确认设备(机器人ID, 目标表单)
-        设备._验证目标()
-        if not 设备._是实体设备连接():
-            raise ADB错误("当前目标不是实体 Android 手机，已跳过 wm size/density 重置。")
-        设备.恢复原始分辨率(强制重置=True)
-        return f"已恢复 {目标表单.设备序列号.strip()} 默认分辨率与 DPI。"
 
     def 测试截图(self, 机器人ID: str | None, 表单: 连接表单):
         """返回 BGR 图像（numpy 数组）。"""
@@ -220,12 +196,6 @@ def 设置自动检测(数据库, 机器人ID: str, 开启: bool) -> None:
 def 设置允许实体设备(数据库, 机器人ID: str, 开启: bool) -> None:
     设置 = 数据库.获取机器人设置(机器人ID)
     设置.ADB允许实体设备 = bool(开启)
-    数据库.保存机器人设置(机器人ID, 设置)
-
-
-def 设置自动调整16比9(数据库, 机器人ID: str, 开启: bool) -> None:
-    设置 = 数据库.获取机器人设置(机器人ID)
-    设置.ADB自动调整16比9分辨率 = bool(开启)
     数据库.保存机器人设置(机器人ID, 设置)
 
 

@@ -4348,11 +4348,6 @@ class 自动化机器人:
                 pass
             _安全控制台打印(f"机器人[{self.机器人标志}]初始化失败：{异常}")
             try:
-                if getattr(self, "设备", None) is not None and hasattr(self.设备, "恢复原始分辨率"):
-                    self.设备.恢复原始分辨率()
-            except Exception as 清理异常:
-                _安全控制台打印(f"初始化失败后的分辨率恢复失败：{清理异常}")
-            try:
                 if getattr(self, "op", None) is not None:
                     self.op.安全清理()
             except Exception as 清理异常:
@@ -4371,18 +4366,6 @@ class 自动化机器人:
                 停止事件 is not None and 停止事件.is_set()
             ):
                 防休眠.保持唤醒()
-
-            if (
-                bool(getattr(设置, "ADB允许实体设备", False))
-                and bool(getattr(设置, "ADB自动调整16比9分辨率", True))
-                and hasattr(self.设备, "_是实体设备连接")
-                and self.设备._是实体设备连接()
-            ):
-                已调整 = self.设备.应用16比9临时分辨率()
-                if 已调整:
-                    上下文.置脚本状态("已为实体手机临时切换 16:9 分辨率（1080x1920 @ 320dpi），停止后自动恢复")
-                else:
-                    上下文.置脚本状态("实体手机当前已是 16:9 分辨率，无需临时覆写")
 
             检测登录 = 检测游戏登录状态任务(上下文)#检测任务需要重复调用，这里先创建，但是不执行
 
@@ -4695,13 +4678,6 @@ class 自动化机器人:
                 self.停止原因 = "任务流程提前结束，请查看最后日志"
             self.停止事件.set()
             self._异常退出留证(上下文)
-            try:
-                设备对象 = getattr(上下文, "设备", None) if 上下文 is not None else getattr(self, "设备", None)
-                if 设备对象 is not None and hasattr(设备对象, "恢复原始分辨率"):
-                    if 设备对象.恢复原始分辨率():
-                        self.记录日志("已自动恢复实体手机原始分辨率与 DPI", 60)
-            except Exception as e:
-                _安全控制台打印(f"恢复实体手机分辨率失败: {e}")
             if 上下文 is not None:
                 try:
                     上下文.释放识别模型()

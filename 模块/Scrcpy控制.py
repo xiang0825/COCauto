@@ -52,9 +52,6 @@ _活跃会话锁 = threading.Lock()
 _活跃会话集合: "weakref.WeakSet[Scrcpy控制会话]" = weakref.WeakSet()
 _atexit已注册 = False
 
-# 本进程内已确认手机端 jar 与本地 SHA256 一致的 (adb路径, 序列号)，避免每次双指缩放都重新推送。
-_已部署设备锁 = threading.Lock()
-_已部署设备: set[tuple[str, str]] = set()
 
 
 class Scrcpy错误(RuntimeError):
@@ -318,6 +315,7 @@ class Scrcpy控制会话:
         self._抽象套接字名 = f"scrcpy_{self._scid:08x}"
         self._本地端口: int | None = None
         self._转发已建立 = False
+        self._jar已推送 = False
         self._服务端进程: subprocess.Popen | None = None
         self._控制套接字: socket.socket | None = None
         self._已关闭 = False
@@ -372,33 +370,10 @@ class Scrcpy控制会话:
             "clipboard_autosync=false",
         )
 
-    def _部署键(self) -> tuple[str, str]:
-        return (self.adb路径, self.设备序列号)
-
-    def _手机端jar已是当前版本(self) -> bool:
-        with _已部署设备锁:
-            if self._部署键() in _已部署设备:
-                return True
-        try:
-            结果 = self._执行ADB(
-                "shell", "sha256sum", SCRCPY_设备端路径, "2>/dev/null", "||", "true",
-                timeout=min(10.0, self._命令超时秒),
-            )
-        except Scrcpy错误:
-            return False
-        输出 = str(getattr(结果, "stdout", "") or "").strip().lower()
-        if 输出.split()[:1] == [SCRCPY_SERVER_SHA256]:
-            with _已部署设备锁:
-                _已部署设备.add(self._部署键())
-            return True
-        return False
-
     def _部署服务端(self, 本地jar: Path) -> None:
-        if self._手机端jar已是当前版本():
-            return
+        """每个会话推送一次 jar，会话关闭时删除：实体手机上绝不长期留下文件。"""
+        self._jar已推送 = True  # 推送超时但已写入时，关闭仍会尝试删除。
         self._执行ADB("push", str(本地jar), SCRCPY_设备端路径, timeout=self._命令超时秒)
-        with _已部署设备锁:
-            _已部署设备.add(self._部署键())
 
     def 启动(self) -> "Scrcpy控制会话":
         self._已关闭 = False
@@ -434,9 +409,6 @@ class Scrcpy控制会话:
             self._等待控制通道就绪()
             return self
         except Exception:
-            # 启动失败时不再信任缓存（手机端 jar 可能已被清理），下次重新校验/推送。
-            with _已部署设备锁:
-                _已部署设备.discard(self._部署键())
             self.关闭()
             raise
 
@@ -575,6 +547,21 @@ class Scrcpy控制会话:
             try:
                 self._runner(
                     self._构造ADB命令("forward", "--remove", f"tcp:{self._本地端口}"),
+                    capture_output=True,
+                    text=True,
+                    timeout=5.0,
+                    check=False,
+                    env=self._adb环境,
+                )
+            except Exception:
+                pass
+
+        if self._jar已推送:
+            # 服务端进程已结束；删除推送的 jar，手机上不留任何文件。
+            self._jar已推送 = False
+            try:
+                self._runner(
+                    self._构造ADB命令("shell", "rm", "-f", SCRCPY_设备端路径),
                     capture_output=True,
                     text=True,
                     timeout=5.0,

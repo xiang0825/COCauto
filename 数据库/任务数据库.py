@@ -164,15 +164,6 @@ class 机器人设置:
         }
     )
 
-    ADB自动调整16比9分辨率: bool = field(
-        default=True,
-        metadata={
-            "显示名称": "实体机自动临时切换 16:9 分辨率",
-            "描述": "运行任务前对非 16:9 实体手机临时执行 wm size 1080x1920 与 wm density 320，停止或异常退出时自动恢复",
-            "UI类型": "hidden",
-        }
-    )
-
     服务器: str = field(
         default="国际服",
         metadata={

@@ -1,7 +1,6 @@
 """阶段1离线单测：免 Root 实体 Android 手机控制（全 mock，绝不触碰真机与正式库）。"""
 from __future__ import annotations
 
-import atexit
 import json
 import struct
 import subprocess
@@ -14,7 +13,7 @@ import pytest
 
 from 数据库.任务数据库 import 任务数据库, 机器人设置
 from 应用.控制器 import 应用控制器
-from 应用.设备服务 import 设备服务, 连接表单, 设置允许实体设备, 设置自动调整16比9
+from 应用.设备服务 import 设备服务, 连接表单, 设置允许实体设备
 from 模块 import Scrcpy控制
 from 模块 import 模拟器探测
 from 模块.ADB设备操作类 import ADB设备信息, ADB设备操作类, ADB错误
@@ -85,21 +84,18 @@ def test_scrcpy服务端SHA256不匹配拒绝(tmp_path):
 def test_机器人设置默认值与数据库持久化(tmp_path):
     默认设置 = 机器人设置()
     assert 默认设置.ADB允许实体设备 is False
-    assert 默认设置.ADB自动调整16比9分辨率 is True
+    assert not hasattr(默认设置, "ADB自动调整16比9分辨率")
 
     db = 任务数据库(str(tmp_path / "test.db"))
     try:
         设置 = db.获取机器人设置("bot1")
         assert 设置.ADB允许实体设备 is False
-        assert 设置.ADB自动调整16比9分辨率 is True
 
         设置.ADB允许实体设备 = True
-        设置.ADB自动调整16比9分辨率 = False
         db.保存机器人设置("bot1", 设置)
 
         重读 = db.获取机器人设置("bot1")
         assert 重读.ADB允许实体设备 is True
-        assert 重读.ADB自动调整16比9分辨率 is False
     finally:
         if hasattr(db, "关闭"):
             db.关闭()
@@ -111,24 +107,21 @@ def test_控制器保存任务设置不覆盖实体设备连接字段(tmp_path):
         设置 = db.获取机器人设置("main")
         设置.ADB设备序列号 = "R58N123456A"
         设置.ADB允许实体设备 = True
-        设置.ADB自动调整16比9分辨率 = False
         db.保存机器人设置("main", 设置)
 
         assert "ADB允许实体设备" in 应用控制器.连接字段
-        assert "ADB自动调整16比9分辨率" in 应用控制器.连接字段
 
         伪控 = object.__new__(应用控制器)
         伪控.数据库 = db
         伪控.实例ID = "main"
         伪控._设置缓存 = None
 
-        旧界面设置 = 机器人设置(ADB允许实体设备=False, ADB自动调整16比9分辨率=True)
+        旧界面设置 = 机器人设置(ADB允许实体设备=False)
         伪控.保存任务设置(旧界面设置)
 
         最新 = db.获取机器人设置("main")
         assert 最新.ADB设备序列号 == "R58N123456A"
         assert 最新.ADB允许实体设备 is True
-        assert 最新.ADB自动调整16比9分辨率 is False
     finally:
         if hasattr(db, "关闭"):
             db.关闭()
@@ -371,6 +364,14 @@ def test_scrcpy纯控制会话正常流程与清理(tmp_path):
     assert popen实例列表[0].已终止 is True
     assert socket实例列表[0].已关闭 is True
     assert any(cmd[-3:] == ["forward", "--remove", "tcp:27183"] for cmd in 记录命令)
+    # 手机上不留文件：推送的 jar 在会话关闭（服务端结束后）删除
+    推送序号 = next(i for i, c in enumerate(记录命令) if "push" in c)
+    删除序号 = next(
+        i for i, c in enumerate(记录命令)
+        if c[-3:] == ["rm", "-f", Scrcpy控制.SCRCPY_设备端路径]
+    )
+    assert 推送序号 < 删除序号
+    assert 删除序号 == len(记录命令) - 1
 
 
 def test_scrcpy握手超时清理不留僵尸():
@@ -465,238 +466,22 @@ def test_实体机游戏内拉远视距走Scrcpy分支(monkeypatch, tmp_path):
         return True
 
     monkeypatch.setattr(Scrcpy控制, "双指拉远视距", 假scrcpy)
+    # 原生 2000×1200 平板：scrcpy 注入必须用原生尺寸，而不是虚拟 16:9 尺寸。
+    import numpy as np
+
+    原生图 = np.zeros((1200, 2000, 3), dtype=np.uint8)
+    monkeypatch.setattr(
+        设备, "获取屏幕图像cv",
+        lambda *a, **k: (设备._原生画面转虚拟16比9(原生图), 设备.记录截图尺寸(2133, 1200))[0],
+    )
     assert 设备.游戏内拉远视距(次数=2, 间隔毫秒=120) is True
     assert len(调用记录) == 1
     assert 调用记录[0]["serial"] == "R58N123456A"
-    assert (调用记录[0]["w"], 调用记录[0]["h"]) == (1920, 1080)
+    assert (调用记录[0]["w"], 调用记录[0]["h"]) == (2000, 1200)
     assert 调用记录[0]["adb环境"]["ANDROID_ADB_SERVER_PORT"] == "5038"
 
 
-# ====================================================================== 6. 16:9 临时分辨率生命周期
-def test_应用与恢复16比9临时分辨率_含幂等与atexit注册(monkeypatch, tmp_path):
-    adb文件 = _构造伪ADB文件(tmp_path)
-    真机行 = "R58N123456A device usb:1-1 product:a55x model:SM_A5560\n"
-    命令记录: list[list[str]] = []
-    注册回调: list = []
-    monkeypatch.setattr(atexit, "register", lambda fn: 注册回调.append(fn))
-
-    def 假runner(cmd, **kwargs):
-        命令记录.append(list(cmd))
-        if cmd[-2:] == ["devices", "-l"]:
-            return _完成结果(stdout="List of devices attached\n" + 真机行)
-        if "wm" in cmd and "size" in cmd:
-            return _完成结果(stdout="Physical size: 1080x2400\n")
-        if "wm" in cmd and "density" in cmd:
-            return _完成结果(stdout="Physical density: 440\n")
-        return _完成结果()
-
-    设备 = ADB设备操作类(
-        str(adb文件),
-        "R58N123456A",
-        runner=假runner,
-        自动检测路径=False,
-        允许实体设备=True,
-    )
-    assert 设备.应用16比9临时分辨率() is True
-    assert len(注册回调) == 1
-    assert any(cmd[-3:] == ["wm", "size", "1080x1920"] for cmd in 命令记录)
-    assert any(cmd[-3:] == ["wm", "density", "320"] for cmd in 命令记录)
-
-    # 重复应用幂等
-    命令数 = len(命令记录)
-    assert 设备.应用16比9临时分辨率() is True
-    assert len(命令记录) == 命令数
-
-    # 第一次恢复执行 reset
-    assert 设备.恢复原始分辨率() is True
-    assert any(cmd[-3:] == ["wm", "size", "reset"] for cmd in 命令记录)
-    assert any(cmd[-3:] == ["wm", "density", "reset"] for cmd in 命令记录)
-
-    # 第二次恢复幂等（不重复下发命令）
-    恢复后命令数 = len(命令记录)
-    assert 设备.恢复原始分辨率() is False
-    assert len(命令记录) == 恢复后命令数
-
-
-def test_恢复分辨率失败保留状态并允许后续重试(tmp_path):
-    adb文件 = _构造伪ADB文件(tmp_path)
-    真机行 = "R58N123456A device usb:1-1 product:a55x model:SM_A5560\n"
-    密度重置失败次数 = 0
-
-    def 假runner(cmd, **kwargs):
-        nonlocal 密度重置失败次数
-        if cmd[-2:] == ["devices", "-l"]:
-            return _完成结果(stdout="List of devices attached\n" + 真机行)
-        if "wm" in cmd and "size" in cmd:
-            return _完成结果(stdout="Physical size: 1080x2400\n")
-        if "wm" in cmd and "density" in cmd:
-            if cmd[-1:] == ["reset"]:
-                密度重置失败次数 += 1
-                if 密度重置失败次数 == 1:
-                    return _完成结果(stderr="恢复失败", returncode=1)
-            return _完成结果(stdout="Physical density: 440\n")
-        return _完成结果()
-
-    设备 = ADB设备操作类(
-        str(adb文件),
-        "R58N123456A",
-        runner=假runner,
-        自动检测路径=False,
-        允许实体设备=True,
-    )
-    assert 设备.应用16比9临时分辨率() is True
-
-    with pytest.raises(ADB错误):
-        设备.恢复原始分辨率()
-    assert 设备._原始分辨率状态 is not None
-
-    assert 设备.恢复原始分辨率() is True
-    assert 设备._原始分辨率状态 is None
-
-
-def test_原生16比9设备跳过覆写(tmp_path):
-    adb文件 = _构造伪ADB文件(tmp_path)
-    真机行 = "R58N123456A device usb:1-1 product:a55x model:SM_A5560\n"
-    命令记录: list[list[str]] = []
-
-    def 假runner(cmd, **kwargs):
-        命令记录.append(list(cmd))
-        if cmd[-2:] == ["devices", "-l"]:
-            return _完成结果(stdout="List of devices attached\n" + 真机行)
-        if cmd[-2:] == ["wm", "size"]:
-            return _完成结果(stdout="Physical size: 1080x1920\n")
-        if cmd[-2:] == ["wm", "density"]:
-            return _完成结果(stdout="Physical density: 420\n")
-        return _完成结果()
-
-    设备 = ADB设备操作类(
-        str(adb文件), "R58N123456A",
-        runner=假runner, 自动检测路径=False, 允许实体设备=True,
-    )
-    assert 设备.应用16比9临时分辨率() is False
-    assert not any("1080x1920" in " ".join(c) for c in 命令记录)
-
-
-def test_保留原有Override并在密度失败时自动回滚(tmp_path):
-    adb文件 = _构造伪ADB文件(tmp_path)
-    真机行 = "R58N123456A device usb:1-1 product:a55x model:SM_A5560\n"
-    命令记录: list[list[str]] = []
-
-    def 假runner(cmd, **kwargs):
-        命令记录.append(list(cmd))
-        if cmd[-2:] == ["devices", "-l"]:
-            return _完成结果(stdout="List of devices attached\n" + 真机行)
-        if cmd[-2:] == ["wm", "size"]:
-            return _完成结果(stdout="Physical size: 1080x2400\nOverride size: 900x2000\n")
-        if cmd[-2:] == ["wm", "density"]:
-            return _完成结果(stdout="Physical density: 440\nOverride density: 400\n")
-        if cmd[-3:] == ["wm", "density", "320"]:
-            return _完成结果(stderr="SecurityException", returncode=1)
-        return _完成结果()
-
-    设备 = ADB设备操作类(
-        str(adb文件), "R58N123456A",
-        runner=假runner, 自动检测路径=False, 允许实体设备=True,
-    )
-    with pytest.raises(ADB错误):
-        设备.应用16比9临时分辨率()
-    assert any(cmd[-3:] == ["wm", "size", "900x2000"] for cmd in 命令记录)
-    assert any(cmd[-3:] == ["wm", "density", "400"] for cmd in 命令记录)
-
-
 # ====================================================================== 7. 设备服务与机器人生命周期
-def test_设备服务表单持久化与一键恢复分辨率(monkeypatch, tmp_path):
-    adb文件 = _构造伪ADB文件(tmp_path)
-    db = 任务数据库(str(tmp_path / "svc.db"))
-    try:
-        服务 = 设备服务(db)
-        表单 = 连接表单(
-            adb路径=str(adb文件),
-            自动检测路径=False,
-            设备序列号="R58N123456A",
-            已确认模拟器=False,
-            允许实体设备=True,
-            自动调整16比9分辨率=False,
-        )
-        服务.保存("bot1", 表单)
-        读回 = 服务.读取表单("bot1")
-        assert 读回.允许实体设备 is True
-        assert 读回.自动调整16比9分辨率 is False
-
-        设置允许实体设备(db, "bot1", False)
-        设置自动调整16比9(db, "bot1", True)
-        读回2 = 服务.读取表单("bot1")
-        assert 读回2.允许实体设备 is False
-        assert 读回2.自动调整16比9分辨率 is True
-
-        # 未允许实体设备时拒绝操作（模拟器流程绝不发送 wm 命令）
-        with pytest.raises(ADB错误, match="允许连接实体"):
-            服务.恢复手机分辨率("bot1", 读回2)
-
-        # 允许实体设备时执行强制恢复
-        恢复调用: list[bool] = []
-        monkeypatch.setattr(ADB设备操作类, "确认在线", lambda self: ADB设备信息("R58N123456A", "device", "model:SM_A5560"))
-        monkeypatch.setattr(
-            ADB设备操作类,
-            "恢复原始分辨率",
-            lambda self, *, 强制重置=False: 恢复调用.append(强制重置) or True,
-        )
-        消息 = 服务.恢复手机分辨率("bot1", 表单)
-        assert "已恢复" in 消息
-        assert 恢复调用 == [True]
-    finally:
-        if hasattr(db, "关闭"):
-            db.关闭()
-
-
-def test_自动化机器人任务流程异常时保证恢复分辨率(monkeypatch):
-    from 线程.自动化机器人 import 自动化机器人
-
-    机器人 = object.__new__(自动化机器人)
-    机器人.机器人标志 = "test-bot"
-    机器人.停止事件 = MagicMock()
-    机器人.停止事件.is_set.return_value = False
-    机器人.继续事件 = MagicMock()
-    机器人.继续事件.is_set.return_value = True
-    机器人.停止原因 = ""
-    机器人.记录日志 = MagicMock()
-    机器人._异常退出留证 = MagicMock()
-    机器人._写入未处理异常日志 = MagicMock()
-
-    防休眠 = MagicMock()
-    机器人._获取防休眠控制器 = lambda: 防休眠
-
-    事件顺序: list[str] = []
-    假设备 = MagicMock()
-    假设备._是实体设备连接.return_value = True
-    假设备.应用16比9临时分辨率.side_effect = lambda: (事件顺序.append("apply"), True)[1]
-    假设备.恢复原始分辨率.side_effect = lambda: (事件顺序.append("restore"), True)[1]
-    机器人.设备 = 假设备
-
-    假上下文 = MagicMock()
-    假上下文.设备 = 假设备
-    假上下文.op = MagicMock()
-
-    设置 = 机器人设置(
-        ADB设备序列号="R58N123456A",
-        ADB允许实体设备=True,
-        ADB自动调整16比9分辨率=True,
-    )
-    机器人._初始化任务上下文 = lambda: (设置, 假上下文)
-
-    def 假启动模拟器(上下文):
-        obj = MagicMock()
-        obj.执行.side_effect = RuntimeError("模拟运行中异常")
-        return obj
-
-    monkeypatch.setattr("线程.自动化机器人.启动模拟器任务", 假启动模拟器)
-    monkeypatch.setattr("线程.自动化机器人.检测游戏登录状态任务", lambda ctx: MagicMock())
-
-    机器人._任务流程()
-    assert 事件顺序 == ["apply", "restore"]
-    assert "模拟运行中异常" in 机器人.停止原因
-
-
 def test_设备连接页实体手机开关默认关闭且取消二次确认回退(monkeypatch, tmp_path):
     from PySide6.QtWidgets import QApplication
     from 界面 import 页面_设备连接 as 页面模块
@@ -718,8 +503,8 @@ def test_设备连接页实体手机开关默认关闭且取消二次确认回�
         页面 = 页面模块.设备连接页(假上下文)
         页面.载入()
         assert 页面.允许实体设备.isChecked() is False
-        assert 页面.自动调整16比9.isChecked() is True
-        assert 页面.自动调整16比9.isEnabled() is False
+        assert not hasattr(页面, "自动调整16比9")
+        assert not hasattr(页面, "恢复分辨率按钮")
 
         # 用户取消二次确认 -> 自动回退为关闭
         monkeypatch.setattr(页面模块, "确认", lambda *args, **kwargs: False)
@@ -727,11 +512,10 @@ def test_设备连接页实体手机开关默认关闭且取消二次确认回�
         assert 页面.允许实体设备.isChecked() is False
         assert db.获取机器人设置("bot_ui").ADB允许实体设备 is False
 
-        # 用户确认二次确认 -> 持久化为开启并启用 16:9 开关
+        # 用户确认二次确认 -> 持久化为开启
         monkeypatch.setattr(页面模块, "确认", lambda *args, **kwargs: True)
         页面.允许实体设备.setChecked(True)
         assert 页面.允许实体设备.isChecked() is True
-        assert 页面.自动调整16比9.isEnabled() is True
         assert db.获取机器人设置("bot_ui").ADB允许实体设备 is True
     finally:
         if hasattr(db, "关闭"):
@@ -739,66 +523,6 @@ def test_设备连接页实体手机开关默认关闭且取消二次确认回�
 
 
 # ====================================================================== 8. 审查加固
-def test_一键恢复分辨率拒绝模拟器目标(monkeypatch, tmp_path):
-    adb文件 = _构造伪ADB文件(tmp_path)
-    db = 任务数据库(str(tmp_path / "svc2.db"))
-    try:
-        服务 = 设备服务(db)
-        已确认模拟器表单 = 连接表单(
-            adb路径=str(adb文件), 自动检测路径=False,
-            设备序列号="127.0.0.1:5555", 已确认模拟器=True,
-        )
-        恢复调用: list[bool] = []
-        monkeypatch.setattr(
-            ADB设备操作类, "恢复原始分辨率",
-            lambda self, *, 强制重置=False: 恢复调用.append(强制重置) or True,
-        )
-        with pytest.raises(ADB错误, match="允许连接实体"):
-            服务.恢复手机分辨率("bot1", 已确认模拟器表单)
-
-        # 即使开启了实体手机开关，目标若是本机模拟器端口也拒绝 wm reset
-        monkeypatch.setattr(
-            ADB设备操作类, "确认在线",
-            lambda self: ADB设备信息("127.0.0.1:5555", "device", "model:BlueStacks"),
-        )
-        模拟器但开关开启 = 连接表单(
-            adb路径=str(adb文件), 自动检测路径=False,
-            设备序列号="127.0.0.1:5555", 已确认模拟器=True, 允许实体设备=True,
-        )
-        with pytest.raises(ADB错误, match="不是实体"):
-            服务.恢复手机分辨率("bot1", 模拟器但开关开启)
-        assert 恢复调用 == []
-    finally:
-        if hasattr(db, "关闭"):
-            db.关闭()
-
-
-def test_接管崩溃残留的16比9覆写并在恢复时reset(monkeypatch, tmp_path):
-    adb文件 = _构造伪ADB文件(tmp_path)
-    真机行 = "R58N123456A device usb:1-1 product:a55x model:SM_A5560\n"
-    命令记录: list[list[str]] = []
-    monkeypatch.setattr(atexit, "register", lambda fn: None)
-
-    def 假runner(cmd, **kwargs):
-        命令记录.append(list(cmd))
-        if cmd[-2:] == ["devices", "-l"]:
-            return _完成结果(stdout="List of devices attached\n" + 真机行)
-        if cmd[-2:] == ["wm", "size"]:
-            return _完成结果(stdout="Physical size: 1080x2400\nOverride size: 1080x1920\n")
-        if cmd[-2:] == ["wm", "density"]:
-            return _完成结果(stdout="Physical density: 440\nOverride density: 320\n")
-        return _完成结果()
-
-    设备 = ADB设备操作类(
-        str(adb文件), "R58N123456A",
-        runner=假runner, 自动检测路径=False, 允许实体设备=True,
-    )
-    assert 设备.应用16比9临时分辨率() is True
-    assert 设备.恢复原始分辨率() is True
-    assert any(cmd[-3:] == ["wm", "size", "reset"] for cmd in 命令记录)
-    assert any(cmd[-3:] == ["wm", "density", "reset"] for cmd in 命令记录)
-
-
 def test_双指捏合中途失败发送CANCEL不补UP():
     class 半路断开会话(Scrcpy控制.Scrcpy控制会话):
         def __init__(self):
@@ -864,125 +588,20 @@ def test_已知在线设备信息优先于序列号猜测(tmp_path):
     assert 设备._是实体设备连接() is True
 
 
-def _带备份的假手机(物理="1080x2400", 覆写尺寸="900x2000", 覆写密度="400", 尺寸超时=False):
-    状态 = {"size": 覆写尺寸, "density": 覆写密度, "backup": None, "超时": 尺寸超时}
-    命令记录: list[list[str]] = []
-    真机行 = "R58N123456A device usb:1-1 product:a55x model:SM_A5560\n"
-
-    def 假runner(cmd, **kwargs):
-        命令记录.append(list(cmd))
-        if cmd[-2:] == ["devices", "-l"]:
-            return _完成结果(stdout="List of devices attached\n" + 真机行)
-        shell = cmd[cmd.index("shell") + 1:] if "shell" in cmd else []
-        if shell == ["wm", "size"]:
-            文本 = f"Physical size: {物理}\n" + (f"Override size: {状态['size']}\n" if 状态["size"] else "")
-            return _完成结果(stdout=文本)
-        if shell == ["wm", "density"]:
-            文本 = "Physical density: 440\n" + (f"Override density: {状态['density']}\n" if 状态["density"] else "")
-            return _完成结果(stdout=文本)
-        if shell[:2] == ["wm", "size"]:
-            状态["size"] = None if shell[2] == "reset" else shell[2]
-            if 状态["超时"] and shell[2] == "1080x1920":
-                状态["超时"] = False
-                raise subprocess.TimeoutExpired(cmd=cmd, timeout=8)
-            return _完成结果()
-        if shell[:2] == ["wm", "density"]:
-            状态["density"] = None if shell[2] == "reset" else shell[2]
-            return _完成结果()
-        if shell[:1] == ["echo"]:
-            状态["backup"] = shell[1]
-            return _完成结果()
-        if shell[:1] == ["cat"]:
-            return _完成结果(stdout=(状态["backup"] or "") + "\n")
-        if shell[:2] == ["rm", "-f"]:
-            状态["backup"] = None
-            return _完成结果()
-        return _完成结果()
-
-    return 状态, 命令记录, 假runner
-
-
-def test_原始覆写写到手机备份_强杀后新进程按备份精确恢复(monkeypatch, tmp_path):
-    monkeypatch.setattr(atexit, "register", lambda fn: None)
-    adb文件 = _构造伪ADB文件(tmp_path)
-    状态, 命令记录, 假runner = _带备份的假手机()
-
-    第一次 = ADB设备操作类(str(adb文件), "R58N123456A", runner=假runner, 自动检测路径=False, 允许实体设备=True)
-    assert 第一次.应用16比9临时分辨率() is True
-    assert 状态["backup"] == "coc-wm-backup size=900x2000 density=400"
-    备份序号 = next(i for i, c in enumerate(命令记录) if "echo" in c)
-    覆写序号 = next(i for i, c in enumerate(命令记录) if c[-3:] == ["wm", "size", "1080x1920"])
-    assert 备份序号 < 覆写序号
-    assert (状态["size"], 状态["density"]) == ("1080x1920", "320")
-
-    # 模拟 kill -9：第一次的实例不再恢复，新进程重新接管
-    第二次 = ADB设备操作类(str(adb文件), "R58N123456A", runner=假runner, 自动检测路径=False, 允许实体设备=True)
-    assert 第二次.应用16比9临时分辨率() is True
-    assert 第二次.恢复原始分辨率() is True
-    assert (状态["size"], 状态["density"]) == ("900x2000", "400")
-    assert 状态["backup"] is None
-
-
-def test_一键恢复无内存状态时按手机备份恢复(monkeypatch, tmp_path):
-    monkeypatch.setattr(atexit, "register", lambda fn: None)
-    adb文件 = _构造伪ADB文件(tmp_path)
-    状态, _, 假runner = _带备份的假手机()
-    状态.update(size="1080x1920", density="320", backup="coc-wm-backup size=900x2000 density=none")
-    设备 = ADB设备操作类(str(adb文件), "R58N123456A", runner=假runner, 自动检测路径=False, 允许实体设备=True)
-    assert 设备.恢复原始分辨率(强制重置=True) is True
-    assert (状态["size"], 状态["density"]) == ("900x2000", None)
-    assert 状态["backup"] is None
-
-
-def test_wm_size超时但已生效时仍会恢复(monkeypatch, tmp_path):
-    monkeypatch.setattr(atexit, "register", lambda fn: None)
-    adb文件 = _构造伪ADB文件(tmp_path)
-    状态, _, 假runner = _带备份的假手机(覆写尺寸=None, 覆写密度=None, 尺寸超时=True)
-    设备 = ADB设备操作类(str(adb文件), "R58N123456A", runner=假runner, 自动检测路径=False, 允许实体设备=True)
-    try:
-        设备.应用16比9临时分辨率()
-    except Exception:
-        pass
-    # 无论应用是否报错，最终都不能把手机留在 1080x1920
-    设备.恢复原始分辨率()
-    assert 状态["size"] is None
-    assert 状态["density"] is None
-
-
-def test_控制器运行中拒绝一键恢复分辨率(monkeypatch):
-    monkeypatch.setattr(应用控制器, "状态", property(lambda self: "运行中"))
-    控制器 = object.__new__(应用控制器)
-    控制器.实例ID = "bot1"
-    控制器.数据库 = MagicMock()
-    with pytest.raises(RuntimeError, match="请先停止"):
-        控制器.恢复手机分辨率()
-
-
-def test_scrcpy手机端jar一致时不重复推送(monkeypatch):
-    monkeypatch.setattr(Scrcpy控制, "_已部署设备", set())
+def test_scrcpy每次会话推送并在关闭时删除jar_启动失败也删除():
     记录命令: list[list[str]] = []
-    手机端sha = {"值": ""}
 
     def 假runner(cmd, **kwargs):
         记录命令.append(list(cmd))
-        if "sha256sum" in cmd:
-            return _完成结果(stdout=手机端sha["值"])
         if "push" in cmd:
-            手机端sha["值"] = f"{Scrcpy控制.SCRCPY_SERVER_SHA256}  {Scrcpy控制.SCRCPY_设备端路径}\n"
+            raise subprocess.TimeoutExpired(cmd=cmd, timeout=5)
         return _完成结果()
 
-    def 推送次数():
-        return sum(1 for c in 记录命令 if "push" in c)
-
     会话 = Scrcpy控制.Scrcpy控制会话("/mock/adb", "R58N123456A", runner=假runner)
-    会话._部署服务端(Path("/local/scrcpy-server.jar"))
-    assert 推送次数() == 1
-    会话._部署服务端(Path("/local/scrcpy-server.jar"))
-    assert 推送次数() == 1  # 进程内缓存
-
-    # 新进程（缓存清空）但手机端 jar 已一致：只校验不推送
-    Scrcpy控制._已部署设备.clear()
-    会话._部署服务端(Path("/local/scrcpy-server.jar"))
-    assert 推送次数() == 1
+    with pytest.raises(Exception):
+        会话.启动()
+    # 推送超时（可能已写入一部分）也要删除手机端文件
+    assert any(c[-3:] == ["rm", "-f", Scrcpy控制.SCRCPY_设备端路径] for c in 记录命令)
     assert "cleanup=false" in 会话.构造服务端启动命令()
     assert Scrcpy控制.SCRCPY_设备端路径 != "/data/local/tmp/scrcpy-server.jar"
+    assert not any("sha256sum" in c for c in 记录命令)

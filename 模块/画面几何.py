@@ -247,3 +247,147 @@ def 区域与主页HUD重叠(区域, 边距: int = 0, 尺寸=None) -> bool:
 
 def 点在主页HUD内(x, y, 边距: int = 6, 尺寸=None) -> bool:
     return any(点在区域内(x, y, 区域, 边距) for 区域 in 主页HUD矩形(尺寸))
+
+
+# ---------------------------------------------------------------- 实体手机原生长宽比
+#
+# 实体手机/平板绝不修改分辨率：按原生截图工作，把原生画面换算成一张与
+# 16:9 校准画面等价的“虚拟 16:9 画面”，下游 800×600 管线、模板和 HUD 坐标
+# 全部沿用 16:9 校准值；点击时再把虚拟坐标按同一函数换算回原生坐标。
+#
+# 模型：CoC 的 UI 以缩放倍率 s 渲染一块 16:9 设计区（宽 16s、高 9s），多出的
+# 屏幕（平板多出高度或宽度、长手机多出宽度）由 HUD 贴边吸收。设计区沿
+# “多出的那条轴”分三段：靠前一段贴前边缘、中段居中、靠后一段贴后边缘。
+# 合成虚拟画面时每段从原生画面对应位置整块拷贝（不缩放），因此任意虚拟
+# 像素看到的内容恰好位于 ``虚拟到原生`` 给出的原生坐标——识别与点击自洽；
+# 贴边与居中的 HUD 都落在 16:9 校准位置。多出部分为正时裁掉两条接缝，
+# 为负（原生比设计区短）时接缝处少量画面重复。
+
+缩放基准选项 = ("高度", "宽度", "最小边")
+# 实机校准（HONOR HEY-W09 2000×1200）后确定的默认值。
+默认缩放基准 = "高度"
+默认分界比例 = (0.25, 0.75)
+
+
+def _轴分段(设计长: int, 原生长: int, 分界: tuple[float, float]) -> tuple[tuple[int, int, int], ...]:
+    """返回 ((虚拟起, 虚拟止, 原生偏移), ...)；无多余长度时只有一段。"""
+    多出 = int(原生长) - int(设计长)
+    if 多出 == 0:
+        return ((0, int(设计长), 0),)
+    前, 后 = float(分界[0]), float(分界[1])
+    if not 0.0 < 前 < 后 < 1.0:
+        raise ValueError(f"分界比例非法：{分界}")
+    a = int(round(设计长 * 前))
+    b = int(round(设计长 * 后))
+    return ((0, a, 0), (a, b, int(round(多出 / 2.0))), (b, int(设计长), 多出))
+
+
+class 原生画面映射:
+    """原生截图 ↔ 虚拟 16:9 画面的分段平移映射（纯计算，不发送输入）。"""
+
+    def __init__(
+        self,
+        原生宽: int,
+        原生高: int,
+        *,
+        缩放基准: str = 默认缩放基准,
+        分界比例: tuple[float, float] = 默认分界比例,
+    ):
+        尺寸 = _规范尺寸(原生宽, 原生高)
+        if 尺寸 is None:
+            raise ValueError(f"原生尺寸非法：{原生宽}×{原生高}")
+        if 缩放基准 not in 缩放基准选项:
+            raise ValueError(f"未知缩放基准：{缩放基准}")
+        宽, 高 = 尺寸
+        self.原生宽, self.原生高 = 宽, 高
+        self.缩放基准 = 缩放基准
+        按高 = 缩放基准 == "高度" or (缩放基准 == "最小边" and 宽 / 高 >= 校准长宽比)
+        if 按高:
+            self.虚拟高 = 高
+            self.虚拟宽 = int(round(高 * 校准长宽比))
+        else:
+            self.虚拟宽 = 宽
+            self.虚拟高 = int(round(宽 / 校准长宽比))
+        self.x分段 = _轴分段(self.虚拟宽, 宽, 分界比例)
+        self.y分段 = _轴分段(self.虚拟高, 高, 分界比例)
+
+    @property
+    def 原生尺寸(self) -> tuple[int, int]:
+        return self.原生宽, self.原生高
+
+    @property
+    def 虚拟尺寸(self) -> tuple[int, int]:
+        return self.虚拟宽, self.虚拟高
+
+    @staticmethod
+    def _段偏移(分段, 值: float) -> int:
+        for 起, 止, 偏移 in 分段:
+            if 值 < 止:
+                return 偏移
+        return 分段[-1][2]
+
+    def 虚拟到原生(self, x, y) -> tuple[int, int]:
+        """虚拟 16:9 像素坐标 → 原生像素坐标（夹紧在屏幕内）。"""
+        # 先取整到虚拟像素再查段：与合成画面逐像素拷贝的取样完全一致。
+        x0, y0 = int(round(float(x))), int(round(float(y)))
+        原x = x0 + self._段偏移(self.x分段, x0)
+        原y = y0 + self._段偏移(self.y分段, y0)
+        return (
+            max(0, min(self.原生宽 - 1, 原x)),
+            max(0, min(self.原生高 - 1, 原y)),
+        )
+
+    @staticmethod
+    def _轴反算(分段, 原值: float, 原生长: int, 设计长: int) -> float:
+        候选 = [原值 - 偏移 for 起, 止, 偏移 in 分段 if 起 <= 原值 - 偏移 < 止]
+        if not 候选:
+            # 原生多出部分被裁掉的接缝：取最近的段边界。
+            候选 = [min(max(原值 - 偏移, 起), 止 - 1) for 起, 止, 偏移 in 分段]
+        比例位置 = 原值 * 设计长 / float(max(1, 原生长))
+        return min(候选, key=lambda 值: abs(值 - 比例位置))
+
+    def 原生到虚拟(self, x, y) -> tuple[int, int]:
+        """原生像素坐标 → 虚拟坐标；接缝重复区取与比例位置最近的一段。"""
+        虚x = self._轴反算(self.x分段, float(x), self.原生宽, self.虚拟宽)
+        虚y = self._轴反算(self.y分段, float(y), self.原生高, self.虚拟高)
+        return (
+            max(0, min(self.虚拟宽 - 1, int(round(虚x)))),
+            max(0, min(self.虚拟高 - 1, int(round(虚y)))),
+        )
+
+    def 合成虚拟画面(self, 图像):
+        """把原生截图按分段整块拷贝成虚拟 16:9 画面（越界部分填黑）。"""
+        import numpy as np
+
+        高, 宽 = 图像.shape[:2]
+        if (宽, 高) != (self.原生宽, self.原生高):
+            raise ValueError(f"截图尺寸 {宽}×{高} 与映射原生尺寸 {self.原生宽}×{self.原生高} 不一致")
+        if self.x分段 == ((0, 宽, 0),) and self.y分段 == ((0, 高, 0),):
+            return 图像
+        输出 = np.zeros((self.虚拟高, self.虚拟宽) + 图像.shape[2:], dtype=图像.dtype)
+        for y起, y止, y偏移 in self.y分段:
+            for x起, x止, x偏移 in self.x分段:
+                源y起, 源y止 = max(0, y起 + y偏移), min(高, y止 + y偏移)
+                源x起, 源x止 = max(0, x起 + x偏移), min(宽, x止 + x偏移)
+                if 源y止 <= 源y起 or 源x止 <= 源x起:
+                    continue
+                目y起 = 源y起 - y偏移
+                目x起 = 源x起 - x偏移
+                输出[目y起:目y起 + (源y止 - 源y起), 目x起:目x起 + (源x止 - 源x起)] = (
+                    图像[源y起:源y止, 源x起:源x止]
+                )
+        return 输出
+
+
+def 计算原生画面映射(
+    原生宽,
+    原生高,
+    *,
+    缩放基准: str = 默认缩放基准,
+    分界比例: tuple[float, float] = 默认分界比例,
+) -> "原生画面映射 | None":
+    """非 16:9 的原生画面返回映射；16:9（含容差）或非法尺寸返回 None（保持原线性映射）。"""
+    尺寸 = _规范尺寸(原生宽, 原生高)
+    if 尺寸 is None or 是16比9(*尺寸):
+        return None
+    return 原生画面映射(尺寸[0], 尺寸[1], 缩放基准=缩放基准, 分界比例=分界比例)

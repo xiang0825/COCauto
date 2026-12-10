@@ -164,7 +164,6 @@ class 应用控制器:
         "ADB设备序列号",
         "ADB已确认模拟器",
         "ADB允许实体设备",
-        "ADB自动调整16比9分辨率",
     )
 
     def 保存任务设置(self, 设置: 机器人设置) -> None:
@@ -388,14 +387,6 @@ class 应用控制器:
         )
         self._概况缓存 = (现在, 概况)
         return 概况
-
-    def 恢复手机分辨率(self) -> str:
-        """一键恢复当前绑定设备的默认分辨率与 DPI。"""
-        from 应用.设备服务 import 设备服务
-
-        if self.状态 != 状态已停止:
-            raise RuntimeError("请先停止机器人；停止时会自动恢复手机分辨率。")
-        return 设备服务(self.数据库).恢复手机分辨率(self.实例ID)
 
     def 关闭(self) -> None:
         try:
