@@ -95,6 +95,14 @@ class ADB设备信息:
                 端口 = -1
             if 16384 <= 端口 <= 16499:
                 return False
+        # USB 传输只可能是实体设备：模拟器全部走 emulator-N 或 host:port 网络连接。
+        # 型号不在品牌清单里的手机（如 HONOR ELP-NX9：product:ELP-NX9 model:ELP_NX9
+        # device:HNELPX）以前会漏判成“模拟器”，被 rc187 自动绑定后直接控制。
+        if re.search(r"(?:^|\s)usb:", 描述):
+            return True
+        if ":" not in self.序列号.strip():
+            # 既不是 emulator-N 也不是 host:port 的 serial 是 USB 硬件序列号。
+            return True
         实体标记 = ("samsung", "model:sm-", "model:sm", "pixel", "xiaomi", "redmi", "oneplus",
                     "huawei", "honor", "oppo", "vivo", "motorola", "sony", "realme")
         return any(标记 in 描述 for 标记 in 实体标记)

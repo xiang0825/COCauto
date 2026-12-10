@@ -526,10 +526,31 @@ class 线程安全YOLO检测器(ONNX推理模型):
                 type(self).最近后端说明 = f"YOLO 使用 CPU（CoreML 自检未通过：{已知[1]}）"
                 return
             _模型加载保活("创建 CoreML 会话")
-            CoreML会话 = self._创建CoreML会话(self._CoreML缓存目录(摘要))
+            缓存目录 = self._CoreML缓存目录(摘要)
+            try:
+                CoreML会话 = self._创建CoreML会话(缓存目录)
+                if 已知 is None:
+                    _模型加载保活("CoreML 一致性自检")
+                    通过, 说明 = self._一致性自检(CPU会话, CoreML会话)
+            except Exception as 首次异常:
+                if not 缓存目录:
+                    raise
+                # 编译中途被打断（退出/断电）会留下损坏的编译缓存，此后每次
+                # 运行都报 “output_features has no value …” 并永久回退 CPU。
+                # 清掉本模型的编译缓存并重新编译一次；仍失败才回退 CPU。
+                import shutil
+
+                logging.getLogger(__name__).warning(
+                    f"CoreML 首次初始化失败，清理编译缓存后重试：{首次异常}"
+                )
+                self.推理会话 = CPU会话
+                shutil.rmtree(缓存目录, ignore_errors=True)
+                _模型加载保活("重建 CoreML 编译缓存")
+                CoreML会话 = self._创建CoreML会话(self._CoreML缓存目录(摘要))
+                if 已知 is None:
+                    _模型加载保活("CoreML 一致性自检")
+                    通过, 说明 = self._一致性自检(CPU会话, CoreML会话)
             if 已知 is None:
-                _模型加载保活("CoreML 一致性自检")
-                通过, 说明 = self._一致性自检(CPU会话, CoreML会话)
                 _模型加载保活("CoreML 一致性自检完成")
                 self._CoreML自检缓存[缓存键] = (通过, 说明)
             else:
