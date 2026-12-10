@@ -1,0 +1,263 @@
+"""rc187：过夜心跳超时与停止后断连误判回归测试。
+
+留证：
+- 20261209_235911 / 20261210_000515 心跳超时：采集点击后 60+ 秒无日志；
+  第二个采集器坐标落在建筑操作栏上，误开金矿“升级至17级”确认页。
+- 20261210_001401 异常退出：用户先按停止，再在 BlueStacks 顶栏关闭模拟器。
+- robot-error.log 23:51：YOLO 单例会话被并发释放后检测抛异常。
+"""
+import queue
+import threading
+import time
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import numpy as np
+
+from 任务流程.收集资源 import 收集资源任务, 点在建筑操作栏内
+
+
+def _候选(类别, 框, 置信度=0.95):
+    return {"类别名称": 类别, "置信度": 置信度, "裁剪坐标": 框}
+
+
+class 资源收集有界循环测试(unittest.TestCase):
+    def _任务(self, 检测结果, 点击=None):
+        保活调用 = []
+        上下文 = SimpleNamespace(
+            游戏内拉远视距=Mock(),
+            脚本延时=Mock(),
+            op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=np.zeros((600, 800, 3), np.uint8))),
+            置脚本状态=Mock(),
+            页面恢复失败=False,
+            停止事件=threading.Event(),
+            保活心跳=Mock(side_effect=lambda 说明, 超时秒=60.0: 保活调用.append((说明, 超时秒))),
+            点击=点击 or Mock(return_value=True),
+        )
+        任务 = 收集资源任务.__new__(收集资源任务)
+        任务.上下文 = 上下文
+        任务.检测器 = SimpleNamespace(检测=Mock(return_value=检测结果))
+        return 任务, 保活调用
+
+    def test_每次迭代由任务线程续期心跳并在结束时写真实日志(self):
+        任务, 保活调用 = self._任务([
+            _候选("金矿", (380, 280, 420, 320)),
+            _候选("圣水采集器", (300, 200, 340, 240)),
+        ])
+        self.assertTrue(任务.执行())
+        说明列表 = [说明 for 说明, _ in 保活调用]
+        self.assertIn("资源收集：截图检测采集器", 说明列表)
+        for 类别 in 收集资源任务.采集器类别列表:
+            self.assertIn(f"资源收集：检查{类别}", 说明列表)
+        self.assertTrue(all(秒 == 60.0 for _, 秒 in 保活调用))
+        最后日志 = 任务.上下文.置脚本状态.call_args_list[-1].args[0]
+        self.assertIn("资源收集完成：本轮点击2处采集器", 最后日志)
+
+    def test_首次点击后跳过落在建筑操作栏上的候选(self):
+        # rc186 实机：第二个采集器中心落在底部“升级”按钮附近。
+        任务, _ = self._任务([
+            _候选("金矿", (380, 280, 420, 320)),
+            _候选("圣水采集器", (470, 440, 510, 480)),
+        ])
+        self.assertTrue(任务.执行())
+        任务.上下文.点击.assert_called_once()
+        self.assertEqual(任务.上下文.点击.call_args.args[:2], (400, 300))
+        日志 = " ".join(c.args[0] for c in 任务.上下文.置脚本状态.call_args_list)
+        self.assertIn("建筑操作栏", 日志)
+
+    def test_首次点击前操作栏区域仍可点击(self):
+        任务, _ = self._任务([_候选("圣水采集器", (470, 440, 510, 480))])
+        self.assertTrue(任务.执行())
+        self.assertEqual(任务.上下文.点击.call_args.args[:2], (490, 460))
+
+    def test_操作栏区域几何(self):
+        self.assertTrue(点在建筑操作栏内(490, 460))  # 升级按钮
+        self.assertTrue(点在建筑操作栏内(250, 470))  # 信息按钮
+        self.assertFalse(点在建筑操作栏内(400, 300))  # 地图中央
+        self.assertFalse(点在建筑操作栏内(100, 560))  # 左下战斗按钮（HUD 另行处理）
+
+    def test_超过总耗时预算停止后续点击(self):
+        任务, _ = self._任务([
+            _候选("金矿", (380, 280, 420, 320)),
+            _候选("圣水采集器", (300, 200, 340, 240)),
+        ])
+        时间点 = iter([0.0, 1.0, 100.0, 100.0, 100.0])
+        with patch("任务流程.收集资源.time.monotonic", side_effect=lambda: next(时间点)):
+            self.assertTrue(任务.执行())
+        任务.上下文.点击.assert_called_once()
+        日志 = " ".join(c.args[0] for c in 任务.上下文.置脚本状态.call_args_list)
+        self.assertIn("超过预算", 日志)
+
+    def test_最多点击次数有界(self):
+        任务, _ = self._任务([
+            _候选("金矿", (380, 280, 420, 320)),
+            _候选("圣水采集器", (300, 200, 340, 240)),
+            _候选("暗黑重油钻井", (500, 200, 540, 240)),
+        ])
+        任务.最多点击次数 = 2
+        self.assertTrue(任务.执行())
+        self.assertEqual(任务.上下文.点击.call_count, 2)
+
+    def test_停止后不再点击也不标记页面恢复失败(self):
+        任务, _ = self._任务([_候选("金矿", (380, 280, 420, 320))])
+        任务.上下文.停止事件.set()
+        self.assertTrue(任务.执行())
+        任务.上下文.点击.assert_not_called()
+        self.assertFalse(任务.上下文.页面恢复失败)
+
+    def test_点击被拒绝时仍停止并标记页面失败(self):
+        任务, _ = self._任务(
+            [_候选("金矿", (380, 280, 420, 320))], 点击=Mock(return_value=False)
+        )
+        self.assertFalse(任务.执行())
+        self.assertTrue(任务.上下文.页面恢复失败)
+
+
+class 资源循环步骤保活测试(unittest.TestCase):
+    def test_任务步骤保活调用上下文保活心跳(self):
+        from 线程.自动化机器人 import 自动化机器人
+
+        上下文 = SimpleNamespace(保活心跳=Mock())
+        自动化机器人._任务步骤保活(上下文, "主世界资源循环：资源识别")
+        上下文.保活心跳.assert_called_once_with("主世界资源循环：资源识别", 超时秒=60.0)
+        # 旧替身没有保活接口时安静跳过
+        自动化机器人._任务步骤保活(SimpleNamespace(), "x")
+
+    def _机器人(self, 最后日志时间差: float):
+        from 线程.自动化机器人 import 自动化机器人
+
+        机器人 = 自动化机器人.__new__(自动化机器人)
+        机器人.机器人标志 = "robot_1"
+        机器人.停止事件 = threading.Event()
+        机器人.继续事件 = threading.Event()
+        机器人.继续事件.set()
+        机器人._最近心跳续期 = None
+        机器人.心跳超时宽限秒数 = 5
+        现在 = time.time()
+        机器人.数据库 = SimpleNamespace(
+            读取最后日志=Mock(
+                return_value=SimpleNamespace(
+                    日志内容="资源收集：检测到 圣水采集器, 开始收集！",
+                    记录时间=现在 - 最后日志时间差,
+                    下次超时=现在 - 最后日志时间差 + 60.0,
+                )
+            )
+        )
+        return 机器人
+
+    def test_步骤间续期后不误判无心跳(self):
+        机器人 = self._机器人(66.0)
+        机器人.续期心跳(60.0, "主世界资源循环：资源识别")
+        超时, _ = 机器人.检查超时()
+        self.assertFalse(超时)
+
+    def test_真卡死不续期仍触发心跳超时(self):
+        机器人 = self._机器人(66.0)
+        超时, 说明 = 机器人.检查超时()
+        self.assertTrue(超时)
+        self.assertIn("超过阈值", 说明)
+
+    def test_续期本身过期后仍触发超时(self):
+        机器人 = self._机器人(200.0)
+        续期时间 = time.time() - 70.0
+        机器人._最近心跳续期 = (续期时间, 续期时间 + 60.0, "资源识别")
+        超时, 说明 = 机器人.检查超时()
+        self.assertTrue(超时)
+        self.assertIn("最近保活：资源识别", 说明)
+
+
+class 停止后模拟器关闭不误判异常退出测试(unittest.TestCase):
+    def _运行(self, 预先停止原因: str | None):
+        from 核心.核心异常们 import 图像获取失败
+        from 数据库.任务数据库 import 机器人设置
+        from 任务流程.基础任务框架 import 任务上下文
+        from 线程.自动化机器人 import 自动化机器人
+
+        机器人 = 自动化机器人.__new__(自动化机器人)
+        机器人.机器人标志 = "robot_1"
+        机器人.停止事件 = threading.Event()
+        机器人.继续事件 = threading.Event()
+        机器人.继续事件.set()
+        机器人.停止原因 = ""
+        机器人.记录日志 = Mock()
+        机器人.保存异常现场 = Mock(return_value=True)
+        设置 = 机器人设置(任务计划顺序=["night_resource"], 是否刷夜世界=True)
+        机器人.数据库 = SimpleNamespace(获取机器人设置=Mock(return_value=设置))
+
+        上下文 = 任务上下文.__new__(任务上下文)
+        上下文.机器人标志 = "robot_1"
+        上下文.数据库 = 机器人.数据库
+        上下文.消息队列 = queue.Queue()
+        上下文.停止事件 = 机器人.停止事件
+        上下文.继续事件 = 机器人.继续事件
+        上下文.内存保护标志 = threading.Event()
+        上下文.置脚本状态 = Mock()
+        上下文.释放识别模型 = Mock()
+        上下文.页面恢复失败 = False
+        上下文.发送死亡通知 = Mock()
+        上下文.op = SimpleNamespace(
+            检查主机内存预算=Mock(return_value=(True, "")),
+            安全清理=Mock(),
+        )
+
+        机器人._初始化任务上下文 = Mock(return_value=(设置, 上下文))
+        机器人._任务计划顺序 = Mock(return_value=["night_resource"])
+        机器人._同步官方账号数据 = Mock()
+        机器人._接管启动时战斗 = Mock(return_value=True)
+
+        def 截图失败(*_参数):
+            if 预先停止原因:
+                # 用户先按停止，再关闭 BlueStacks；收尾中的截图随即失败。
+                机器人.停止原因 = 预先停止原因
+                机器人.停止事件.set()
+            raise 图像获取失败(
+                "ADB 截图失败：所选设备 emulator-5554 未出现在当前 ADB 设备列表中；当前可用设备：无。"
+            )
+
+        机器人._执行任务计划项 = Mock(side_effect=截图失败)
+        with patch("线程.自动化机器人.检测游戏登录状态任务") as 检测登录, \
+                patch("线程.自动化机器人.启动模拟器任务") as 启动模拟器, \
+                patch("线程.自动化机器人.检查图像任务") as 检查图像:
+            检测登录.return_value.执行.return_value = True
+            启动模拟器.return_value.执行.return_value = True
+            检查图像.return_value.执行.return_value = True
+            机器人._任务流程()
+        return 机器人, 上下文
+
+    def test_人工停止后设备消失保留人工原因且不发死亡通知不留证(self):
+        机器人, 上下文 = self._运行("界面停止按钮")
+        self.assertEqual(机器人.停止原因, "界面停止按钮")
+        上下文.发送死亡通知.assert_not_called()
+        机器人.保存异常现场.assert_not_called()
+        日志 = " ".join(str(c.args[0]) for c in 机器人.记录日志.call_args_list)
+        self.assertIn("停止收尾期间模拟器已断开", 日志)
+
+    def test_未停止时设备消失仍按异常退出处理(self):
+        机器人, 上下文 = self._运行(None)
+        self.assertTrue(机器人.停止原因.startswith("图像获取失败"))
+        上下文.发送死亡通知.assert_called_once()
+        机器人.保存异常现场.assert_called_once()
+        self.assertEqual(机器人.保存异常现场.call_args.args[0], "异常退出")
+
+
+class YOLO会话并发释放后自愈测试(unittest.TestCase):
+    def test_会话被释放后检测自动重建CPU会话(self):
+        from 模块.检测.YOLO检测器 import 线程安全YOLO检测器
+
+        检测器 = 线程安全YOLO检测器()
+        图 = np.zeros((600, 800, 3), dtype=np.uint8)
+        检测器.检测(图)
+        # 模拟旧线程收尾时释放单例（与 释放模型 对 native 会话的处理一致）
+        with 检测器._实例锁:
+            检测器.推理会话 = None
+            检测器.输入名称 = []
+            检测器.输出名称 = []
+        结果 = 检测器.检测(图)
+        self.assertIsInstance(结果, list)
+        self.assertIsNotNone(检测器.推理会话)
+        self.assertTrue(检测器.输入名称)
+
+
+if __name__ == "__main__":
+    unittest.main()

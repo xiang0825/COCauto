@@ -642,8 +642,31 @@ class 线程安全YOLO检测器(ONNX推理模型):
             finally:
                 _性能.记录("YOLO", (time.perf_counter() - 开始) * 1000.0)
 
+    def _确保推理会话_已加锁(self) -> None:
+        """单例会话被并发释放后按 CPU 重建，并同步输入/输出名称。
+
+        rc186 robot-error.log（23:51）：旧任务线程停止超时后仍在收尾，
+        其 ``释放识别模型`` 把进程级单例的会话置空；新线程拿着同一实例
+        检测时先报 ``'NoneType' object has no attribute 'run'``，CoreML
+        回退虽重建了会话，但输入名称仍是释放后的空列表，最终抛出
+        ``Required inputs (['images']) are missing``，任务异常退出。
+        """
+        if self.推理会话 is None:
+            self.推理会话 = onnxruntime.InferenceSession(
+                self.模型路径,
+                sess_options=self._创建会话选项(),
+                providers=["CPUExecutionProvider"],
+            )
+            self.执行后端 = "CPU"
+            _性能.全局计数器.设置附加("YOLO", "后端", "CPU")
+        if not self.输入名称:
+            self.输入名称 = self.获取输入名称()
+        if not self.输出名称:
+            self.输出名称 = self.获取输出名称()
+
     def _检测_已加锁(self, 输入源):
         if True:
+            self._确保推理会话_已加锁()
             # 预处理图像
             输入张量 = self.预处理图像(输入源)
 
@@ -657,6 +680,8 @@ class 线程安全YOLO检测器(ONNX推理模型):
                 # CoreML 运行期异常（系统升级、GPU 被占用等）：立即回退 CPU，
                 # 本次用 CPU 重算；之后本进程不再尝试 CoreML。
                 self._回退CPU(f"CoreML 推理异常：{异常}")
+                self._确保推理会话_已加锁()
+                输入字典 = self.构造输入字典(输入张量)
                 原始输出 = self.推理会话.run(self.输出名称, 输入字典)[0]
 
             # 后处理
