@@ -1073,15 +1073,23 @@ class 任务计划测试(unittest.TestCase):
 
             def wait(self, _超时):
                 self.等待次数 += 1
-                return self.等待次数 > 1
+                return self.已停止 or self.等待次数 > 3
 
             def set(self):
                 self.已停止 = True
 
+        import pathlib
+        import cv2
+
+        满格帧 = cv2.imread(str(
+            pathlib.Path(__file__).resolve().parent / "fixtures" / "night_hero_charge_full_rc188.jpg"
+        ))
         任务 = 下兵.__new__(下兵)
+        # rc188：只在连续两帧 3 级满格时点击英雄卡中心（旧版盲点 42,554 点空）。
         上下文 = SimpleNamespace(
             点击=Mock(return_value=False),
             置脚本状态=Mock(),
+            op=SimpleNamespace(获取屏幕图像cv=Mock(side_effect=lambda *a, **k: 满格帧.copy())),
         )
         任务.上下文 = 上下文
         线程 = Mock()
@@ -1098,7 +1106,7 @@ class 任务计划测试(unittest.TestCase):
             事件 = 上下文.英雄技能标志
             工作函数()
 
-        上下文.点击.assert_called_once_with(42, 554)
+        上下文.点击.assert_called_once_with(80, 540)
         self.assertTrue(事件.已停止)
         self.assertTrue(any(
             "英雄技能点击被安全输入层拒绝" in 调用.args[0]

@@ -233,6 +233,9 @@ class 自动化机器人:
 
         self.继续事件 = threading.Event()
         self.停止事件 = threading.Event()
+        # 启动/停止互斥：防止“停止中”旧线程未退出时新启动清掉共享停止事件，
+        # 把旧线程“复活”成与新线程并发控制同一模拟器（rc186 双线程事故）。
+        self._启停锁 = threading.RLock()
         self.停止事件.set()  # 目前未启动线程,处于停止状态
         self.停止原因 = "未启动"
         self._最近心跳续期: tuple[float, float, str] | None = None
@@ -240,7 +243,37 @@ class 自动化机器人:
 
         self.op: ADB屏幕
 
+    def _旧任务线程仍存活(self) -> bool:
+        主线程 = getattr(self, "主线程", None)
+        try:
+            return bool(
+                主线程 is not None
+                and 主线程 is not threading.current_thread()
+                and 主线程.is_alive()
+            )
+        except Exception:
+            return False
+
     def 启动(self):
+        启停锁 = getattr(self, "_启停锁", None)
+        if 启停锁 is None:
+            启停锁 = threading.RLock()
+            self._启停锁 = 启停锁
+        if not 启停锁.acquire(timeout=0.5):
+            raise RuntimeError("任务正在停止中（等待上一轮线程退出），请稍后再开始")
+        try:
+            if self._旧任务线程仍存活():
+                if not self.停止事件.is_set():
+                    _安全控制台打印("目前线程未停止,无需再次启动")
+                    return
+                # 停止事件已置位但旧线程仍在收尾：绝不能 clear 共享停止事件，
+                # 否则旧线程会丢失停止信号并与新线程并发操作同一设备。
+                raise RuntimeError("上一轮任务线程仍在停止中，请等待其完全退出后再开始")
+            self._启动_已加锁()
+        finally:
+            启停锁.release()
+
+    def _启动_已加锁(self):
         设置 = self.数据库.获取机器人设置(self.机器人标志)
         if not self._任务计划顺序(设置):
             raise RuntimeError("没有启用任何任务；请先在任务计划中勾选要运行的任务。")
@@ -346,6 +379,16 @@ class 自动化机器人:
         """
         # 窗口关闭和主入口的 finally 都会尝试清理同一实例；保留最初
         # 的停止原因，避免后续“控制台关闭”覆盖界面停止或真实异常。
+        启停锁 = getattr(self, "_启停锁", None)
+        if 启停锁 is None:
+            启停锁 = threading.RLock()
+            self._启停锁 = 启停锁
+        # 置停止事件与等待旧线程退出全程持锁：等待期间的“开始”会被拒绝，
+        # 不会在 join 窗口内清掉停止事件把旧线程复活。
+        with 启停锁:
+            self._停止_已加锁(停止原因, 等待, 超时)
+
+    def _停止_已加锁(self, 停止原因="", 等待=True, 超时: float = 10.0):
         if self.停止事件.is_set() and self.停止原因:
             return
         self.停止原因 = (停止原因 or "外部停止").strip()
@@ -356,7 +399,7 @@ class 自动化机器人:
         self.停止事件.set()
         self.继续()  # 唤醒可能已经暂停的线程
         # 等待线程停止,如果未启动则没有主线程属性,加一层判断
-        if 等待 and hasattr(self, "主线程") and self.主线程.is_alive():
+        if 等待 and self._旧任务线程仍存活():
             try:
                 等待超时 = max(0.1, float(超时))
             except (TypeError, ValueError):
@@ -398,6 +441,10 @@ class 自动化机器人:
     @property
     def 当前状态(self) -> str:
         if self.停止事件.is_set():
+            # 停止事件置位只表示已请求停止；主线程仍在收尾时显示“停止中”，
+            # 界面与控制器据此拒绝重新开始。
+            if self._旧任务线程仍存活():
+                return "停止中"
             return "已停止"
         elif not self.继续事件.is_set():
             return "暂停中"

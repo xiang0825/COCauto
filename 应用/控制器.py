@@ -20,6 +20,7 @@ from 应用.任务计划 import 已启用任务名称
 状态运行中 = "运行中"
 状态暂停中 = "暂停中"
 状态已停止 = "已停止"
+状态停止中 = "停止中"
 
 默认实例ID = "robot_1"
 
@@ -199,6 +200,10 @@ class 应用控制器:
     def 启动(self) -> None:
         if self._实例 is None:
             raise RuntimeError("控制台尚未初始化完成")
+        if self.状态 == 状态停止中 or (
+            self.状态 == 状态已停止 and self._任务线程存活()
+        ):
+            raise RuntimeError("任务正在停止中（等待上一轮线程退出），请稍后再开始")
         if not self._清理锁.acquire(blocking=False):
             raise 日志清理中错误("正在导出并清空上次的运行日志，请几秒后再开始")
         try:
@@ -217,7 +222,7 @@ class 应用控制器:
         实例 = self._实例
         if 实例 is None:
             return
-        if self.状态 == 状态已停止:
+        if self.状态 in (状态已停止, 状态停止中):
             # 已退出的线程不能“继续”，必须重新走启动护栏。
             self.启动()
             return
@@ -248,7 +253,7 @@ class 应用控制器:
         上次, self._上次状态 = self._上次状态, 状态
         if 状态 != 状态已停止 or self._日志清理中:
             return False
-        刚停止 = 上次 in (状态运行中, 状态暂停中)
+        刚停止 = 上次 in (状态运行中, 状态暂停中, 状态停止中)
         # 上次因线程超时未退出而没清：线程真正退出后再触发一次。
         补清 = self._待清理 and not self._任务线程存活()
         if 刚停止 or 补清:

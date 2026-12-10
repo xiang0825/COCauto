@@ -237,8 +237,10 @@ class 夜世界批量下兵测试(unittest.TestCase):
         批次 = [调用.args[0] for 调用 in 上下文.鼠标.连续点击多点.call_args_list]
         self.assertEqual(len(批次), 3)
         self.assertTrue(all(len(点组) == 6 for 点组 in 批次))
-        # 同一格集中在同一方向（左侧 x=45）。
-        self.assertTrue(all(x == 45 for x, _ in 批次[0] + 批次[1]))
+        # rc188：第一格第 0 批未变灰立即换向（左侧 x=45 → 上方 y=80），
+        # 已确认的方向由英雄与第二格沿用。
+        self.assertTrue(all(x == 45 for x, _ in 批次[0]))
+        self.assertTrue(all(y == 80 for _, y in 批次[1] + 批次[2]))
         self.assertTrue(all(
             调用.kwargs["间隔毫秒"] == 40
             for 调用 in 上下文.鼠标.连续点击多点.call_args_list
@@ -247,7 +249,7 @@ class 夜世界批量下兵测试(unittest.TestCase):
         # 选第一格 → 英雄 → 英雄落点（同方向）→ 选第二格
         self.assertEqual(点击序列[0], (152, 520))
         self.assertEqual(点击序列[1], (80, 520))
-        self.assertEqual(点击序列[2][0], 45)
+        self.assertEqual(点击序列[2][1], 80)
         self.assertEqual(点击序列[3], (214, 520))
         self.assertTrue(任务._英雄已随首槽下场)
         记录 = 上下文._夜世界本场兵栏 if hasattr(上下文, "_夜世界本场兵栏") else None
@@ -277,7 +279,7 @@ class 夜世界批量下兵测试(unittest.TestCase):
         self.assertEqual(上下文.鼠标.连续点击多点.call_count, 1)
         self.assertEqual(上下文.点击.call_count, 1)
 
-    def test_兵卡不变灰时两批后换相邻方向且每格有上限(self):
+    def test_兵卡不变灰时每批后立即换向且每格有上限(self):
         上下文 = self._上下文()
         任务 = _下兵任务(上下文)
         任务._第二场可用兵卡 = Mock(return_value=[(152, 520)])
@@ -287,7 +289,10 @@ class 夜世界批量下兵测试(unittest.TestCase):
         批次 = [调用.args[0] for 调用 in 上下文.鼠标.连续点击多点.call_args_list]
         self.assertEqual(len(批次), 任务.批量下兵每槽最多批次)
         self.assertEqual({x for x, _ in 批次[0]}, {45})
-        self.assertEqual({y for _, y in 批次[2]}, {80})
+        # rc188：第 0 批未变灰即换向（旧版第 1 批仍往同一无效方向白点 6 次）。
+        self.assertNotEqual(批次[1], 批次[0])
+        self.assertEqual({y for _, y in 批次[1]}, {80})
+        self.assertEqual(len({tuple(批) for 批 in 批次}), 任务.批量下兵每槽最多批次)
 
     def test_执行时批量路径已下英雄则不再重复下英雄(self):
         上下文 = self._上下文()

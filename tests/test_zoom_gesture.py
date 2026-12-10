@@ -99,7 +99,8 @@ add device 2: /dev/input/event1
         self.assertEqual(设备.执行.call_count, 2)
         for 调用 in 设备.执行.call_args_list:
             参数 = 调用.args[0]
-            self.assertEqual(参数[:2], ["shell", "sh"])
+            self.assertEqual(参数[0], "shell")
+            self.assertTrue(参数[1].startswith("sh -c '"))
             self.assertIn("sendevent /dev/input/event2", 参数[-1])
             self.assertNotIn("keyevent", " ".join(参数))
 
