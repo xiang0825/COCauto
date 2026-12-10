@@ -393,6 +393,8 @@ class 应用控制器:
         """一键恢复当前绑定设备的默认分辨率与 DPI。"""
         from 应用.设备服务 import 设备服务
 
+        if self.状态 != 状态已停止:
+            raise RuntimeError("请先停止机器人；停止时会自动恢复手机分辨率。")
         return 设备服务(self.数据库).恢复手机分辨率(self.实例ID)
 
     def 关闭(self) -> None:
