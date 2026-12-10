@@ -749,3 +749,53 @@ class 圣水车反推飞艇命中框测试(unittest.TestCase):
         命中, 坐标, _ = 任务._圣水车反推入口(self._红白帆画面(400, 300))
         self.assertTrue(命中)
         self.assertEqual(坐标, (400, 300))
+
+
+class 战斗中奖励选择实拍回放测试(unittest.TestCase):
+    """12-10 BlueStacks Air（rc166 实测，rc188 同样存在）：战斗打到 30% 弹出“选择一项奖励！”。
+
+    输入护栏与回营等待循环共用同一个页面识别器。旧实现两帧确认后立即
+    清空状态，确认结果被其中一方拿走，另一方只看到“待确认”，3 秒后
+    误判挂起超时并停止任务。确认后弹窗仍在时，两方都应看到已确认。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.引擎 = 模板匹配引擎(图片库路径=图片库)
+
+    def tearDown(self):
+        画面几何.清除设备尺寸()
+
+    def test_奖励页确认后多个调用方都看到已确认(self):
+        from unittest.mock import patch
+
+        原图 = 宽屏样本("battle_reward_choice")
+        画面几何.记录设备尺寸(原图.shape[1], 原图.shape[0])
+        识别器 = 页面识别器(self.引擎)
+        时间点 = [10.0, 10.6, 11.0, 11.5, 12.0, 13.5, 15.0]
+        with patch("模块.检测.页面识别器._奖励候选单调时间", side_effect=时间点):
+            页面 = [
+                识别器.识别(逻辑画布(原图), 战斗中=(序号 % 2 == 1)).页面
+                for 序号 in range(len(时间点))
+            ]
+        self.assertEqual(页面[0], "战斗过渡")
+        self.assertEqual(页面[1:], ["战斗奖励选择"] * (len(时间点) - 1))
+
+    def test_奖励弹窗关闭后不再沿用已确认状态(self):
+        from unittest.mock import patch
+        from 模块.检测.页面识别器 import 页面识别结果
+
+        识别器 = 页面识别器(self.引擎)
+        识别器._识别单帧 = Mock(side_effect=[
+            页面识别结果("战斗奖励候选", None, 0.96, ("奖励选择红色横幅0.96",)),
+            页面识别结果("战斗奖励候选", None, 0.96, ("奖励选择红色横幅0.96",)),
+            页面识别结果("战斗中", None, 0.96, ("战斗倒计时0.96",)),
+            页面识别结果("战斗奖励候选", None, 0.96, ("奖励选择红色横幅0.96",)),
+        ])
+        帧 = [np.zeros((600, 800, 3), dtype=np.uint8) for _ in range(4)]
+        with patch(
+            "模块.检测.页面识别器._奖励候选单调时间",
+            side_effect=[10.0, 10.6, 11.0, 11.5],
+        ):
+            页面 = [识别器.识别(图, 战斗中=True).页面 for 图 in 帧]
+        self.assertEqual(页面, ["战斗过渡", "战斗奖励选择", "战斗中", "战斗过渡"])
