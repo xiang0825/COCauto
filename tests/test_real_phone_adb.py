@@ -605,3 +605,103 @@ def test_scrcpy每次会话推送并在关闭时删除jar_启动失败也删除(
     assert "cleanup=false" in 会话.构造服务端启动命令()
     assert Scrcpy控制.SCRCPY_设备端路径 != "/data/local/tmp/scrcpy-server.jar"
     assert not any("sha256sum" in c for c in 记录命令)
+
+
+# ====================================================================== 品牌清单外的实体手机
+HONOR行 = "AE6RUT5303001758 device usb:17825792X product:ELP-NX9 model:ELP_NX9 device:HNELPX transport_id:3\n"
+
+
+@pytest.mark.parametrize(
+    "序列号,描述,期望",
+    [
+        # 品牌清单里没有的 USB 真机：usb: 传输即判为实体手机（rc187 曾把它当模拟器自动绑定）
+        ("AE6RUT5303001758", "usb:17825792X product:ELP-NX9 model:ELP_NX9 device:HNELPX transport_id:3", True),
+        # 没有 usb: 描述的纯硬件 serial 也是 USB 实体设备
+        ("AE6RUT5303001758", "product:ELP-NX9 model:ELP_NX9", True),
+        # 模拟器：emulator-N、本机端口、模拟器标记不受影响
+        ("emulator-5554", "product:sdk_gphone model:sdk", False),
+        ("127.0.0.1:16384", "product:a55x model:SM_A5560", False),
+        ("127.0.0.1:5555", "product:ELP-NX9 model:ELP_NX9", False),
+        ("192.168.1.20:5555", "product:ELP-NX9 model:ELP_NX9", False),
+        ("ABC123", "product:bluestacks model:x", False),
+    ],
+)
+def test_USB传输与硬件序列号判为实体设备(序列号, 描述, 期望):
+    assert ADB设备信息(序列号, "device", 描述).疑似实体设备 is 期望
+
+
+def test_开关关闭时品牌清单外的USB手机绝不被绑定或控制(tmp_path):
+    adb文件 = _构造伪ADB文件(tmp_path)
+    命令记录: list[list[str]] = []
+
+    def 假runner(cmd, **kwargs):
+        命令记录.append([str(c) for c in cmd])
+        if cmd[-2:] == ["devices", "-l"]:
+            return _完成结果(stdout="List of devices attached\n" + HONOR行)
+        if "pm" in cmd and "path" in cmd:
+            return _完成结果(stdout="package:/data/app/com.supercell.clashofclans/base.apk\n")
+        if "dumpsys" in cmd:
+            return _完成结果(stdout="topResumedActivity=ActivityRecord{u0 com.supercell.clashofclans/.GameApp}\n")
+        return _完成结果()
+
+    # 自动绑定（未保存 serial）：开关关闭时没有候选
+    with pytest.raises(ADB错误, match="没有可自动绑定的模拟器"):
+        ADB设备操作类.自动选择游戏设备(str(adb文件), runner=假runner, 自动检测路径=False, 允许实体设备=False)
+    # 已保存 serial（例如旧版本误存为“已确认模拟器”）：开关关闭时拒绝截图和控制
+    设备 = ADB设备操作类(str(adb文件), "AE6RUT5303001758", runner=假runner, 自动检测路径=False,
+                      允许实体设备=False)
+    with pytest.raises(ADB错误, match="实体 Android 设备"):
+        设备.确认在线()
+    with pytest.raises(ADB错误):
+        设备.触控(100, 100)
+    assert not any("input" in c or "screencap" in c for c in 命令记录)
+    # 模拟器探测同样排除
+    结果 = 模拟器探测.检测(
+        已保存adb路径=str(adb文件), 发现=lambda: [], 端口探测=lambda _: False,
+        runner=假runner, 包含实体设备=False,
+    )
+    assert 结果.条目 == []
+
+    # 开关开启后才放行，并按实体手机处理
+    允许 = ADB设备操作类(str(adb文件), "AE6RUT5303001758", runner=假runner, 自动检测路径=False,
+                      允许实体设备=True)
+    assert 允许.确认在线().疑似实体设备 is True
+    assert 允许._是实体设备连接() is True
+
+
+def test_实体手机P3截图只探测一次并转换为sRGB(tmp_path, monkeypatch):
+    import numpy as np
+
+    monkeypatch.setattr(ADB设备操作类, "_检查主机内存预算", lambda self: None)
+    adb文件 = _构造伪ADB文件(tmp_path)
+    探测次数 = []
+
+    def 假runner(cmd, **kwargs):
+        文本 = bool(kwargs.get("text"))
+        if cmd[-2:] == ["devices", "-l"]:
+            return _完成结果(stdout="List of devices attached\n" + HONOR行)
+        if any("screencap | head" in str(c) for c in cmd):
+            探测次数.append(1)
+            out = "        2700        1224           1           2\n"
+            return _完成结果(stdout=out if 文本 else out.encode())
+        return _完成结果(stdout="" if 文本 else b"")
+
+    设备 = ADB设备操作类(str(adb文件), "AE6RUT5303001758", runner=假runner, 自动检测路径=False,
+                      允许实体设备=True)
+    原生 = np.full((1224, 2700, 3), (60, 160, 80), dtype=np.uint8)
+    一 = 设备._原生画面转虚拟16比9(原生)
+    二 = 设备._原生画面转虚拟16比9(原生)
+    assert len(探测次数) == 1 and 设备._截图色域P3 is True
+    assert 一.shape[:2] == (1224, 2176)
+    import cv2
+
+    s原 = int(cv2.cvtColor(原生[:1, :1], cv2.COLOR_BGR2HSV)[0, 0, 1])
+    s后 = int(cv2.cvtColor(一[612:613, 1088:1089], cv2.COLOR_BGR2HSV)[0, 0, 1])
+    assert s后 > s原
+    np.testing.assert_array_equal(一, 二)
+    # 模拟器不探测、不转换
+    设备2 = ADB设备操作类(str(adb文件), "emulator-5554", runner=假runner, 自动检测路径=False,
+                       允许实体设备=False)
+    图 = np.full((1080, 1920, 3), 100, dtype=np.uint8)
+    assert 设备2._原生画面转虚拟16比9(图) is 图
+    assert len(探测次数) == 1

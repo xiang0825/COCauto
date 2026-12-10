@@ -368,6 +368,7 @@ class ADB设备操作类:
         # 映射换算回原生坐标；绝不修改手机分辨率/DPI。
         self._原生画面映射 = None
         self._原生屏幕尺寸: tuple[int, int] | None = None
+        self._截图色域P3: bool | None = None
         self._截图显示ID: str | None = None
         self._截图显示ID更新时间 = 0.0
         # MuMu 转场期间 dumpsys window/display 可能短暂返回空内容。
@@ -3514,6 +3515,17 @@ class ADB设备操作类:
 
         高, 宽 = 图像.shape[:2]
         映射 = getattr(self, "_原生画面映射", None)
+        if 高 > 宽:
+            # CoC 只有横屏：竖屏帧是锁屏/桌面/通知栏等，不属于游戏画面。
+            # 不建映射（否则会合成 4800×2700 的巨型虚拟帧），原样交给页面识别
+            # 判为未知；回到横屏后按新尺寸重新建映射。
+            if self._原生屏幕尺寸 != (宽, 高):
+                self._记录截图日志(
+                    f"[实体手机] 截到竖屏画面 {宽}×{高}（锁屏/桌面/通知栏，非 CoC），不做 16:9 映射"
+                )
+            self._原生画面映射 = None
+            self._原生屏幕尺寸 = (宽, 高)
+            return 图像
         if self._原生屏幕尺寸 != (宽, 高) or (映射 is not None and 映射.原生尺寸 != (宽, 高)):
             映射 = 计算原生画面映射(宽, 高)
             self._原生画面映射 = 映射
@@ -3523,9 +3535,36 @@ class ADB设备操作类:
                     f"[实体手机] 原生画面 {宽}×{高} 非 16:9，按 {映射.缩放基准} 基准映射为虚拟 "
                     f"{映射.虚拟宽}×{映射.虚拟高}（不修改手机分辨率）"
                 )
-        if 映射 is None:
-            return 图像
-        return 映射.合成虚拟画面(图像)
+        if 映射 is not None:
+            图像 = 映射.合成虚拟画面(图像)
+        if self._截图是显示P3():
+            from 模块.画面几何 import 显示P3转sRGB
+
+            图像 = 显示P3转sRGB(图像)
+        return 图像
+
+    def _截图是显示P3(self) -> bool:
+        """实体手机截图是否为 Display P3 色域（每次连接只探测一次，失败按 sRGB）。
+
+        ``screencap`` 原始输出头为 宽、高、格式、dataspace 四个 uint32；
+        dataspace=2 表示 Display P3。只读 16 字节，不保存任何文件。
+        """
+        已知 = getattr(self, "_截图色域P3", None)
+        if 已知 is not None:
+            return 已知
+        结果 = False
+        try:
+            输出 = self.执行(["shell", "screencap | head -c 16 | od -An -tu4"], timeout=10)
+            if isinstance(输出, bytes):
+                输出 = 输出.decode("utf-8", errors="replace")
+            数值 = [int(v) for v in str(输出 or "").split()]
+            结果 = len(数值) >= 4 and 数值[3] == 2
+        except (ADB错误, ValueError):
+            结果 = False
+        self._截图色域P3 = 结果
+        if 结果:
+            self._记录截图日志("[实体手机] 截图为 Display P3 色域，已按 sRGB 转换后再识别（颜色阈值按 sRGB 校准）")
+        return 结果
 
     def 参考坐标转设备坐标(self, x: int | float, y: int | float) -> tuple[int, int]:
         """把任务参考坐标映射到实际 ADB 屏幕；实际尺寸由截图自动更新。"""
