@@ -820,6 +820,25 @@ class 自适应战斗测试(unittest.TestCase):
         self.assertTrue(all(任务.下兵点是否位于可下兵区域(上下文, 点) for 点 in 候选点))
         self.assertFalse(任务.下兵点是否位于可下兵区域(上下文, (400, 285)))
 
+    def test_长屏手机下兵点避开地图层上下黑带(self):
+        """ELP-NX9 2700×1224：参考 y<58 无地图，点击被夹到屏幕顶边，游戏拒绝下兵。"""
+        from 模块.画面几何 import 长屏画面映射
+
+        任务 = 进攻任务.__new__(进攻任务)
+        区域 = {"边界顶点": [(394, 20), (745, 293), (405, 549), (68, 278)], "边界带宽": 58.0}
+        十六比九 = SimpleNamespace(_部署区域已初始化=True, _部署红色掩码=None, 本场可下兵区域=区域)
+        长屏 = SimpleNamespace(
+            _部署区域已初始化=True, _部署红色掩码=None, 本场可下兵区域=区域,
+            op=SimpleNamespace(设备=SimpleNamespace(_原生画面映射=长屏画面映射(2700, 1224))),
+        )
+        for 点 in ((461, 51), (441, 36)):
+            self.assertTrue(任务.下兵点是否位于可下兵区域(十六比九, 点))
+            self.assertFalse(任务.下兵点是否位于可下兵区域(长屏, 点))
+        self.assertTrue(任务.下兵点是否位于可下兵区域(长屏, (529, 82)))
+        self.assertTrue(all(
+            任务.下兵点是否位于可下兵区域(长屏, 点) for 点 in 任务.生成可下兵候选点(长屏, 坐标(470, 120))
+        ))
+
     def test_下兵点不会落入兵栏或放弃按钮(self):
         任务 = 进攻任务.__new__(进攻任务)
         上下文 = SimpleNamespace(
@@ -1014,6 +1033,28 @@ class 自适应战斗测试(unittest.TestCase):
                 self.assertEqual(结果[0]["名称"], "未匹配攻城器械模板")
                 self.assertEqual(结果[0]["数量"], 期望数量)
                 self.assertEqual(结果[0]["数量已确认"], 期望确认)
+
+    def test_未匹配攻城器械底部等级6不能当成x6兵种(self):
+        """实机 rc189：攻城器械卡无 xN，底部等级 6 被读成数量，归为兵种后连点 6 次。"""
+        任务 = 进攻任务.__new__(进攻任务)
+        任务.兵栏槽位 = [("第4格", (0, 0, 10, 10))]
+        任务.取本次兵种模板列表 = lambda _上下文: ["兵种_攻城气球.bmp"]
+        任务._识别槽位文本 = lambda _图像: "|6"
+        任务._识别槽位数量 = lambda _图像, _文本: 6
+        任务._槽位最佳模板 = Mock(side_effect=[
+            ("未匹配攻城器械模板", 0.66), ("", 0.0), ("", 0.0),
+        ])
+        任务.是否为灰色图片 = lambda *_参数, **_关键字: False
+        上下文 = SimpleNamespace(
+            op=SimpleNamespace(
+                获取屏幕图像cv=lambda *_区域: np.zeros((10, 10, 3), dtype=np.uint8),
+            ),
+            置脚本状态=lambda *_a, **_k: None,
+        )
+        结果 = 任务.检查当前配兵(上下文)
+        self.assertEqual(结果[0]["类别"], "攻城器械")
+        self.assertEqual(结果[0]["数量"], 1)
+        self.assertFalse(结果[0]["数量已确认"])
 
     def test_九条雷龙模板失配时不能判成攻城器械(self):
         任务 = 进攻任务.__new__(进攻任务)

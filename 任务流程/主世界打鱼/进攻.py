@@ -1688,6 +1688,20 @@ class 进攻任务(基础任务):
             return False
         return True
 
+    @staticmethod
+    def _长屏地图层纵向范围(上下文) -> tuple[int, int] | None:
+        """长屏实体手机：地图层在参考画布中的纵向范围；16:9/模拟器返回 None。"""
+        设备 = getattr(getattr(上下文, "op", None), "设备", None)
+        映射 = getattr(设备, "_原生画面映射", None) if 设备 is not None else None
+        取范围 = getattr(映射, "地图层参考纵向范围", None)
+        if not callable(取范围):
+            return None
+        try:
+            上, 下 = 取范围()
+        except Exception:
+            return None
+        return (int(上), int(下)) if 0 < int(上) < int(下) < 600 else None
+
     def 下兵点是否位于可下兵区域(
         self,
         上下文: 任务上下文,
@@ -1708,6 +1722,9 @@ class 进攻任务(基础任务):
         # 兵栏在参考坐标约 y=493 开始；旧的 y<=500 会把下兵点落到
         # 法术卡牌上，造成“法术已用完”并把后续兵种全部锁死。
         if not (20 <= x <= 780 and 20 <= y <= self.可下兵安全底边):
+            return False
+        地图纵向 = self._长屏地图层纵向范围(上下文)
+        if 地图纵向 is not None and not (地图纵向[0] + 8 <= y <= 地图纵向[1] - 8):
             return False
         for 禁区 in (self.放弃按钮禁区, self.搜索按钮禁区):
             禁左, 禁上, 禁右, 禁下 = 禁区
@@ -2756,6 +2773,9 @@ class 进攻任务(基础任务):
             文本 = self._识别槽位文本(格子图像)
             数量 = self._识别槽位数量(格子图像, 文本)
             数量已确认 = 数量 is not None
+            # 只有上方 xN 是真实数量；下方数字可能是攻城器械/英雄等级（实机：
+            # 未匹配攻城器械卡底部等级 6 被当成 x6，归为兵种后同场连点 6 次）。
+            数量来自xN = self._槽位文本含xN(文本)
             卡牌为灰色 = self.是否为灰色图片(格子图像, 灰色比例阈值=0.85)
             兵种名称, 兵种分数 = self._槽位最佳模板(格子图像, 当前模板列表)
             英雄名称, 英雄分数 = self._槽位最佳模板(
@@ -2783,10 +2803,10 @@ class 进攻任务(基础任务):
             elif (
                 兵种名称 == "未匹配攻城器械模板"
                 and 序号 <= 5 and not 卡牌为灰色
-                and (数量 is None or 数量 <= 3)
+                and (数量 is None or 数量 <= 3 or not 数量来自xN)
             ):
                 类别, 名称, 分数 = "攻城器械", "未匹配攻城器械模板", 兵种分数
-                if not 数量 or 数量 <= 0:
+                if not 数量 or 数量 <= 0 or not 数量来自xN:
                     数量 = 1
                     数量已确认 = False
                 上下文.置脚本状态(
@@ -2829,6 +2849,7 @@ class 进攻任务(基础任务):
             if (
                 (类别 == "未知" or (类别 == "攻城器械" and 名称.startswith("未匹配")))
                 and 数量已确认
+                and 数量来自xN
                 and 识别数量 >= 4
                 and 序号 <= 5
                 and not 卡牌为灰色
@@ -3012,6 +3033,16 @@ class 进攻任务(基础任务):
             return f"{上方文本}|{下方文本}"
         except Exception:
             return ""
+
+    @staticmethod
+    def _槽位文本含xN(文本: str) -> bool:
+        """槽位 OCR 上半部是否有明确的 ``xN`` 数量（下半部数字可能是等级）。"""
+        上方文本 = str(文本 or "").partition("|")[0]
+        上方文本 = (
+            上方文本.replace("X", "x").replace("×", "x").replace("I", "1")
+            .replace("O", "0").replace("o", "0")
+        )
+        return re.search(r"x\s*\d{1,4}", 上方文本, re.IGNORECASE) is not None
 
     def _识别槽位数量(self, 格子图像: np.ndarray, 文本: str) -> int | None:
         """从上半部识别 xN，避免把兵种等级合并到数量。"""

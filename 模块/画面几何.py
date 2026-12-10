@@ -614,6 +614,19 @@ class 长屏画面映射:
             return 地x, 地y
         return max(0, min(self.虚拟宽 - 1, 居中[0])), 居中[1]
 
+    def 地图层参考纵向范围(self, 参考高: int = 600) -> tuple[int, int]:
+        """地图层在参考画布（默认 800×600 的高）中的纵向范围；上下是无地图的黑带。
+
+        ELP-NX9 2700×1224：地图层占虚拟高 118..1105 → 参考 y≈58..542。范围外
+        点击会落在原生屏幕顶/底边之外（被夹到边缘），游戏拒绝下兵。
+        """
+        上 = max(0, self._地图dy)
+        下 = min(self.虚拟高, self._地图dy + self.缩高)
+        return (
+            int(round(上 * 参考高 / float(self.虚拟高))),
+            int(round(下 * 参考高 / float(self.虚拟高))),
+        )
+
     @staticmethod
     def _hsv块(图像, 区, 偏移: int):
         import cv2
