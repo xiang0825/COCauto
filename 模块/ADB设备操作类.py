@@ -2606,7 +2606,72 @@ class ADB设备操作类:
         if self._高速截图核对失败次数 >= 3:
             截图器.关闭()
 
+    # 实体手机录屏流（screenrecord raw-frames）：首帧仍走 screencap 测速以确定
+    # 原生尺寸与映射，之后游戏内截图从 1.3–2.3 秒降到 ~0.1 秒。
+    启用录屏流截图 = True
+    录屏流冷却秒数 = 30.0
+    录屏流最多启动失败次数 = 3
+
+    def _录屏流取帧(self):
+        """实体手机：从录屏流取原生尺寸 sRGB 帧；不可用时返回 None（照常 screencap）。"""
+        if not getattr(self, "启用录屏流截图", False):
+            return None
+        try:
+            if not self._是实体设备连接():
+                return None
+        except Exception:
+            return None
+        尺寸 = getattr(self, "_原生屏幕尺寸", None)
+        if not 尺寸 or int(尺寸[1]) > int(尺寸[0]):
+            # 还没截过原生横屏帧（或当前是竖屏）：先用 screencap 建立映射。
+            return None
+        if time.monotonic() < float(getattr(self, "_录屏流冷却截止", 0.0) or 0.0):
+            return None
+        from 模块.实体手机录屏流 import 录屏流截图器, 录屏流错误
+
+        宽, 高 = int(尺寸[0]), int(尺寸[1])
+        流 = getattr(self, "_录屏流", None)
+        try:
+            if 流 is not None and ((流.原生宽, 流.原生高) != (宽, 高) or not 流.存活):
+                流.关闭()
+                流 = self._录屏流 = None
+            if 流 is None:
+                if int(getattr(self, "_录屏流启动失败次数", 0)) >= self.录屏流最多启动失败次数:
+                    return None
+                流 = 录屏流截图器(
+                    self.构造设备命令(self.adb路径, self.设备序列号, []),
+                    宽,
+                    高,
+                    环境=self._ADB子进程环境(),
+                ).启动()
+                self._录屏流 = 流
+                self._录屏流启动失败次数 = 0
+                self._记录截图日志(
+                    f"[实体手机] 已启用录屏流截图：{流.流宽}×{流.流高} 原始帧持续推送（sRGB），"
+                    "游戏内截图不再等待 screencap"
+                )
+            return 流.截图()
+        except 录屏流错误 as 异常:
+            if 流 is None or getattr(self, "_录屏流", None) is None:
+                self._录屏流启动失败次数 = int(getattr(self, "_录屏流启动失败次数", 0)) + 1
+            if "黑带" in str(异常):
+                # 竖屏锁屏/桌面：本帧走 screencap（会识别为竖屏并停用映射），流保留。
+                return None
+            if 流 is not None:
+                流.关闭()
+            self._录屏流 = None
+            self._录屏流冷却截止 = time.monotonic() + float(self.录屏流冷却秒数)
+            self._记录截图日志(f"[实体手机] 录屏流暂不可用（{异常}），{int(self.录屏流冷却秒数)}秒内改用 screencap", 警告=True)
+            return None
+
+    def 关闭录屏流(self) -> None:
+        流 = getattr(self, "_录屏流", None)
+        self._录屏流 = None
+        if 流 is not None:
+            流.关闭()
+
     def 关闭高速截图(self) -> None:
+        self.关闭录屏流()
         if self._高速截图 is not None:
             self._高速截图.关闭()
         self._高速截图 = None
@@ -3256,8 +3321,11 @@ class ADB设备操作类:
         # 当前内存状态遮蔽；通过验证后才允许创建截图缓冲。
         self._验证目标()
         最后错误 = None
-        图像 = None
-        if getattr(self, "启用截图测速", False):
+        图像 = self._录屏流取帧()
+        self._本帧来自录屏流 = 图像 is not None
+        if 图像 is not None:
+            pass
+        elif getattr(self, "启用截图测速", False):
             图像 = self._按测速通道获取完整画面()
         else:
             # MuMu 渲染器高速截图：只在已和 adb 截图核对过之后使用；拿不到
@@ -3581,7 +3649,7 @@ class ADB设备操作类:
                 )
         if 映射 is not None:
             图像 = 映射.合成虚拟画面(图像)
-        if self._截图是显示P3():
+        if not getattr(self, "_本帧来自录屏流", False) and self._截图是显示P3():
             from 模块.画面几何 import 显示P3转sRGB
 
             图像 = 显示P3转sRGB(图像)
