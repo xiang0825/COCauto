@@ -63,3 +63,38 @@ def test_模拟器或16比9设备照常收集():
     任务.上下文.op.设备 = SimpleNamespace(_是实体设备连接=lambda: False, _原生画面映射=None)
     任务.执行()
     任务.上下文.点击.assert_called()
+
+
+def test_长屏实体手机照常收集圣水车():
+    from 模块.画面几何 import 长屏画面映射
+
+    任务 = _任务()
+    任务.上下文.op.设备 = SimpleNamespace(
+        _是实体设备连接=lambda: True, _原生画面映射=长屏画面映射(2700, 1224)
+    )
+    assert 任务._实体手机非16比9画面() is False
+    任务.执行()
+    任务.上下文.点击.assert_called()
+
+
+def test_长屏实拍_船锚偏移候选落在圣水车车体附近():
+    """ELP-NX9 2700×1224 实拍：映射后船锚≈(597,275)，空圣水车车体≈(487,339)。"""
+    from pathlib import Path
+
+    import cv2
+
+    from 模块.画面几何 import 长屏画面映射
+    from 模块.检测.模板匹配器 import 模板匹配引擎
+
+    根 = Path(__file__).resolve().parents[1]
+    原生 = cv2.imread(str(根 / "tests/fixtures/real_phone_20x9/night_home_boat_empty_cart_elp_2700x1224.jpg"))
+    映射 = 长屏画面映射(2700, 1224)
+    逻辑 = cv2.resize(映射.合成虚拟画面(原生), (800, 600), interpolation=cv2.INTER_AREA)
+    任务 = _任务()
+    del 任务._查找海岸船锚点, 任务._生成圣水车候选点
+    任务.上下文.op.获取屏幕图像cv = Mock(return_value=逻辑)
+    任务.模板识别 = 模板匹配引擎(图片库路径=str(根 / "img"))
+    命中, (船x, 船y), _ = 任务._查找海岸船锚点()
+    assert 命中 and abs(船x - 597) <= 12 and abs(船y - 275) <= 12
+    候选 = 任务._生成圣水车候选点(船x, 船y)
+    assert min(((x - 487) ** 2 + (y - 339) ** 2) ** 0.5 for x, y, _ in 候选) <= 16
