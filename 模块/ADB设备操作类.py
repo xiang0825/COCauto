@@ -4,7 +4,6 @@
 """
 from __future__ import annotations
 
-import atexit
 import os
 import ctypes
 import ipaddress
@@ -16,7 +15,6 @@ import subprocess
 import sys
 import threading
 import time
-import weakref
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable
@@ -366,6 +364,10 @@ class ADB设备操作类:
         # 保留最近一次有效截图的真实宽高；_标记目标未验证() 不会清空它，
         # 避免 BlueStacks Air 等原生竖屏模拟器在重连或缓存命中后退回竖屏 wm size。
         self._最近截图尺寸: tuple[int, int] | None = None
+        # 实体手机原生长宽比映射：截图按原生尺寸合成虚拟 16:9 画面，点击按同一
+        # 映射换算回原生坐标；绝不修改手机分辨率/DPI。
+        self._原生画面映射 = None
+        self._原生屏幕尺寸: tuple[int, int] | None = None
         self._截图显示ID: str | None = None
         self._截图显示ID更新时间 = 0.0
         # MuMu 转场期间 dumpsys window/display 可能短暂返回空内容。
@@ -443,9 +445,6 @@ class ADB设备操作类:
         self._截图后端连续失败: dict[str, int] = {}
         self._截图后端冷却秒数 = 15.0
         self._测速采样帧数 = 2
-        self._原始分辨率状态: dict[str, Any] | None = None
-        self._分辨率操作锁 = threading.RLock()
-        self._分辨率恢复已注册atexit = False
         锁键 =(os.path.normcase(os.path.abspath(self.adb路径)), self.设备序列号)
         with self._设备命令锁容器锁:
             self._命令锁 = self._设备命令锁容器.setdefault(锁键, threading.RLock())
@@ -755,6 +754,7 @@ class ADB设备操作类:
     def 执行(self, 参数: Iterable[str], *, timeout: float = 10, binary: bool = False):
         参数 = list(参数)
         self._拒绝危险结束命令(参数)
+        self._拒绝实体设备系统设置命令(参数)
         命令 = self.构造设备命令(self.adb路径, self.设备序列号, 参数)
         with self._命令锁:
             当前时间 = time.monotonic()
@@ -1031,6 +1031,41 @@ class ADB设备操作类:
                     f"安全保护已拦截 ADB 结束命令：{' '.join(shell参数)}；"
                     "当前模式不会主动关闭游戏或模拟器。"
                 )
+
+    _实体设备禁止命令模式 = re.compile(
+        r"(?:^|[\s;&|(])(?:"
+        r"wm\s+(?:size|density|overscan|scaling|set-user-rotation|fixed-to-user-rotation)\s+\S"
+        r"|settings\s+(?:put|delete|reset)\b"
+        r"|cmd\s+(?:settings|window|display)\b"
+        r"|content\s+(?:insert|update|delete)\b"
+        r"|(?:pm|cmd\s+package)\s+(?:install|uninstall|disable|enable|hide|grant|revoke)\b"
+        r")",
+        re.IGNORECASE,
+    )
+
+    def _拒绝实体设备系统设置命令(self, 参数: Iterable[str]) -> None:
+        """实体手机只读：拒绝任何修改分辨率/DPI/旋转/系统设置/安装应用的 shell 命令。
+
+        实体手机是用户的个人设备，软件只允许截图、启动 CoC 与在 CoC 内输入；
+        ``wm size``/``wm density`` 等只读查询（不带参数）仍然允许。
+        """
+        if not getattr(self, "允许实体设备", False):
+            return
+        参数 = [str(项) for 项 in 参数]
+        if "shell" not in 参数:
+            return
+        try:
+            是实体设备 = self._是实体设备连接()
+        except Exception:
+            是实体设备 = True
+        if not 是实体设备:
+            return
+        shell文本 = " ".join(参数[参数.index("shell") + 1:])
+        if self._实体设备禁止命令模式.search(shell文本):
+            raise ADB错误(
+                f"安全保护已拦截实体手机系统设置命令：{shell文本}；"
+                "实体手机只允许截图、启动 CoC 和在 CoC 内操作，绝不修改分辨率、DPI 或系统设置。"
+            )
 
     @staticmethod
     def _解析BlueStacks属性输出(文本: str) -> bool:
@@ -3271,6 +3306,7 @@ class ADB设备操作类:
         if 图像 is None:
             raise 最后错误 or ADB错误("ADB 截图失败。")
         self._最近成功截图时间 = time.monotonic()
+        图像 = self._原生画面转虚拟16比9(图像)
         高, 宽 = 图像.shape[:2]
         self.记录截图尺寸(宽, 高)
         from 模块.画面几何 import 记录设备尺寸
@@ -3461,8 +3497,49 @@ class ADB设备操作类:
                 raise
         return self.取屏幕尺寸()
 
+    def _使用原生比例映射(self) -> bool:
+        """仅显式授权的实体手机按原生长宽比映射；模拟器路径完全不变。"""
+        if not getattr(self, "允许实体设备", False):
+            return False
+        try:
+            return bool(self._是实体设备连接())
+        except Exception:
+            return False
+
+    def _原生画面转虚拟16比9(self, 图像):
+        """实体手机：记录原生尺寸，非 16:9 时合成虚拟 16:9 画面；其它设备原样返回。"""
+        if not self._使用原生比例映射():
+            return 图像
+        from 模块.画面几何 import 计算原生画面映射
+
+        高, 宽 = 图像.shape[:2]
+        映射 = getattr(self, "_原生画面映射", None)
+        if self._原生屏幕尺寸 != (宽, 高) or (映射 is not None and 映射.原生尺寸 != (宽, 高)):
+            映射 = 计算原生画面映射(宽, 高)
+            self._原生画面映射 = 映射
+            self._原生屏幕尺寸 = (宽, 高)
+            if 映射 is not None:
+                self._记录截图日志(
+                    f"[实体手机] 原生画面 {宽}×{高} 非 16:9，按 {映射.缩放基准} 基准映射为虚拟 "
+                    f"{映射.虚拟宽}×{映射.虚拟高}（不修改手机分辨率）"
+                )
+        if 映射 is None:
+            return 图像
+        return 映射.合成虚拟画面(图像)
+
     def 参考坐标转设备坐标(self, x: int | float, y: int | float) -> tuple[int, int]:
         """把任务参考坐标映射到实际 ADB 屏幕；实际尺寸由截图自动更新。"""
+        if self._使用原生比例映射():
+            if self._原生屏幕尺寸 is None:
+                # 尚未拿到原生截图时先截一帧确定映射，绝不按 wm size 猜测。
+                self.获取屏幕图像cv(0, 0, 2000, 2000)
+            映射 = getattr(self, "_原生画面映射", None)
+            if 映射 is not None:
+                虚拟宽, 虚拟高 = 映射.虚拟尺寸
+                return 映射.虚拟到原生(
+                    float(x) * 虚拟宽 / self.参考宽度,
+                    float(y) * 虚拟高 / self.参考高度,
+                )
         宽度, 高度 = self._确保输入屏幕尺寸()
         设备x = round(float(x) * 宽度 / self.参考宽度)
         设备y = round(float(y) * 高度 / self.参考高度)
@@ -3706,236 +3783,6 @@ class ADB设备操作类:
         self.执行(["shell", "wm", "size", "reset"], timeout=8)
         self._屏幕尺寸 = None
         self._最近截图尺寸 = None
-
-    @staticmethod
-    def _解析WM尺寸状态(文本: str) -> dict[str, tuple[int, int] | None]:
-        物理 = None
-        覆写 = None
-        for 行 in str(文本 or "").splitlines():
-            匹配物理 = re.search(r"Physical\s+size\s*:\s*(\d+)\s*x\s*(\d+)", 行, re.IGNORECASE)
-            if 匹配物理:
-                物理 = (int(匹配物理.group(1)), int(匹配物理.group(2)))
-            匹配覆写 = re.search(r"Override\s+size\s*:\s*(\d+)\s*x\s*(\d+)", 行, re.IGNORECASE)
-            if 匹配覆写:
-                覆写 = (int(匹配覆写.group(1)), int(匹配覆写.group(2)))
-        return {"physical_size": 物理, "override_size": 覆写}
-
-    @staticmethod
-    def _解析WM密度状态(文本: str) -> dict[str, int | None]:
-        物理 = None
-        覆写 = None
-        for 行 in str(文本 or "").splitlines():
-            匹配物理 = re.search(r"Physical\s+density\s*:\s*(\d+)", 行, re.IGNORECASE)
-            if 匹配物理:
-                物理 = int(匹配物理.group(1))
-            匹配覆写 = re.search(r"Override\s+density\s*:\s*(\d+)", 行, re.IGNORECASE)
-            if 匹配覆写:
-                覆写 = int(匹配覆写.group(1))
-        return {"physical_density": 物理, "override_density": 覆写}
-
-    def _注册分辨率退出恢复(self) -> None:
-        if self._分辨率恢复已注册atexit:
-            return
-        弱引用 = weakref.ref(self)
-
-        def _退出兜底() -> None:
-            实例 = 弱引用()
-            if 实例 is not None:
-                try:
-                    实例.恢复原始分辨率()
-                except Exception:
-                    pass
-
-        atexit.register(_退出兜底)
-        self._分辨率恢复已注册atexit = True
-
-    def 应用16比9临时分辨率(
-        self,
-        目标短边: int = 1080,
-        目标长边: int = 1920,
-        目标密度: int = 320,
-    ) -> bool:
-        """为非 16:9 实体手机临时覆写 ``wm size 1080x1920`` 与 ``wm density 320``。
-
-        - 若当前分辨率已是 16:9（允许 2% 误差），不执行任何覆写并返回 False。
-        - 执行前保存原始 ``Physical/Override size & density`` 并注册 ``atexit`` 兜底恢复。
-        - 若设置密度失败，立即回滚分辨率后再抛出异常。
-        - 重复调用幂等，已应用时直接返回 True。
-        """
-        with self._分辨率操作锁:
-            self._验证目标()
-            if self._原始分辨率状态 and self._原始分辨率状态.get("已应用16比9"):
-                return True
-
-            尺寸输出 = self.执行(["shell", "wm", "size"], timeout=8)
-            if isinstance(尺寸输出, bytes):
-                尺寸输出 = 尺寸输出.decode("utf-8", errors="replace")
-            密度输出 = self.执行(["shell", "wm", "density"], timeout=8)
-            if isinstance(密度输出, bytes):
-                密度输出 = 密度输出.decode("utf-8", errors="replace")
-
-            尺寸状态 = self._解析WM尺寸状态(尺寸输出)
-            密度状态 = self._解析WM密度状态(密度输出)
-            当前尺寸 = 尺寸状态["override_size"] or 尺寸状态["physical_size"]
-            if 当前尺寸 is None:
-                raise ADB错误(f"无法解析设备当前 wm size 输出：{尺寸输出.strip() or '空'}")
-
-            宽, 高 = 当前尺寸
-            短边 = min(宽, 高)
-            长边 = max(宽, 高)
-            目标短边, 目标长边, 目标密度 = int(目标短边), int(目标长边), int(目标密度)
-            物理尺寸 = 尺寸状态["physical_size"]
-            覆写尺寸 = 尺寸状态["override_size"]
-            基础尺寸 = 物理尺寸 or 当前尺寸
-            if 基础尺寸[0] > 基础尺寸[1]:
-                目标宽, 目标高 = 目标长边, 目标短边
-            else:
-                目标宽, 目标高 = 目标短边, 目标长边
-
-            备份 = self._读取分辨率备份()
-            if 备份 is not None:
-                # 上次运行被强杀（SIGKILL/断电）来不及恢复：手机上仍留有
-                # 应用前写入的原始覆写备份。沿用备份作为恢复目标，
-                # 重新下发 16:9（幂等），停止时恢复到用户原本的覆写。
-                原始状态 = {
-                    "physical_size": 物理尺寸,
-                    "override_size": 备份["override_size"],
-                    "physical_density": 密度状态["physical_density"],
-                    "override_density": 备份["override_density"],
-                    "已应用16比9": False,
-                }
-            elif (
-                覆写尺寸 is not None
-                and (min(覆写尺寸), max(覆写尺寸)) == (目标短边, 目标长边)
-                and 密度状态["override_density"] == 目标密度
-                and 物理尺寸 is not None
-                and abs((max(物理尺寸) / float(max(1, min(物理尺寸)))) - (16.0 / 9.0)) > 0.02
-            ):
-                # 旧版本残留（没有备份文件）的 1080x1920@320：只能按 reset 恢复。
-                原始状态 = {
-                    "physical_size": 物理尺寸,
-                    "override_size": None,
-                    "physical_density": 密度状态["physical_density"],
-                    "override_density": None,
-                    "已应用16比9": False,
-                }
-            elif 短边 > 0 and abs((长边 / float(短边)) - (16.0 / 9.0)) <= 0.02:
-                return False
-            else:
-                原始状态 = {
-                    "physical_size": 物理尺寸,
-                    "override_size": 覆写尺寸,
-                    "physical_density": 密度状态["physical_density"],
-                    "override_density": 密度状态["override_density"],
-                    "已应用16比9": False,
-                }
-                # 先把原始覆写写到手机上，进程被强杀后下次启动仍能精确恢复。
-                self._写入分辨率备份(原始状态)
-
-            self._原始分辨率状态 = 原始状态
-            self._注册分辨率退出恢复()
-            # 命令发出前就标记“已应用”：wm size 超时但设备已生效时，
-            # 停止/异常路径仍会执行恢复，不会把手机留在 1080x1920。
-            原始状态["已应用16比9"] = True
-            try:
-                self.执行(["shell", "wm", "size", f"{目标宽}x{目标高}"], timeout=8)
-                self.执行(["shell", "wm", "density", str(目标密度)], timeout=8)
-            except Exception:
-                try:
-                    self.恢复原始分辨率()
-                except Exception:
-                    pass
-                raise
-
-            self._屏幕尺寸 = None
-            self._最近截图尺寸 = None
-            return True
-
-    _分辨率备份路径 = "/data/local/tmp/coc-wm-backup.txt"
-
-    @staticmethod
-    def _解析分辨率备份(文本: str) -> dict[str, Any] | None:
-        for 行 in str(文本 or "").splitlines():
-            匹配 = re.search(r"coc-wm-backup\s+size=(\d+x\d+|none)\s+density=(\d+|none)", 行)
-            if not 匹配:
-                continue
-            尺寸文本, 密度文本 = 匹配.group(1), 匹配.group(2)
-            尺寸 = None
-            if 尺寸文本 != "none":
-                宽, 高 = 尺寸文本.split("x")
-                尺寸 = (int(宽), int(高))
-            return {
-                "override_size": 尺寸,
-                "override_density": None if 密度文本 == "none" else int(密度文本),
-            }
-        return None
-
-    def _读取分辨率备份(self) -> dict[str, Any] | None:
-        try:
-            输出 = self.执行(
-                ["shell", "cat", self._分辨率备份路径, "2>/dev/null", "||", "true"],
-                timeout=8,
-            )
-        except ADB错误:
-            return None
-        if isinstance(输出, bytes):
-            输出 = 输出.decode("utf-8", errors="replace")
-        return self._解析分辨率备份(输出)
-
-    def _写入分辨率备份(self, 状态: dict[str, Any]) -> None:
-        尺寸 = 状态.get("override_size")
-        密度 = 状态.get("override_density")
-        尺寸文本 = f"{int(尺寸[0])}x{int(尺寸[1])}" if 尺寸 else "none"
-        密度文本 = str(int(密度)) if 密度 else "none"
-        self.执行(
-            ["shell", "echo", f"coc-wm-backup size={尺寸文本} density={密度文本}",
-             ">", self._分辨率备份路径],
-            timeout=8,
-        )
-
-    def _删除分辨率备份(self) -> None:
-        try:
-            self.执行(["shell", "rm", "-f", self._分辨率备份路径], timeout=8)
-        except ADB错误:
-            pass
-
-    def 恢复原始分辨率(self, *, 强制重置: bool = False) -> bool:
-        """幂等恢复设备分辨率与 DPI（用于任务结束、异常退出、atexit 或 UI 一键恢复）。
-
-        ``强制重置=True``（一键恢复按钮）在没有内存状态时也会执行：优先按手机上
-        的原始覆写备份恢复，没有备份时执行 ``wm size reset`` / ``wm density reset``。
-        """
-        with self._分辨率操作锁:
-            状态 = self._原始分辨率状态
-            if 状态 is None and not 强制重置:
-                return False
-            if 状态 is not None and not 强制重置 and not 状态.get("已应用16比9"):
-                self._原始分辨率状态 = None
-                return False
-
-            self._验证目标()
-            if 状态 is None:
-                状态 = self._读取分辨率备份() or {}
-            原覆写尺寸 = 状态.get("override_size")
-            原覆写密度 = 状态.get("override_density")
-            if 原覆写尺寸:
-                self.执行(
-                    ["shell", "wm", "size", f"{int(原覆写尺寸[0])}x{int(原覆写尺寸[1])}"],
-                    timeout=8,
-                )
-            else:
-                self.执行(["shell", "wm", "size", "reset"], timeout=8)
-
-            if 原覆写密度:
-                self.执行(["shell", "wm", "density", str(int(原覆写密度))], timeout=8)
-            else:
-                self.执行(["shell", "wm", "density", "reset"], timeout=8)
-
-            self._删除分辨率备份()
-            self._原始分辨率状态 = None
-            self._屏幕尺寸 = None
-            self._最近截图尺寸 = None
-            return True
 
     def 是否已启动(self) -> bool:
         return self.获取属性("sys.boot_completed") == "1"
@@ -4222,7 +4069,10 @@ class ADB设备操作类:
 
         if self._是实体设备连接():
             self._验证输入前台()
-            屏幕宽度, 屏幕高度 = self.取屏幕尺寸()
+            # scrcpy 注入使用原生显示坐标；虚拟 16:9 尺寸只给识别管线用。
+            if self._原生屏幕尺寸 is None:
+                self.获取屏幕图像cv(0, 0, 2000, 2000)
+            屏幕宽度, 屏幕高度 = self._原生屏幕尺寸 or self.取屏幕尺寸()
             from 模块.Scrcpy控制 import Scrcpy错误, 双指拉远视距 as scrcpy双指拉远视距
 
             try:

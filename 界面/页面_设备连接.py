@@ -90,16 +90,6 @@ class 设备连接页(页面基类):
         )
         self.允许实体设备.toggled.connect(self._允许实体设备变化)
         卡.布局.addWidget(self.允许实体设备)
-        self.自动调整16比9 = QCheckBox("实体手机运行任务时自动临时切换 16:9 分辨率（停止自动恢复）")
-        self.自动调整16比9.setChecked(True)
-        self.自动调整16比9.setEnabled(False)
-        self.自动调整16比9.toggled.connect(self._自动调整16比9变化)
-        卡.布局.addWidget(self.自动调整16比9)
-        self.恢复分辨率按钮 = QPushButton("一键恢复手机分辨率")
-        self.恢复分辨率按钮.setToolTip("立即执行 wm size reset 与 wm density reset，恢复手机默认显示比例")
-        self.恢复分辨率按钮.clicked.connect(self._恢复手机分辨率)
-        self.恢复分辨率按钮.setEnabled(False)
-        卡.布局.addLayout(横排(self.恢复分辨率按钮, None))
         return 卡
 
     def _构建高级卡(self) -> 卡片:
@@ -180,11 +170,6 @@ class 设备连接页(页面基类):
         self.允许实体设备.blockSignals(True)
         self.允许实体设备.setChecked(表单.允许实体设备)
         self.允许实体设备.blockSignals(False)
-        self.自动调整16比9.blockSignals(True)
-        self.自动调整16比9.setChecked(表单.自动调整16比9分辨率)
-        self.自动调整16比9.setEnabled(表单.允许实体设备)
-        self.恢复分辨率按钮.setEnabled(表单.允许实体设备)
-        self.自动调整16比9.blockSignals(False)
         self.设备.blockSignals(True)
         self.设备.clear()
         if 表单.设备序列号:
@@ -209,7 +194,6 @@ class 设备连接页(页面基类):
             设备序列号=self.设备.currentText().strip(),
             已确认模拟器=self.已确认.isChecked(),
             允许实体设备=self.允许实体设备.isChecked(),
-            自动调整16比9分辨率=self.自动调整16比9.isChecked(),
         )
 
     def _后台(self, 提示: str, 工作, 完成, 显示=None):
@@ -321,14 +305,12 @@ class 设备连接页(页面基类):
                 "开启后将允许通过标准 Android SDK ADB 与 scrcpy-server 控制真实 Android 手机。\n"
                 "请确认：\n"
                 "1. 已连接专用于挂机的 Android 手机并开启 USB 调试（国产机需开 USB 调试安全设置）；\n"
-                "2. 默认会在任务运行期间临时切换 16:9 分辨率并在停止/异常时自动恢复。\n\n"
+                "2. 软件按手机原生分辨率与长宽比截图、点击，绝不修改分辨率、DPI 或任何系统设置。\n\n"
                 "确认开启实体手机模式？",
             ):
                 self.允许实体设备.blockSignals(True)
                 self.允许实体设备.setChecked(False)
                 self.允许实体设备.blockSignals(False)
-                self.自动调整16比9.setEnabled(False)
-                self.恢复分辨率按钮.setEnabled(False)
                 return
         try:
             服务模块.设置允许实体设备(self.控制器.数据库, self._机器人ID, 选中)
@@ -336,31 +318,8 @@ class 设备连接页(页面基类):
             提示错误(self, "保存失败", str(异常))
             self._刷新当前连接()
             return
-        self.自动调整16比9.setEnabled(bool(选中))
-        self.恢复分辨率按钮.setEnabled(bool(选中))
         self._刷新当前连接()
         self.上下文.记录操作(f"{'开启' if 选中 else '关闭'}实体 Android 手机控制")
-
-    def _自动调整16比9变化(self, 选中):
-        try:
-            服务模块.设置自动调整16比9(self.控制器.数据库, self._机器人ID, 选中)
-        except Exception as 异常:
-            提示错误(self, "保存失败", str(异常))
-
-    def _恢复手机分辨率(self):
-        from 应用.控制器 import 状态已停止
-
-        if str(getattr(self.控制器, "状态", 状态已停止)) != 状态已停止:
-            # 任务运行中重置分辨率会让画面变回非 16:9，而机器人仍在按 16:9 坐标操作。
-            提示错误(self, "任务运行中", "请先停止机器人；停止时会自动恢复手机分辨率。")
-            return
-        表单 = self._表单()
-        机器人ID = self._机器人ID
-        self._后台(
-            "正在恢复手机默认分辨率…",
-            lambda: self._服务.恢复手机分辨率(机器人ID, 表单),
-            self.状态.setText,
-        )
 
     def _重启ADB(self):
         路径 = self._检测adb or self.adb路径.text().strip()
