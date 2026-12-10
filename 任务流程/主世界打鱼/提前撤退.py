@@ -160,7 +160,7 @@ def 适用本场(上下文) -> tuple[bool, str]:
     try:
         from 任务流程.军队配置.阵容预设 import 生效玩法
 
-        自动配兵, 玩法 = 生效玩法(设置)
+        自动配兵, 玩法 = 生效玩法(设置, 上下文)
     except Exception:
         自动配兵, 玩法 = False, ""
     if 自动配兵 and 玩法 not in {"资源优先", "快速速刷"}:

@@ -930,11 +930,11 @@ class 辅助函数测试(unittest.TestCase):
 
     def test_旧配置把部落竞赛插到主世界刷资源之前(self):
         self.assertEqual(
-            规范化任务计划顺序(["wall", "main_resource", "night_resource"])[:3],
-            ["wall", "event", "main_resource"],
+            规范化任务计划顺序(["wall", "main_resource", "night_resource"])[:4],
+            ["wall", "event", "main_star_bonus", "main_resource"],
         )
         self.assertEqual(规范化任务计划顺序(["night_resource"])[0], "night_resource")
-        self.assertEqual(机器人设置().任务计划顺序[:2], ["event", "main_resource"])
+        self.assertEqual(机器人设置().任务计划顺序[:3], ["event", "main_star_bonus", "main_resource"])
         self.assertFalse(机器人设置().是否部落竞赛接任务)
         self.assertEqual(机器人设置().部落竞赛个人积分上限, 0)
         self.assertEqual(机器人设置(部落竞赛任务白名单=["掠夺黑油", "瞎写"]).部落竞赛任务白名单, ["掠夺黑油"])

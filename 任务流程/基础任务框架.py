@@ -646,7 +646,7 @@ class 任务上下文:
         except Exception:
             return None
 
-    def _战斗奖励OCR(self, 区域) -> list:
+    def 局部OCR(self, 区域) -> list:
         """任务上下文自己的局部 OCR（执行OCR识别 属于任务类，不在上下文上）。"""
         x1, y1, x2, y2 = 区域
         图像 = self.op.获取屏幕图像cv(x1, y1, x2, y2)
@@ -671,7 +671,7 @@ class 任务上下文:
 
         左, 上, _右, _下 = 奖励.OCR区域
         try:
-            OCR结果 = self._战斗奖励OCR(奖励.OCR区域)
+            OCR结果 = self.局部OCR(奖励.OCR区域)
         except Exception as 异常:
             self.置脚本状态(f"战斗奖励卡片 OCR 失败，保持阻断：{异常}")
             return False
@@ -708,7 +708,7 @@ class 任务上下文:
                 self._战斗奖励选择尝试次数 = 0
                 return True
         try:
-            复核 = self._战斗奖励OCR(奖励.标题区域)
+            复核 = self.局部OCR(奖励.标题区域)
         except Exception:
             复核 = None
         if 复核 is not None and not 奖励.标题确认(复核, 奖励.标题区域[:2]):
