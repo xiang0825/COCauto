@@ -259,5 +259,105 @@ class YOLO会话并发释放后自愈测试(unittest.TestCase):
         self.assertTrue(检测器.输入名称)
 
 
+def _CoreML可测() -> bool:
+    import platform
+    import sys
+
+    if sys.platform != "darwin" or platform.machine() != "arm64":
+        return False
+    try:
+        import onnxruntime
+
+        return "CoreMLExecutionProvider" in onnxruntime.get_available_providers()
+    except Exception:
+        return False
+
+
+@unittest.skipUnless(_CoreML可测(), "CoreML 仅 macOS arm64 且 onnxruntime 提供 CoreML EP")
+class CoreML自检不被会话释放竞态污染测试(unittest.TestCase):
+    """rc186 实机日志：“CoreML 自检未通过：CoreML 推理异常：'NoneType' object has no attribute 'run'”。"""
+
+    def setUp(self):
+        import os
+
+        from 模块.检测.YOLO检测器.yolo import 线程安全YOLO检测器
+
+        self.类 = 线程安全YOLO检测器
+        self.类._CoreML自检缓存.clear()
+        for 实例 in list(self.类._实例字典.values()):
+            实例.释放模型()
+        self.环境 = patch.dict(os.environ, {"COCAUTO_YOLO_EP": ""})
+        self.环境.start()
+
+    def tearDown(self):
+        self.环境.stop()
+        for 实例 in list(self.类._实例字典.values()):
+            实例.释放模型()
+        self.类._CoreML自检缓存.clear()
+
+    def _图(self):
+        import cv2
+
+        路径 = self.类.自检帧路径列表()[0]
+        return cv2.imdecode(np.fromfile(str(路径), dtype=np.uint8), cv2.IMREAD_COLOR)
+
+    def test_一致性自检通过并启用CoreML(self):
+        检测器 = self.类()
+        self.assertEqual(检测器.执行后端, "CoreML", self.类.最近后端说明)
+        self.assertIn("自检", self.类.最近后端说明)
+        self.assertNotIn("未通过", self.类.最近后端说明)
+
+    def test_旧线程释放单例后新线程检测恢复CoreML且不写失败缓存(self):
+        检测器 = self.类()
+        self.assertEqual(检测器.执行后端, "CoreML")
+        图 = self._图()
+        期望 = 检测器.检测(图)
+        # 旧任务线程收尾：上下文.释放识别模型() -> 单例 释放模型()
+        检测器.释放模型()
+        self.assertIsNone(检测器.推理会话)
+        结果 = 检测器.检测(图)
+        self.assertTrue(self.类.比较检测结果(期望, 结果)[0])
+        self.assertEqual(检测器.执行后端, "CoreML")
+        self.assertTrue(all(通过 for 通过, _ in self.类._CoreML自检缓存.values()))
+        # 之后新构造仍走 CoreML，不再出现 NoneType 自检失败说明
+        self.类()
+        self.assertEqual(检测器.执行后端, "CoreML")
+        self.assertNotIn("NoneType", self.类.最近后端说明)
+
+    def test_真实CoreML运行异常仍回退CPU并记入缓存(self):
+        from unittest.mock import Mock as _Mock
+
+        检测器 = self.类()
+        self.assertEqual(检测器.执行后端, "CoreML")
+        图 = self._图()
+        期望 = 检测器.检测(图)
+        坏会话 = _Mock()
+        坏会话.run.side_effect = RuntimeError("模拟 CoreML 失败")
+        检测器.推理会话 = 坏会话
+        结果 = 检测器.检测(图)
+        self.assertEqual(检测器.执行后端, "CPU")
+        self.assertTrue(self.类.比较检测结果(期望, 结果)[0])
+        self.assertTrue(any(not 通过 for 通过, _ in self.类._CoreML自检缓存.values()))
+
+
+class 回退CPU缓存开关测试(unittest.TestCase):
+    def test_会话已释放的回退不写自检失败缓存(self):
+        from 模块.检测.YOLO检测器 import 线程安全YOLO检测器
+
+        检测器 = 线程安全YOLO检测器()
+        备份 = dict(type(检测器)._CoreML自检缓存)
+        try:
+            type(检测器)._CoreML自检缓存.clear()
+            with 检测器._实例锁:
+                检测器._回退CPU("CoreML 推理异常：'NoneType' object has no attribute 'run'", 记入自检缓存=False)
+            self.assertEqual(type(检测器)._CoreML自检缓存, {})
+            self.assertEqual(检测器.执行后端, "CPU")
+            self.assertTrue(检测器.输入名称)
+        finally:
+            type(检测器)._CoreML自检缓存.clear()
+            type(检测器)._CoreML自检缓存.update(备份)
+            检测器.释放模型()
+
+
 if __name__ == "__main__":
     unittest.main()
