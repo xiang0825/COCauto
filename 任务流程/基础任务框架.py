@@ -532,6 +532,18 @@ class 任务上下文:
         """延迟创建并复用默认 YOLO 检测器。"""
         if getattr(self, "_内存保护已触发", False):
             raise MemoryError("内存保护已触发，禁止重新加载 YOLO 模型")
+        # 首次构造或单例被释放后的自愈重建会在本线程内执行 CoreML 编译与
+        # 一致性自检；登记本线程的保活回调，让这些步骤续期心跳。
+        try:
+            from 模块.检测.YOLO检测器.yolo import 设置线程保活回调
+
+            保活 = getattr(self, "保活心跳", None)
+            if callable(保活):
+                设置线程保活回调(
+                    lambda 说明, 超时秒, _保活=保活: _保活(说明, 超时秒=超时秒)
+                )
+        except Exception:
+            pass
         检测器 = getattr(self, "_共享YOLO检测器", None)
         if 检测器 is None:
             # 与 OCR 一样，检测器只在实际执行目标检测任务时载入。

@@ -77,27 +77,89 @@ class 资源收集有界循环测试(unittest.TestCase):
         self.assertFalse(点在建筑操作栏内(400, 300))  # 地图中央
         self.assertFalse(点在建筑操作栏内(100, 560))  # 左下战斗按钮（HUD 另行处理）
 
-    def test_超过总耗时预算停止后续点击(self):
-        任务, _ = self._任务([
+    def _时钟任务(self, 检测结果, 拉远耗时=0.0, 点击耗时=0.0):
+        时钟 = {"t": 0.0}
+        任务, _ = self._任务(检测结果)
+
+        def 拉远(*_a, **_k):
+            时钟["t"] += 拉远耗时
+
+        def 点击(*_a, **_k):
+            时钟["t"] += 点击耗时
+            return True
+
+        任务.上下文.游戏内拉远视距 = Mock(side_effect=拉远)
+        任务.上下文.点击 = Mock(side_effect=点击)
+        return 任务, 时钟
+
+    def test_拉远与首次检测耗时不计入点击预算(self):
+        # 高负载：拉远+检测耗时 60 秒（超过 45 秒点击预算），仍应正常点击
+        任务, 时钟 = self._时钟任务([
             _候选("金矿", (380, 280, 420, 320)),
             _候选("圣水采集器", (300, 200, 340, 240)),
-        ])
-        时间点 = iter([0.0, 1.0, 100.0, 100.0, 100.0])
-        with patch("任务流程.收集资源.time.monotonic", side_effect=lambda: next(时间点)):
+        ], 拉远耗时=60.0, 点击耗时=10.0)
+        with patch("任务流程.收集资源.time.monotonic", side_effect=lambda: 时钟["t"]):
             self.assertTrue(任务.执行())
-        任务.上下文.点击.assert_called_once()
-        日志 = " ".join(c.args[0] for c in 任务.上下文.置脚本状态.call_args_list)
-        self.assertIn("超过预算", 日志)
+        self.assertEqual(任务.上下文.点击.call_count, 2)
 
-    def test_最多点击次数有界(self):
-        任务, _ = self._任务([
+    def test_首次点击后超过点击阶段预算停止后续点击(self):
+        任务, 时钟 = self._时钟任务([
+            _候选("金矿", (380, 280, 420, 320)),
+            _候选("圣水采集器", (300, 200, 340, 240)),
+        ], 点击耗时=50.0)
+        with patch("任务流程.收集资源.time.monotonic", side_effect=lambda: 时钟["t"]):
+            self.assertTrue(任务.执行())
+        # 首次点击计时从点击完成后开始；第二次点击前若点击阶段未超 45 秒仍允许
+        self.assertEqual(任务.上下文.点击.call_count, 2)
+
+        任务2, 时钟2 = self._时钟任务([
             _候选("金矿", (380, 280, 420, 320)),
             _候选("圣水采集器", (300, 200, 340, 240)),
             _候选("暗黑重油钻井", (500, 200, 540, 240)),
+        ], 点击耗时=50.0)
+        with patch("任务流程.收集资源.time.monotonic", side_effect=lambda: 时钟2["t"]):
+            self.assertTrue(任务2.执行())
+        # 第二次点击用掉 50 秒 > 45 秒预算，第三类留到下一轮
+        self.assertEqual(任务2.上下文.点击.call_count, 2)
+        日志 = " ".join(c.args[0] for c in 任务2.上下文.置脚本状态.call_args_list)
+        self.assertIn("超过预算", 日志)
+
+    def test_整轮安全上限仍然有界(self):
+        任务, 时钟 = self._时钟任务([
+            _候选("金矿", (380, 280, 420, 320)),
+        ], 拉远耗时=500.0)
+        with patch("任务流程.收集资源.time.monotonic", side_effect=lambda: 时钟["t"]):
+            self.assertTrue(任务.执行())
+        任务.上下文.点击.assert_not_called()
+
+    def test_每类每轮最多点击一处且总点击数不超过类别数(self):
+        任务, _ = self._任务([
+            _候选("金矿", (380, 280, 420, 320)),
+            _候选("金矿", (300, 300, 340, 340)),
+            _候选("圣水采集器", (300, 200, 340, 240)),
+            _候选("暗黑重油钻井", (500, 200, 540, 240)),
         ])
-        任务.最多点击次数 = 2
         self.assertTrue(任务.执行())
-        self.assertEqual(任务.上下文.点击.call_count, 2)
+        self.assertEqual(任务.上下文.点击.call_count, 3)
+
+    def test_类别顺序逐轮轮换使操作栏内类别也能轮到第一(self):
+        # 圣水采集器全部位于操作栏区域：固定顺序下永远在金矿之后被跳过
+        检测 = [
+            _候选("金矿", (380, 280, 420, 320)),
+            _候选("圣水采集器", (470, 440, 510, 480)),
+        ]
+        上下文 = None
+        首点列表 = []
+        for _ in range(3):
+            任务, _保活 = self._任务(检测)
+            if 上下文 is not None:
+                任务.上下文._资源收集轮次 = 上下文._资源收集轮次
+            self.assertTrue(任务.执行())
+            首点列表.append(任务.上下文.点击.call_args_list[0].args[:2])
+            上下文 = 任务.上下文
+        self.assertEqual(首点列表[0], (400, 300))  # 第1轮：金矿起点
+        self.assertEqual(首点列表[1], (490, 460))  # 第2轮：圣水采集器起点，在操作栏出现前点击
+        self.assertEqual(上下文._资源收集轮次, 3)
 
     def test_停止后不再点击也不标记页面恢复失败(self):
         任务, _ = self._任务([_候选("金矿", (380, 280, 420, 320))])
@@ -357,6 +419,86 @@ class 回退CPU缓存开关测试(unittest.TestCase):
             type(检测器)._CoreML自检缓存.clear()
             type(检测器)._CoreML自检缓存.update(备份)
             检测器.释放模型()
+
+
+class YOLO模型加载保活测试(unittest.TestCase):
+    def tearDown(self):
+        from 模块.检测.YOLO检测器 import yolo
+
+        yolo.设置线程保活回调(None)
+
+    def test_会话重建各步骤续期当前线程心跳(self):
+        from 模块.检测.YOLO检测器 import yolo
+
+        调用 = []
+        yolo.设置线程保活回调(lambda 说明, 超时秒: 调用.append((说明, 超时秒)))
+        检测器 = yolo.线程安全YOLO检测器()
+        with 检测器._实例锁:
+            检测器.推理会话 = None
+            检测器.输入名称 = []
+            检测器.输出名称 = []
+        检测器.检测(np.zeros((600, 800, 3), dtype=np.uint8))
+        说明 = [项[0] for 项 in 调用]
+        self.assertIn("YOLO 模型加载：重建 CPU 会话", 说明)
+        self.assertIn("YOLO 模型加载：会话重建完成", 说明)
+        self.assertTrue(all(秒 == yolo.模型加载保活秒 for _, 秒 in 调用))
+
+    def test_回调只对登记线程生效(self):
+        from 模块.检测.YOLO检测器 import yolo
+
+        调用 = []
+        yolo.设置线程保活回调(lambda 说明, 超时秒: 调用.append(说明))
+        其它线程 = threading.Thread(target=lambda: yolo._模型加载保活("x"))
+        其它线程.start(); 其它线程.join()
+        self.assertEqual(调用, [])
+        yolo._模型加载保活("y")
+        self.assertEqual(调用, ["YOLO 模型加载：y"])
+
+    def test_回调异常不影响加载(self):
+        from 模块.检测.YOLO检测器 import yolo
+
+        yolo.设置线程保活回调(Mock(side_effect=RuntimeError("坏回调")))
+        yolo._模型加载保活("z")  # 不抛出
+
+    def test_任务上下文获取检测器时登记保活回调(self):
+        from 模块.检测.YOLO检测器 import yolo
+        from 任务流程.基础任务框架 import 任务上下文
+
+        上下文 = 任务上下文.__new__(任务上下文)
+        上下文.保活心跳 = Mock()
+        上下文._共享YOLO检测器 = object()
+        上下文.标记模型使用 = Mock()
+        上下文.获取YOLO检测器()
+        yolo._模型加载保活("CoreML 一致性自检")
+        上下文.保活心跳.assert_called_once_with(
+            "YOLO 模型加载：CoreML 一致性自检", 超时秒=yolo.模型加载保活秒
+        )
+
+
+@unittest.skipUnless(_CoreML可测(), "CoreML 仅 macOS arm64")
+class CoreML自检续期心跳测试(unittest.TestCase):
+    def test_首次构造的CoreML编译与自检续期心跳(self):
+        import os
+
+        from 模块.检测.YOLO检测器 import yolo
+
+        类 = yolo.线程安全YOLO检测器
+        类._CoreML自检缓存.clear()
+        for 实例 in list(类._实例字典.values()):
+            实例.释放模型()
+        调用 = []
+        yolo.设置线程保活回调(lambda 说明, 超时秒: 调用.append(说明))
+        try:
+            with patch.dict(os.environ, {"COCAUTO_YOLO_EP": ""}):
+                检测器 = 类()
+            self.assertEqual(检测器.执行后端, "CoreML")
+            self.assertIn("YOLO 模型加载：CoreML 一致性自检", 调用)
+            self.assertIn("YOLO 模型加载：CoreML 一致性自检完成", 调用)
+        finally:
+            yolo.设置线程保活回调(None)
+            for 实例 in list(类._实例字典.values()):
+                实例.释放模型()
+            类._CoreML自检缓存.clear()
 
 
 if __name__ == "__main__":

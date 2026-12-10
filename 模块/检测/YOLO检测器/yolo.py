@@ -325,6 +325,29 @@ class YOLO检测器(ONNX推理模型):
         return 最终结果
 
 
+# 模型加载/CoreML 编译与一致性自检可能在任务线程的一次 检测() 调用里
+# 耗时数十秒。检测器是进程级单例、多线程共享，因此保活回调按线程登记：
+# 只续期当前正在推进加载步骤的那个任务线程的心跳。若某一步真正卡死，
+# 回调不会再被调用，监控中心仍按续期窗口判定超时。
+_线程保活 = threading.local()
+模型加载保活秒 = 120.0
+
+
+def 设置线程保活回调(回调) -> None:
+    """为当前线程登记保活回调（签名：回调(说明: str, 超时秒: float)）；None 取消。"""
+    _线程保活.回调 = 回调 if callable(回调) else None
+
+
+def _模型加载保活(说明: str) -> None:
+    回调 = getattr(_线程保活, "回调", None)
+    if not callable(回调):
+        return
+    try:
+        回调(f"YOLO 模型加载：{说明}", 模型加载保活秒)
+    except Exception:
+        pass
+
+
 class 线程安全YOLO检测器(ONNX推理模型):
     """YOLO目标检测器（线程安全的单例模式）"""
 
@@ -502,9 +525,12 @@ class 线程安全YOLO检测器(ONNX推理模型):
             if 已知 is not None and not 已知[0]:
                 type(self).最近后端说明 = f"YOLO 使用 CPU（CoreML 自检未通过：{已知[1]}）"
                 return
+            _模型加载保活("创建 CoreML 会话")
             CoreML会话 = self._创建CoreML会话(self._CoreML缓存目录(摘要))
             if 已知 is None:
+                _模型加载保活("CoreML 一致性自检")
                 通过, 说明 = self._一致性自检(CPU会话, CoreML会话)
+                _模型加载保活("CoreML 一致性自检完成")
                 self._CoreML自检缓存[缓存键] = (通过, 说明)
             else:
                 通过, 说明 = 已知
@@ -657,6 +683,7 @@ class 线程安全YOLO检测器(ONNX推理模型):
         自检缓存）尝试恢复 CoreML；CoreML 不可用时保持 CPU。
         """
         if self.推理会话 is None:
+            _模型加载保活("重建 CPU 会话")
             self.推理会话 = onnxruntime.InferenceSession(
                 self.模型路径,
                 sess_options=self._创建会话选项(),
@@ -669,6 +696,7 @@ class 线程安全YOLO检测器(ONNX推理模型):
                 self._尝试启用CoreML()
             except Exception:
                 pass
+            _模型加载保活("会话重建完成")
             _性能.全局计数器.设置附加("YOLO", "后端", self.执行后端)
         if not self.输入名称:
             self.输入名称 = self.获取输入名称()
