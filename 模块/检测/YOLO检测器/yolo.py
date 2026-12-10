@@ -523,7 +523,7 @@ class 线程安全YOLO检测器(ONNX推理模型):
             type(self).最近后端说明 = f"YOLO 使用 CPU（CoreML 初始化失败：{异常}）"
             logging.getLogger(__name__).warning(type(self).最近后端说明)
 
-    def _回退CPU(self, 原因: str) -> None:
+    def _回退CPU(self, 原因: str, 记入自检缓存: bool = True) -> None:
         """运行期 CoreML 异常：重建 CPU 会话并在本进程内不再尝试 CoreML。"""
         self.推理会话 = onnxruntime.InferenceSession(
             self.模型路径,
@@ -531,10 +531,13 @@ class 线程安全YOLO检测器(ONNX推理模型):
             providers=["CPUExecutionProvider"],
         )
         self.执行后端 = "CPU"
-        try:
-            self._CoreML自检缓存[(self.模型路径, self._模型摘要(self.模型路径))] = (False, 原因)
-        except Exception:
-            pass
+        self.输入名称 = self.获取输入名称()
+        self.输出名称 = self.获取输出名称()
+        if 记入自检缓存:
+            try:
+                self._CoreML自检缓存[(self.模型路径, self._模型摘要(self.模型路径))] = (False, 原因)
+            except Exception:
+                pass
         type(self).最近后端说明 = f"YOLO 已回退 CPU（{原因}）"
         _性能.全局计数器.设置附加("YOLO", "后端", "CPU")
         logging.getLogger(__name__).warning(type(self).最近后端说明)
@@ -643,13 +646,15 @@ class 线程安全YOLO检测器(ONNX推理模型):
                 _性能.记录("YOLO", (time.perf_counter() - 开始) * 1000.0)
 
     def _确保推理会话_已加锁(self) -> None:
-        """单例会话被并发释放后按 CPU 重建，并同步输入/输出名称。
+        """单例会话被并发释放后重建，并同步输入/输出名称。
 
         rc186 robot-error.log（23:51）：旧任务线程停止超时后仍在收尾，
         其 ``释放识别模型`` 把进程级单例的会话置空；新线程拿着同一实例
-        检测时先报 ``'NoneType' object has no attribute 'run'``，CoreML
-        回退虽重建了会话，但输入名称仍是释放后的空列表，最终抛出
-        ``Required inputs (['images']) are missing``，任务异常退出。
+        检测时 ``None.run`` 抛 AttributeError。旧逻辑把它当成“CoreML 推理
+        异常”，回退 CPU 且把 (False, 原因) 写进进程级自检缓存，此后本进程
+        每次构造都显示“CoreML 自检未通过：'NoneType' object has no attribute
+        'run'”并永久停在 CPU。这里先重建 CPU 会话，再按原流程（含一致性
+        自检缓存）尝试恢复 CoreML；CoreML 不可用时保持 CPU。
         """
         if self.推理会话 is None:
             self.推理会话 = onnxruntime.InferenceSession(
@@ -658,7 +663,13 @@ class 线程安全YOLO检测器(ONNX推理模型):
                 providers=["CPUExecutionProvider"],
             )
             self.执行后端 = "CPU"
-            _性能.全局计数器.设置附加("YOLO", "后端", "CPU")
+            self.输入名称 = self.获取输入名称()
+            self.输出名称 = self.获取输出名称()
+            try:
+                self._尝试启用CoreML()
+            except Exception:
+                pass
+            _性能.全局计数器.设置附加("YOLO", "后端", self.执行后端)
         if not self.输入名称:
             self.输入名称 = self.获取输入名称()
         if not self.输出名称:
@@ -672,14 +683,21 @@ class 线程安全YOLO检测器(ONNX推理模型):
 
             # 运行推理
             输入字典 = self.构造输入字典(输入张量)
+            会话 = self.推理会话
             try:
-                原始输出 = self.推理会话.run(self.输出名称, 输入字典)[0]
+                原始输出 = 会话.run(self.输出名称, 输入字典)[0]
             except Exception as 异常:
                 if getattr(self, "执行后端", "CPU") != "CoreML":
                     raise
+                # 会话已被释放（None）不是 CoreML 自身故障，不能污染进程级
+                # 自检缓存；只重建会话后重算。
+                会话已释放 = 会话 is None
                 # CoreML 运行期异常（系统升级、GPU 被占用等）：立即回退 CPU，
                 # 本次用 CPU 重算；之后本进程不再尝试 CoreML。
-                self._回退CPU(f"CoreML 推理异常：{异常}")
+                self._回退CPU(
+                    f"CoreML 推理异常：{异常}",
+                    记入自检缓存=not 会话已释放,
+                )
                 self._确保推理会话_已加锁()
                 输入字典 = self.构造输入字典(输入张量)
                 原始输出 = self.推理会话.run(self.输出名称, 输入字典)[0]
