@@ -9,7 +9,7 @@ import sys
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFrame, QHBoxLayout, QListWidget, QListWidgetItem, QPushButton,
+    QComboBox, QDialog, QFrame, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
     QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
@@ -49,7 +49,7 @@ class _参数页(QWidget):
         布局.setSpacing(10)
         布局.addWidget(标签(self.页.标题, "卡片标题"))
         布局.addWidget(标签(self.页.说明, "弱", 换行=True))
-        self.表单 = 参数表单(self._安排保存, 多选列数=3)
+        self.表单 = 参数表单(self._安排保存, 多选列数=3, 数值列数=2, 显示修改标记=True)
         布局.addWidget(self.表单)
         for 控件 in 附加控件 or []:
             布局.addWidget(控件)
@@ -121,6 +121,12 @@ class 高级设置窗口(QDialog):
         侧栏.setFixedWidth(170)
         侧布局 = QVBoxLayout(侧栏)
         侧布局.setContentsMargins(10, 14, 10, 12)
+        self.搜索框 = QLineEdit()
+        self.搜索框.setPlaceholderText("搜索参数…")
+        self.搜索框.setClearButtonEnabled(True)
+        self.搜索框.textChanged.connect(self._搜索)
+        侧布局.addWidget(self.搜索框)
+        侧布局.addSpacing(6)
         self.导航 = QListWidget()
         self.导航.setObjectName("设置导航")
         侧布局.addWidget(self.导航, 1)
@@ -193,6 +199,25 @@ class 高级设置窗口(QDialog):
                 self.托盘开关.setChecked(bool(self._托盘开关[0]()))
         finally:
             self._载入中 = False
+
+    def _搜索(self, 文本: str):
+        """按参数名/说明过滤；没有匹配的页在导航里隐藏，自动跳到第一个有匹配的页。"""
+        首个 = None
+        for 行 in range(self.导航.count()):
+            项 = self.导航.item(行)
+            页 = self.页面.get(项.data(Qt.UserRole + 1))
+            if isinstance(页, _参数页):
+                数量 = 页.表单.过滤(文本)
+                有 = not 文本.strip() or 数量 > 0
+                项.setHidden(not 有)
+                基名 = 页.页.标题
+                项.setText(f"{基名}（{数量}）" if 文本.strip() and 数量 else 基名)
+                if 文本.strip() and 有 and 首个 is None:
+                    首个 = 行
+            else:
+                项.setHidden(bool(文本.strip()))
+        if 首个 is not None:
+            self.导航.setCurrentRow(首个)
 
     def 打开页(self, 键: str):
         键 = 任务对应高级页.get(键, 键)

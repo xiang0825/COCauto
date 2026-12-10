@@ -7,7 +7,7 @@ from __future__ import annotations
 import sys
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QPushButton
+from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QPushButton, QSplitter, QVBoxLayout, QWidget
 
 from 应用.日志模型 import 筛选模式列表
 from 界面.任务计划组件 import 任务计划组件
@@ -81,7 +81,11 @@ class 运行页(页面基类):
         主体 = QHBoxLayout()
         主体.setSpacing(10)
         主体.addWidget(self.计划.任务卡, 0)
-        主体.addWidget(self.计划.设置卡, 4)
+        # 参数栏与日志栏之间可拖动：想多看日志就把分隔条往左拖。
+        self.分栏 = QSplitter(Qt.Horizontal)
+        self.分栏.setChildrenCollapsible(False)
+        self.分栏.setHandleWidth(10)
+        self.分栏.addWidget(self.计划.设置卡)
 
         日志卡 = 卡片(边距=14)
         日志卡.setMinimumWidth(260)
@@ -100,8 +104,12 @@ class 运行页(页面基类):
         悬浮.setObjectName("分段")
         悬浮.setToolTip("置顶半透明日志窗，边看游戏边看日志")
         悬浮.clicked.connect(打开悬浮窗)
+        self.看板按钮 = QPushButton("看板")
+        self.看板按钮.setObjectName("分段")
+        self.看板按钮.setCheckable(True)
+        self.看板按钮.setToolTip("显示/隐藏夜世界刷墙、过夜看板和早报")
         日志卡.布局.addLayout(横排(
-            标签("日志", "卡片标题"), None, *self.模式按钮.values(), 悬浮, 间距=4,
+            标签("日志", "卡片标题"), None, *self.模式按钮.values(), self.看板按钮, 悬浮, 间距=4,
         ))
         self.视图 = 日志视图(上下文.配色)
         self.视图.自动跟随 = True
@@ -127,12 +135,23 @@ class 运行页(页面基类):
         self.合盖提示标签 = 标签("提示：合盖会停止运行（熄屏/锁屏可继续）", "弱")
         self.合盖提示标签.setWordWrap(True)
         self.合盖提示标签.setVisible(sys.platform == "darwin")
-        日志卡.布局.addWidget(self.夜世界状态标签)
-        日志卡.布局.addWidget(self.过夜看板标签)
-        日志卡.布局.addWidget(self.过夜早报标签)
+        # 看板默认折叠：这三行是过夜统计，平时不需要占日志区。
+        self.看板区 = QWidget()
+        看板布局 = QVBoxLayout(self.看板区)
+        看板布局.setContentsMargins(0, 0, 0, 4)
+        看板布局.setSpacing(4)
+        看板布局.addWidget(self.夜世界状态标签)
+        看板布局.addWidget(self.过夜看板标签)
+        看板布局.addWidget(self.过夜早报标签)
+        看板布局.addWidget(self.合盖提示标签)
+        self.看板区.setVisible(False)
+        self.看板按钮.toggled.connect(self.看板区.setVisible)
+        日志卡.布局.addWidget(self.看板区)
         日志卡.布局.addWidget(self.视图, 1)
-        日志卡.布局.addWidget(self.合盖提示标签)
-        主体.addWidget(日志卡, 5)
+        self.分栏.addWidget(日志卡)
+        self.分栏.setStretchFactor(0, 4)
+        self.分栏.setStretchFactor(1, 6)
+        主体.addWidget(self.分栏, 1)
         self.布局.addLayout(主体, 1)
 
     # ------------------------------------------------------------ 生命周期

@@ -356,10 +356,41 @@ class 主窗口测试(unittest.TestCase):
         self.assertIn("暂无积分", self.窗口.竞赛文字.text())
 
     def test_实时日志显示在运行页(self):
-        self.队列.put({"内容": "[10:00:00] 进攻完成：2 星", "机器人ID": "robot_1", "记录时间": 1e9})
+        self.队列.put({"内容": "[10:00:00] 战斗结果：胜利；星数：2；摧毁率：60%；当前胜率：50.0%；英雄技能：{}",
+                     "机器人ID": "robot_1", "记录时间": 1e9})
         self.窗口._消费日志()
         self.窗口.打开页面("一键运行")
-        self.assertIn("进攻完成", self.运行页.视图.toPlainText())
+        self.assertIn("战斗胜利 · 2★ · 摧毁 60%", self.运行页.视图.toPlainText())
+        self.运行页.切换模式("全部")
+        self.assertIn("英雄技能", self.运行页.视图.toPlainText())
+
+    def test_看板默认折叠且可展开(self):
+        self.assertFalse(self.运行页.看板区.isVisible())
+        self.运行页.看板按钮.setChecked(True)
+        self.assertTrue(self.运行页.看板区.isVisible())
+
+    def test_高级设置分组折叠专家参数并可搜索(self):
+        设置窗 = self._打开高级页("adv_search")
+        页 = 设置窗.页面["adv_search"]
+        self.assertIsNotNone(页.表单.专家按钮)
+        self.assertFalse(页.表单.专家区.isVisible())
+        设置窗.搜索框.setText("黑水优先")
+        self.应用.processEvents()
+        self.assertEqual(设置窗.当前页键, "adv_search")
+        self.assertGreaterEqual(页.表单.过滤("黑水优先"), 4)
+        设置窗.搜索框.setText("")
+
+    def test_高级设置改过的参数显示恢复默认(self):
+        设置窗 = self._打开高级页("adv_search")
+        表单 = 设置窗.页面["adv_search"].表单
+        行 = 表单._行["最大搜索次数"]
+        self.assertFalse(行[2].isVisibleTo(表单))
+        表单.编辑器["最大搜索次数"].setText("99")
+        表单._修改回调()
+        self.assertTrue(行[2].isVisibleTo(表单))
+        表单.恢复单项("最大搜索次数")
+        self.assertEqual(表单.编辑器["最大搜索次数"].text(), str(行[3]))
+        self.assertFalse(行[2].isVisibleTo(表单))
 
     def test_日志三档筛选(self):
         现在 = time.time()
