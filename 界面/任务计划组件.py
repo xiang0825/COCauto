@@ -1,4 +1,8 @@
-"""任务列表与常用参数（MAA 式：左侧勾选排序，中间选中任务的常用参数，自动保存）。
+"""任务列表与常用参数（MAA 式：左侧几个大任务，右侧选中任务里用开关选择子项）。
+
+左侧每一行是一个“任务组”（主世界 / 夜世界 / 升级与研究 / 部落都城），勾选＝
+总开关，拖动＝调整执行顺序；右侧列出该组的子任务开关，打开的子任务下面直接
+显示它的常用参数。调度器仍按子任务键执行，组只影响显示、顺序和总开关。
 
 高级参数在「高级设置」窗口里编辑，但与这里共用同一个设置对象和保存入口，
 两边不会互相覆盖。
@@ -9,35 +13,40 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QAbstractItemView, QFrame, QListWidget, QListWidgetItem, QMenu, QPushButton,
-    QScrollArea, QVBoxLayout, QWidget,
+    QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from 应用 import 任务计划 as 计划
+from 数据库.任务数据库 import (
+    任务组定义列表, 任务组定义映射, 任务组顺序, 子任务所属组, 子任务短名, 按组展开顺序,
+)
 from 界面.参数表单 import 参数表单
 from 界面.组件 import 卡片, 标签, 横排
 
 _键角色 = Qt.UserRole + 1
 _名称角色 = Qt.UserRole + 2
 
-# 列表里用短名称，窄栏也不换行；完整名称在提示里。
-任务短名 = {
-    "event": "部落竞赛",
-    "building": "建议升级建筑",
-    "hero": "英雄/建筑升级",
-    "research": "兵种/法术研究",
-}
+
+def 子任务已勾选(设置, 键: str) -> bool:
+    """子任务自身的开关（不看组总开关）。"""
+    定义 = 计划.任务计划定义映射[键]
+    值 = getattr(设置, 定义.开关字段, None)
+    return bool(值 if 定义.类型 != "list" else (值 or []))
 
 
 class 任务计划组件:
-    """创建两张卡片：``任务卡``（勾选/排序）和 ``设置卡``（选中任务的常用参数）。"""
+    """创建两张卡片：``任务卡``（任务组勾选/排序）和 ``设置卡``（选中组的子任务与参数）。"""
 
     def __init__(self, 上下文, 打开高级设置=None):
         self.上下文 = 上下文
         self._打开高级设置 = 打开高级设置
         self._设置 = None
-        self._当前页键 = "main_resource"
+        self._当前页键 = "main"
         self._载入中 = False
         self._运行任务键 = None
+        self.子开关: dict[str, QWidget] = {}
+        self.子表单: dict[str, 参数表单] = {}
+        self._子标题: dict[str, QWidget] = {}
         self.保存计时 = QTimer()
         self.保存计时.setSingleShot(True)
         self.保存计时.setInterval(600)
@@ -55,15 +64,18 @@ class 任务计划组件:
 
     @property
     def _编辑器(self):
-        return self.表单.编辑器
+        合并 = {}
+        for 表单 in self.子表单.values():
+            合并.update(表单.编辑器)
+        return 合并
 
     # ------------------------------------------------------------ 构建
     def _构建任务卡(self) -> 卡片:
         卡 = 卡片("任务", 边距=12)
         卡.布局.setContentsMargins(12, 10, 12, 10)
         卡.布局.setSpacing(6)
-        卡.setMinimumWidth(190)
-        卡.setMaximumWidth(240)
+        卡.setMinimumWidth(170)
+        卡.setMaximumWidth(220)
         self.任务列表 = QListWidget()
         self.任务列表.setObjectName("任务列表")
         self.任务列表.setDragDropMode(QAbstractItemView.InternalMove)
@@ -75,8 +87,8 @@ class 任务计划组件:
         self.任务列表.currentItemChanged.connect(self._选中任务)
         self.任务列表.model().rowsMoved.connect(lambda *_: self._安排保存("顺序已调整"))
         卡.布局.addWidget(self.任务列表, 1)
-        卡.布局.addWidget(标签("拖动调整顺序 · 右键全选/清空", "弱", 换行=True))
-        卡.布局.addWidget(标签("启动游戏、收集资源总会先执行", "弱", 换行=True))
+        卡.布局.addWidget(标签("勾选＝开关，点开选择子项", "弱", 换行=True))
+        卡.布局.addWidget(标签("拖动调整顺序；启动游戏、收集资源总会先执行", "弱", 换行=True))
         return 卡
 
     def _构建设置卡(self) -> 卡片:
@@ -86,16 +98,17 @@ class 任务计划组件:
         self.参数说明 = 标签("", "弱", 换行=True)
         卡.布局.addWidget(self.参数标题)
         卡.布局.addWidget(self.参数说明)
-        self.表单 = 参数表单(self._安排保存, 多选列数=1)
-        内容 = QWidget()
-        内容布局 = QVBoxLayout(内容)
-        内容布局.setContentsMargins(0, 0, 8, 0)
-        内容布局.addWidget(self.表单)
+        self._子任务区 = QWidget()
+        # 不让长文本把面板撑出横向滚动：宽度跟随视口。
+        self._子任务区.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self._子任务布局 = QVBoxLayout(self._子任务区)
+        self._子任务布局.setContentsMargins(0, 0, 8, 0)
+        self._子任务布局.setSpacing(8)
         self._参数滚动区 = QScrollArea()
         self._参数滚动区.setWidgetResizable(True)
         self._参数滚动区.setFrameShape(QFrame.NoFrame)
         self._参数滚动区.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self._参数滚动区.setWidget(内容)
+        self._参数滚动区.setWidget(self._子任务区)
         卡.布局.addWidget(self._参数滚动区, 1)
         self.状态 = 标签("修改会自动保存", "弱", 换行=True)
         更多 = QPushButton("更多参数 ›")
@@ -116,24 +129,41 @@ class 任务计划组件:
         finally:
             self._载入中 = False
 
+    def _组显示名(self, 组键: str) -> str:
+        组 = 任务组定义映射[组键]
+        if self._设置 is None:
+            return 组.名称
+        已选 = sum(1 for 子 in 组.子任务 if 子任务已勾选(self._设置, 子))
+        return f"{组.名称}  ·  {已选}/{len(组.子任务)}" if 已选 else f"{组.名称}  ·  未选子项"
+
     def _重建任务列表(self):
         当前键 = self._当前页键
+        停用 = set(getattr(self._设置, "已停用任务组", None) or ())
         self.任务列表.blockSignals(True)
         self.任务列表.clear()
-        for 行 in 计划.任务行列表(self._设置):
-            项 = QListWidgetItem(任务短名.get(行.键, 行.名称))
-            项.setData(_键角色, 行.键)
-            项.setData(_名称角色, 项.text())
+        for 组键 in 任务组顺序(getattr(self._设置, "任务计划顺序", None) or ()):
+            组 = 任务组定义映射[组键]
+            名称 = self._组显示名(组键)
+            项 = QListWidgetItem(名称)
+            项.setData(_键角色, 组键)
+            项.setData(_名称角色, 名称)
             项.setFlags(项.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsDragEnabled)
-            项.setCheckState(Qt.Checked if 行.已启用 else Qt.Unchecked)
-            提示 = f"{行.名称}：{行.说明}"
-            if 行.类型 in ("list", "string"):
-                提示 += "\n需要先填写目标才会执行。"
-            项.setToolTip(提示)
+            项.setCheckState(Qt.Unchecked if 组键 in 停用 else Qt.Checked)
+            项.setToolTip(f"{组.名称}：{组.说明}\n子任务：" + "、".join(子任务短名[子] for 子 in 组.子任务))
             self.任务列表.addItem(项)
-            if 行.键 == 当前键:
+            if 组键 == 当前键:
                 self.任务列表.setCurrentItem(项)
         self.任务列表.blockSignals(False)
+        self._刷新运行标记()
+
+    def _刷新组名称(self):
+        self.任务列表.blockSignals(True)
+        try:
+            for 行 in range(self.任务列表.count()):
+                项 = self.任务列表.item(行)
+                项.setData(_名称角色, self._组显示名(项.data(_键角色)))
+        finally:
+            self.任务列表.blockSignals(False)
         self._刷新运行标记()
 
     # ------------------------------------------------------------ 运行标记
@@ -142,7 +172,7 @@ class 任务计划组件:
         return self._运行任务键
 
     def 标记运行任务(self, 键: str | None):
-        """高亮正在执行的任务行（加粗 + 前缀 ▸），键为 None 时清除。"""
+        """高亮正在执行的任务组（加粗 + “执行中”），子任务键或组键均可，None 清除。"""
         if 键 == self._运行任务键:
             return
         self._运行任务键 = 键
@@ -150,13 +180,14 @@ class 任务计划组件:
 
     def _刷新运行标记(self):
         强调 = getattr(getattr(self.上下文, "配色", None), "强调", "#F59E0B")
+        运行组 = 子任务所属组.get(self._运行任务键, self._运行任务键)
         self.任务列表.blockSignals(True)
         try:
             for 行 in range(self.任务列表.count()):
                 项 = self.任务列表.item(行)
                 键 = 项.data(_键角色)
                 名称 = 项.data(_名称角色) or 项.text()
-                运行 = 键 == self._运行任务键
+                运行 = 键 == 运行组
                 字体 = 项.font()
                 字体.setBold(运行)
                 项.setFont(字体)
@@ -164,6 +195,9 @@ class 任务计划组件:
                 项.setForeground(QBrush(QColor(强调)) if 运行 else QBrush())
         finally:
             self.任务列表.blockSignals(False)
+        for 子, 开关 in self.子开关.items():
+            文本 = 子任务短名.get(子, 子)
+            开关.setText(文本 + ("  · 执行中" if 子 == self._运行任务键 else ""))
 
     @property
     def 有未保存修改(self) -> bool:
@@ -171,8 +205,10 @@ class 任务计划组件:
 
     # ------------------------------------------------------------ 交互
     def 选择任务(self, 键: str) -> bool:
+        """选中任务组；传子任务键时选中它所在的组。"""
+        组键 = 子任务所属组.get(键, 键)
         for 行 in range(self.任务列表.count()):
-            if self.任务列表.item(行).data(_键角色) == 键:
+            if self.任务列表.item(行).data(_键角色) == 组键:
                 self.任务列表.setCurrentRow(行)
                 return True
         return False
@@ -181,7 +217,7 @@ class 任务计划组件:
         if 当前 is None:
             return
         键 = 当前.data(_键角色)
-        if 键 == self._当前页键 and self.表单.页 is not None:
+        if 键 == self._当前页键 and self.子开关:
             return
         if self.保存计时.isActive():
             self.保存()
@@ -190,11 +226,6 @@ class 任务计划组件:
     def _任务勾选变化(self, 项: QListWidgetItem):
         if self._载入中:
             return
-        键 = 项.data(_键角色)
-        if 项.checkState() == Qt.Checked and 键 in ("hero", "pet", "research"):
-            if not 计划.任务计划是否启用(self._设置, 键):
-                self.任务列表.setCurrentItem(项)
-                self.状态.setText(f"请为“{计划.任务参数表[键].标题}”填写目标，填写后即启用")
         self._安排保存("任务开关已修改")
 
     def _右键菜单(self, 位置):
@@ -229,16 +260,69 @@ class 任务计划组件:
         if self._打开高级设置 is not None:
             self._打开高级设置(self._当前页键)
 
-    # ------------------------------------------------------------ 表单
+    # ------------------------------------------------------------ 子任务页
+    def _清空子任务区(self):
+        while self._子任务布局.count():
+            项 = self._子任务布局.takeAt(0)
+            控件 = 项.widget()
+            if 控件 is not None:
+                控件.hide()
+                控件.deleteLater()
+        self.子开关.clear()
+        self.子表单.clear()
+        self._子标题.clear()
+
     def _显示参数页(self, 键):
-        self._当前页键 = 键
-        页 = 计划.主界面参数表.get(键)
-        if self._设置 is None or 页 is None:
-            self.表单.清空()
+        组键 = 子任务所属组.get(键, 键)
+        if 组键 not in 任务组定义映射:
+            组键 = 任务组定义列表[0].键
+        self._当前页键 = 组键
+        self._清空子任务区()
+        if self._设置 is None:
             return
-        self.参数标题.setText(页.标题)
-        self.参数说明.setText(页.说明)
-        self.表单.显示(页, self._设置)
+        组 = 任务组定义映射[组键]
+        self.参数标题.setText(组.名称)
+        self.参数说明.setText(组.说明)
+        from 界面.高级主题 import 滑动开关
+
+        for 子 in 组.子任务:
+            定义 = 计划.任务计划定义映射[子]
+            块 = QFrame()
+            块.setObjectName("子任务块")
+            块布局 = QVBoxLayout(块)
+            块布局.setContentsMargins(0, 4, 0, 8)
+            块布局.setSpacing(6)
+            开关 = 滑动开关(子任务短名.get(子, 定义.名称), 子任务已勾选(self._设置, 子))
+            字体 = 开关.font()
+            字体.setBold(True)
+            开关.setFont(字体)
+            开关.setToolTip(定义.说明)
+            块布局.addWidget(开关)
+            说明 = 标签(定义.说明, "弱", 换行=True)
+            块布局.addWidget(说明)
+            页 = 计划.主界面参数表.get(子)
+            表单 = 参数表单(self._安排保存, 多选列数=1)
+            if 页 is not None and 页.字段:
+                表单.显示(页, self._设置)
+                # 子任务页的提示条较长，在“更多参数/高级设置”里看即可。
+            表单.setVisible(开关.isChecked() and bool(页 and 页.字段))
+            块布局.addWidget(表单)
+            开关.toggled.connect(lambda 开, 键=子: self._子任务切换(键, 开))
+            self.子开关[子] = 开关
+            self.子表单[子] = 表单
+            self._子任务布局.addWidget(块)
+        self._子任务布局.addStretch(1)
+        self._刷新运行标记()
+
+    def _子任务切换(self, 键: str, 开: bool):
+        表单 = self.子表单.get(键)
+        if 表单 is not None:
+            表单.setVisible(开 and 表单.页 is not None and bool(表单.页.字段))
+        定义 = 计划.任务计划定义映射[键]
+        if 开 and 定义.类型 in ("list", "string") and not 子任务已勾选(self._设置, 键):
+            self.状态.setText(f"请填写“{子任务短名.get(键, 定义.名称)}”的目标，填写后即启用")
+            return
+        self._安排保存("子任务已修改")
 
     # ------------------------------------------------------------ 保存
     def _安排保存(self, 说明: str = ""):
@@ -248,14 +332,17 @@ class 任务计划组件:
         self.保存计时.start()
 
     def _写入任务列表(self, 设置):
-        顺序 = []
+        组顺序 = []
+        停用 = []
         for 行 in range(self.任务列表.count()):
             项 = self.任务列表.item(行)
-            键 = 项.data(_键角色)
-            顺序.append(键)
-            计划.设置任务开关(设置, 键, 项.checkState() == Qt.Checked)
-        if 顺序:
-            设置.任务计划顺序 = 顺序
+            组键 = 项.data(_键角色)
+            组顺序.append(组键)
+            if 项.checkState() != Qt.Checked:
+                停用.append(组键)
+        if 组顺序:
+            设置.任务计划顺序 = 按组展开顺序(组顺序)
+        设置.已停用任务组 = 停用
 
     def 保存(self) -> bool:
         self.保存计时.stop()
@@ -263,8 +350,14 @@ class 任务计划组件:
             return False
         设置 = self._设置
         try:
-            if self._当前页键 in 计划.主界面参数表 and self.表单.页 is not None:
-                计划.应用参数(设置, self._当前页键, self.表单.表单值())
+            for 子, 表单 in self.子表单.items():
+                if 表单.页 is not None and 表单.页.字段:
+                    计划.应用参数(设置, 子, 表单.表单值())
+            for 子, 开关 in self.子开关.items():
+                定义 = 计划.任务计划定义映射[子]
+                # list/string 子任务的“开”由目标决定；关掉时清空目标。
+                if 定义.类型 == "bool" or not 开关.isChecked():
+                    计划.设置任务开关(设置, 子, 开关.isChecked())
             self._写入任务列表(设置)
             self.控制器.保存任务设置(设置)
         except ValueError as 异常:
@@ -303,17 +396,22 @@ class 任务计划组件:
         return None
 
     def _同步启用状态(self):
-        """同步 list/string 任务的真实启用状态（目标为空时不会启用）。"""
+        """list/string 子任务没填目标时开关弹回关闭，并刷新左栏“已选几项”。"""
         缺目标 = []
         self._载入中 = True
         try:
-            for 行 in range(self.任务列表.count()):
-                项 = self.任务列表.item(行)
-                启用 = 计划.任务计划是否启用(self._设置, 项.data(_键角色))
-                if 项.checkState() == Qt.Checked and not 启用:
-                    缺目标.append(项.data(_名称角色) or 项.text())
-                项.setCheckState(Qt.Checked if 启用 else Qt.Unchecked)
+            for 子, 开关 in self.子开关.items():
+                启用 = 子任务已勾选(self._设置, 子)
+                if 开关.isChecked() and not 启用:
+                    缺目标.append(子任务短名.get(子, 子))
+                    开关.blockSignals(True)
+                    开关.setChecked(False)
+                    开关.blockSignals(False)
+                    表单 = self.子表单.get(子)
+                    if 表单 is not None:
+                        表单.setVisible(True)  # 保持可见，方便填写目标
         finally:
             self._载入中 = False
+        self._刷新组名称()
         if 缺目标:
             self.状态.setText(f"已保存；“{'、'.join(缺目标)}”需要先填写目标才会启用")

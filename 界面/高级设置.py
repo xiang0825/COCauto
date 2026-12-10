@@ -21,6 +21,10 @@ from 界面.组件 import 后台执行, 提示信息, 提示错误, 标签, 横�
 连接页键 = "connection"
 # 主界面「更多参数」从哪个任务跳到哪一页。
 任务对应高级页 = {
+    "main": "adv_search",
+    "night": "adv_search",
+    "upgrade": "adv_general",
+    "capital": "adv_general",
     "main_resource": "adv_search",
     "night_resource": "adv_search",
     "event": "adv_event",
