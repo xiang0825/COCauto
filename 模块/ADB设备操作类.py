@@ -1579,18 +1579,21 @@ class ADB设备操作类:
             当前设备 is None
             and self.自动检测路径
             and self._目标包名
+            and not self._已保存序列号是USB硬件序列号()
         ):
             # 模拟器重启、版本升级或端口转发变化后，MuMu 可能把同一台
             # 实例重新登记成 emulator-5556 等 serial。只有在包名/前台
             # 评分能够唯一选出一台允许的设备时才自动切换，绝不按列表第一项
             # 猜测；默认模式下仍绝不触碰实体 Android 设备。
             try:
+                # 自动修复只用于模拟器 serial 漂移；即使开了实体手机开关也
+                # 只在模拟器里挑，绝不把输入改发到另一台实体手机。
                 新设备 = self.自动选择游戏设备(
                     self.adb路径,
                     self._目标包名,
                     runner=self._runner,
                     自动检测路径=False,
-                    允许实体设备=self.允许实体设备,
+                    允许实体设备=False,
                 )
             except (ADB错误, OSError, subprocess.TimeoutExpired):
                 新设备 = None
@@ -1648,6 +1651,11 @@ class ADB设备操作类:
         self._触摸事件设备 = None
         self._触摸事件原始尺寸 = None
         self._触摸事件更新时间 = 0.0
+
+    def _已保存序列号是USB硬件序列号(self) -> bool:
+        """USB 实体手机的 serial 是固定硬件序列号，掉线后不会换号，不做自动换设备。"""
+        序列号 = str(self.设备序列号 or "").strip()
+        return bool(序列号) and ":" not in 序列号 and not re.fullmatch(r"emulator-\d+", 序列号.lower())
 
     def _验证目标(self) -> None:
         if not self._目标已验证:

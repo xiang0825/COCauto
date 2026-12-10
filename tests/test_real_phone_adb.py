@@ -705,3 +705,54 @@ def test_实体手机P3截图只探测一次并转换为sRGB(tmp_path, monkeypat
     图 = np.full((1080, 1920, 3), 100, dtype=np.uint8)
     assert 设备2._原生画面转虚拟16比9(图) is 图
     assert len(探测次数) == 1
+
+
+# ====================================================================== 自动修复只换模拟器
+def test_保存的手机掉线时绝不自动换到另一台手机(tmp_path):
+    """开了实体手机开关、保存的手机 A 拔掉、另一台手机 B 插着：必须报错，不能改控 B。"""
+    adb文件 = _构造伪ADB文件(tmp_path)
+
+    def 假runner(cmd, **kwargs):
+        if cmd[-2:] == ["devices", "-l"]:
+            return _完成结果(stdout=(
+                "List of devices attached\n"
+                "ALNYUN3322G01202 device usb:17825792X product:HEY-W09 model:HEY_W09 device:HNHEY-Q\n"
+            ))
+        if "pm" in cmd and "path" in cmd:
+            return _完成结果(stdout="package:/data/app/com.supercell.clashofclans/base.apk\n")
+        if "dumpsys" in cmd:
+            return _完成结果(stdout="topResumedActivity=ActivityRecord{u0 com.supercell.clashofclans/.GameApp}\n")
+        return _完成结果()
+
+    设备 = ADB设备操作类(
+        str(adb文件), "AE6RUT5303001758", runner=假runner, 自动检测路径=True, 允许实体设备=True,
+    )
+    设备.设置目标包名("com.supercell.clashofclans")
+    with pytest.raises(ADB错误, match="未出现在当前 ADB 设备列表"):
+        设备.确认在线()
+    assert 设备.设备序列号 == "AE6RUT5303001758"
+
+
+def test_模拟器serial漂移时开关打开也只换到模拟器(tmp_path):
+    adb文件 = _构造伪ADB文件(tmp_path)
+
+    def 假runner(cmd, **kwargs):
+        if cmd[-2:] == ["devices", "-l"]:
+            return _完成结果(stdout=(
+                "List of devices attached\n"
+                "ALNYUN3322G01202 device usb:17825792X product:HEY-W09 model:HEY_W09 device:HNHEY-Q\n"
+                "emulator-5556 device product:p3sxxx model:SM_G998B device:p3s\n"
+            ))
+        if "pm" in cmd and "path" in cmd:
+            return _完成结果(stdout="package:/data/app/com.supercell.clashofclans/base.apk\n")
+        if "dumpsys" in cmd:
+            return _完成结果(stdout="topResumedActivity=ActivityRecord{u0 com.supercell.clashofclans/.GameApp}\n")
+        return _完成结果()
+
+    设备 = ADB设备操作类(
+        str(adb文件), "emulator-5554", runner=假runner, 自动检测路径=True, 允许实体设备=True,
+    )
+    设备.设置目标包名("com.supercell.clashofclans")
+    设备._确认BlueStacks竖屏原生 = lambda *a, **k: False
+    在线 = 设备.确认在线()
+    assert 在线.序列号 == "emulator-5556"
