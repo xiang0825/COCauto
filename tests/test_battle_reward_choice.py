@@ -76,7 +76,7 @@ class 战斗奖励框架流程测试(unittest.TestCase):
         点击 = []
         上下文.置脚本状态 = lambda 文本, *a, **k: 日志.append(文本)
         上下文.脚本延时 = lambda *a, **k: None
-        上下文._战斗奖励OCR = lambda 区域: ocr结果(区域)
+        上下文.局部OCR = lambda 区域: ocr结果(区域)
         上下文.点击已确认安全按钮 = lambda x, y, 延时=100: 点击.append((x, y)) or True
         上下文.识别点击画面 = lambda *a, **k: SimpleNamespace(页面=点击后页面)
         return 上下文, 日志, 点击
@@ -114,7 +114,7 @@ class 战斗奖励框架流程测试(unittest.TestCase):
         调用 = []
         上下文.op = SimpleNamespace(获取屏幕图像cv=lambda *区域: 调用.append(区域) or "图")
         上下文.获取OCR引擎 = lambda: (lambda 图: ([["框", "文本", 0.9]], 0.1))
-        self.assertEqual(上下文._战斗奖励OCR((1, 2, 3, 4)), [["框", "文本", 0.9]])
+        self.assertEqual(上下文.局部OCR((1, 2, 3, 4)), [["框", "文本", 0.9]])
         self.assertEqual(调用, [(1, 2, 3, 4)])
 
 
