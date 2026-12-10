@@ -629,8 +629,8 @@ def test_设备服务表单持久化与一键恢复分辨率(monkeypatch, tmp_pa
         assert 读回2.允许实体设备 is False
         assert 读回2.自动调整16比9分辨率 is True
 
-        # 未确认模拟器且未允许实体设备时拒绝操作
-        with pytest.raises(ADB错误, match="Android 模拟器"):
+        # 未允许实体设备时拒绝操作（模拟器流程绝不发送 wm 命令）
+        with pytest.raises(ADB错误, match="允许连接实体"):
             服务.恢复手机分辨率("bot1", 读回2)
 
         # 允许实体设备时执行强制恢复
@@ -736,3 +736,86 @@ def test_设备连接页实体手机开关默认关闭且取消二次确认回�
     finally:
         if hasattr(db, "关闭"):
             db.关闭()
+
+
+# ====================================================================== 8. 审查加固
+def test_一键恢复分辨率拒绝模拟器目标(monkeypatch, tmp_path):
+    adb文件 = _构造伪ADB文件(tmp_path)
+    db = 任务数据库(str(tmp_path / "svc2.db"))
+    try:
+        服务 = 设备服务(db)
+        已确认模拟器表单 = 连接表单(
+            adb路径=str(adb文件), 自动检测路径=False,
+            设备序列号="127.0.0.1:5555", 已确认模拟器=True,
+        )
+        恢复调用: list[bool] = []
+        monkeypatch.setattr(
+            ADB设备操作类, "恢复原始分辨率",
+            lambda self, *, 强制重置=False: 恢复调用.append(强制重置) or True,
+        )
+        with pytest.raises(ADB错误, match="允许连接实体"):
+            服务.恢复手机分辨率("bot1", 已确认模拟器表单)
+
+        # 即使开启了实体手机开关，目标若是本机模拟器端口也拒绝 wm reset
+        monkeypatch.setattr(
+            ADB设备操作类, "确认在线",
+            lambda self: ADB设备信息("127.0.0.1:5555", "device", "model:BlueStacks"),
+        )
+        模拟器但开关开启 = 连接表单(
+            adb路径=str(adb文件), 自动检测路径=False,
+            设备序列号="127.0.0.1:5555", 已确认模拟器=True, 允许实体设备=True,
+        )
+        with pytest.raises(ADB错误, match="不是实体"):
+            服务.恢复手机分辨率("bot1", 模拟器但开关开启)
+        assert 恢复调用 == []
+    finally:
+        if hasattr(db, "关闭"):
+            db.关闭()
+
+
+def test_接管崩溃残留的16比9覆写并在恢复时reset(monkeypatch, tmp_path):
+    adb文件 = _构造伪ADB文件(tmp_path)
+    真机行 = "R58N123456A device usb:1-1 product:a55x model:SM_A5560\n"
+    命令记录: list[list[str]] = []
+    monkeypatch.setattr(atexit, "register", lambda fn: None)
+
+    def 假runner(cmd, **kwargs):
+        命令记录.append(list(cmd))
+        if cmd[-2:] == ["devices", "-l"]:
+            return _完成结果(stdout="List of devices attached\n" + 真机行)
+        if cmd[-2:] == ["wm", "size"]:
+            return _完成结果(stdout="Physical size: 1080x2400\nOverride size: 1080x1920\n")
+        if cmd[-2:] == ["wm", "density"]:
+            return _完成结果(stdout="Physical density: 440\nOverride density: 320\n")
+        return _完成结果()
+
+    设备 = ADB设备操作类(
+        str(adb文件), "R58N123456A",
+        runner=假runner, 自动检测路径=False, 允许实体设备=True,
+    )
+    assert 设备.应用16比9临时分辨率() is True
+    assert not any(cmd[-3:] == ["wm", "size", "1080x1920"] for cmd in 命令记录)
+    assert 设备.恢复原始分辨率() is True
+    assert any(cmd[-3:] == ["wm", "size", "reset"] for cmd in 命令记录)
+    assert any(cmd[-3:] == ["wm", "density", "reset"] for cmd in 命令记录)
+
+
+def test_双指捏合中途失败发送CANCEL不补UP():
+    class 半路断开会话(Scrcpy控制.Scrcpy控制会话):
+        def __init__(self):
+            super().__init__("/mock/adb", "R58N123456A", sleep_fn=lambda _: None)
+            self.已发送: list[bytes] = []
+
+        def 发送原始消息(self, 数据: bytes) -> None:
+            if len(self.已发送) == 3 and 数据[1] != Scrcpy控制.ACTION_CANCEL:
+                self.已发送.append(b"")
+                raise Scrcpy控制.Scrcpy错误("socket closed")
+            self.已发送.append(数据)
+
+    会话 = 半路断开会话()
+    with pytest.raises(Scrcpy控制.Scrcpy错误):
+        会话.双指捏合拉远(1920, 1080, 步数=5)
+    最后 = 会话.已发送[-1]
+    assert 最后[0] == Scrcpy控制.TYPE_INJECT_TOUCH_EVENT
+    assert 最后[1] == Scrcpy控制.ACTION_CANCEL
+    assert not any(包 and 包[1] == Scrcpy控制.ACTION_UP for 包 in 会话.已发送)

@@ -3780,10 +3780,33 @@ class ADB设备操作类:
             宽, 高 = 当前尺寸
             短边 = min(宽, 高)
             长边 = max(宽, 高)
+            目标短边, 目标长边, 目标密度 = int(目标短边), int(目标长边), int(目标密度)
+            物理尺寸 = 尺寸状态["physical_size"]
+            覆写尺寸 = 尺寸状态["override_size"]
+            if (
+                覆写尺寸 is not None
+                and (min(覆写尺寸), max(覆写尺寸)) == (目标短边, 目标长边)
+                and 密度状态["override_density"] == 目标密度
+                and 物理尺寸 is not None
+                and abs((max(物理尺寸) / float(max(1, min(物理尺寸)))) - (16.0 / 9.0)) > 0.02
+            ):
+                # 上次进程被强杀（SIGKILL/断电）时 finally 与 atexit 都来不及恢复，
+                # 手机会停在本模块写入的 1080x1920@320。接管这份残留覆写，
+                # 停止时按 reset 恢复，避免手机永久带黑边。
+                self._原始分辨率状态 = {
+                    "physical_size": 物理尺寸,
+                    "override_size": None,
+                    "physical_density": 密度状态["physical_density"],
+                    "override_density": None,
+                    "已应用16比9": True,
+                }
+                self._注册分辨率退出恢复()
+                self._屏幕尺寸 = None
+                self._最近截图尺寸 = None
+                return True
             if 短边 > 0 and abs((长边 / float(短边)) - (16.0 / 9.0)) <= 0.02:
                 return False
 
-            目标短边, 目标长边, 目标密度 = int(目标短边), int(目标长边), int(目标密度)
             基础尺寸 = 尺寸状态["physical_size"] or 当前尺寸
             if 基础尺寸[0] > 基础尺寸[1]:
                 目标宽, 目标高 = 目标长边, 目标短边
