@@ -98,6 +98,7 @@ class 设备连接页(页面基类):
         self.恢复分辨率按钮 = QPushButton("一键恢复手机分辨率")
         self.恢复分辨率按钮.setToolTip("立即执行 wm size reset 与 wm density reset，恢复手机默认显示比例")
         self.恢复分辨率按钮.clicked.connect(self._恢复手机分辨率)
+        self.恢复分辨率按钮.setEnabled(False)
         卡.布局.addLayout(横排(self.恢复分辨率按钮, None))
         return 卡
 
@@ -182,6 +183,7 @@ class 设备连接页(页面基类):
         self.自动调整16比9.blockSignals(True)
         self.自动调整16比9.setChecked(表单.自动调整16比9分辨率)
         self.自动调整16比9.setEnabled(表单.允许实体设备)
+        self.恢复分辨率按钮.setEnabled(表单.允许实体设备)
         self.自动调整16比9.blockSignals(False)
         self.设备.blockSignals(True)
         self.设备.clear()
@@ -326,6 +328,7 @@ class 设备连接页(页面基类):
                 self.允许实体设备.setChecked(False)
                 self.允许实体设备.blockSignals(False)
                 self.自动调整16比9.setEnabled(False)
+                self.恢复分辨率按钮.setEnabled(False)
                 return
         try:
             服务模块.设置允许实体设备(self.控制器.数据库, self._机器人ID, 选中)
@@ -334,6 +337,7 @@ class 设备连接页(页面基类):
             self._刷新当前连接()
             return
         self.自动调整16比9.setEnabled(bool(选中))
+        self.恢复分辨率按钮.setEnabled(bool(选中))
         self._刷新当前连接()
         self.上下文.记录操作(f"{'开启' if 选中 else '关闭'}实体 Android 手机控制")
 

@@ -42,6 +42,7 @@ TYPE_INJECT_TOUCH_EVENT = 2
 ACTION_DOWN = 0
 ACTION_UP = 1
 ACTION_MOVE = 2
+ACTION_CANCEL = 3
 
 # >BBqiiHHHii = 1+1+8+4+4+2+2+2+4+4 = 32 字节
 _TOUCH_EVENT_STRUCT = struct.Struct(">BBqiiHHHii")
@@ -175,7 +176,7 @@ def 编码触控事件(
     if 宽 <= 0 or 高 <= 0 or 宽 > 0xFFFF or 高 > 0xFFFF:
         raise Scrcpy错误(f"无效的屏幕尺寸：{宽}x{高}")
     动作 = int(action)
-    if 动作 not in (ACTION_DOWN, ACTION_UP, ACTION_MOVE):
+    if 动作 not in (ACTION_DOWN, ACTION_UP, ACTION_MOVE, ACTION_CANCEL):
         raise Scrcpy错误(f"不支持的触控动作：{动作}")
 
     坐标x = max(0, min(宽, int(round(x))))
@@ -486,12 +487,28 @@ class Scrcpy控制会话:
         for 序号 in range(次数):
             if callable(前置检查):
                 前置检查()
-            for 报文, 延迟 in 事件序列:
-                self.发送原始消息(报文)
-                if 延迟 > 0:
-                    self._sleep(延迟)
+            已按下 = False
+            try:
+                for 报文, 延迟 in 事件序列:
+                    已按下 = True
+                    self.发送原始消息(报文)
+                    if 延迟 > 0:
+                        self._sleep(延迟)
+            except BaseException:
+                if 已按下:
+                    # 手势中途失败时发 ACTION_CANCEL 让游戏丢弃整次手势，
+                    # 不补发 UP，避免手指残留按下或被当成一次点击。
+                    try:
+                        self.发送原始消息(
+                            编码触控事件(ACTION_CANCEL, 0, 0, 0, 屏幕宽度, 屏幕高度)
+                        )
+                    except Exception:
+                        pass
+                raise
             if 序号 + 1 < 次数:
                 self._sleep(间隔秒)
+        # 给服务端留出处理最后 UP 报文的时间，再由调用方关闭通道/终止进程。
+        self._sleep(0.15)
         return True
 
     def 关闭(self) -> None:
