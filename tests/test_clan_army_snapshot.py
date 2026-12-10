@@ -356,7 +356,7 @@ class 精确复核测试(unittest.TestCase):
         self.assertEqual(结果, (主人兵种, (352, 352)))
         首批, 补缺批 = 任务._添加兵种.call_args_list
         self.assertEqual(首批.args[0], {"雷龙": 8})
-        self.assertFalse(首批.kwargs["补偿"])
+        self.assertNotIn("补偿", 首批.kwargs)
         self.assertEqual(补缺批.args[0], {"雷龙": 3})
         任务._逐下确认添加.assert_called_once_with("兵种", "雷龙", 2)
 
@@ -370,7 +370,7 @@ class 精确复核测试(unittest.TestCase):
         self.assertIsNone(任务._配置分区("兵种", dict(主人兵种), (), (), 精确=True))
         任务._清空分区.assert_not_called()
 
-    def test_不补偿时每批最多三下且停止后零点击(self):
+    def test_每批最多三下且停止后零点击(self):
         停止事件 = threading.Event()
         上下文 = SimpleNamespace(
             停止事件=停止事件, 置脚本状态=Mock(), 脚本延时=Mock(),
@@ -380,7 +380,7 @@ class 精确复核测试(unittest.TestCase):
         任务._逐页 = Mock(return_value=iter([(0, np.zeros((600, 800, 3), np.uint8))]))
         任务._截图 = Mock(return_value=np.zeros((600, 800, 3), np.uint8))
         with unittest.mock.patch.object(编, "查找兵种卡片", return_value=((100, 400), 0.99)):
-            任务._添加兵种({"雷龙": 11}, {}, 补偿=False)
+            任务._添加兵种({"雷龙": 11}, {})
         上下文.鼠标.连续点击.assert_called_once()
         self.assertEqual(上下文.鼠标.连续点击.call_args.args[2], 3)
 

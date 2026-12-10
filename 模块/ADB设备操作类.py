@@ -3863,6 +3863,39 @@ class ADB设备操作类:
                 time.sleep(间隔毫秒 / 1000)
         return True
 
+    # dumpsys input 里能区分“Android 层残留按下触点”与“游戏内部幽灵触点”的行。
+    _触控诊断关键词 = (
+        "Last Raw Touch", "Last Cooked Touch", "TouchStatesByDisplay", "TouchStates",
+        "pointerIds", "PointerIds", "down=", "Pointers:",
+    )
+
+    @classmethod
+    def 提取触控诊断摘要(cls, 文本: str, 最多行数: int = 12) -> str:
+        """从 ``dumpsys input`` 输出中只摘取触点状态相关行（只读诊断用）。"""
+        行列表: list[str] = []
+        for 原始行 in str(文本 or "").splitlines():
+            行 = " ".join(原始行.split())
+            if 行 and any(词 in 行 for 词 in cls._触控诊断关键词):
+                行列表.append(行[:160])
+                if len(行列表) >= 最多行数:
+                    break
+        return " | ".join(行列表) if 行列表 else "未找到触点状态行"
+
+    def 读取触控诊断(self) -> str:
+        """只读：``dumpsys input`` 触点状态摘要，不发送任何输入。
+
+        rc188 实机首个双指拉远后触控卡住（单击 UI 正常、地图下兵与捏合无效，
+        切后台无效、游戏内重新载入才恢复）。若此处仍有按下的触点，说明 Android
+        层（InputReader/Dispatcher）残留；若全为 0 则是游戏内部的幽灵触点。
+        """
+        try:
+            输出 = self.执行(["shell", "dumpsys", "input"], timeout=8)
+            if isinstance(输出, bytes):
+                输出 = 输出.decode("utf-8", errors="ignore")
+            return self.提取触控诊断摘要(输出)
+        except Exception as 异常:  # 诊断失败绝不影响主流程
+            return f"触控诊断读取失败：{type(异常).__name__}"
+
     def 重置游戏触控状态(self, 包名: str | None = None) -> tuple[bool, str]:
         """把前台 CoC 切到后台再 ``am start`` 拉回，让游戏重置内部触控状态；严禁 force-stop/kill。
 

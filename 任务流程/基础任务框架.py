@@ -1399,6 +1399,12 @@ class 任务上下文:
             return False
         if self.停止事件 is not None and self.停止事件.is_set():
             return False
+        诊断 = getattr(设备, "读取触控诊断", None)
+        if callable(诊断):
+            try:
+                self.置脚本状态(f"[视距自检] 触控诊断（重置前，只读）：{诊断()}")
+            except Exception:
+                pass
         self._主页视距触控重置时间 = time.perf_counter()
         self._主页视距触控重置次数 = 已重置次数 + 1
         self.置脚本状态(
@@ -1429,6 +1435,11 @@ class 任务上下文:
         except Exception as 异常:
             self.置脚本状态(f"[视距自检] 重置后拉远手势异常：{异常}")
         已达最远, 详情 = self._视距自检已达最远(self._视距自检取新帧())
+        if not 已达最远 and callable(诊断):
+            try:
+                self.置脚本状态(f"[视距自检] 触控诊断（重置后仍无效，只读）：{诊断()}")
+            except Exception:
+                pass
         self._记录触控重置结果(已达最远, 详情)
         return 已达最远
 
