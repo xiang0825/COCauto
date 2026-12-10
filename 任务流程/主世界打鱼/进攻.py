@@ -100,6 +100,8 @@ class 进攻任务(基础任务):
     # 首次反馈确认后，主力批次只在同一进攻方向、离已验证落点不远的
     # 范围内铺开，避免把雷龙/飞龙摊成多路。
     主力集中半径 = 90.0
+    空军同侧展开半径 = 160.0
+    空军同侧最小落点间距 = 24.0
     # 批次后兵栏数量未变时，撤销落点前再等待复读一次的时长。
     误确认复读等待毫秒 = 350
     # ADB 截图是整张画面传输，即使只请求一个兵栏小区域也会产生一次
@@ -1531,18 +1533,36 @@ class 进攻任务(基础任务):
 
     @staticmethod
     def _提取红色边界掩码(屏幕图像: np.ndarray) -> np.ndarray:
-        """提取选中兵种后游戏显示的红色禁下兵边界线。"""
+        """提取选中兵种后游戏显示的红色禁下兵边界线。
+
+        兼容两种场景：
+        1. 常规绿地/暗色地形：高饱和深红/亮红（2x2 轻度开运算保留 1~2px 细红线）；
+        2. 冬季飘雪/白地/高亮背景：半透明红边与白地混合后饱和度下降为淡粉红，
+           通过窄红粉色相 + 明显 R 通道优势（R-G>=38 且 R-B>=35）精准提取，
+           对绿草/白雪/棕木/橙屋顶保持零误报。
+        """
         if 屏幕图像 is None or not isinstance(屏幕图像, np.ndarray) or 屏幕图像.size == 0:
             return np.zeros((1, 1), dtype=np.uint8)
         hsv = cv2.cvtColor(屏幕图像, cv2.COLOR_BGR2HSV)
         红色1 = cv2.inRange(hsv, (0, 70, 70), (14, 255, 255))
         红色2 = cv2.inRange(hsv, (165, 70, 70), (179, 255, 255))
-        掩码 = cv2.bitwise_or(红色1, 红色2)
-        return cv2.morphologyEx(
-            掩码,
+        强红掩码 = cv2.bitwise_or(红色1, 红色2)
+        强红掩码 = cv2.morphologyEx(
+            强红掩码,
             cv2.MORPH_OPEN,
-            np.ones((3, 3), dtype=np.uint8),
+            np.ones((2, 2), dtype=np.uint8),
         )
+        淡红1 = cv2.inRange(hsv, (0, 38, 95), (12, 255, 255))
+        淡红2 = cv2.inRange(hsv, (166, 38, 95), (179, 255, 255))
+        淡红HSV = cv2.bitwise_or(淡红1, 淡红2)
+        蓝, 绿, 红 = cv2.split(屏幕图像)
+        红16 = 红.astype(np.int16)
+        红优势 = (
+            ((红16 - 绿.astype(np.int16)) >= 38)
+            & ((红16 - 蓝.astype(np.int16)) >= 35)
+        ).astype(np.uint8) * 255
+        淡红掩码 = cv2.bitwise_and(淡红HSV, 红优势)
+        return cv2.bitwise_or(强红掩码, 淡红掩码)
 
     def 识别敌方阵营边界(self, 屏幕图像: np.ndarray) -> dict:
         """识别敌方阵营的禁下兵边界，并返回可解释的边界状态。
@@ -2294,6 +2314,15 @@ class 进攻任务(基础任务):
             步进 = 1
         return (当前索引 + 步进) % 目标数量
 
+    @staticmethod
+    def _是否重型空军单侧展开兵种(上下文: 任务上下文, 兵栏项: dict) -> bool:
+        if getattr(上下文, "本场进攻策略", "") != "空军单侧集中推进":
+            return False
+        if not isinstance(兵栏项, dict) or 兵栏项.get("类别") != "兵种":
+            return False
+        名称 = str(兵栏项.get("名称", "") or "")
+        return any(关键词 in 名称 for 关键词 in ("雷龙", "飞龙", "龙"))
+
     def 生成高速分散下兵点(
             self,
             上下文: 任务上下文,
@@ -2330,7 +2359,8 @@ class 进攻任务(基础任务):
                 )
                 if 一字线点:
                     return 一字线点
-        if 边界状态.get("颜色边界可见") is False:
+        空军同侧展开 = self._是否重型空军单侧展开兵种(上下文, 兵栏项)
+        if 边界状态.get("颜色边界可见") is False and not 空军同侧展开:
             # 新版 CoC 实机反复出现固定几何边界批量点被拒绝的情况。
             # 当前点已通过游戏实际消费兵力确认；边界线不可见时只把这
             # 个已验证点重复加入批次，不把静态推算的其他点当成安全点。
@@ -2347,6 +2377,10 @@ class 进攻任务(基础任务):
         except (TypeError, ValueError, IndexError):
             主力方向 = None
 
+        最大集中半径 = float(
+            self.空军同侧展开半径 if 空军同侧展开 else self.主力集中半径
+        )
+
         def 属于主力集中范围(点: tuple[int, int]) -> bool:
             """主力批次只铺在已验证落点同一方向、集中半径内。"""
             if 主力方向 is None:
@@ -2355,7 +2389,7 @@ class 进攻任务(基础任务):
                 return False
             return math.hypot(
                 点[0] - 当前下兵点[0], 点[1] - 当前下兵点[1]
-            ) <= float(self.主力集中半径)
+            ) <= 最大集中半径
 
         无效目标索引 = getattr(上下文, "_本槽位无效目标索引", set())
         if not isinstance(无效目标索引, set):
@@ -2370,6 +2404,7 @@ class 进攻任务(基础任务):
             for 偏移 in range(1, 有效目标数量 + 1)
         ]
         已生成点 = {tuple(当前下兵点)}
+        最小间距 = float(self.空军同侧最小落点间距) if 空军同侧展开 else 0.0
         最大候选轮数 = max(
             (
                 len(目标候选点缓存[目标索引])
@@ -2402,12 +2437,46 @@ class 进攻任务(基础任务):
                         and self._下兵拒绝缓存键(兵栏项, 候选点) not in 拒绝缓存
                         and 属于主力集中范围(候选点)
                     ):
+                        if 最小间距 > 0.0 and any(
+                            math.hypot(候选点[0] - 旧[0], 候选点[1] - 旧[1]) < 最小间距
+                            for 旧 in 已生成点
+                        ):
+                            continue
                         结果.append(候选点)
                         已生成点.add(tuple(候选点))
                         本轮有新增 = True
                         break
             if not 本轮有新增:
                 break
+        if 空军同侧展开:
+            目标批次数 = min(额外数量, self.高速连点批量上限 - 1)
+            if len(结果) < min(2, 目标批次数):
+                一字线补充 = self._生成空军一字线铺开点(
+                    上下文,
+                    tuple(当前下兵点),
+                    目标批次数,
+                )
+                for 补充点 in 一字线补充:
+                    if len(结果) >= 目标批次数:
+                        break
+                    if (
+                        补充点 in 已生成点
+                        or self._下兵拒绝缓存键(兵栏项, 补充点) in 拒绝缓存
+                    ):
+                        continue
+                    if not self.下兵点是否位于可下兵区域(上下文, 补充点):
+                        continue
+                    if any(
+                        math.hypot(补充点[0] - 旧[0], 补充点[1] - 旧[1]) < 最小间距
+                        for 旧 in 已生成点
+                    ):
+                        continue
+                    结果.append(补充点)
+                    已生成点.add(补充点)
+            if 结果 and len(结果) < 目标批次数:
+                循环池 = list(结果)
+                while len(结果) < 目标批次数:
+                    结果.append(循环池[len(结果) % len(循环池)])
         if not 结果:
             # 同方向附近没有其他已预检落点时，主力集中在已验证落点，
             # 不把单位摊到其他方向，也不退化成逐个单兵确认。

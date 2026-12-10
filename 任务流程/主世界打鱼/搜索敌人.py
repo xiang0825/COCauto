@@ -323,6 +323,17 @@ class 搜索目标敌人任务(基础任务):
     def 执行单次搜索(self, 上下文: 任务上下文, 搜索次数: int, 最小资源: int) -> bool:
         """执行单次搜索流程，返回是否找到合适目标"""
         if not self.等待下一个按钮出现(上下文):
+            if getattr(self, "_搜索等待已进入结算", False):
+                上下文._入口已进入结算 = True
+                上下文.置脚本状态(
+                    "搜索阶段已确认进入战斗结算页，交由回营任务记录结果并回营"
+                )
+                return True
+            if getattr(self, "_已在战斗界面无下一场", False):
+                上下文.置脚本状态(
+                    "搜索阶段确认已在敌方战斗界面（无下一个按钮），跳过资源筛选直接进入进攻下兵"
+                )
+                return True
             raise RuntimeError("未找到下一个按钮，可能已在战斗界面")
 
         if self.上下文.设置.是否采集进攻界面图像:
@@ -1047,6 +1058,7 @@ class 搜索目标敌人任务(基础任务):
         return 靠近边缘数量 >= 最少靠近数量
 
     匹配等待最长秒 = 180.0
+    战斗无下一场确认帧数 = 6
 
     @staticmethod
     def _是匹配等待页(屏幕图像) -> bool:
@@ -1059,9 +1071,51 @@ class 搜索目标敌人任务(基础任务):
         except Exception:
             return False
 
+    @staticmethod
+    def _读取搜索等待页面状态(上下文, 屏幕图像):
+        """只读复用当前帧识别页面状态，不触发额外截图或点击。"""
+        识别器 = getattr(上下文, "页面识别器", None)
+        if 识别器 is not None and callable(getattr(识别器, "识别", None)):
+            try:
+                return 识别器.识别(屏幕图像, 战斗中=True)
+            except TypeError:
+                try:
+                    return 识别器.识别(屏幕图像)
+                except Exception:
+                    return None
+            except Exception:
+                return None
+        识别 = getattr(上下文, "识别点击画面", None)
+        if callable(识别):
+            try:
+                return 识别(强制=False)
+            except Exception:
+                return None
+        return None
+
+    @staticmethod
+    def _是否高置信战斗中画面(页面结果) -> bool:
+        if 页面结果 is None:
+            return False
+        页面 = str(getattr(页面结果, "页面", "") or "")
+        if 页面 != "战斗中":
+            return False
+        try:
+            可信度 = float(getattr(页面结果, "可信度", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            可信度 = 0.0
+        if 可信度 < 0.85:
+            return False
+        依据 = str(getattr(页面结果, "依据", "") or "")
+        if "红色放弃按钮" in 依据 or "战斗倒计时" in 依据:
+            return True
+        return 可信度 >= 0.90
+
     def 等待下一个按钮出现(self, 上下文) -> bool:
         """识别繁体/简体搜索按钮，避免只依赖简体文字模板。"""
 
+        self._已在战斗界面无下一场 = False
+        self._搜索等待已进入结算 = False
         按钮区域 = (0, 0, 800, 600)
         # 进入页由“打开进攻页面任务”负责确认；这里保留有限等待，
         # 避免页面点击失败后再次卡住 200 秒。
@@ -1073,6 +1127,9 @@ class 搜索目标敌人任务(基础任务):
         # 总等待不超过 匹配等待最长秒，期间只读不点击。
         匹配等待上限 = 开始时间 + self.匹配等待最长秒
         匹配等待已记录 = False
+        连续战斗无下一场帧 = 0
+        连续结算帧 = 0
+        最近战斗依据 = ""
 
         while time.time() < 截止时间:
             保活 = getattr(上下文, "保活心跳", None)
@@ -1092,15 +1149,57 @@ class 搜索目标敌人任务(基础任务):
                 return True
 
             if self._是匹配等待页(屏幕图像):
+                连续战斗无下一场帧 = 0
+                连续结算帧 = 0
                 if not 匹配等待已记录:
                     上下文.置脚本状态(
                         "匹配等待页（云层/搜索对手…）：游戏仍在匹配，延长等待下一个按钮，不点击任何按钮"
                     )
                     匹配等待已记录 = True
                 截止时间 = max(截止时间, min(time.time() + 20.0, 匹配等待上限))
+            else:
+                页面结果 = self._读取搜索等待页面状态(上下文, 屏幕图像)
+                页面名称 = str(getattr(页面结果, "页面", "") or "")
+                try:
+                    页面可信度 = float(getattr(页面结果, "可信度", 0.0) or 0.0)
+                except (TypeError, ValueError):
+                    页面可信度 = 0.0
+                if 页面名称 == "战斗结算" and 页面可信度 >= 0.85:
+                    连续结算帧 += 1
+                    连续战斗无下一场帧 = 0
+                    if 连续结算帧 >= 2:
+                        self._搜索等待已进入结算 = True
+                        上下文._入口已进入结算 = True
+                        上下文.置脚本状态(
+                            "等待下一个按钮期间两帧确认已进入战斗结算页，交给回营流程处理"
+                        )
+                        return False
+                elif self._是否高置信战斗中画面(页面结果):
+                    连续战斗无下一场帧 += 1
+                    连续结算帧 = 0
+                    最近战斗依据 = str(getattr(页面结果, "依据", "") or "")
+                    if 连续战斗无下一场帧 >= int(self.战斗无下一场确认帧数):
+                        self._已在战斗界面无下一场 = True
+                        上下文.置脚本状态(
+                            f"连续{连续战斗无下一场帧}帧确认当前已在敌方战斗界面"
+                            f"（无下一个按钮且非云层匹配，依据={最近战斗依据}），"
+                            "直接交接进入进攻流程"
+                        )
+                        return False
+                else:
+                    连续战斗无下一场帧 = 0
+                    连续结算帧 = 0
 
             # 间隔检测
             上下文.脚本延时(500)
+
+        if 连续战斗无下一场帧 >= 2:
+            self._已在战斗界面无下一场 = True
+            上下文.置脚本状态(
+                f"等待下一个按钮超时但已连续{连续战斗无下一场帧}帧确认处于战斗界面"
+                f"（依据={最近战斗依据}），直接交接进入进攻流程"
+            )
+            return False
 
         # 超时处理
         上下文.置脚本状态("等待下一个按钮超时：未进入敌方搜索页面", 超时的时间=10)

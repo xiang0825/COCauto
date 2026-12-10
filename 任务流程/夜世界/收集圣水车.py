@@ -244,6 +244,7 @@ class 收集圣水车任务(夜世界基础任务):
                                 级别="警告",
                             )
                             return False
+                        self._本次候选命中圣水车弹窗 = False
                         if self.尝试收集圣水():
                             if self._本轮圣水车为空:
                                 self.上下文.置脚本状态(
@@ -257,6 +258,9 @@ class 收集圣水车任务(夜世界基础任务):
                         if self._输入已拒绝 or getattr(self, "_收集已点击", False):
                             # 收集已点下但未确认回到主页：不再点击其它候选。
                             return False
+                        if getattr(self, "_本次候选命中圣水车弹窗", False):
+                            # 已确认打开的是圣水车弹窗（非旁建筑详情），绝不计入旁建筑上限。
+                            continue
                         # 点击候选点可能打开了普通建筑详情页。不能把下一
                         # 个地图坐标继续点在详情页上，否则会把后续输入带到
                         # 错误页面。只在右上角明确识别到红色关闭按钮时关闭，
@@ -1030,6 +1034,51 @@ class 收集圣水车任务(夜世界基础任务):
         _, x, y = max(候选, key=lambda 项: 项[0])
         return x, y
 
+    @staticmethod
+    def _OCR包含圣水车危险词(*OCR结果组) -> str | None:
+        from 工具包.商店安全词 import 匹配商店付费危险词
+        附加危险词 = ("宝石", "寶石", "立即完成", "跳过", "跳過", "重置", "加速")
+        for 结果 in OCR结果组:
+            for 项 in 结果 or []:
+                if not isinstance(项, (list, tuple)) or len(项) < 2:
+                    continue
+                文本 = str(项[1] or "")
+                命中 = 匹配商店付费危险词(文本)
+                if 命中:
+                    return 命中
+                紧凑 = 文本.replace(" ", "").replace("\n", "")
+                for 词 in 附加危险词:
+                    if 词 in 紧凑:
+                        return 词
+        return None
+
+    def _页面识别器高置信确认空圣水车(self) -> bool:
+        """只读复核页面识别器是否以 >=0.95 高置信度确认空圣水车弹窗结构。"""
+        获取识别器 = getattr(self.上下文, "_获取点击页面识别器", None)
+        if not callable(获取识别器):
+            return False
+        try:
+            屏幕 = self.上下文.op.获取屏幕图像cv(0, 0, 800, 600)
+            页面结果 = 获取识别器().识别(屏幕, 战斗中=False)
+        except Exception:
+            return False
+        if 页面结果 is None:
+            return False
+        页面 = str(getattr(页面结果, "页面", "") or "")
+        世界 = str(getattr(页面结果, "世界", "") or "")
+        try:
+            可信度 = float(getattr(页面结果, "可信度", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            可信度 = 0.0
+        依据 = str(getattr(页面结果, "依据", "") or "")
+        return (
+            页面 == "圣水车弹窗"
+            and 世界 == "夜世界"
+            and 可信度 >= 0.95
+            and "灰色禁用收集按钮（空车）" in 依据
+            and "右上角红色关闭X" in 依据
+        )
+
     def 尝试收集圣水(self):
         识别结果 = self.执行OCR识别((328, 92, 489, 131))
         if not self._是否圣水车标题(识别结果):
@@ -1037,8 +1086,9 @@ class 收集圣水车任务(夜世界基础任务):
         if not self._是否圣水车标题(识别结果):
             return False
 
-        # 页面几何已确认灰色禁用按钮后，还需 OCR 确认空车文案；只有
-        # 两项证据同时成立，才只点关闭 X 并把本轮视作完成。
+        # 页面几何已确认灰色禁用按钮后，优先由 OCR 确认空车文案；
+        # 若 OCR 漏识文案但页面识别器以 >=0.95 高置信度确认空圣水车结构且无任何
+        # 商店/宝石/购买危险词，则同样只点安全关闭 X 并按空车完成，绝不计作旁建筑。
         获取识别器 = getattr(self.上下文, "_获取点击页面识别器", None)
         按钮状态 = self._圣水车弹窗按钮定位()
         if callable(获取识别器) and 按钮状态 is None:
@@ -1049,13 +1099,27 @@ class 收集圣水车任务(夜世界基础任务):
             return False
         if 按钮状态 and 按钮状态.get("空车"):
             空车文字 = self.执行OCR识别((220, 150, 580, 390))
-            if not self._是否圣水车为空文案(空车文字):
+            危险词 = self._OCR包含圣水车危险词(识别结果, 空车文字)
+            if 危险词 is not None:
                 self.上下文.置脚本状态(
-                    "圣水车空车结构已命中但文案未确认，停止点击收集或其它按钮",
+                    f"[安全拦截] 圣水车空车复核命中危险词『{危险词}』，停止点击任何按钮",
                     级别="警告",
                 )
                 return False
-            self.上下文.置脚本状态("已确认圣水车为空，不点击灰色收集按钮")
+            self._本次候选命中圣水车弹窗 = True
+            文案确认 = self._是否圣水车为空文案(空车文字)
+            if not 文案确认 and not self._页面识别器高置信确认空圣水车():
+                self.上下文.置脚本状态(
+                    "圣水车空车结构已命中但文案与高置信结构均未确认，停止点击收集或其它按钮",
+                    级别="警告",
+                )
+                return False
+            if 文案确认:
+                self.上下文.置脚本状态("已确认圣水车为空，不点击灰色收集按钮")
+            else:
+                self.上下文.置脚本状态(
+                    "页面识别器高置信度确认圣水车空车结构且无危险词，不点击灰色收集按钮并安全关闭"
+                )
             self._本轮圣水车为空 = True
             if not self._关闭圣水车面板并确认主页(空车=True):
                 return False
