@@ -359,32 +359,18 @@ def _输入坐标(命令记录) -> list[tuple[int, int]]:
     return 点
 
 
-def test_实体平板截图合成虚拟16比9且点击反算回原生(tmp_path, monkeypatch):
+def test_实体平板未校准UI缩放时拒绝控制且不发送输入(tmp_path, monkeypatch):
+    """HEY-W09 2000×1200 实测 UI 缩放与 16:9 校准不符：截图即拒绝，绝不点击。"""
     monkeypatch.setattr(ADB设备操作类, "_检查主机内存预算", lambda self: None)
     原生 = _标记图(2000, 1200)
     设备, 命令记录 = _伪设备(
         tmp_path, "ALNYUN3322G01202", "usb:17825792X product:HEY-W09 model:HEY_W09", 原生,
         允许实体设备=True,
     )
-    参考图 = 设备.获取屏幕图像cv(0, 0, 800, 600)
-    assert 参考图.shape[:2] == (600, 800)
-    整屏 = 设备.获取屏幕图像cv(0, 0, 2000, 2000)
-    映射 = 设备._原生画面映射
-    assert 映射 is not None and 设备._原生屏幕尺寸 == (2000, 1200)
-    assert 整屏.shape[:2] == (映射.虚拟高, 映射.虚拟宽)
-    assert 画面几何.坐标恒等(画面几何.当前设备尺寸())
-
-    for 参考点 in [(10, 10), (790, 590), (400, 300), (60, 540), (760, 40), (200, 450), (600, 150)]:
-        命令记录.clear()
-        设备.触控(*参考点)
-        (原生点,) = _输入坐标(命令记录)
-        虚x = 参考点[0] * 映射.虚拟宽 / 800
-        虚y = 参考点[1] * 映射.虚拟高 / 600
-        # 点击落点与合成画面在该参考点看到的原生像素一致
-        看到 = _解码(整屏[min(映射.虚拟高 - 1, round(虚y)), min(映射.虚拟宽 - 1, round(虚x))])
-        assert abs(原生点[0] - 看到[0]) <= 1 and abs(原生点[1] - 看到[1]) <= 1, (参考点, 原生点, 看到)
-    # 全程未发送任何 wm/settings 写命令
-    assert not any("wm" in c and len(c) > c.index("wm") + 2 for c in 命令记录)
+    with pytest.raises(ADB错误, match="比 16:9 窄（平板）"):
+        设备.获取屏幕图像cv(0, 0, 800, 600)
+    assert 设备._原生画面映射 is None
+    assert not any("input" in c for c in 命令记录)
 
 
 def test_模拟器路径不变_开关关闭时线性映射(tmp_path, monkeypatch):
