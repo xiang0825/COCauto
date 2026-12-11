@@ -107,17 +107,67 @@ class 页面护栏测试(unittest.TestCase):
         上下文.处理战斗星级奖励弹窗.assert_called()
         self.assertEqual(场次["n"], 1)
 
-    def test_未校准不做主页OCR(self):
-        任务, _, _ = 构造()
-        任务.执行OCR识别 = Mock(side_effect=AssertionError("未校准不应 OCR"))
-        self.assertFalse(任务.主页显示已领满())
+    @staticmethod
+    def _假面板(状态, 调用, 失败=False):
+        class 假面板:
+            def __init__(self, 上下文_):
+                self.上下文 = 上下文_
 
-    def test_校准后主页OCR命中关键词即完成(self):
-        参数 = dict(默认参数, calibrated=True)
-        任务, _, 场次 = 构造(参数=参数)
-        任务.执行OCR识别 = Mock(return_value=[([[0, 0], [9, 0], [9, 9], [0, 9]], "明天再来", 0.9)])
+            def 查看胜利之星状态(self):
+                调用.append(1)
+                if 失败:
+                    self.上下文.页面恢复失败 = True
+                return 状态
+        return 假面板
+
+    def test_未校准不查进攻面板(self):
+        任务, _, _ = 构造()
+        调用 = []
+        任务.查看面板任务类 = self._假面板("已领", 调用)
+        self.assertFalse(任务.主页显示已领满())
+        self.assertEqual(调用, [])
+
+    def test_校准后面板显示需等待即完成且不打(self):
+        任务, _, 场次 = 构造(参数=dict(默认参数, calibrated=True))
+        调用 = []
+        任务.查看面板任务类 = self._假面板("已领", 调用)
         self.assertEqual(任务.打一场(), "完成")
         self.assertEqual(场次["n"], 0)
+        self.assertTrue(任务.读取今日记录()["已领满"])
+
+    def test_校准后未领只查一次面板(self):
+        任务, _, 场次 = 构造(参数=dict(默认参数, calibrated=True))
+        调用 = []
+        任务.查看面板任务类 = self._假面板("未领", 调用)
+        self.assertEqual([任务.打一场(), 任务.打一场()], ["继续", "继续"])
+        self.assertEqual(调用, [1])
+        self.assertEqual(场次["n"], 2)
+
+    def test_查看面板后页面不可信则不打(self):
+        任务, 上下文, 场次 = 构造(参数=dict(默认参数, calibrated=True))
+        上下文.页面恢复失败 = False
+        任务.查看面板任务类 = self._假面板(None, [], 失败=True)
+        self.assertEqual(任务.打一场(), "失败")
+        self.assertEqual(场次["n"], 0)
+
+    def test_面板样本读出已领(self):
+        from 任务流程.夜世界.夜世界打鱼.打开进攻页面任务 import 打开进攻页面
+        from 模块.检测.OCR识别器 import 安全OCR引擎
+
+        图 = cv2.imdecode(np.fromfile(str(
+            根目录 / "tests/回放样本/16比9/night_attack_panel_star_wait_20261211.jpg"
+        ), dtype=np.uint8), cv2.IMREAD_COLOR)
+        图 = cv2.resize(图, (800, 600))
+        引擎 = 安全OCR引擎()
+        面板 = 打开进攻页面.__new__(打开进攻页面)
+
+        def OCR(区域):
+            x1, y1, x2, y2 = 区域
+            结果 = 引擎(np.ascontiguousarray(图[y1:y2, x1:x2]))
+            return 结果[0] if isinstance(结果, tuple) else 结果
+
+        面板.执行OCR识别 = OCR
+        self.assertEqual(面板.读取胜利之星状态(), "已领")
 
 
 class 时间测试(unittest.TestCase):
@@ -133,12 +183,11 @@ class 时间测试(unittest.TestCase):
 
 
 class 注册测试(unittest.TestCase):
-    def test_默认关闭已注册且资源JSON未校准(self):
+    def test_默认关闭已注册且资源JSON已实机校准(self):
         self.assertFalse(机器人设置().是否夜世界星星奖励)
         self.assertIn("night_star_bonus", 任务计划定义映射)
         参数 = 读取参数()
-        self.assertFalse(日常公共.已校准(参数))
-        self.assertEqual(len(参数["主页星级OCR区域"]), 4)
+        self.assertTrue(日常公共.已校准(参数))
 
     def test_设置夹取(self):
         设置 = 机器人设置(夜世界每日星级奖励次数=99, 夜世界星星每日最多场次=0)

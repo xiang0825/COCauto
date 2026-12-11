@@ -179,3 +179,37 @@ class 触控诊断只读摘要测试(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class 圣水车关闭后过渡帧复核测试(unittest.TestCase):
+    """2026-12-12 实机：关闭 X 后过渡帧被认成主世界主页，0.4 秒后是夜世界主页。"""
+
+    def _任务(self, 页面序列):
+        日志 = []
+        任务 = 收集圣水车任务.__new__(收集圣水车任务)
+        任务._输入已拒绝 = False
+        队列 = list(页面序列)
+        识别器 = SimpleNamespace(
+            识别=Mock(side_effect=lambda *a, **k: SimpleNamespace(页面=队列.pop(0)))
+        )
+        任务.上下文 = SimpleNamespace(
+            op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=np.zeros((600, 800, 3), np.uint8))),
+            _获取点击页面识别器=lambda: 识别器,
+            置脚本状态=Mock(side_effect=lambda 消息, *a, **k: 日志.append(消息)),
+            保活心跳=Mock(),
+            脚本延时=Mock(),
+            点击=Mock(side_effect=AssertionError("过渡帧不应点击")),
+        )
+        任务._保活心跳 = Mock()
+        return 任务, 日志
+
+    def test_单帧主世界主页后回到夜世界主页算成功(self):
+        任务, _ = self._任务(["主世界主页", "夜世界主页"])
+        self.assertTrue(任务._关闭圣水车面板并确认主页(空车=True))
+        self.assertFalse(任务._输入已拒绝)
+
+    def test_连续三帧都不是夜世界主页仍判失败(self):
+        任务, 日志 = self._任务(["主世界主页", "未知", "主世界主页"])
+        self.assertFalse(任务._关闭圣水车面板并确认主页(空车=True))
+        self.assertTrue(任务._输入已拒绝)
+        self.assertTrue(any("主世界主页" in 条 for 条 in 日志))
