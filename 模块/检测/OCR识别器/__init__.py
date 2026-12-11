@@ -1,6 +1,7 @@
 import copy
 import gc
 import hashlib
+import sys
 import threading
 import time
 from collections import OrderedDict
@@ -37,12 +38,26 @@ def 线程安全单例(原始类):
     return 包装类
 
 
+def 平台默认OCR参数(配置参数: dict, 平台: str | None = None) -> dict:
+    """Mac 上 ONNX 每个会话用 2 线程（实测 OCR 快约 25%）。
+
+    config.yaml 固定单线程是为了 Windows 低分页文件环境不触发 bad allocation；
+    Mac 内存充足，不受此限。调用方显式传了线程数时以调用方为准。
+    """
+    平台 = 平台 or sys.platform
+    参数 = dict(配置参数)
+    if 平台 == "darwin" and "intra_op_num_threads" not in 参数:
+        参数["intra_op_num_threads"] = 2
+    return 参数
+
+
 @线程安全单例
 class 安全OCR引擎:
     """RapidOCR的线程安全代理类"""
 
     def __init__(self, 配置文件路径=None, **配置参数):
         self._操作锁 = threading.Lock()  # 实例方法调用锁
+        配置参数 = 平台默认OCR参数(配置参数)
         self._配置文件路径 = 配置文件路径
         self._配置参数 = dict(配置参数)
         self._原始引擎 = RapidOCR(配置文件路径, **配置参数)  # 真正的OCR引擎
