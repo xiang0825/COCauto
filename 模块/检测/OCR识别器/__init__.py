@@ -51,6 +51,23 @@ def 平台默认OCR参数(配置参数: dict, 平台: str | None = None) -> dict
     return 参数
 
 
+# 单行窄条（高 ≤64、宽 ≥3×高）检测时短边只放大到 96，而不是全局的 320。
+# 2026-12-11 实测：胜利之星行 400×60 162ms→40ms、资源数字 200×60 82ms→26ms，
+# 读数一致；多行区域（资源车操作栏 300×185）降到 160 会丢字，所以只对窄条。
+# 兵种格 70×42 不满足宽≥3×高，仍用 320（配置里有专门调优说明）。
+单行条最大高度 = 64
+单行条最小宽高比 = 3.0
+单行条检测短边 = 96
+
+
+def 是单行窄条(图像) -> bool:
+    try:
+        高, 宽 = 图像.shape[:2]
+    except (AttributeError, ValueError):
+        return False
+    return 0 < 高 <= 单行条最大高度 and 宽 >= 高 * 单行条最小宽高比
+
+
 @线程安全单例
 class 安全OCR引擎:
     """RapidOCR的线程安全代理类"""
@@ -101,9 +118,31 @@ class 安全OCR引擎:
                 return copy.deepcopy(self._ROI缓存[缓存键])
 
             开始 = time.perf_counter()
+            检测器 = None
+            原短边 = None
+            if (
+                len(输入参数) == 1
+                and isinstance(输入参数[0], np.ndarray)
+                and 动态参数.get("use_det", True) is not False
+                and 是单行窄条(输入参数[0])
+            ):
+                确保 = getattr(self._原始引擎, "_ensure_text_det", None)
+                if callable(确保):
+                    try:
+                        确保()
+                        检测器 = getattr(self._原始引擎, "text_det", None)
+                        原短边 = getattr(检测器, "limit_side_len", None)
+                        if 原短边 is not None and getattr(检测器, "limit_type", "min") == "min":
+                            检测器.limit_side_len = min(int(原短边), 单行条检测短边)
+                        else:
+                            检测器 = None
+                    except Exception:
+                        检测器 = None
             try:
                 返回 = self._原始引擎(*输入参数, **动态参数)
             finally:
+                if 检测器 is not None and 原短边 is not None:
+                    检测器.limit_side_len = 原短边
                 _性能.记录("OCR", (time.perf_counter() - 开始) * 1000.0)
             # RapidOCR 正常返回 (结果, 附加信息)，但空帧、模型刚释放
             # 或某些版本的异常恢复路径可能返回 None、结果列表，甚至

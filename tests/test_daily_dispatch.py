@@ -140,9 +140,10 @@ class 日常任务打包测试(unittest.TestCase):
         import pathlib
 
         根 = pathlib.Path(__file__).resolve().parents[1] / "资源" / "日常"
-        for 名称 in ("夜世界星星", "都城", "都城突袭"):
+        # 夜世界星星 2026-12-11 已实机校准；都城两项仍未校准（拒绝运行）。
+        for 名称, 已校准 in (("夜世界星星", True), ("都城", False), ("都城突袭", False)):
             数据 = json.loads((根 / f"{名称}.json").read_text(encoding="utf-8"))
-            self.assertIs(数据["calibrated"], False, 名称)
+            self.assertIs(数据["calibrated"], 已校准, 名称)
 
     def test_新界面任务列表能看到新任务且默认关闭(self):
         from 应用 import 任务计划 as 计划

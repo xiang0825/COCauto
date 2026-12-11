@@ -65,7 +65,8 @@ class 打开研究面板任务(基础任务):
 
         菜单助手 = getattr(self, "_建造菜单助手", None)
         if 菜单助手 is None:
-            菜单助手 = 建造菜单公共Mixin()
+            from 任务流程.建造菜单公共 import 建造菜单助手
+            菜单助手 = 建造菜单助手(self)
             self._建造菜单助手 = 菜单助手
         打开函数 = getattr(self, "_公共_打开建造菜单并切换标签", None)
         if not callable(打开函数):
@@ -77,7 +78,8 @@ class 打开研究面板任务(基础任务):
             self.上下文,
             "军队升级",
             夜世界=False,
-            识别函数=lambda: self.执行OCR识别(菜单助手.建造菜单区域),
+            # 用高清原始截图 OCR：低清 OCR 会把标签标题读花。
+            识别函数=lambda: 菜单助手._公共_识别建造菜单(self.上下文),
         )
         if not 打开成功:
             return "回退"

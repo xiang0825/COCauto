@@ -645,6 +645,10 @@ class 建造菜单公共Mixin:
         except TypeError:
             return 获取图(0, 0, 800, 600)
 
+    def _提取建造菜单ROI(self, 图像):
+        """默认实现；城墙等子类可覆盖。研究/战宠用的独立菜单助手依赖它。"""
+        return self._公共_提取建造菜单ROI(图像)
+
     def _公共_提取建造菜单ROI(self, 图像):
         if not isinstance(图像, np.ndarray) or 图像.ndim < 2:
             return None
@@ -794,10 +798,26 @@ class 建造菜单公共Mixin:
                     顶部文本.append(文本)
             except (TypeError, ValueError, IndexError):
                 顶部文本.append(文本)
-        for 候选列表 in (顶部文本, 全部文本):
+        for 标签名, 关键词组 in cls.建造菜单标签标题词表.items():
+            if any(词 in 文本 for 文本 in 顶部文本 for 词 in 关键词组):
+                return 标签名
+        # 800×600 低清 OCR 常把标题读花（实测「建筑和英雄」→「建明和英择」）。
+        # 顶部标题按字重合度容错：至少 3 个字重合且唯一最高才认。
+        最佳标签, 最佳分, 并列 = None, 0, False
+        for 文本 in 顶部文本:
             for 标签名, 关键词组 in cls.建造菜单标签标题词表.items():
-                if any(词 in 文本 for 文本 in 候选列表 for 词 in 关键词组):
-                    return 标签名
+                分 = max(len(set(文本) & set(词)) for 词 in 关键词组 if len(词) >= 4)
+                if 分 > 最佳分:
+                    最佳标签, 最佳分, 并列 = 标签名, 分, False
+                elif 分 == 最佳分 and 标签名 != 最佳标签:
+                    并列 = True
+        if 最佳标签 is not None and 最佳分 >= 3 and not 并列:
+            return 最佳标签
+        # 全文兜底只认完整标题（≥4 字）。2026-12-11 实测：建筑列表里的
+        # 「战宠小屋」含「战宠」，曾被当成已在「英雄战宠」标签，跳过了切换。
+        for 标签名, 关键词组 in cls.建造菜单标签标题词表.items():
+            if any(词 in 文本 for 文本 in 全部文本 for 词 in 关键词组 if len(词) >= 4):
+                return 标签名
         return None
 
     @classmethod
@@ -1047,7 +1067,10 @@ class 建造菜单公共Mixin:
                     结果 = 识别菜单()
             else:
                 结果 = self._公共_识别建造菜单(上下文)
-        except Exception:
+        except Exception as 异常:
+            置状态 = getattr(上下文, "置脚本状态", None)
+            if callable(置状态):
+                置状态(f"{ESC说明}：识别建造菜单异常，未关闭（{type(异常).__name__}: {异常}）")
             return
         if not self._建造菜单任意标签已打开(结果):
             return
@@ -1203,3 +1226,24 @@ class 建造菜单公共Mixin:
                         pass
                 return 命中
         return None
+
+
+class 建造菜单助手(建造菜单公共Mixin):
+    """给不继承 Mixin 的任务（研究、战宠）用的建造菜单助手。
+
+    Mixin 里的识别/关闭需要 ``ocr引擎``；裸的 ``建造菜单公共Mixin()`` 没有，
+    关闭菜单时会抛异常被吞掉，菜单就一直开着（2026-12-11 实测：战宠忙碌
+    跳过后菜单没关，下一个任务找不到主页进入安全待命）。这里借用宿主任务
+    的 OCR 引擎。
+    """
+
+    def __init__(self, 宿主任务=None):
+        self._宿主任务 = 宿主任务
+
+    @property
+    def ocr引擎(self):
+        宿主 = self._宿主任务
+        if 宿主 is None:
+            raise AttributeError("建造菜单助手没有宿主任务，无法 OCR")
+        return 宿主.ocr引擎
+
