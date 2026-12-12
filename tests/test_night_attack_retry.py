@@ -292,7 +292,7 @@ class 只等待回营模式测试(unittest.TestCase):
     def test_构造参数默认关闭只等待回营(self):
         from 任务流程.夜世界.夜世界打鱼.等待回营或第二场战斗 import 等待回营或第二次战斗
 
-        上下文 = SimpleNamespace(数据库=None, 机器人标志="r", 获取模板识别器=Mock())
+        上下文 = SimpleNamespace(数据库=None, 获取模板识别器=Mock())
         self.assertFalse(等待回营或第二次战斗(上下文).只等待回营)
         self.assertTrue(等待回营或第二次战斗(上下文, 只等待回营=True).只等待回营)
 

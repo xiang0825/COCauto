@@ -128,8 +128,7 @@ class 第二批稳定性优化测试(unittest.TestCase):
                     return_value=np.zeros((600, 800, 3), dtype=np.uint8)
                 )
             ),
-            数据库=SimpleNamespace(获取机器人设置=Mock(return_value=设置)),
-            机器人标志="robot_1",
+            数据库=SimpleNamespace(获取设置=Mock(return_value=设置)),
             置脚本状态=日志.append,
             脚本延时=Mock(),
             是否内存异常=lambda _异常: False,
@@ -169,8 +168,7 @@ class 第二批稳定性优化测试(unittest.TestCase):
                     return_value=np.zeros((600, 800, 3), dtype=np.uint8)
                 )
             ),
-            数据库=SimpleNamespace(获取机器人设置=Mock(return_value=设置)),
-            机器人标志="robot_1",
+            数据库=SimpleNamespace(获取设置=Mock(return_value=设置)),
             置脚本状态=日志.append,
             脚本延时=Mock(),
             是否内存异常=lambda _异常: False,
@@ -367,7 +365,6 @@ class 第二批稳定性优化测试(unittest.TestCase):
     # ------------------------------------------------------------------ P1-9
     def test_P1_9_进程资源趋势日志按30分钟节流且异常安全(self):
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "robot_1"
         日志 = []
         上下文 = SimpleNamespace(置脚本状态=日志.append)
 
@@ -415,9 +412,9 @@ class 第二批稳定性优化测试(unittest.TestCase):
             ):
                 db1 = 任务数据库(db路径)
                 for 索引 in range(5):
-                    db1.记录日志("robot_1", f"日志{索引}", time.time() + 60)
+                    db1.记录日志(f"日志{索引}", time.time() + 60)
                 db2 = 任务数据库(db路径)
-                db2.读取最后日志("robot_1")
+                db2.读取最后日志()
 
             wal次数 = sum("PRAGMA journal_mode=WAL" in sql for sql in 执行SQL列表)
             self.assertEqual(wal次数, 1)
@@ -482,7 +479,6 @@ class 第二批稳定性优化测试(unittest.TestCase):
         假上下文 = SimpleNamespace(
             置脚本状态=日志.append,
             消息队列=队列,
-            机器人标志="robot_1",
             停止事件=threading.Event(),
         )
         任务上下文.发送死亡通知(假上下文, "ADB 断线")

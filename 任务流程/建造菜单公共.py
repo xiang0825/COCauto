@@ -88,13 +88,13 @@ def 满墙记忆是否有效(
     return True, f"24h满墙记忆生效中（剩余约{剩余小时:.1f}小时）"
 
 
-def 读取满墙记忆(数据库: Any, 机器人标志: str, 状态键: str = "夜世界满墙记忆") -> dict | None:
+def 读取满墙记忆(数据库: Any, 状态键: str = "夜世界满墙记忆") -> dict | None:
     """从任务数据库最新完整状态读取满墙记忆。"""
     获取状态 = getattr(数据库, "获取最新完整状态", None)
     if not callable(获取状态):
         return None
     try:
-        状态 = 获取状态(机器人标志)
+        状态 = 获取状态()
         数据 = getattr(状态, "状态数据", None)
         记忆 = 数据.get(状态键) if isinstance(数据, dict) else None
         return 记忆 if isinstance(记忆, dict) else None
@@ -104,7 +104,6 @@ def 读取满墙记忆(数据库: Any, 机器人标志: str, 状态键: str = "�
 
 def 写入满墙记忆(
     数据库: Any,
-    机器人标志: str,
     *,
     状态键: str = "夜世界满墙记忆",
     原因: str = "建造菜单中未找到可升级城墙",
@@ -124,18 +123,18 @@ def 写入满墙记忆(
     更新状态 = getattr(数据库, "更新状态", None)
     if callable(更新状态):
         try:
-            更新状态(机器人标志, 状态键, 快照)
+            更新状态(状态键, 快照)
         except Exception:
             pass
     return 快照
 
 
-def 清除满墙记忆(数据库: Any, 机器人标志: str, *, 状态键: str = "夜世界满墙记忆") -> None:
+def 清除满墙记忆(数据库: Any, *, 状态键: str = "夜世界满墙记忆") -> None:
     """当检测到可升级城墙或用户配置变化时清除满墙记忆。"""
     更新状态 = getattr(数据库, "更新状态", None)
     if callable(更新状态):
         try:
-            更新状态(机器人标志, 状态键, {"无墙可升": False, "记录时间": 0.0})
+            更新状态(状态键, {"无墙可升": False, "记录时间": 0.0})
         except Exception:
             pass
 

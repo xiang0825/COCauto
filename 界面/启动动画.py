@@ -24,6 +24,8 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
+from 界面.主题 import 主字体名, 等宽字体名
+
 卡片背景色 = "#111318"
 卡片描边Alpha = 20  # rgba(255, 255, 255, 0.08)
 暖金主色 = "#F59E0B"
@@ -307,7 +309,7 @@ class 高级启动画面(QWidget):
             徽章边长,
         )
 
-        标题字 = QFont("Microsoft YaHei UI", 18)
+        标题字 = QFont(主字体名, 18)
         标题字.setBold(True)
         画笔.setFont(标题字)
         画笔.setPen(QColor("#F3F4F6"))
@@ -315,7 +317,7 @@ class 高级启动画面(QWidget):
         画笔.drawText(标题区, Qt.AlignCenter, self._标题)
 
         副标文案 = f"{self._副标题} · {self._版本号}" if self._版本号 else self._副标题
-        副标字 = QFont("Microsoft YaHei UI", 10)
+        副标字 = QFont(主字体名, 10)
         画笔.setFont(副标字)
         画笔.setPen(QColor("#9CA3AF"))
         副标区 = QRectF(卡片区域.left() + 24.0, 卡片区域.top() + 128.0, 卡片区域.width() - 48.0, 20.0)
@@ -336,7 +338,7 @@ class 高级启动画面(QWidget):
             44.0,
             18.0,
         )
-        等宽字 = QFont("Consolas", 9)
+        等宽字 = QFont(等宽字体名, 9)
         等宽字.setStyleHint(QFont.Monospace)
         画笔.setFont(等宽字)
         画笔.setPen(QColor("#9CA3AF"))

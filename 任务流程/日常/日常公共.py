@@ -103,9 +103,9 @@ def 今天(现在: float | None = None) -> str:
 
 
 # ---------------------------------------------------------------- 记录读写
-def 读取任务记录(数据库, 机器人标志: str, 任务键: str) -> dict:
+def 读取任务记录(数据库,  任务键: str) -> dict:
     try:
-        完整 = 数据库.获取最新完整状态(机器人标志)
+        完整 = 数据库.获取最新完整状态()
         数据 = getattr(完整, "状态数据", None) or {}
         全部 = 数据.get(记录状态类型) if isinstance(数据, dict) else None
         记录 = 全部.get(任务键) if isinstance(全部, dict) else None
@@ -114,21 +114,21 @@ def 读取任务记录(数据库, 机器人标志: str, 任务键: str) -> dict:
         return {}
 
 
-def 写入任务记录(数据库, 机器人标志: str, 任务键: str, 记录: dict) -> None:
+def 写入任务记录(数据库,  任务键: str, 记录: dict) -> None:
     try:
-        完整 = 数据库.获取最新完整状态(机器人标志)
+        完整 = 数据库.获取最新完整状态()
         数据 = getattr(完整, "状态数据", None) or {}
         全部 = 数据.get(记录状态类型) if isinstance(数据, dict) else None
         全部 = dict(全部) if isinstance(全部, dict) else {}
     except Exception:
         全部 = {}
     全部[任务键] = dict(记录)
-    数据库.更新状态(机器人标志, 记录状态类型, 全部)
+    数据库.更新状态(记录状态类型, 全部)
 
 
-def 今日记录(数据库, 机器人标志: str, 任务键: str, 现在: float | None = None) -> dict:
+def 今日记录(数据库,  任务键: str, 现在: float | None = None) -> dict:
     """返回当天的记录；跨日自动清零（保留 ``下次检查时间``）。"""
-    记录 = 读取任务记录(数据库, 机器人标志, 任务键)
+    记录 = 读取任务记录(数据库, 任务键)
     if 记录.get("日期") != 今天(现在):
         记录 = {"日期": 今天(现在), "下次检查时间": 记录.get("下次检查时间", 0)}
     return 记录

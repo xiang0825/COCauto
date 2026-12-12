@@ -255,7 +255,6 @@ class 问题2_夜世界二区城墙增强与调度安全让出测试(unittest.Te
             脚本延时=Mock(),
             点击=Mock(return_value=True),
             页面恢复失败=False,
-            机器人标志="r1",
             数据库=None,
         )
         任务 = 升级夜世界城墙任务.__new__(升级夜世界城墙任务)
@@ -283,8 +282,8 @@ class 问题2_夜世界二区城墙增强与调度安全让出测试(unittest.Te
     def test_二区未确认城墙打印摘要并原地重选1次_连败2次写入60分钟冷却(self):
         状态存储: dict = {}
         数据库 = SimpleNamespace(
-            获取最新完整状态=Mock(side_effect=lambda _id: SimpleNamespace(状态数据=dict(状态存储))),
-            更新状态=Mock(side_effect=lambda _id, 键, 值: 状态存储.__setitem__(键, 值)),
+            获取最新完整状态=Mock(side_effect=lambda : SimpleNamespace(状态数据=dict(状态存储))),
+            更新状态=Mock(side_effect=lambda 键, 值: 状态存储.__setitem__(键, 值)),
         )
         日志列表: list[str] = []
         ctx = SimpleNamespace(
@@ -294,7 +293,6 @@ class 问题2_夜世界二区城墙增强与调度安全让出测试(unittest.Te
             脚本延时=Mock(),
             页面恢复失败=False,
             刷墙安全中止=False,
-            机器人标志="r1",
             数据库=数据库,
         )
         任务 = 升级夜世界城墙任务.__new__(升级夜世界城墙任务)
@@ -328,7 +326,6 @@ class 问题2_夜世界二区城墙增强与调度安全让出测试(unittest.Te
 
     def test_夜世界单边满仓僵持或达场次上限时仅在含主世界计划下安全让出(self):
         机器人 = object.__new__(自动化机器人)
-        机器人.机器人标志 = "r1"
         机器人.停止事件 = threading.Event()
         假设置 = SimpleNamespace(
             夜世界满仓自动刷墙=False,
@@ -336,7 +333,7 @@ class 问题2_夜世界二区城墙增强与调度安全让出测试(unittest.Te
             资源打满后动作="继续打鱼",
             夜世界大本营等级=10,
         )
-        机器人.数据库 = SimpleNamespace(获取机器人设置=Mock(return_value=假设置))
+        机器人.数据库 = SimpleNamespace(获取设置=Mock(return_value=假设置))
         机器人._断线时恢复游戏连接 = Mock(return_value=True)
         机器人._记录夜世界刷墙防空跑状态 = Mock()
         机器人._检查并执行自动休息 = Mock()

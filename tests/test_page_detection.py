@@ -158,7 +158,6 @@ class 页面识别测试(unittest.TestCase):
             ),
             设置=SimpleNamespace(部落冲突包名="com.supercell.clashofclans"),
             数据库=Mock(),
-            机器人标志="robot_test",
             停止事件=threading.Event(),
             页面恢复失败=False,
             置脚本状态=Mock(),
@@ -192,7 +191,6 @@ class 页面识别测试(unittest.TestCase):
         屏幕[490:570, 560:760] = (0, 200, 100)
         上下文 = SimpleNamespace(
             数据库=Mock(),
-            机器人标志="robot_test",
             op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=屏幕)),
             清理主世界活动弹窗=Mock(return_value=True),
             置脚本状态=Mock(),
@@ -216,7 +214,6 @@ class 页面识别测试(unittest.TestCase):
         主页 = np.zeros((600, 800, 3), dtype=np.uint8)
         上下文 = SimpleNamespace(
             数据库=Mock(),
-            机器人标志="robot_test",
             op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=主页)),
             关闭军队配置页=Mock(return_value=True),
             置脚本状态=Mock(),
@@ -244,7 +241,6 @@ class 页面识别测试(unittest.TestCase):
         屏幕[490:570, 560:760] = (0, 200, 100)
         上下文 = SimpleNamespace(
             数据库=Mock(),
-            机器人标志="robot_test",
             op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=屏幕)),
             关闭军队配置页=Mock(return_value=True),
             清理主世界活动弹窗=Mock(return_value=False),
@@ -263,7 +259,6 @@ class 页面识别测试(unittest.TestCase):
     def test_启动时活动面板在主页匹配前安全关闭(self):
         上下文 = SimpleNamespace(
             数据库=Mock(),
-            机器人标志="robot_test",
             清理主世界活动弹窗=Mock(return_value=True),
             置脚本状态=Mock(),
             脚本延时=Mock(),
@@ -286,7 +281,6 @@ class 页面识别测试(unittest.TestCase):
     def test_启动时战斗阶段明确为开始时要求接管下兵(self):
         上下文 = SimpleNamespace(
             数据库=Mock(),
-            机器人标志="robot_test",
             获取模板识别器=Mock(return_value=Mock()),
             获取OCR引擎=Mock(return_value=Mock(return_value=(
             [([[350, 10], [430, 10], [430, 30], [350, 30]], "離戰鬥開始剩下", 0.95)],
@@ -306,7 +300,6 @@ class 页面识别测试(unittest.TestCase):
     def test_启动时战斗阶段明确为结束时只等待回营(self):
         上下文 = SimpleNamespace(
             数据库=Mock(),
-            机器人标志="robot_test",
             获取模板识别器=Mock(return_value=Mock()),
             获取OCR引擎=Mock(return_value=Mock(return_value=(
             [([[350, 10], [430, 10], [430, 30], [350, 30]], "離戰鬥結束剩下", 0.95)],
@@ -1671,7 +1664,6 @@ class 页面识别测试(unittest.TestCase):
         上下文 = SimpleNamespace(
             op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=屏幕)),
             数据库=Mock(),
-            机器人标志="robot_test",
             停止事件=threading.Event(),
             页面恢复失败=False,
             置脚本状态=Mock(),
@@ -1917,6 +1909,7 @@ class 页面识别测试(unittest.TestCase):
         上下文 = 任务上下文.__new__(任务上下文)
         上下文._战斗中 = True
         上下文.停止事件 = Mock()
+        上下文.停止事件.is_set.return_value = False
         上下文.置脚本状态 = Mock()
         上下文.识别点击画面 = Mock(
             return_value=SimpleNamespace(页面="战斗奖励选择")
@@ -1942,7 +1935,6 @@ class 页面识别测试(unittest.TestCase):
     def test_启动时结算页先回营不误判主页(self):
         上下文 = 任务上下文.__new__(任务上下文)
         上下文.数据库 = Mock()
-        上下文.机器人标志 = "robot_test"
         上下文.置脚本状态 = Mock()
         上下文.点击已确认安全按钮 = Mock(return_value=True)
         上下文.脚本延时 = Mock()
@@ -1960,7 +1952,6 @@ class 页面识别测试(unittest.TestCase):
     def test_启动时结算按钮首帧漏检后双帧复核再回营(self):
         上下文 = SimpleNamespace(
             数据库=Mock(),
-            机器人标志="robot_test",
             置脚本状态=Mock(),
             点击已确认安全按钮=Mock(return_value=True),
             脚本延时=Mock(),
@@ -1991,7 +1982,6 @@ class 页面识别测试(unittest.TestCase):
     def test_启动时结算页复核转场后不盲点回营(self):
         上下文 = SimpleNamespace(
             数据库=Mock(),
-            机器人标志="robot_test",
             置脚本状态=Mock(),
             点击已确认安全按钮=Mock(return_value=True),
             脚本延时=Mock(),
@@ -2050,7 +2040,6 @@ class 页面识别测试(unittest.TestCase):
         上下文 = SimpleNamespace(
             op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=屏幕)),
             数据库=Mock(),
-            机器人标志="robot_test",
             停止事件=threading.Event(),
             页面恢复失败=False,
             置脚本状态=Mock(),
@@ -2079,7 +2068,6 @@ class 页面识别测试(unittest.TestCase):
             ),
             设置=SimpleNamespace(部落冲突包名="com.supercell.clashofclans"),
             数据库=Mock(),
-            机器人标志="robot_test",
             停止事件=threading.Event(),
             页面恢复失败=False,
             置脚本状态=Mock(),
@@ -2126,7 +2114,6 @@ class 页面识别测试(unittest.TestCase):
         上下文 = SimpleNamespace(
             op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=屏幕)),
             数据库=Mock(),
-            机器人标志="robot_test",
             停止事件=threading.Event(),
             置脚本状态=Mock(),
             脚本延时=Mock(),
@@ -2161,7 +2148,6 @@ class 页面识别测试(unittest.TestCase):
         上下文 = SimpleNamespace(
             op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=屏幕)),
             数据库=Mock(),
-            机器人标志="robot_test",
             停止事件=threading.Event(),
             页面恢复失败=False,
             置脚本状态=Mock(),
@@ -2196,7 +2182,6 @@ class 页面识别测试(unittest.TestCase):
         上下文 = SimpleNamespace(
             op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=屏幕)),
             数据库=Mock(),
-            机器人标志="robot_test",
             停止事件=threading.Event(),
             页面恢复失败=False,
             置脚本状态=Mock(),
@@ -2254,7 +2239,6 @@ class 页面识别测试(unittest.TestCase):
         上下文 = SimpleNamespace(
             op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=屏幕)),
             数据库=Mock(),
-            机器人标志="robot_test",
             停止事件=threading.Event(),
             页面恢复失败=False,
             置脚本状态=Mock(),
@@ -2298,7 +2282,6 @@ class 页面识别测试(unittest.TestCase):
         上下文 = SimpleNamespace(
             op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=屏幕)),
             数据库=Mock(),
-            机器人标志="robot_test",
             停止事件=threading.Event(),
             页面恢复失败=False,
             置脚本状态=Mock(),
@@ -2325,7 +2308,6 @@ class 页面识别测试(unittest.TestCase):
         上下文 = SimpleNamespace(
             op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=屏幕)),
             数据库=Mock(),
-            机器人标志="robot_test",
             停止事件=threading.Event(),
             页面恢复失败=False,
             置脚本状态=Mock(),
@@ -2349,7 +2331,6 @@ class 页面识别测试(unittest.TestCase):
         上下文 = SimpleNamespace(
             op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=屏幕)),
             数据库=Mock(),
-            机器人标志="robot_test",
             停止事件=threading.Event(),
             页面恢复失败=False,
             置脚本状态=Mock(),
@@ -2650,7 +2631,6 @@ class 页面识别测试(unittest.TestCase):
             ),
             设置=SimpleNamespace(部落冲突包名="com.supercell.clashofclans"),
             数据库=Mock(),
-            机器人标志="robot_test",
             停止事件=threading.Event(),
             页面恢复失败=False,
             置脚本状态=Mock(),
@@ -2676,7 +2656,6 @@ class 页面识别测试(unittest.TestCase):
         进攻上下文 = SimpleNamespace(
             op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=领奖图)),
             数据库=Mock(),
-            机器人标志="robot_test",
             获取模板识别器=lambda: self.引擎,
             _获取点击页面识别器=lambda: self.识别器,
             _战斗中=False,
@@ -2835,7 +2814,6 @@ class 页面识别测试(unittest.TestCase):
             ),
             设置=SimpleNamespace(部落冲突包名="com.supercell.clashofclans"),
             数据库=Mock(),
-            机器人标志="robot_test",
             停止事件=threading.Event(),
             页面恢复失败=False,
             置脚本状态=Mock(),
@@ -2867,7 +2845,6 @@ class 页面识别测试(unittest.TestCase):
             ),
             设置=SimpleNamespace(部落冲突包名="com.supercell.clashofclans"),
             数据库=Mock(),
-            机器人标志="robot_test",
             停止事件=threading.Event(),
             页面恢复失败=False,
             置脚本状态=Mock(),
@@ -2945,7 +2922,6 @@ class 页面识别测试(unittest.TestCase):
         进攻上下文 = SimpleNamespace(
             op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=敲宝箱图)),
             数据库=Mock(),
-            机器人标志="robot_test",
             _战斗中=False,
             _宝石保护已触发=False,
             _正在开启奖励宝箱=False,

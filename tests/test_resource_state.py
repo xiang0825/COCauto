@@ -45,7 +45,6 @@ class 资源状态测试(unittest.TestCase):
                 )),
                 更新状态=Mock(),
             ),
-            机器人标志="测试机器人",
         )
         任务 = 更新家乡资源状态任务.__new__(更新家乡资源状态任务)
         任务.上下文 = 上下文
@@ -59,7 +58,7 @@ class 资源状态测试(unittest.TestCase):
 
         self.assertEqual(任务.识别当前资源.call_count, 2)
         任务._完整资源栏复核.assert_called_once()
-        写入资源 = 上下文.数据库.更新状态.call_args.args[2]
+        写入资源 = 上下文.数据库.更新状态.call_args.args[1]
         self.assertEqual(写入资源["金币"], 17_945_682)
 
     def test_两种主资源同时反向大跳且黑油不变时拒绝多数错读(self):
@@ -77,7 +76,6 @@ class 资源状态测试(unittest.TestCase):
                 )),
                 更新状态=Mock(),
             ),
-            机器人标志="测试机器人",
         )
         任务 = 更新家乡资源状态任务.__new__(更新家乡资源状态任务)
         任务.上下文 = 上下文
@@ -125,7 +123,6 @@ class 资源状态测试(unittest.TestCase):
                 )),
                 更新状态=Mock(),
             ),
-            机器人标志="测试机器人",
         )
         任务 = 更新家乡资源状态任务.__new__(更新家乡资源状态任务)
         任务.上下文 = 上下文
@@ -137,7 +134,7 @@ class 资源状态测试(unittest.TestCase):
 
         self.assertTrue(任务.执行())
 
-        写入资源 = 上下文.数据库.更新状态.call_args.args[2]
+        写入资源 = 上下文.数据库.更新状态.call_args.args[1]
         self.assertEqual(写入资源["金币"], 正常读数["金币"])
         self.assertEqual(写入资源["圣水"], 正常读数["圣水"])
 
@@ -156,7 +153,6 @@ class 资源状态测试(unittest.TestCase):
                 )),
                 更新状态=Mock(),
             ),
-            机器人标志="测试机器人",
         )
         任务 = 更新家乡资源状态任务.__new__(更新家乡资源状态任务)
         任务.上下文 = 上下文
@@ -169,7 +165,7 @@ class 资源状态测试(unittest.TestCase):
         self.assertTrue(任务.执行())
 
         上下文.数据库.更新状态.assert_called_once()
-        写入资源 = 上下文.数据库.更新状态.call_args.args[2]
+        写入资源 = 上下文.数据库.更新状态.call_args.args[1]
         self.assertEqual(写入资源["金币"], 原资源["金币"])
         self.assertTrue(上下文._最近资源识别成功)
         状态文本 = [调用.args[0] for 调用 in 上下文.置脚本状态.call_args_list]
@@ -190,7 +186,6 @@ class 资源状态测试(unittest.TestCase):
                 )),
                 更新状态=Mock(),
             ),
-            机器人标志="测试机器人",
         )
         任务 = 更新家乡资源状态任务.__new__(更新家乡资源状态任务)
         任务.上下文 = 上下文
@@ -202,7 +197,7 @@ class 资源状态测试(unittest.TestCase):
 
         self.assertTrue(任务.执行())
 
-        写入资源 = 上下文.数据库.更新状态.call_args.args[2]
+        写入资源 = 上下文.数据库.更新状态.call_args.args[1]
         self.assertEqual(写入资源["圣水"], 原资源["圣水"])
         self.assertTrue(上下文._最近资源识别成功)
 
@@ -221,7 +216,6 @@ class 资源状态测试(unittest.TestCase):
                 )),
                 更新状态=Mock(),
             ),
-            机器人标志="测试机器人",
         )
         任务 = 更新家乡资源状态任务.__new__(更新家乡资源状态任务)
         任务.上下文 = 上下文
@@ -233,7 +227,7 @@ class 资源状态测试(unittest.TestCase):
 
         self.assertTrue(任务.执行())
 
-        写入资源 = 上下文.数据库.更新状态.call_args.args[2]
+        写入资源 = 上下文.数据库.更新状态.call_args.args[1]
         self.assertEqual(写入资源["圣水"], 原资源["圣水"])
         self.assertEqual(写入资源["金币"], 漏读后复读["金币"])
 
@@ -252,7 +246,6 @@ class 资源状态测试(unittest.TestCase):
                 )),
                 更新状态=Mock(),
             ),
-            机器人标志="测试机器人",
         )
         任务 = 更新家乡资源状态任务.__new__(更新家乡资源状态任务)
         任务.上下文 = 上下文
@@ -264,7 +257,7 @@ class 资源状态测试(unittest.TestCase):
 
         self.assertTrue(任务.执行())
 
-        写入资源 = 上下文.数据库.更新状态.call_args.args[2]
+        写入资源 = 上下文.数据库.更新状态.call_args.args[1]
         self.assertEqual(写入资源["金币"], 原资源["金币"])
         self.assertEqual(写入资源["圣水"], 原资源["圣水"])
         self.assertEqual(写入资源["黑油"], 同时少读["黑油"])
@@ -284,7 +277,6 @@ class 资源状态测试(unittest.TestCase):
                 )),
                 更新状态=Mock(),
             ),
-            机器人标志="测试机器人",
         )
         任务 = 更新家乡资源状态任务.__new__(更新家乡资源状态任务)
         任务.上下文 = 上下文
@@ -296,7 +288,7 @@ class 资源状态测试(unittest.TestCase):
 
         self.assertTrue(任务.执行())
 
-        写入资源 = 上下文.数据库.更新状态.call_args.args[2]
+        写入资源 = 上下文.数据库.更新状态.call_args.args[1]
         self.assertEqual(写入资源["金币"], 原资源["金币"])
         self.assertEqual(写入资源["圣水"], 原资源["圣水"])
         self.assertEqual(写入资源["黑油"], 错误读数["黑油"])
@@ -318,7 +310,6 @@ class 资源状态测试(unittest.TestCase):
                 )),
                 更新状态=Mock(),
             ),
-            机器人标志="测试机器人",
         )
         任务 = 更新家乡资源状态任务.__new__(更新家乡资源状态任务)
         任务.上下文 = 上下文
@@ -330,7 +321,7 @@ class 资源状态测试(unittest.TestCase):
 
         self.assertTrue(任务.执行())
 
-        写入资源 = 上下文.数据库.更新状态.call_args.args[2]
+        写入资源 = 上下文.数据库.更新状态.call_args.args[1]
         self.assertEqual(写入资源["圣水"], 原资源["圣水"])
 
     def test_金币约十倍少读时容许其他资源正常采集增长(self):
@@ -348,7 +339,6 @@ class 资源状态测试(unittest.TestCase):
                 )),
                 更新状态=Mock(),
             ),
-            机器人标志="测试机器人",
         )
         任务 = 更新家乡资源状态任务.__new__(更新家乡资源状态任务)
         任务.上下文 = 上下文
@@ -360,7 +350,7 @@ class 资源状态测试(unittest.TestCase):
 
         self.assertTrue(任务.执行())
 
-        写入资源 = 上下文.数据库.更新状态.call_args.args[2]
+        写入资源 = 上下文.数据库.更新状态.call_args.args[1]
         self.assertEqual(写入资源["金币"], 原资源["金币"])
         self.assertEqual(写入资源["圣水"], 新读数["圣水"])
         self.assertEqual(写入资源["黑油"], 新读数["黑油"])
@@ -381,7 +371,6 @@ class 资源状态测试(unittest.TestCase):
                 )),
                 更新状态=Mock(),
             ),
-            机器人标志="测试机器人",
         )
         任务 = 更新家乡资源状态任务.__new__(更新家乡资源状态任务)
         任务.上下文 = 上下文
@@ -490,7 +479,6 @@ class 资源状态测试(unittest.TestCase):
             脚本延时=Mock(),
             置脚本状态=Mock(),
             数据库=SimpleNamespace(更新状态=Mock()),
-            机器人标志="测试机器人",
         )
         任务.上下文 = 上下文
         任务.ocr引擎 = Mock()
@@ -892,7 +880,6 @@ class 无消耗负跳变防护测试(unittest.TestCase):
                 )),
                 更新状态=Mock(),
             ),
-            机器人标志="测试机器人",
             _最近存在合法消耗=存在合法消耗,
         )
         任务 = 更新家乡资源状态任务.__new__(更新家乡资源状态任务)
@@ -930,7 +917,7 @@ class 无消耗负跳变防护测试(unittest.TestCase):
 
         self.assertTrue(任务.执行())
         上下文.数据库.更新状态.assert_called_once()
-        写入资源 = 上下文.数据库.更新状态.call_args.args[2]
+        写入资源 = 上下文.数据库.更新状态.call_args.args[1]
         self.assertEqual(写入资源["金币"], 15_000_000)
         self.assertFalse(上下文._最近存在合法消耗)
         self.assertFalse(上下文._资源待校准)

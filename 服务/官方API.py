@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 
 默认基础地址 = "https://api.clashofclans.com/v1"
 
-# API 英文名 -> 机器人设置里使用的游戏内中文名（与设置选项保持一致）。
+# API 英文名 -> 玩家设置里使用的游戏内中文名（与设置选项保持一致）。
 英雄名称 = {
     "Barbarian King": "野蛮人之王",
     "Archer Queen": "弓箭女皇",

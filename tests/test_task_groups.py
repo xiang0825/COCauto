@@ -3,7 +3,7 @@ import unittest
 
 from 数据库.任务数据库 import (
     任务组定义列表, 任务计划定义列表, 任务计划是否启用, 任务组顺序, 子任务所属组, 子任务短名,
-    按组展开顺序, 机器人设置,
+    按组展开顺序, 玩家设置,
 )
 
 
@@ -22,7 +22,7 @@ class 任务组测试(unittest.TestCase):
         self.assertEqual(任务组顺序(顺序)[:2], ["upgrade", "main"])
 
     def test_组停用后子任务不执行(self):
-        设置 = 机器人设置(是否刷夜世界=True)
+        设置 = 玩家设置(是否刷夜世界=True)
         self.assertTrue(任务计划是否启用(设置, "night_resource"))
         设置.已停用任务组 = ["night"]
         self.assertFalse(任务计划是否启用(设置, "night_resource"))

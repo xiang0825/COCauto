@@ -94,14 +94,14 @@ class 夜世界两阶段结算回放测试(unittest.TestCase):
         数据库 = Mock()
         数据库.获取最新完整状态.return_value = SimpleNamespace(状态数据={})
         上下文 = SimpleNamespace(
-            数据库=数据库, 机器人标志="测试机器人", 置脚本状态=Mock(),
+            数据库=数据库, 置脚本状态=Mock(),
             本场实时摧毁率=40, 本场最高实时摧毁率=40,
             本场目标战利品={}, 英雄技能状态={},
             op=SimpleNamespace(获取屏幕图像cv=lambda *a, **k: 图),
             脚本延时=Mock(),
         )
         self.assertFalse(任务.记录战斗结果(上下文, 图, 结算页已复核=True, 战斗世界="主世界"))
-        统计 = 数据库.更新状态.call_args.args[2]
+        统计 = 数据库.更新状态.call_args.args[1]
         self.assertIsNone(统计["最近星数"])
         self.assertNotEqual(统计["最近摧毁率"], 200)
 
@@ -132,7 +132,6 @@ class 夜世界两阶段结算回放测试(unittest.TestCase):
         数据库.获取最新完整状态.return_value = SimpleNamespace(状态数据={})
         上下文 = SimpleNamespace(
             数据库=数据库,
-            机器人标志="测试机器人",
             置脚本状态=Mock(),
             本场实时摧毁率=40,
             本场最高实时摧毁率=40,
@@ -142,8 +141,8 @@ class 夜世界两阶段结算回放测试(unittest.TestCase):
         self.assertTrue(任务.记录战斗结果(
             上下文, 图, 结算页已复核=True, 战斗世界="夜世界",
         ))
-        self.assertEqual(数据库.更新状态.call_args.args[1], "夜世界战斗胜率")
-        统计 = 数据库.更新状态.call_args.args[2]
+        self.assertEqual(数据库.更新状态.call_args.args[0], "夜世界战斗胜率")
+        统计 = 数据库.更新状态.call_args.args[1]
         self.assertEqual(统计["最近结果"], "胜利")
         self.assertEqual(统计["最近星数"], 6)
         self.assertEqual(统计["最近摧毁率"], 200)

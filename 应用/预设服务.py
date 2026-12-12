@@ -17,7 +17,8 @@ from typing import Any, Mapping
 
 from 数据库.任务数据库 import (
     任务数据库,
-    机器人设置,
+    旧版兼容标志,
+    玩家设置,
     部落竞赛默认白名单,
 )
 
@@ -105,7 +106,7 @@ class 应用预设结果:
     预设名称: str
     已备份: bool
     变更项: tuple[预设差异项, ...]
-    新设置: 机器人设置
+    新设置: 玩家设置
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -203,14 +204,14 @@ class 回退结果:
 
 
 def _字段显示名(字段名: str) -> str:
-    字段定义 = 机器人设置.__dataclass_fields__.get(字段名)
+    字段定义 = 玩家设置.__dataclass_fields__.get(字段名)
     if 字段定义 is None:
         return 字段名
     return str(字段定义.metadata.get("显示名称") or 字段名)
 
 
 def _过滤策略参数(原始参数: Mapping[str, Any]) -> dict[str, Any]:
-    规范化 = 任务数据库._规范化机器人设置JSON(dict(原始参数))
+    规范化 = 任务数据库._规范化玩家设置JSON(dict(原始参数))
     return {
         键: copy.deepcopy(值)
         for 键, 值 in 规范化.items()
@@ -218,11 +219,11 @@ def _过滤策略参数(原始参数: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _完整设置字典(设置: 机器人设置) -> dict[str, Any]:
+def _完整设置字典(设置: 玩家设置) -> dict[str, Any]:
     结果 = {}
-    for 字段 in fields(机器人设置):
+    for 字段 in fields(玩家设置):
         结果[字段.name] = copy.deepcopy(getattr(设置, 字段.name))
-    return 任务数据库._规范化机器人设置JSON(结果)
+    return 任务数据库._规范化玩家设置JSON(结果)
 
 
 class 预设服务:
@@ -327,7 +328,7 @@ class 预设服务:
             raise ValueError(f"不能覆盖内置预设：{目标名}")
         过滤参数 = _过滤策略参数(参数)
         if not 过滤参数:
-            raise ValueError("预设参数中没有有效的机器人设置字段")
+            raise ValueError("预设参数中没有有效的玩家设置字段")
 
         现有 = self._读取自定义字典()
         if 目标名 in 现有 and not 覆盖:
@@ -354,42 +355,40 @@ class 预设服务:
 
     def 保存当前为预设(
         self,
-        机器人ID: str,
         名称: str,
         说明: str = "",
         *,
         覆盖: bool = True,
     ) -> 方案预设:
-        当前设置 = self.数据库.获取机器人设置(机器人ID)
+        当前设置 = self.数据库.获取设置()
         策略参数 = _过滤策略参数(_完整设置字典(当前设置))
         return self.保存自定义预设(
             名称=名称,
             参数=策略参数,
-            说明=说明 or f"保存自 {机器人ID} 当前配置",
+            说明=说明 or "保存自当前配置",
             标签=("自定义",),
             覆盖=覆盖,
         )
 
     # ---------------------------------------------------------- 预览、应用与回退
     def _计算应用后设置(
-        self, 当前设置: 机器人设置, 方案: 方案预设
-    ) -> 机器人设置:
+        self, 当前设置: 玩家设置, 方案: 方案预设
+    ) -> 玩家设置:
         合并字典 = _完整设置字典(当前设置)
         补丁 = _过滤策略参数(方案.参数)
         合并字典.update(补丁)
-        return 机器人设置(**合并字典)
+        return 玩家设置(**合并字典)
 
     def 预览差异(
         self,
-        机器人ID: str,
         预设: str | 方案预设,
     ) -> 预设差异结果:
         方案 = self._解析方案(预设)
-        当前设置 = self.数据库.获取机器人设置(机器人ID)
+        当前设置 = self.数据库.获取设置()
         目标设置 = self._计算应用后设置(当前设置, 方案)
 
         变更列表: list[预设差异项] = []
-        for 字段 in fields(机器人设置):
+        for 字段 in fields(玩家设置):
             字段名 = 字段.name
             if 字段名 in 环境隔离字段:
                 continue
@@ -410,35 +409,35 @@ class 预设服务:
             变更项=tuple(变更列表),
         )
 
-    def _快照键(self, 机器人ID: str) -> str:
-        return f"{回退快照配置键前缀}{机器人ID}"
+    def _快照键(self) -> str:
+        # 键沿用旧版本的写法（前缀 + robot_1），已有的回退快照不会丢。
+        return f"{回退快照配置键前缀}{旧版兼容标志}"
 
-    def _读取快照列表(self, 机器人ID: str) -> list[dict[str, Any]]:
-        数据 = self._读取配置项(self._快照键(机器人ID))
+    def _读取快照列表(self) -> list[dict[str, Any]]:
+        数据 = self._读取配置项(self._快照键())
         if not isinstance(数据, list):
             return []
         return [项 for 项 in 数据 if isinstance(项, dict) and isinstance(项.get("设置"), dict)]
 
-    def 是否有回退快照(self, 机器人ID: str) -> bool:
-        return bool(self._读取快照列表(机器人ID))
+    def 是否有回退快照(self) -> bool:
+        return bool(self._读取快照列表())
 
-    def 获取回退快照信息(self, 机器人ID: str) -> list[dict[str, Any]]:
+    def 获取回退快照信息(self) -> list[dict[str, Any]]:
         return [
             {
                 "时间": 项.get("时间"),
                 "目标预设": str(项.get("目标预设") or ""),
             }
-            for 项 in self._读取快照列表(机器人ID)
+            for 项 in self._读取快照列表()
         ]
 
     def 应用预设(
         self,
-        机器人ID: str,
         预设: str | 方案预设,
     ) -> 应用预设结果:
         方案 = self._解析方案(预设)
-        当前设置 = self.数据库.获取机器人设置(机器人ID)
-        差异 = self.预览差异(机器人ID, 方案)
+        当前设置 = self.数据库.获取设置()
+        差异 = self.预览差异(方案)
         新设置 = self._计算应用后设置(当前设置, 方案)
 
         快照记录 = {
@@ -446,13 +445,13 @@ class 预设服务:
             "目标预设": 方案.名称,
             "设置": _完整设置字典(当前设置),
         }
-        快照列表 = self._读取快照列表(机器人ID)
+        快照列表 = self._读取快照列表()
         快照列表.append(快照记录)
         if len(快照列表) > 最大回退快照数:
             快照列表 = 快照列表[-最大回退快照数:]
-        self._写入配置项(self._快照键(机器人ID), 快照列表)
+        self._写入配置项(self._快照键(), 快照列表)
 
-        self.数据库.保存机器人设置(机器人ID, 新设置)
+        self.数据库.保存设置(新设置)
         return 应用预设结果(
             成功=True,
             预设名称=方案.名称,
@@ -461,24 +460,24 @@ class 预设服务:
             新设置=新设置,
         )
 
-    def 回退预设(self, 机器人ID: str) -> 回退结果:
-        快照列表 = self._读取快照列表(机器人ID)
+    def 回退预设(self) -> 回退结果:
+        快照列表 = self._读取快照列表()
         if not 快照列表:
             return 回退结果(
                 成功=False,
                 说明="没有可回退的配置快照",
             )
         最新快照 = 快照列表.pop()
-        self._写入配置项(self._快照键(机器人ID), 快照列表)
+        self._写入配置项(self._快照键(), 快照列表)
 
-        当前设置 = self.数据库.获取机器人设置(机器人ID)
+        当前设置 = self.数据库.获取设置()
         当前字典 = _完整设置字典(当前设置)
-        快照设置字典 = 任务数据库._规范化机器人设置JSON(最新快照["设置"])
-        恢复设置 = 机器人设置(**快照设置字典)
+        快照设置字典 = 任务数据库._规范化玩家设置JSON(最新快照["设置"])
+        恢复设置 = 玩家设置(**快照设置字典)
         恢复字典 = _完整设置字典(恢复设置)
         恢复字段数 = sum(1 for 键, 值 in 恢复字典.items() if 当前字典.get(键) != 值)
 
-        self.数据库.保存机器人设置(机器人ID, 恢复设置)
+        self.数据库.保存设置(恢复设置)
         原预设名称 = str(最新快照.get("目标预设") or "")
         return 回退结果(
             成功=True,
@@ -501,14 +500,13 @@ class 预设服务:
 
     def 导出当前配置JSON(
         self,
-        机器人ID: str,
         名称: str = "当前配置",
         说明: str = "",
     ) -> str:
-        当前设置 = self.数据库.获取机器人设置(机器人ID)
+        当前设置 = self.数据库.获取设置()
         临时方案 = 方案预设(
             名称=str(名称 or "当前配置").strip() or "当前配置",
-            说明=str(说明 or f"导出自 {机器人ID}"),
+            说明=str(说明 or "导出自当前配置"),
             参数=_过滤策略参数(_完整设置字典(当前设置)),
             内置=False,
             标签=("导出",),
@@ -557,7 +555,7 @@ class 预设服务:
         目标名 = str(覆盖名称 if 覆盖名称 is not None else 默认名称).strip()
         过滤参数 = _过滤策略参数(原始参数)
         if not 过滤参数:
-            raise ValueError("JSON 中不包含有效的机器人设置参数")
+            raise ValueError("JSON 中不包含有效的玩家设置参数")
 
         if not 保存为自定义:
             return 方案预设(

@@ -95,7 +95,7 @@ class 夜世界资源不可信标记测试(unittest.TestCase):
         数据库.获取最新完整状态.return_value = SimpleNamespace(
             状态数据={"夜世界资源": 旧资源} if 旧资源 else {}
         )
-        return SimpleNamespace(数据库=数据库, 机器人标志="r", 置脚本状态=Mock())
+        return SimpleNamespace(数据库=数据库, 置脚本状态=Mock())
 
     def test_识别失败保留上次值并标记不可信(self):
         旧 = {"金币": 2173970, "圣水": 3644819, "总资源": 5818789, "识别成功": True}
@@ -104,7 +104,7 @@ class 夜世界资源不可信标记测试(unittest.TestCase):
         任务.上下文 = 上下文
         任务.识别当前资源 = Mock(return_value={"金币": 2173970, "圣水": 0, "识别成功": False})
         self.assertFalse(任务.执行())
-        写入 = 上下文.数据库.更新状态.call_args.args[2]
+        写入 = 上下文.数据库.更新状态.call_args.args[1]
         self.assertEqual((写入["金币"], 写入["圣水"]), (2173970, 3644819))
         self.assertTrue(写入["识别成功"])
         self.assertFalse(写入["可信"])
@@ -119,7 +119,7 @@ class 夜世界资源不可信标记测试(unittest.TestCase):
             "位数已校验": True,
         })
         self.assertTrue(任务.执行())
-        写入 = 上下文.数据库.更新状态.call_args.args[2]
+        写入 = 上下文.数据库.更新状态.call_args.args[1]
         self.assertTrue(写入["可信"])
         self.assertTrue(上下文._夜世界资源可信)
 
@@ -133,7 +133,7 @@ class 夜世界资源不可信标记测试(unittest.TestCase):
             "位数已校验": False,
         })
         self.assertTrue(任务.执行())
-        写入 = 上下文.数据库.更新状态.call_args.args[2]
+        写入 = 上下文.数据库.更新状态.call_args.args[1]
         self.assertEqual(写入["金币"], 3020459)
         self.assertTrue(写入["识别成功"])
         self.assertFalse(写入["可信"])
@@ -146,8 +146,8 @@ class 夜世界资源不可信标记测试(unittest.TestCase):
         状态 = SimpleNamespace(状态数据={"夜世界资源": 旧资源} if 旧资源 else {})
         上下文 = SimpleNamespace(
             op=SimpleNamespace(获取屏幕图像cv=lambda x1, y1, x2, y2, **_k: 图像[y1:y2, x1:x2]),
-            数据库=SimpleNamespace(获取最新完整状态=lambda _标志: 状态),
-            机器人标志="r", 置脚本状态=lambda *_a, **_k: None,
+            数据库=SimpleNamespace(获取最新完整状态=lambda : 状态),
+            置脚本状态=lambda *_a, **_k: None,
         )
         任务 = 更新夜世界资源状态任务.__new__(更新夜世界资源状态任务)
         任务.ocr引擎 = 安全OCR引擎()

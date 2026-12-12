@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from 数据库.任务数据库 import 机器人设置
+from 数据库.任务数据库 import 玩家设置
 from 任务流程.活动.部落竞赛 import 加载配置, 部落竞赛任务, 文字项, 识别任务类型
 from 任务流程.活动.竞赛配兵策略 import 构建任务配兵
 from 任务流程.主世界打鱼.进攻 import 进攻任务
@@ -95,7 +95,7 @@ class 竞赛配兵方案测试(unittest.TestCase):
 
     def test_竞赛任务切换覆盖并在任务变更时清除恢复(self):
         上下文 = SimpleNamespace(
-            设置=机器人设置(是否自动配置军队=True),
+            设置=玩家设置(是否自动配置军队=True),
             _部落竞赛基准配兵配置=self.原配兵,
             _部落竞赛可用单位={"兵种": {"苍蝇"}},
             置脚本状态=Mock(),
@@ -122,7 +122,7 @@ class 竞赛配兵方案测试(unittest.TestCase):
     def test_同一任务切换失败后保持基准并不反复重配(self):
         文本 = "在1场多人对战中赢得1颗胜利之星，至少需使用亡灵x1"
         上下文 = SimpleNamespace(
-            设置=机器人设置(是否自动配置军队=True),
+            设置=玩家设置(是否自动配置军队=True),
             _部落竞赛基准配兵配置=self.原配兵,
             _部落竞赛可用单位={"兵种": {"苍蝇"}},
             _竞赛配兵失败任务键=f"指定兵种:{文本[:48]}",
@@ -208,11 +208,10 @@ class 竞赛配兵方案测试(unittest.TestCase):
             with self.subTest(当前卡文本=当前卡文本):
                 记录 = {"当前任务类型": "指定兵种", "当前任务文本": 原文本, "当前任务卡文本": 原文本}
                 上下文 = SimpleNamespace(
-                    设置=机器人设置(是否自动配置军队=True),
+                    设置=玩家设置(是否自动配置军队=True),
                     数据库=SimpleNamespace(
-                        获取最新完整状态=lambda _: SimpleNamespace(状态数据={"部落竞赛检查记录": dict(记录)})
+                        获取最新完整状态=lambda: SimpleNamespace(状态数据={"部落竞赛检查记录": dict(记录)})
                     ),
-                    机器人标志="r",
                     _部落竞赛配兵配置覆盖={"兵种": {"苍蝇": 1}},
                     _竞赛配兵关键单位={"兵种": ["苍蝇"]},
                     _竞赛配兵任务键="指定兵种:旧任务",
@@ -223,7 +222,6 @@ class 竞赛配兵方案测试(unittest.TestCase):
                 任务.上下文 = 上下文
                 任务._配置 = 加载配置()
                 任务.数据库 = 上下文.数据库
-                任务.机器人标志 = "r"
                 任务._截止 = 0
                 任务._时钟 = lambda: 0
                 任务._本次进攻前 = False
@@ -245,11 +243,10 @@ class 竞赛配兵方案测试(unittest.TestCase):
         文本 = "在1场多人对战中赢得1颗胜利之星，至少需使用亡灵x1"
         记录 = {"当前任务类型": "指定兵种", "当前任务文本": "详情全文：" + 文本, "当前任务卡文本": 文本}
         上下文 = SimpleNamespace(
-            设置=机器人设置(是否自动配置军队=True),
+            设置=玩家设置(是否自动配置军队=True),
             数据库=SimpleNamespace(
-                获取最新完整状态=lambda _: SimpleNamespace(状态数据={"部落竞赛检查记录": dict(记录)})
+                获取最新完整状态=lambda: SimpleNamespace(状态数据={"部落竞赛检查记录": dict(记录)})
             ),
-            机器人标志="r",
             _部落竞赛配兵配置覆盖={"兵种": {"苍蝇": 1}},
             _竞赛配兵关键单位={"兵种": ["苍蝇"]},
             _竞赛配兵任务键="指定兵种:当前任务",
@@ -259,7 +256,6 @@ class 竞赛配兵方案测试(unittest.TestCase):
         任务 = object.__new__(部落竞赛任务)
         任务.上下文 = 上下文
         任务.数据库 = 上下文.数据库
-        任务.机器人标志 = "r"
         任务._配置 = 加载配置()
         任务._截止 = 0
         任务._时钟 = lambda: 0
@@ -282,13 +278,12 @@ class 竞赛配兵方案测试(unittest.TestCase):
     def _进行中任务(self, 记录: dict):
         状态 = {"记录": dict(记录)}
         上下文 = SimpleNamespace(
-            设置=机器人设置(是否自动配置军队=True),
+            设置=玩家设置(是否自动配置军队=True),
             数据库=SimpleNamespace(
-                获取最新完整状态=lambda _: SimpleNamespace(
+                获取最新完整状态=lambda: SimpleNamespace(
                     状态数据={"部落竞赛检查记录": dict(状态["记录"])}
                 )
             ),
-            机器人标志="r",
             _部落竞赛配兵配置覆盖={"兵种": {"苍蝇": 1}},
             _竞赛配兵关键单位={"兵种": ["苍蝇"]},
             _竞赛配兵任务键="指定兵种:旧任务",
@@ -299,7 +294,6 @@ class 竞赛配兵方案测试(unittest.TestCase):
         任务.上下文 = 上下文
         任务._配置 = 加载配置()
         任务.数据库 = 上下文.数据库
-        任务.机器人标志 = "r"
         任务._截止 = 0
         任务._时钟 = lambda: 0
         任务._本次进攻前 = False

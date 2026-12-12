@@ -139,9 +139,9 @@ def 是否启用提前撤退(上下文) -> bool:
         if 源 is not None and getattr(源, "启用外围打光提前撤退", None) is True:
             return True
     数据库 = getattr(上下文, "数据库", None)
-    if 数据库 is not None and callable(getattr(数据库, "获取机器人设置", None)):
+    if 数据库 is not None and callable(getattr(数据库, "获取设置", None)):
         try:
-            return bool(getattr(数据库.获取机器人设置(上下文.机器人标志), "启用外围打光提前撤退", False))
+            return bool(getattr(数据库.获取设置(), "启用外围打光提前撤退", False))
         except Exception:
             return False
     return False
@@ -152,7 +152,7 @@ def 适用本场(上下文) -> tuple[bool, str]:
     if 设置 is None:
         数据库 = getattr(上下文, "数据库", None)
         try:
-            设置 = 数据库.获取机器人设置(上下文.机器人标志)
+            设置 = 数据库.获取设置()
         except Exception:
             设置 = None
     if bool(getattr(设置, "是否快速刷资源", False)):

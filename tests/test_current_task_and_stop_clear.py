@@ -23,7 +23,7 @@ def 聚合器加日志(聚合, 行列表, 机器人="r"):
 
 
 def 新聚合器():
-    return 日志聚合器(queue.Queue(), 读取历史=lambda *_: [], 获取机器人列表=lambda: ["r"])
+    return 日志聚合器(queue.Queue(), 读取历史=lambda *_: [])
 
 
 class 任务边界解析测试(unittest.TestCase):
@@ -55,18 +55,18 @@ class 当前任务显示测试(unittest.TestCase):
             (t + 3, "开始任务：主世界刷资源"),
             (t + 4, "世界识别：当前=夜世界，主世界=0.29，夜世界=0.74"),
         ])
-        self.assertEqual(聚合.当前任务键("r"), "main_resource")
-        self.assertEqual(聚合.当前任务名称("r"), "主世界刷资源")
+        self.assertEqual(聚合.当前任务键(), "main_resource")
+        self.assertEqual(聚合.当前任务名称(), "主世界刷资源")
         聚合器加日志(聚合, [(t + 5, "部落竞赛：本轮跳过：冷却中，还剩约20分钟")])
-        self.assertEqual(聚合.当前任务键("r"), "main_resource")
+        self.assertEqual(聚合.当前任务键(), "main_resource")
 
     def test_任务完成后立即清空(self):
         聚合 = 新聚合器()
         t = time.time() - 10
         聚合器加日志(聚合, [(t, "开始任务：部落竞赛接任务"), (t + 1, "完成任务：部落竞赛接任务"),
                        (t + 2, "部落竞赛：本次结果：已接任务")])
-        self.assertIsNone(聚合.当前任务键("r"))
-        self.assertIsNone(聚合.当前任务名称("r"))
+        self.assertIsNone(聚合.当前任务键())
+        self.assertIsNone(聚合.当前任务名称())
 
     def test_任务未完成和停止都清空(self):
         for 结束 in ("[警告] 任务未完成：主世界刷资源", "收到停止事件"):
@@ -74,7 +74,7 @@ class 当前任务显示测试(unittest.TestCase):
                 聚合 = 新聚合器()
                 t = time.time() - 10
                 聚合器加日志(聚合, [(t, "开始任务：主世界刷资源"), (t + 1, 结束)])
-                self.assertIsNone(聚合.当前任务键("r"))
+                self.assertIsNone(聚合.当前任务键())
 
     def test_长时间打鱼超过日志保留条数仍显示正确(self):
         聚合 = 新聚合器()
@@ -82,21 +82,20 @@ class 当前任务显示测试(unittest.TestCase):
         行 = [(t, "开始任务：主世界刷资源")]
         行 += [(t + 1 + i, "夜世界资源栏" if i % 2 else "下兵") for i in range(3000)]
         聚合器加日志(聚合, 行)
-        self.assertEqual(聚合.当前任务键("r"), "main_resource")
+        self.assertEqual(聚合.当前任务键(), "main_resource")
 
     def test_历史同步也记录边界(self):
         t = time.time() - 10
         记录 = [SimpleNamespace(记录时间=t + 1, 日志内容="开始任务：夜世界刷资源"),
               SimpleNamespace(记录时间=t, 日志内容="完成任务：启动游戏")]
-        聚合 = 日志聚合器(None, 读取历史=lambda 标志, 起始: 记录 if 起始 < t else [],
-                     获取机器人列表=lambda: ["r"])
+        聚合 = 日志聚合器(None, 读取历史=lambda 起始: 记录 if 起始 < t else [])
         聚合.同步历史()
-        self.assertEqual(聚合.当前任务键("r"), "night_resource")
+        self.assertEqual(聚合.当前任务键(), "night_resource")
 
     def test_没有边界日志时退回关键词推断(self):
         聚合 = 新聚合器()
         聚合器加日志(聚合, [(time.time() - 1, "按任务计划执行：wall")])
-        self.assertEqual(聚合.当前任务键("r"), "wall")
+        self.assertEqual(聚合.当前任务键(), "wall")
 
     def test_清空会话只清截止前的日志和边界(self):
         聚合 = 新聚合器()
@@ -107,7 +106,7 @@ class 当前任务显示测试(unittest.TestCase):
         聚合.清空会话(截止)
         内容 = [项.内容 for 项 in 聚合.全部条目()]
         self.assertEqual(内容, ["开始运行任务计划", "开始任务：启动游戏"])
-        self.assertEqual(聚合.当前任务名称("r"), "启动游戏")
+        self.assertEqual(聚合.当前任务名称(), "启动游戏")
 
     def test_清空会话不带截止时全部清掉(self):
         聚合 = 新聚合器()
@@ -115,7 +114,7 @@ class 当前任务显示测试(unittest.TestCase):
         聚合.记录操作("停止")
         聚合.清空会话()
         self.assertEqual(聚合.全部条目(), [])
-        self.assertIsNone(聚合.当前任务名称("r"))
+        self.assertIsNone(聚合.当前任务名称())
 
 
 class 界面文本测试(unittest.TestCase):
@@ -173,17 +172,17 @@ class 停止后清空测试(unittest.TestCase):
         self.assertEqual(停止后导出并清空(self.目录 / "不存在.db", 记录=记录.append), 0)
 
     def test_清空后读取最近日志能读到备份(self):
-        建库(self.库, [("r", f"旧{i}", 100.0 + i) for i in range(5)] + [("其它", "别的机器人", 103.5)])
+        建库(self.库, [("r", f"旧{i}", 100.0 + i) for i in range(5)])
         停止后导出并清空(self.库)
         连接 = sqlite3.connect(str(self.库))
         连接.execute("INSERT INTO 任务日志 (机器人标志, 日志内容, 记录时间, 下次超时) VALUES ('r','新',200,0)")
         连接.commit()
         连接.close()
         self.assertEqual(
-            [内容 for _, 内容 in 读取最近日志(self.库, "r", 最大条数=3)],
+            [内容 for _, 内容 in 读取最近日志(self.库, 最大条数=3)],
             ["旧3", "旧4", "新"],
         )
-        self.assertEqual(len(读取最近日志(self.库, "r", 最大条数=100)), 6)
+        self.assertEqual(len(读取最近日志(self.库, 最大条数=100)), 6)
 
 
 class 控制器停止清空测试(unittest.TestCase):
@@ -191,7 +190,7 @@ class 控制器停止清空测试(unittest.TestCase):
         from 应用.控制器 import 应用控制器
 
         机器人 = SimpleNamespace(当前状态="运行中", 主线程=None)
-        监控 = SimpleNamespace(机器人池={"robot_1": 机器人}, 启动机器人=lambda 标志: None)
+        监控 = SimpleNamespace(机器人=机器人, 启动机器人=lambda : None)
         目录 = Path(tempfile.mkdtemp(prefix="ctl_clear_"))
         库 = 目录 / "任务系统.db"
         建库(库, [("robot_1", "开始任务：主世界刷资源", time.time() - 5)])
@@ -249,7 +248,7 @@ class 控制器停止清空测试(unittest.TestCase):
         控制器.检测到停止()  # 先看到运行中
         机器人.当前状态 = "已停止"  # 停止事件已置位，但线程还在收尾
         日志 = []
-        控制器.数据库.记录日志 = lambda 标志, 文本, 超时: 日志.append(文本)
+        控制器.数据库.记录日志 = lambda 文本, 超时: 日志.append(文本)
         self.assertTrue(控制器.检测到停止())
         结果 = 控制器.停止后清空日志(睡眠=lambda 秒: None)
         self.assertEqual(结果.状态, "线程未退出")

@@ -22,7 +22,6 @@ def _页面(页面, 世界="夜世界", 可信度=0.95):
 
 def _机器人():
     机器人 = 自动化机器人.__new__(自动化机器人)
-    机器人.机器人标志 = "robot_test"
     机器人.数据库 = Mock()
     机器人.继续事件 = threading.Event()
     机器人.停止事件 = threading.Event()
@@ -92,8 +91,7 @@ class 双线程重入测试(unittest.TestCase):
 
         控制器 = 应用控制器.__new__(应用控制器)
         实例 = SimpleNamespace(当前状态=状态运行中, 主线程=None)
-        控制器.监控中心 = SimpleNamespace(机器人池={"r": 实例})
-        控制器.实例ID = "r"
+        控制器.监控中心 = SimpleNamespace(机器人=实例)
         控制器._上次状态 = 状态运行中
         控制器._日志清理中 = False
         控制器._待清理 = False
@@ -108,8 +106,7 @@ class 双线程重入测试(unittest.TestCase):
 
         控制器 = 应用控制器.__new__(应用控制器)
         实例 = SimpleNamespace(当前状态=状态停止中, 主线程=None)
-        控制器.监控中心 = SimpleNamespace(机器人池={"r": 实例}, 启动机器人=Mock())
-        控制器.实例ID = "r"
+        控制器.监控中心 = SimpleNamespace(机器人=实例, 启动机器人=Mock())
         控制器._清理锁 = threading.Lock()
         with self.assertRaises(RuntimeError):
             控制器.启动()

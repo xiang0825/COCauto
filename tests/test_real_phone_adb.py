@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from 数据库.任务数据库 import 任务数据库, 机器人设置
+from 数据库.任务数据库 import 任务数据库, 玩家设置
 from 应用.控制器 import 应用控制器
 from 应用.设备服务 import 设备服务, 连接表单, 设置允许实体设备
 from 模块 import Scrcpy控制
@@ -81,20 +81,20 @@ def test_scrcpy服务端SHA256不匹配拒绝(tmp_path):
 
 
 # ====================================================================== 3. 数据库与控制器持久化
-def test_机器人设置默认值与数据库持久化(tmp_path):
-    默认设置 = 机器人设置()
+def test_玩家设置默认值与数据库持久化(tmp_path):
+    默认设置 = 玩家设置()
     assert 默认设置.ADB允许实体设备 is False
     assert not hasattr(默认设置, "ADB自动调整16比9分辨率")
 
     db = 任务数据库(str(tmp_path / "test.db"))
     try:
-        设置 = db.获取机器人设置("bot1")
+        设置 = db.获取设置()
         assert 设置.ADB允许实体设备 is False
 
         设置.ADB允许实体设备 = True
-        db.保存机器人设置("bot1", 设置)
+        db.保存设置(设置)
 
-        重读 = db.获取机器人设置("bot1")
+        重读 = db.获取设置()
         assert 重读.ADB允许实体设备 is True
     finally:
         if hasattr(db, "关闭"):
@@ -104,22 +104,21 @@ def test_机器人设置默认值与数据库持久化(tmp_path):
 def test_控制器保存任务设置不覆盖实体设备连接字段(tmp_path):
     db = 任务数据库(str(tmp_path / "ctrl.db"))
     try:
-        设置 = db.获取机器人设置("main")
+        设置 = db.获取设置()
         设置.ADB设备序列号 = "R58N123456A"
         设置.ADB允许实体设备 = True
-        db.保存机器人设置("main", 设置)
+        db.保存设置(设置)
 
         assert "ADB允许实体设备" in 应用控制器.连接字段
 
         伪控 = object.__new__(应用控制器)
         伪控.数据库 = db
-        伪控.实例ID = "main"
         伪控._设置缓存 = None
 
-        旧界面设置 = 机器人设置(ADB允许实体设备=False)
+        旧界面设置 = 玩家设置(ADB允许实体设备=False)
         伪控.保存任务设置(旧界面设置)
 
-        最新 = db.获取机器人设置("main")
+        最新 = db.获取设置()
         assert 最新.ADB设备序列号 == "R58N123456A"
         assert 最新.ADB允许实体设备 is True
     finally:
@@ -493,7 +492,6 @@ def test_设备连接页实体手机开关默认关闭且取消二次确认回�
     try:
         假控 = SimpleNamespace(
             数据库=db,
-            实例ID="bot_ui",
             设置已变更=lambda: None,
         )
         假上下文 = SimpleNamespace(
@@ -510,13 +508,13 @@ def test_设备连接页实体手机开关默认关闭且取消二次确认回�
         monkeypatch.setattr(页面模块, "确认", lambda *args, **kwargs: False)
         页面.允许实体设备.setChecked(True)
         assert 页面.允许实体设备.isChecked() is False
-        assert db.获取机器人设置("bot_ui").ADB允许实体设备 is False
+        assert db.获取设置().ADB允许实体设备 is False
 
         # 用户确认二次确认 -> 持久化为开启
         monkeypatch.setattr(页面模块, "确认", lambda *args, **kwargs: True)
         页面.允许实体设备.setChecked(True)
         assert 页面.允许实体设备.isChecked() is True
-        assert db.获取机器人设置("bot_ui").ADB允许实体设备 is True
+        assert db.获取设置().ADB允许实体设备 is True
     finally:
         if hasattr(db, "关闭"):
             db.关闭()

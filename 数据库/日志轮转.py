@@ -3,7 +3,7 @@
 - 启动时（以及干净退出时）把 ``任务日志`` 表整体导出成 ``上次日志.bak.jsonl``
   （只保留上一份，覆盖旧备份），然后清空 ``任务日志``。表本来就是空的
   （上次已在退出时清空）时什么都不做，上一份备份原样保留。
-- 只动 ``任务日志``：``运行时状态``（资源/战斗学习快照）、``机器人设置``、
+- 只动 ``任务日志``：``运行时状态``（资源/战斗学习快照）、``玩家设置``、
   ``系统配置`` 一律不碰。
 - 首次清空后做一次 VACUUM 把 200MB 级的历史日志空间还给磁盘；完成后在
   ``系统配置`` 记一个标记，以后不再做。
@@ -108,7 +108,7 @@ def _写出临时备份(连接, 临时路径: Path, 最大ID) -> int:
     条数 = 0
     with open(临时路径, "w", encoding="utf-8", newline="\n") as 文件:
         游标 = 连接.execute(
-            "SELECT 记录ID, 机器人标志, 记录时间, 日志内容 FROM 任务日志 "
+            "SELECT 记录ID, 记录时间, 日志内容 FROM 任务日志 "
             "WHERE 记录ID <= ? ORDER BY 记录ID",
             (最大ID,),
         )
@@ -116,10 +116,9 @@ def _写出临时备份(连接, 临时路径: Path, 最大ID) -> int:
             批 = 游标.fetchmany(5000)
             if not 批:
                 break
-            for 记录ID, 标志, 时间, 内容 in 批:
+            for 记录ID, 时间, 内容 in 批:
                 文件.write(json.dumps({
                     "id": 记录ID,
-                    "机器人": 标志,
                     "时间": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(时间 or 0))),
                     "ts": 时间,
                     "内容": 内容,
@@ -144,7 +143,7 @@ def 停止后导出并清空(数据库路径, 记录=print) -> int | None:
         return None
 
 
-def 读取备份日志(备份路径, 机器人标志: str | None = None, 最大条数: int = 100) -> list[dict]:
+def 读取备份日志(备份路径, 最大条数: int = 100) -> list[dict]:
     """读 ``上次日志.bak.jsonl`` 末尾最多 ``最大条数`` 条（按时间正序）；文件不存在返回空列表。"""
     路径 = Path(备份路径)
     if not 路径.is_file() or 最大条数 <= 0:
@@ -160,17 +159,15 @@ def 读取备份日志(备份路径, 机器人标志: str | None = None, 最大�
                 continue
             if not isinstance(项, dict):
                 continue
-            if 机器人标志 is not None and 项.get("机器人") != 机器人标志:
-                continue
             结果.append(项)
     return list(结果)
 
 
-def 读取最近日志(数据库路径, 机器人标志: str, 最大条数: int = 100, 备份路径=None) -> list[tuple[float, str]]:
+def 读取最近日志(数据库路径, 最大条数: int = 100, 备份路径=None) -> list[tuple[float, str]]:
     """最近日志 [(时间戳, 内容)]，按时间正序。
 
     停止后表已清空时，异常留证/问题包仍要看得到停止前的日志：表里不足
-    ``最大条数`` 时用备份文件里同一机器人的最后几条补在前面。只读，不改任何东西。
+    ``最大条数`` 时用备份文件里的最后几条补在前面。只读，不改任何东西。
     """
     数据库路径 = Path(数据库路径)
     备份路径 = Path(备份路径) if 备份路径 else 数据库路径.with_name(备份文件名)
@@ -180,9 +177,9 @@ def 读取最近日志(数据库路径, 机器人标志: str, 最大条数: int 
             连接 = _连接(数据库路径)
             try:
                 行列表 = 连接.execute(
-                    "SELECT 记录时间, 日志内容 FROM 任务日志 WHERE 机器人标志 = ? "
+                    "SELECT 记录时间, 日志内容 FROM 任务日志 "
                     "ORDER BY 记录ID DESC LIMIT ?",
-                    (str(机器人标志), int(最大条数)),
+                    (int(最大条数),),
                 ).fetchall()
             finally:
                 连接.close()
@@ -193,7 +190,7 @@ def 读取最近日志(数据库路径, 机器人标志: str, 最大条数: int 
     if 缺少 <= 0:
         return 表内
     try:
-        备份 = 读取备份日志(备份路径, str(机器人标志), 缺少)
+        备份 = 读取备份日志(备份路径, 缺少)
     except OSError:
         备份 = []
     最早 = 表内[0][0] if 表内 else float("inf")

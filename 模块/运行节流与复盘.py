@@ -502,7 +502,7 @@ def 检查是否存在可用工人(
         数据库 = getattr(上下文, "数据库", None)
         if 数据库 is None:
             return None
-        完整状态 = 数据库.获取最新完整状态(getattr(上下文, "机器人标志", ""))
+        完整状态 = 数据库.获取最新完整状态()
         数据 = getattr(完整状态, "状态数据", None)
         if not isinstance(数据, dict):
             return None
@@ -609,7 +609,7 @@ def 尝试满仓顺手刷墙(
             from 任务流程.更新主世界账号资源状态 import 更新家乡资源状态任务
             if not 更新家乡资源状态任务(上下文).执行():
                 return True
-            状态 = 数据库.获取最新完整状态(getattr(上下文, "机器人标志", ""))
+            状态 = 数据库.获取最新完整状态()
             资源 = (getattr(状态, "状态数据", None) or {}).get("家乡资源")
             if not isinstance(资源, dict) or 资源.get("识别成功") is False:
                 return True

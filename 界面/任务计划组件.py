@@ -134,7 +134,14 @@ class 任务计划组件:
         if self._设置 is None:
             return 组.名称
         已选 = sum(1 for 子 in 组.子任务 if 子任务已勾选(self._设置, 子))
+        # 组勾着但一个子项都没选时不会执行任何东西：文字变灰并在提示里说明（800 宽放不下更长的字）。
         return f"{组.名称}  ·  {已选}/{len(组.子任务)}" if 已选 else f"{组.名称}  ·  未选子项"
+
+    def _组没选子项(self, 组键: str) -> bool:
+        组 = 任务组定义映射.get(组键)
+        if 组 is None or self._设置 is None:
+            return False
+        return not any(子任务已勾选(self._设置, 子) for 子 in 组.子任务)
 
     def _重建任务列表(self):
         当前键 = self._当前页键
@@ -179,7 +186,9 @@ class 任务计划组件:
         self._刷新运行标记()
 
     def _刷新运行标记(self):
-        强调 = getattr(getattr(self.上下文, "配色", None), "强调", "#F59E0B")
+        配色 = getattr(self.上下文, "配色", None)
+        强调 = getattr(配色, "强调", "#F59E0B")
+        弱文字 = getattr(配色, "弱文字", "#6B7280")
         运行组 = 子任务所属组.get(self._运行任务键, self._运行任务键)
         self.任务列表.blockSignals(True)
         try:
@@ -192,7 +201,18 @@ class 任务计划组件:
                 字体.setBold(运行)
                 项.setFont(字体)
                 项.setText(名称 + ("  · 执行中" if 运行 else ""))
-                项.setForeground(QBrush(QColor(强调)) if 运行 else QBrush())
+                if 运行:
+                    项.setForeground(QBrush(QColor(强调)))
+                elif self._组没选子项(键):
+                    项.setForeground(QBrush(QColor(弱文字)))
+                else:
+                    项.setForeground(QBrush())
+                组 = 任务组定义映射.get(键)
+                if 组 is not None:
+                    提示 = f"{组.名称}：{组.说明}\n子任务：" + "、".join(子任务短名[子] for 子 in 组.子任务)
+                    if self._组没选子项(键):
+                        提示 = "没选子项，这组不会执行。点开后在右侧打开要跑的子项。\n" + 提示
+                    项.setToolTip(提示)
         finally:
             self.任务列表.blockSignals(False)
         for 子, 开关 in self.子开关.items():

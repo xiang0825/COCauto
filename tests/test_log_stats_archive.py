@@ -46,7 +46,7 @@ class 日志统计归档测试(unittest.TestCase):
         self._写(t + 5, f"本场资源净变化：金币 +{金币}，圣水 +400000，黑油 +4500")
 
     def _战报(self, 现在=None):
-        return 战报服务(str(self.路径)).生成战报("robot_1", 当前时间=现在 or self.基准)
+        return 战报服务(str(self.路径)).生成战报(当前时间=现在 or self.基准)
 
     def _日志条数(self):
         with closing(sqlite3.connect(str(self.路径))) as 连接, 连接:
@@ -102,14 +102,14 @@ class 日志统计归档测试(unittest.TestCase):
         self.assertEqual(self._战报(两天后).昨日.总场次, 0)
 
     def test_顶栏今日数据不受清空影响(self):
-        今日统计.记录战斗(self.数据库, "robot_1", "胜利", 3, 现在=self.基准)
-        今日统计.记录收益(self.数据库, "robot_1", {"金币": 1000, "圣水": 2000, "黑油": 30}, 现在=self.基准)
+        今日统计.记录战斗(self.数据库, "胜利", 3, 现在=self.基准)
+        今日统计.记录收益(self.数据库, {"金币": 1000, "圣水": 2000, "黑油": 30}, 现在=self.基准)
         self._一场(今天时刻(9))
         停止后导出并清空(self.路径)
-        今日 = 今日统计.读取今日(self.数据库, "robot_1", 现在=self.基准)
+        今日 = 今日统计.读取今日(self.数据库, 现在=self.基准)
         self.assertEqual((今日.场次, 今日.胜, 今日.金币), (1, 1, 1000))
         # 跨日：今日统计按日期键，第二天从零开始
-        明天 = 今日统计.读取今日(self.数据库, "robot_1", 现在=self.基准 + 86400)
+        明天 = 今日统计.读取今日(self.数据库, 现在=self.基准 + 86400)
         self.assertEqual(明天.场次, 0)
 
     def test_归档失败时不清空日志(self):

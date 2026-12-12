@@ -933,7 +933,6 @@ class 建筑升级边界测试(unittest.TestCase):
 class 工人状态容错测试(unittest.TestCase):
     def _创建任务(self, 状态):
         任务 = 更新工人状态任务.__new__(更新工人状态任务)
-        任务.机器人标志 = "robot_1"
         任务.数据库 = SimpleNamespace(
             获取最新完整状态=Mock(return_value=SimpleNamespace(状态数据=状态))
         )
@@ -960,7 +959,6 @@ class 工人状态容错测试(unittest.TestCase):
 
     def test_实机顶部建筑工人计数使用左侧1加斜线2区域(self):
         任务 = 更新工人状态任务.__new__(更新工人状态任务)
-        任务.机器人标志 = "robot_1"
         任务.执行OCR识别 = Mock(return_value=[
             ([[12, 12], [38, 12], [38, 34], [12, 34]], "1/2", 0.99),
         ])
@@ -970,7 +968,7 @@ class 工人状态容错测试(unittest.TestCase):
         self.assertTrue(任务.识别当前工人状态写入数据库())
         任务.执行OCR识别.assert_called_once_with((690, 415, 799, 495))
         self.assertEqual(
-            任务.数据库.更新状态.call_args.args[2]["工人总数"],
+            任务.数据库.更新状态.call_args.args[1]["工人总数"],
             2,
         )
 
@@ -978,7 +976,6 @@ class 工人状态容错测试(unittest.TestCase):
         # 实机（MuMu 1280×720，2026-11）：右下 HUD 左侧哥布林图标是建筑工人
         # 1/7，右侧药水图标是实验室 1/1。必须取左侧的工人计数。
         任务 = 更新工人状态任务.__new__(更新工人状态任务)
-        任务.机器人标志 = "robot_1"
         任务.执行OCR识别 = Mock(side_effect=[
             [],
             [
@@ -992,13 +989,12 @@ class 工人状态容错测试(unittest.TestCase):
         self.assertTrue(任务.识别当前工人状态写入数据库())
         self.assertEqual(任务.执行OCR识别.call_args_list[1].args[0], (680, 405, 799, 510))
         self.assertEqual(
-            任务.数据库.更新状态.call_args.args[2]["空闲工人"],
+            任务.数据库.更新状态.call_args.args[1]["空闲工人"],
             1,
         )
 
     def test_工人首帧转场漏识别时有限重试后成功(self):
         任务 = 更新工人状态任务.__new__(更新工人状态任务)
-        任务.机器人标志 = "robot_1"
         任务.执行OCR识别 = Mock(side_effect=[
             [], [],
             [], [],
@@ -1013,7 +1009,6 @@ class 工人状态容错测试(unittest.TestCase):
 
     def test_工人斜线漏识别时使用放大OCR恢复计数(self):
         任务 = 更新工人状态任务.__new__(更新工人状态任务)
-        任务.机器人标志 = "robot_1"
         任务.执行OCR识别 = Mock(return_value=[])
         任务._放大工人区域OCR = Mock(return_value=[
             ([[49, 22], [78, 18], [81, 42], [52, 46]], "1/1", 0.95),
@@ -1024,7 +1019,7 @@ class 工人状态容错测试(unittest.TestCase):
         self.assertTrue(任务.识别当前工人状态写入数据库())
         任务._放大工人区域OCR.assert_called()
         self.assertEqual(
-            任务.数据库.更新状态.call_args.args[2]["工人总数"],
+            任务.数据库.更新状态.call_args.args[1]["工人总数"],
             1,
         )
 

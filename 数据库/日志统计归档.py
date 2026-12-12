@@ -52,11 +52,11 @@ def 保留日期(现在: float | None = None) -> list[str]:
     return [(今天 - timedelta(days=偏移)).strftime("%Y-%m-%d") for 偏移 in range(保留天数)]
 
 
-def _读取(连接: sqlite3.Connection, 机器人标志: str) -> tuple[int | None, dict]:
+def _读取(连接: sqlite3.Connection) -> tuple[int | None, dict]:
     行 = 连接.execute(
-        "SELECT 记录ID, 状态值 FROM 运行时状态 WHERE 机器人标志 = ? AND 状态类型 = ? "
+        "SELECT 记录ID, 状态值 FROM 运行时状态 WHERE 状态类型 = ? "
         "ORDER BY 记录ID DESC LIMIT 1",
-        (机器人标志, 状态类型),
+        (状态类型,),
     ).fetchone()
     if not 行:
         return None, {}
@@ -92,37 +92,36 @@ def 归档待清空日志(连接: sqlite3.Connection, 最大ID, 现在: float | 
     """
     现在 = time.time() if 现在 is None else float(现在)
     起点 = datetime.strptime(保留日期(现在)[-1], "%Y-%m-%d").timestamp()
-    按机器人: dict[str, list[tuple[float, str]]] = {}
-    for 标志, 时间戳, 内容 in 连接.execute(
-        "SELECT 机器人标志, 记录时间, 日志内容 FROM 任务日志 WHERE 记录ID <= ? AND 记录时间 >= ? "
+    行列表: list[tuple[float, str]] = []
+    for 时间戳, 内容 in 连接.execute(
+        "SELECT 记录时间, 日志内容 FROM 任务日志 WHERE 记录ID <= ? AND 记录时间 >= ? "
         "ORDER BY 记录ID",
         (最大ID, 起点),
     ):
         if 是统计相关(内容):
-            按机器人.setdefault(str(标志), []).append((float(时间戳 or 0), str(内容)))
-    总数 = 0
-    for 标志, 行列表 in 按机器人.items():
-        记录ID, 已有 = _读取(连接, 标志)
-        新归档 = 合并归档(已有, 行列表, 现在)
-        值 = json.dumps({"按日": 新归档}, ensure_ascii=False, separators=(",", ":"))
-        if 记录ID is None:
-            连接.execute(
-                "INSERT INTO 运行时状态 (机器人标志, 记录时间, 状态类型, 状态值) VALUES (?, ?, ?, ?)",
-                (标志, 现在, 状态类型, 值),
-            )
-        else:
-            连接.execute(
-                "UPDATE 运行时状态 SET 记录时间 = ?, 状态值 = ? WHERE 记录ID = ?",
-                (现在, 值, 记录ID),
-            )
-        总数 += len(行列表)
-    return 总数
+            行列表.append((float(时间戳 or 0), str(内容)))
+    if not 行列表:
+        return 0
+    记录ID, 已有 = _读取(连接)
+    新归档 = 合并归档(已有, 行列表, 现在)
+    值 = json.dumps({"按日": 新归档}, ensure_ascii=False, separators=(",", ":"))
+    if 记录ID is None:
+        连接.execute(
+            "INSERT INTO 运行时状态 (记录时间, 状态类型, 状态值) VALUES (?, ?, ?)",
+            (现在, 状态类型, 值),
+        )
+    else:
+        连接.execute(
+            "UPDATE 运行时状态 SET 记录时间 = ?, 状态值 = ? WHERE 记录ID = ?",
+            (现在, 值, 记录ID),
+        )
+    return len(行列表)
 
 
-def 读取归档行(连接: sqlite3.Connection, 机器人标志: str, 起始时间: float, 截止时间: float) -> list[tuple[float, str]]:
+def 读取归档行(连接: sqlite3.Connection, 起始时间: float, 截止时间: float) -> list[tuple[float, str]]:
     """只读：归档里 [起始, 截止) 内的行；表或记录不存在时返回空列表。"""
     try:
-        _, 按日 = _读取(连接, 机器人标志)
+        _, 按日 = _读取(连接)
     except sqlite3.Error:
         return []
     结果 = []

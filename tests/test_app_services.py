@@ -12,7 +12,7 @@ from pathlib import Path
 from 应用.战报服务 import 战报服务, 生成每日战报
 from 应用.现场图服务 import 现场图服务, 解析截图文件名时间
 from 应用.预设服务 import 预设服务
-from 数据库.任务数据库 import 任务数据库, 机器人设置
+from 数据库.任务数据库 import 任务数据库, 玩家设置
 
 
 def _本地时间戳(年: int, 月: int, 日: int, 时: int, 分: int = 0, 秒: int = 0) -> float:
@@ -46,7 +46,7 @@ class 战报服务测试(unittest.TestCase):
 
     def test_空数据库与不存在路径安全返回零值且不建库(self):
         缺失路径 = Path(self._临时目录.name) / "不存在.db"
-        缺失战报 = 战报服务(缺失路径).生成战报("robot_1", 当前时间=self.基准时间)
+        缺失战报 = 战报服务(缺失路径).生成战报(当前时间=self.基准时间)
         self.assertFalse(缺失路径.exists())
         self.assertEqual(缺失战报.今日.总场次, 0)
         self.assertIsNone(缺失战报.今日.胜率)
@@ -54,7 +54,7 @@ class 战报服务测试(unittest.TestCase):
         self.assertIsNone(缺失战报.今日.平均搜敌次数)
         self.assertEqual(len(缺失战报.今日分小时), 24)
 
-        空战报 = 生成每日战报(self.数据库, "robot_1", 当前时间=self.基准时间)
+        空战报 = 生成每日战报(self.数据库, 当前时间=self.基准时间)
         self.assertEqual(空战报.今日.日期, "2026-11-25")
         self.assertEqual(空战报.昨日.日期, "2026-11-24")
         self.assertEqual(空战报.今日.总场次, 0)
@@ -126,10 +126,8 @@ class 战报服务测试(unittest.TestCase):
                 ]
             },
         )
-        # 其他机器人的数据不可混入 robot_1
-        self._写入日志("robot_2", t1, "战斗结果：胜利；星数：3；摧毁率：100%")
 
-        战报 = 战报服务(self.数据库).生成战报("robot_1", 当前时间=self.基准时间)
+        战报 = 战报服务(self.数据库).生成战报(当前时间=self.基准时间)
         今日 = 战报.今日
         昨日 = 战报.昨日
 
@@ -176,7 +174,7 @@ class 战报服务测试(unittest.TestCase):
         self._写入状态("robot_1", t + 8, "战斗资源分析", {"目标战利品": {"金币": 100}})
         self._写入状态("robot_1", t + 10, "战斗学习", {"近期": [{"结果": None}]})
 
-        战报 = 战报服务(self.数据库).生成战报("robot_1", 当前时间=self.基准时间)
+        战报 = 战报服务(self.数据库).生成战报(当前时间=self.基准时间)
         self.assertEqual(战报.今日.总场次, 1)
         self.assertEqual(战报.今日.未知结果场次, 1)
         self.assertIsNone(战报.今日.胜率)
@@ -196,42 +194,42 @@ class 预设服务测试(unittest.TestCase):
         名称列表 = [p.名称 for p in 所有预设]
         self.assertEqual(名称列表[:3], ["隐哥冲黑油", "冲部落竞赛", "日常均衡刷墙"])
 
-        合法字段 = set(机器人设置.__dataclass_fields__)
+        合法字段 = set(玩家设置.__dataclass_fields__)
         for 方案 in 所有预设:
             self.assertTrue(方案.内置)
             self.assertTrue(set(方案.参数).issubset(合法字段))
 
         # 逐一套用并核对核心策略
-        self.服务.应用预设("robot_1", "隐哥冲黑油")
-        s1 = self.数据库.获取机器人设置("robot_1")
+        self.服务.应用预设("隐哥冲黑油")
+        s1 = self.数据库.获取设置()
         self.assertEqual(s1.战利品优先级, "黑水")
         self.assertTrue(s1.是否刷主世界)
         self.assertEqual(s1.阵容预设, "隐秘哥布林刷资源")
         self.assertEqual(s1.黑水优先最低黑油, 11000)
 
-        self.服务.应用预设("robot_1", "冲部落竞赛")
-        s2 = self.数据库.获取机器人设置("robot_1")
+        self.服务.应用预设("冲部落竞赛")
+        s2 = self.数据库.获取设置()
         self.assertTrue(s2.是否部落竞赛接任务)
         self.assertEqual(s2.资源打满后动作, "继续打鱼")
 
-        self.服务.应用预设("robot_1", "日常均衡刷墙")
-        s3 = self.数据库.获取机器人设置("robot_1")
+        self.服务.应用预设("日常均衡刷墙")
+        s3 = self.数据库.获取设置()
         self.assertEqual(s3.战利品优先级, "均衡")
         self.assertTrue(s3.开启刷墙)
         self.assertGreaterEqual(s3.刷墙起始金币, 10_000_000)
         self.assertEqual(s3.资源打满后动作, "待机")
 
     def test_差异预览_应用备份与一键撤销回退(self):
-        初始 = 机器人设置(
+        初始 = 玩家设置(
             ADB设备序列号="emulator-5554",
             ADB已确认模拟器=True,
             欲进攻的最小资源=888_888,
             战利品优先级="金币",
             开启刷墙=False,
         )
-        self.数据库.保存机器人设置("robot_1", 初始)
+        self.数据库.保存设置(初始)
 
-        差异 = self.服务.预览差异("robot_1", "隐哥冲黑油")
+        差异 = self.服务.预览差异("隐哥冲黑油")
         self.assertTrue(差异.是否有变更)
         变更字段映射 = {项.字段: 项 for 项 in 差异.变更项}
         self.assertIn("战利品优先级", 变更字段映射)
@@ -239,16 +237,16 @@ class 预设服务测试(unittest.TestCase):
         self.assertEqual(变更字段映射["战利品优先级"].目标值, "黑水")
         self.assertNotIn("ADB设备序列号", 变更字段映射)
         # 预览不会修改数据库
-        self.assertEqual(self.数据库.获取机器人设置("robot_1").战利品优先级, "金币")
+        self.assertEqual(self.数据库.获取设置().战利品优先级, "金币")
 
         # 应用预设并自动备份
-        self.assertFalse(self.服务.是否有回退快照("robot_1"))
-        结果 = self.服务.应用预设("robot_1", "隐哥冲黑油")
+        self.assertFalse(self.服务.是否有回退快照())
+        结果 = self.服务.应用预设("隐哥冲黑油")
         self.assertTrue(结果.成功)
         self.assertTrue(结果.已备份)
-        self.assertTrue(self.服务.是否有回退快照("robot_1"))
+        self.assertTrue(self.服务.是否有回退快照())
 
-        应用后 = self.数据库.获取机器人设置("robot_1")
+        应用后 = self.数据库.获取设置()
         self.assertEqual(应用后.战利品优先级, "黑水")
         self.assertEqual(应用后.欲进攻的最小资源, 500_000)
         # 设备连接配置不被覆盖
@@ -256,36 +254,36 @@ class 预设服务测试(unittest.TestCase):
         self.assertTrue(应用后.ADB已确认模拟器)
 
         # 再切换一次，验证可连续回退
-        self.服务.应用预设("robot_1", "冲部落竞赛")
-        self.assertTrue(self.数据库.获取机器人设置("robot_1").是否部落竞赛接任务)
+        self.服务.应用预设("冲部落竞赛")
+        self.assertTrue(self.数据库.获取设置().是否部落竞赛接任务)
 
-        回退1 = self.服务.回退预设("robot_1")
+        回退1 = self.服务.回退预设()
         self.assertTrue(回退1.成功)
         self.assertEqual(回退1.原预设名称, "冲部落竞赛")
-        self.assertEqual(self.数据库.获取机器人设置("robot_1").战利品优先级, "黑水")
+        self.assertEqual(self.数据库.获取设置().战利品优先级, "黑水")
 
-        回退2 = self.服务.回退预设("robot_1")
+        回退2 = self.服务.回退预设()
         self.assertTrue(回退2.成功)
         self.assertEqual(回退2.原预设名称, "隐哥冲黑油")
-        恢复后 = self.数据库.获取机器人设置("robot_1")
+        恢复后 = self.数据库.获取设置()
         self.assertEqual(恢复后.欲进攻的最小资源, 888_888)
         self.assertEqual(恢复后.战利品优先级, "金币")
-        self.assertFalse(self.服务.是否有回退快照("robot_1"))
+        self.assertFalse(self.服务.是否有回退快照())
 
-        空回退 = self.服务.回退预设("robot_1")
+        空回退 = self.服务.回退预设()
         self.assertFalse(空回退.成功)
 
     def test_自定义预设持久化与JSON导入导出且无删除接口(self):
-        当前 = 机器人设置(
+        当前 = 玩家设置(
             ADB设备序列号="127.0.0.1:7555",
             官方API令牌="secret-token",
             欲进攻的最小资源=1_234_567,
             开启刷墙=True,
             刷墙起始金币=9_000_000,
         )
-        self.数据库.保存机器人设置("robot_1", 当前)
+        self.数据库.保存设置(当前)
 
-        已保存 = self.服务.保存当前为预设("robot_1", "夜猫高本配置", "夜间高阈值刷墙")
+        已保存 = self.服务.保存当前为预设("夜猫高本配置", "夜间高阈值刷墙")
         self.assertFalse(已保存.内置)
         self.assertNotIn("ADB设备序列号", 已保存.参数)
         self.assertNotIn("官方API令牌", 已保存.参数)
@@ -314,7 +312,7 @@ class 预设服务测试(unittest.TestCase):
 
         # 非法输入与保护内置预设
         with self.assertRaises(ValueError):
-            新服务.保存当前为预设("robot_1", "隐哥冲黑油")
+            新服务.保存当前为预设("隐哥冲黑油")
         with self.assertRaises(ValueError):
             新服务.导入预设JSON("{bad json")
         with self.assertRaises(ValueError):

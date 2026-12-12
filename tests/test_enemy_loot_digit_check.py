@@ -34,9 +34,8 @@ class 敌方资源位数校验测试(unittest.TestCase):
         self.上下文 = SimpleNamespace(
             op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=self.画面)),
             数据库=SimpleNamespace(
-                获取机器人设置=Mock(return_value=SimpleNamespace(战利品优先级="均衡"))
+                获取设置=Mock(return_value=SimpleNamespace(战利品优先级="均衡"))
             ),
-            机器人标志="robot_1",
             置脚本状态=self.日志.append,
             脚本延时=Mock(),
             是否内存异常=lambda _异常: False,

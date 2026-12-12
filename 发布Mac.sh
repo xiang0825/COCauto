@@ -75,6 +75,11 @@ done
 cd "${REPO_ROOT}"
 app_running && die "COCauto 正在运行，请先退出（替换运行中的 App 会让旧进程读到新文件）"
 
+if [[ ${DO_TEST} -eq 1 ]]; then
+    step "静态检查"
+    bash scripts/静态检查.sh || die "静态检查没通过，先修上面列出的问题"
+fi
+
 step "版本号 → ${VER}"
 printf '%s' "${VER}" > 版本号.txt
 

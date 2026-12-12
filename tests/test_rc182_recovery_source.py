@@ -15,7 +15,6 @@ from 任务流程.基础任务框架 import 任务上下文
 
 def _上下文(日志):
     return 任务上下文(
-        机器人标志="t",
         数据库=SimpleNamespace(),
         消息队列=queue.Queue(),
         继续事件=threading.Event(),

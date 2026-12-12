@@ -13,7 +13,7 @@ def _任务():
 
 
 def _ctx(历史=None):
-    return SimpleNamespace(置脚本状态=Mock(), 设置=None, 数据库=None, 机器人标志="t", _搜敌自适应历史=历史 or [])
+    return SimpleNamespace(置脚本状态=Mock(), 设置=None, 数据库=None, _搜敌自适应历史=历史 or [])
 
 
 def test_样本不足保持原参数():

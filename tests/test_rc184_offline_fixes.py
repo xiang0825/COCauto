@@ -293,7 +293,6 @@ class 项目5_夜世界刷墙与活动弹窗关闭修复测试(unittest.TestCase
             点击=Mock(return_value=True),
             _城墙升级确认中=False,
             _城墙升级确认放行日志=False,
-            机器人标志="robot_1",
         )
         任务 = 升级夜世界城墙任务.__new__(升级夜世界城墙任务)
         任务.上下文 = ctx

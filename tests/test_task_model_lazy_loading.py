@@ -10,7 +10,6 @@ from 任务流程.基础任务框架 import 基础任务, 任务上下文
 class _共享模型上下文:
     def __init__(self):
         self.数据库 = object()
-        self.机器人标志 = "robot_1"
         self.模板识别器 = object()
         self.ocr创建次数 = 0
         self.yolo创建次数 = 0

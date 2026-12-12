@@ -36,7 +36,6 @@ class RC179两项低风险遗留修复测试(unittest.TestCase):
             获取最新完整状态=Mock(return_value=None),
         )
         上下文 = SimpleNamespace(
-            机器人标志="bot1",
             数据库=数据库,
             识别点击画面=Mock(
                 return_value=SimpleNamespace(页面="主世界主页", 世界="主世界", 可信度=0.86)

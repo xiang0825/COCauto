@@ -247,7 +247,7 @@ def 等待后台空闲(超时: float = 10.0) -> bool:
 
 
 class 近期帧缓存:
-    """按机器人缓存最近几帧（JPEG 字节），供留证时还原“前几步”的画面。"""
+    """缓存最近几帧（JPEG 字节），供留证时还原“前几步”的画面。"""
 
     def __init__(self, 帧数: int = 前序帧数, 最短间隔秒: float = 帧缓存最短间隔秒,
                  时钟=time.time, 编码队列: Optional[有界后台队列] = None):
@@ -256,28 +256,27 @@ class 近期帧缓存:
         self._时钟 = 时钟
         self._编码队列 = 编码队列 or 帧编码队列
         self._锁 = threading.Lock()
-        self._缓存: dict[str, deque] = {}
-        self._上次记录: dict[str, float] = {}
+        self._缓存: deque = deque(maxlen=self._帧数)
+        self._上次记录: Optional[float] = None
 
-    def 记录(self, 机器人标志: str, 图像) -> bool:
+    def 记录(self, 图像) -> bool:
         """节流后把帧交给后台编码；截图线程里只做判断和入队，返回是否入队。"""
         try:
             if 图像 is None or not hasattr(图像, "shape") or getattr(图像, "size", 0) == 0:
                 return False
-            标志 = str(机器人标志)
             现在 = float(self._时钟())
             with self._锁:
-                上次 = self._上次记录.get(标志)
+                上次 = self._上次记录
                 if 上次 is not None and 现在 - 上次 < self._最短间隔秒:
                     return False
-                self._上次记录[标志] = 现在
+                self._上次记录 = 现在
             # 截图提供器每次都换新数组、返回裁剪副本，不会原地改这张图，
             # 后台线程持有引用是安全的。
-            return self._编码队列.提交(lambda: self._编码并追加(标志, 现在, 图像))
+            return self._编码队列.提交(lambda: self._编码并追加(现在, 图像))
         except Exception:
             return False
 
-    def _编码并追加(self, 标志: str, 时间: float, 图像) -> None:
+    def _编码并追加(self, 时间: float, 图像) -> None:
         import cv2
 
         高, 宽 = 图像.shape[:2]
@@ -287,33 +286,29 @@ class 近期帧缓存:
         if not 成功:
             return
         with self._锁:
-            self._缓存.setdefault(标志, deque(maxlen=self._帧数)).append((时间, 数据.tobytes()))
+            self._缓存.append((时间, 数据.tobytes()))
 
-    def 取出(self, 机器人标志: str) -> list[tuple[float, bytes]]:
+    def 取出(self) -> list[tuple[float, bytes]]:
         with self._锁:
-            return list(self._缓存.get(str(机器人标志), ()))
+            return list(self._缓存)
 
-    def 清空(self, 机器人标志: Optional[str] = None) -> None:
+    def 清空(self) -> None:
         with self._锁:
-            if 机器人标志 is None:
-                self._缓存.clear()
-                self._上次记录.clear()
-            else:
-                self._缓存.pop(str(机器人标志), None)
-                self._上次记录.pop(str(机器人标志), None)
+            self._缓存.clear()
+            self._上次记录 = None
 
 
 共享帧缓存 = 近期帧缓存()
-_上次留证: dict[tuple[str, str], float] = {}
+_上次留证: dict[str, float] = {}
 _留证锁 = threading.Lock()
 _上次目录名 = {"名称": "", "序号": 0}
 
 
-def 安装帧缓存(op, 机器人标志: str, 缓存: Optional[近期帧缓存] = None) -> None:
+def 安装帧缓存(op, 缓存: Optional[近期帧缓存] = None) -> None:
     """让截图提供器在取到新帧时顺手写入近期帧缓存。"""
     目标 = 缓存 or 共享帧缓存
     try:
-        op._新帧回调 = lambda 图像: 目标.记录(机器人标志, 图像)
+        op._新帧回调 = 目标.记录
     except Exception:
         pass
 
@@ -384,7 +379,6 @@ def 写入异常现场(
     类别: str,
     原因: str,
     *,
-    机器人标志: str = "",
     当前图像=None,
     前序帧: Iterable[tuple[float, bytes]] = (),
     日志摘要: Iterable[str] = (),
@@ -448,7 +442,6 @@ def 写入异常现场(
         摘要行 = [
             f"类别：{类别}",
             f"原因：{原因}",
-            f"机器人：{机器人标志 or '-'}",
             f"时间：{time.strftime('%Y-%m-%d %H:%M:%S', 时间)}",
             f"版本：{读取版本号(根目录)}",
             f"前序帧：{len(前序帧)} 张",
@@ -477,7 +470,6 @@ def 保存异常现场(
     类别: str,
     原因: str,
     *,
-    机器人标志: str = "",
     当前图像=None,
     日志摘要: Union[Iterable[str], Callable[[], Iterable[str]]] = (),
     保留份数: Union[int, Callable[[], int]] = 默认保留份数,
@@ -505,13 +497,13 @@ def 保存异常现场(
             except (TypeError, ValueError):
                 保留份数 = 默认保留份数
         现在 = float(时钟())
-        键 = (str(机器人标志), str(类别))
+        键 = str(类别)
         with _留证锁:
             上次 = _上次留证.get(键)
             if 上次 is not None and 0 <= 现在 - 上次 < float(同类最短间隔秒):
                 return False
             _上次留证[键] = 现在
-        前序帧 = (帧缓存 or 共享帧缓存).取出(机器人标志)
+        前序帧 = (帧缓存 or 共享帧缓存).取出()
         目录名称 = _生成目录名(类别, 现在)
 
         def 任务():
@@ -527,7 +519,7 @@ def 保存异常现场(
             上限MB值 = _求值(容量上限MB, 默认容量上限MB)
             路径 = 写入异常现场(
                 目录名称, 类别, 原因,
-                机器人标志=机器人标志, 当前图像=当前图像, 前序帧=前序帧,
+                当前图像=当前图像, 前序帧=前序帧,
                 日志摘要=摘要, 保留份数=保留, 根目录=根目录, 触发时间=现在,
                 容量上限MB=上限MB值, 日志回调=日志回调,
             )

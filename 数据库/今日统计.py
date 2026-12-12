@@ -82,14 +82,14 @@ def _空日() -> dict:
             "收益场次": 0, "金币": 0, "圣水": 0, "黑油": 0}
 
 
-def 读取全部(数据库, 机器人标志: str) -> dict:
+def 读取全部(数据库) -> dict:
     try:
         with 数据库._获取连接() as conn:
             行 = conn.execute(
                 """SELECT 状态值 FROM 运行时状态
-                   WHERE 机器人标志 = ? AND 状态类型 = ?
+                   WHERE 状态类型 = ?
                    ORDER BY 记录ID DESC LIMIT 1""",
-                (机器人标志, 状态类型),
+                (状态类型,),
             ).fetchone()
         数据 = json.loads(行[0]) if 行 else {}
     except Exception:
@@ -98,22 +98,22 @@ def 读取全部(数据库, 机器人标志: str) -> dict:
     return {"按日": dict(按日) if isinstance(按日, dict) else {}}
 
 
-def _修改今天(数据库, 机器人标志: str, 现在: float | None, 修改) -> bool:
+def _修改今天(数据库, 现在: float | None, 修改) -> bool:
     try:
-        全部 = 读取全部(数据库, 机器人标志)
+        全部 = 读取全部(数据库)
         日期 = 今天(现在)
         当天 = {**_空日(), **(全部["按日"].get(日期) or {})}
         修改(当天)
         全部["按日"][日期] = 当天
         for 旧日期 in sorted(全部["按日"])[:-保留天数]:
             del 全部["按日"][旧日期]
-        数据库.更新状态(机器人标志, 状态类型, 全部)
+        数据库.更新状态(状态类型, 全部)
         return True
     except Exception:
         return False
 
 
-def 记录战斗(数据库, 机器人标志: str, 结果: str, 星数: int | None, 现在: float | None = None) -> bool:
+def 记录战斗(数据库, 结果: str, 星数: int | None, 现在: float | None = None) -> bool:
     def 修改(当天):
         当天["场次"] += 1
         if 结果 == "胜利":
@@ -123,7 +123,7 @@ def 记录战斗(数据库, 机器人标志: str, 结果: str, 星数: int | Non
         if 星数 is not None:
             当天["星数和"] += int(星数)
             当天["星数场次"] += 1
-    return _修改今天(数据库, 机器人标志, 现在, 修改)
+    return _修改今天(数据库, 现在, 修改)
 
 
 def 收益可信(净变化: dict) -> bool:
@@ -137,7 +137,7 @@ def 收益可信(净变化: dict) -> bool:
     return True
 
 
-def 记录收益(数据库, 机器人标志: str, 净变化: dict, 现在: float | None = None) -> bool:
+def 记录收益(数据库, 净变化: dict, 现在: float | None = None) -> bool:
     if not isinstance(净变化, dict) or not 收益可信(净变化):
         return False
 
@@ -145,12 +145,11 @@ def 记录收益(数据库, 机器人标志: str, 净变化: dict, 现在: float
         当天["收益场次"] += 1
         for 资源 in 资源列表:
             当天[资源] += int(净变化.get(资源, 0) or 0)
-    return _修改今天(数据库, 机器人标志, 现在, 修改)
+    return _修改今天(数据库, 现在, 修改)
 
 
 def 记录夜世界战斗(
     数据库,
-    机器人标志: str,
     星数: int | None,
     摧毁率: int | float | None,
     现在: float | None = None,
@@ -179,7 +178,7 @@ def 记录夜世界战斗(
         夜["摧毁率分布"] = 摧毁率分布
         夜["统计口径"] = 夜世界统计口径
         当天["夜世界"] = 夜
-    return _修改今天(数据库, 机器人标志, 现在, 修改)
+    return _修改今天(数据库, 现在, 修改)
 
 
 @dataclass(frozen=True)
@@ -210,8 +209,8 @@ class 夜世界今日数据:
         }
 
 
-def 读取今日夜世界(数据库, 机器人标志: str, 现在: float | None = None) -> 夜世界今日数据:
-    当天 = 读取全部(数据库, 机器人标志)["按日"].get(今天(现在)) or {}
+def 读取今日夜世界(数据库, 现在: float | None = None) -> 夜世界今日数据:
+    当天 = 读取全部(数据库)["按日"].get(今天(现在)) or {}
     原始夜 = 当天.get("夜世界") if isinstance(当天.get("夜世界"), dict) else {}
     夜 = {**_空夜世界日(), **原始夜}
     星数分布 = {**空夜世界星数分布(), **(原始夜.get("星数分布") if isinstance(原始夜.get("星数分布"), dict) else {})}
@@ -247,8 +246,8 @@ class 今日数据:
         return round(self.胜 / 已识别 * 100) if 已识别 else None
 
 
-def 读取今日(数据库, 机器人标志: str, 现在: float | None = None) -> 今日数据:
-    当天 = {**_空日(), **(读取全部(数据库, 机器人标志)["按日"].get(今天(现在)) or {})}
+def 读取今日(数据库, 现在: float | None = None) -> 今日数据:
+    当天 = {**_空日(), **(读取全部(数据库)["按日"].get(今天(现在)) or {})}
     星数场次 = int(当天["星数场次"])
     return 今日数据(
         场次=int(当天["场次"]), 胜=int(当天["胜"]), 负=int(当天["负"]),
@@ -258,15 +257,14 @@ def 读取今日(数据库, 机器人标志: str, 现在: float | None = None) -
     )
 
 
-def 读取部落竞赛(数据库, 机器人标志: str) -> dict:
+def 读取部落竞赛(数据库) -> dict:
     """部落竞赛任务写下的检查记录（个人积分、当前任务、下次检查时间）。"""
     try:
         with 数据库._获取连接() as conn:
             行 = conn.execute(
                 """SELECT 状态值 FROM 运行时状态
-                   WHERE 机器人标志 = ? AND 状态类型 = '部落竞赛检查记录'
-                   ORDER BY 记录ID DESC LIMIT 1""",
-                (机器人标志,),
+                   WHERE 状态类型 = '部落竞赛检查记录'
+                   ORDER BY 记录ID DESC LIMIT 1"""
             ).fetchone()
         数据 = json.loads(行[0]) if 行 else {}
         return 数据 if isinstance(数据, dict) else {}

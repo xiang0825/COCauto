@@ -220,14 +220,13 @@ class 战报窗口(QDialog):
         ("平均搜敌次数", "平均搜敌", lambda 值: f"{值:.1f}", False),
     )
 
-    def __init__(self, 数据库, 机器人ID: str, 配色, 父=None):
+    def __init__(self, 数据库, 配色, 父=None):
         super().__init__(父)
         self.setObjectName("根")
         self.setWindowTitle("今日战报")
         self.setMinimumSize(560, 460)
         self.resize(640, 520)
         self._数据库 = 数据库
-        self._机器人ID = 机器人ID
         self._配色 = 配色
         self.结果 = None
 
@@ -266,7 +265,7 @@ class 战报窗口(QDialog):
         from 应用.战报服务 import 战报服务
 
         服务 = 战报服务(self._数据库)
-        后台执行(lambda: 服务.生成战报(self._机器人ID), self.显示, lambda 信息: self.副标题.setText(f"统计失败：{信息}"))
+        后台执行(lambda: 服务.生成战报(), self.显示, lambda 信息: self.副标题.setText(f"统计失败：{信息}"))
 
     def 显示(self, 结果):
         self.结果 = 结果
@@ -298,7 +297,7 @@ def _值文本(值) -> str:
 class 预设窗口(QDialog):
     """多套配置方案：一键切换、差异预览、撤销、保存当前、JSON 导入导出。"""
 
-    def __init__(self, 数据库, 机器人ID: str, 应用前回调: Callable[[], None],
+    def __init__(self, 数据库, 应用前回调: Callable[[], None],
                  应用后回调: Callable[[str], None], 父=None):
         super().__init__(父)
         from 应用.预设服务 import 预设服务
@@ -308,7 +307,6 @@ class 预设窗口(QDialog):
         self.setMinimumSize(720, 480)
         self.resize(820, 560)
         self.服务 = 预设服务(数据库)
-        self._机器人ID = 机器人ID
         self._应用前 = 应用前回调
         self._应用后 = 应用后回调
 
@@ -479,11 +477,11 @@ class 预设窗口(QDialog):
             self.摘要.setText("正在比较…")
 
         def 读取():
-            快照 = self.服务.是否有回退快照(self._机器人ID)
+            快照 = self.服务.是否有回退快照()
             if not 名称:
                 return 快照, None, None
             方案 = self.服务.获取预设(名称)
-            return 快照, 方案, self.服务.预览差异(self._机器人ID, 方案)
+            return 快照, 方案, self.服务.预览差异(方案)
 
         def 显示(结果):
             if 序号 != self._预览序号:
@@ -514,7 +512,7 @@ class 预设窗口(QDialog):
             self.状态.setText(f"已切换到「{名称}」，修改 {len(结果.变更项)} 项；可随时撤销")
             self._预览()
 
-        self._后台(lambda: self.服务.应用预设(self._机器人ID, 名称), 完成,
+        self._后台(lambda: self.服务.应用预设(名称), 完成,
                  总是=lambda 结果: self._应用后(f"切换配置方案：{名称}（{len(结果.变更项)} 项）"))
 
     def _撤销(self):
@@ -530,7 +528,7 @@ class 预设窗口(QDialog):
             if 结果.成功:
                 self._应用后(结果.说明)
 
-        self._后台(lambda: self.服务.回退预设(self._机器人ID), 完成, 总是=通知主界面)
+        self._后台(lambda: self.服务.回退预设(), 完成, 总是=通知主界面)
 
     def _保存当前(self):
         if self.忙:
@@ -550,7 +548,7 @@ class 预设窗口(QDialog):
             self.状态.setText(f"已保存方案「{名称}」")
             self.载入(名称)
 
-        self._后台(lambda: self.服务.保存当前为预设(self._机器人ID, 名称), 完成,
+        self._后台(lambda: self.服务.保存当前为预设(名称), 完成,
                  lambda 信息: self.状态.setText(f"保存失败：{信息}"))
 
     def _导入(self):

@@ -441,7 +441,6 @@ class 人工安全恢复等待测试(unittest.TestCase):
         上下文 = SimpleNamespace(
             停止事件=机器人.停止事件,
             页面恢复失败=False,
-            机器人标志="robot_1",
             识别点击画面=Mock(side_effect=读取页面),
             数据库=SimpleNamespace(
                 获取最新完整状态=Mock(return_value=SimpleNamespace(状态数据={
@@ -478,7 +477,6 @@ class 人工安全恢复等待测试(unittest.TestCase):
 
     def test_满仓待机四分钟后只在确认主页时轻拖保活(self):
         机器人 = self._创建机器人()
-        机器人.机器人标志 = "robot_1"
         主页面 = self._页面("主世界主页", "主世界", 0.78)
         延时次数 = 0
 
@@ -492,7 +490,6 @@ class 人工安全恢复等待测试(unittest.TestCase):
         上下文 = SimpleNamespace(
             停止事件=机器人.停止事件,
             页面恢复失败=False,
-            机器人标志="robot_1",
             识别点击画面=Mock(return_value=主页面),
             设备=SimpleNamespace(滑动=滑动),
             _满仓待机上次保活时间=100.0,
@@ -547,7 +544,6 @@ class 人工安全恢复等待测试(unittest.TestCase):
 
     def test_满仓待机中资源降到容量以下时请求恢复刷资源(self):
         机器人 = self._创建机器人()
-        机器人.机器人标志 = "robot_1"
         主页面 = self._页面("主世界主页", "主世界", 0.96)
         延时次数 = 0
 
@@ -563,7 +559,6 @@ class 人工安全恢复等待测试(unittest.TestCase):
         上下文 = SimpleNamespace(
             停止事件=机器人.停止事件,
             页面恢复失败=False,
-            机器人标志="robot_1",
             识别点击画面=Mock(return_value=主页面),
             数据库=SimpleNamespace(
                 获取最新完整状态=Mock(return_value=状态),
@@ -590,7 +585,6 @@ class 人工安全恢复等待测试(unittest.TestCase):
 
     def test_BuilderBase满仓待机复核夜世界资源并在下降时恢复(self):
         机器人 = self._创建机器人()
-        机器人.机器人标志 = "robot_1"
         延时次数 = 0
 
         def 待机延时(_毫秒):
@@ -604,7 +598,6 @@ class 人工安全恢复等待测试(unittest.TestCase):
             _待命恢复世界="夜世界",
             _夜世界大本营等级=7,
             页面恢复失败=False,
-            机器人标志="robot_1",
             识别点击画面=Mock(return_value=self._页面("夜世界主页", "夜世界", 0.78)),
             数据库=SimpleNamespace(
                 获取最新完整状态=Mock(return_value=SimpleNamespace(状态数据={

@@ -9,7 +9,7 @@ import numpy as np
 
 from 任务流程.主世界打鱼 import 提前撤退 as 撤
 from 任务流程.主世界打鱼.提前撤退 import 提前撤退判定, 提前撤退参数
-from 数据库.任务数据库 import 机器人设置
+from 数据库.任务数据库 import 玩家设置
 
 
 def _判定():
@@ -17,8 +17,8 @@ def _判定():
 
 
 def test_默认关闭():
-    assert 机器人设置().启用外围打光提前撤退 is False
-    ctx = SimpleNamespace(设置=机器人设置(), 数据库=None)
+    assert 玩家设置().启用外围打光提前撤退 is False
+    ctx = SimpleNamespace(设置=玩家设置(), 数据库=None)
     assert 撤.是否启用提前撤退(ctx) is False
     回营 = Mock()
     assert 撤.监控并执行提前撤退(回营, ctx) == "未启用"
@@ -65,11 +65,10 @@ def test_剩余不低但停滞未满长停滞不触发():
 
 
 def _上下文(确认率=100.0, 玩法设置=None):
-    设置 = 玩法设置 or 机器人设置(启用外围打光提前撤退=True)
+    设置 = 玩法设置 or 玩家设置(启用外围打光提前撤退=True)
     return SimpleNamespace(
         设置=设置,
         数据库=None,
-        机器人标志="t",
         本场目标战利品={"金币": 400_000, "圣水": 400_000, "黑油": 4_000},
         置脚本状态=Mock(),
         脚本延时=Mock(),
@@ -84,7 +83,7 @@ def test_单位未全部投放或速刷不适用():
         assert 撤.适用本场(ctx)[0] is False
     with patch("任务流程.主世界打鱼.进攻.进攻任务.汇总本场投放确认率", return_value={"总确认率": 100.0}):
         assert 撤.适用本场(ctx)[0] is True
-        ctx.设置 = 机器人设置(启用外围打光提前撤退=True, 是否快速刷资源=True)
+        ctx.设置 = 玩家设置(启用外围打光提前撤退=True, 是否快速刷资源=True)
         assert 撤.适用本场(ctx)[0] is False
 
 
@@ -151,8 +150,7 @@ def test_回营任务执行时无论是否撤退都走原结算链():
 
     任务 = object.__new__(等待战斗结束并回营任务)
     任务.上下文 = SimpleNamespace(
-        数据库=SimpleNamespace(获取机器人设置=lambda _: SimpleNamespace(是否快速刷资源=False)),
-        机器人标志="t",
+        数据库=SimpleNamespace(获取设置=lambda: SimpleNamespace(是否快速刷资源=False)),
         置脚本状态=Mock(),
     )
     任务.等待回营地按钮出现 = Mock(return_value=True)

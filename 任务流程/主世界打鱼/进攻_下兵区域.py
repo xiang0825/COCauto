@@ -485,6 +485,45 @@ class 下兵区域Mixin:
             return 图像[: 高 - 7, 6: 宽 - 6]
         return 图像
 
+    def 单次单位仍被选中(self, 上下文: 任务上下文, 兵栏项: dict) -> bool:
+        """英雄/攻城卡两侧白色选中框都还在，说明刚才的点击没有放出单位。
+
+        实机（2026-12-12）：单位真正落地后游戏会立刻取消选中；点在红区被拒时
+        白框保留。只看卡面像素变化会把选中动画当成“已下兵”，英雄整场没放。
+        只有左右两条白边同时存在才算选中，相邻卡片的白框不会误判；读不到
+        画面时返回 False，保持原有的像素反馈结论。
+        """
+        try:
+            左, 上, 右, 下 = [int(值) for 值 in 兵栏项["区域"]]
+            起点 = max(0, 左 - 6)
+            图像 = self._获取屏幕图像(
+                上下文, 起点, 上 + 17, 右 + 10, 下 - 14, 强制刷新=True
+            )
+            白色占比 = (图像.min(axis=2) > 185).mean(axis=0)
+            if 白色占比.shape[0] < 50:
+                return False
+            左边 = float(白色占比[: 左 - 起点 + 6].max())
+            右边 = float(白色占比[右 - 起点 - 10:].max())
+        except (KeyError, TypeError, ValueError, AttributeError, RuntimeError):
+            return False
+        return 左边 >= 0.85 and 右边 >= 0.85
+
+    def 单次单位仍未部署(self, 上下文: 任务上下文, 兵栏项: dict) -> bool:
+        """英雄/攻城卡与开战前画面几乎一样，说明整场还没放出去。
+
+        实机数值：未部署 0.00–0.03；已部署（技能图、灰卡、带血条的攻城卡）
+        都在 0.10 以上。没有开战画面时返回 False，不改变原记录。
+        """
+        战前 = getattr(上下文, "_战斗开始兵栏画面", None)
+        现在 = self.读取兵栏槽位图像(上下文, 兵栏项)
+        if not isinstance(战前, np.ndarray) or not isinstance(现在, np.ndarray):
+            return False
+        左, 上, 右, 下 = [int(值) for 值 in 兵栏项["区域"]]
+        战前槽位 = 战前[上:下, 左:右]
+        if 战前槽位.shape != 现在.shape or 现在.size == 0:
+            return False
+        return float(np.mean(cv2.absdiff(战前槽位, 现在))) / 255.0 < 0.04
+
     def 判断下兵反馈(self, 下兵前图像, 下兵后图像, 兵栏项: dict) -> bool:
         """通过兵栏前后变化判断游戏是否真正接受了下兵。"""
         if 下兵前图像 is None or 下兵后图像 is None:

@@ -260,7 +260,6 @@ class TestC整栏OCR排除宝石行(unittest.TestCase):
 # ---------------------------------------------------------------- (d)
 def _造墙上下文(页面="断线弹窗", 可信度=0.98):
     ctx = SimpleNamespace(
-        机器人标志="robot_rc179",
         停止事件=threading.Event(),
         数据库=MagicMock(),
         op=SimpleNamespace(获取屏幕图像cv=lambda *a, **k: np.zeros((600, 800, 3), np.uint8)),

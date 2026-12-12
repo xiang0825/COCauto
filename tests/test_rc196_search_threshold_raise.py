@@ -13,10 +13,10 @@ class _库:
         self.写入 = []
         self._状态 = {"搜敌战利品分布": {"评分": 旧评分}} if 旧评分 else {}
 
-    def 获取最新完整状态(self, 标志):
+    def 获取最新完整状态(self):
         return SimpleNamespace(状态数据=dict(self._状态))
 
-    def 更新状态(self, 标志, 类型, 数据):
+    def 更新状态(self, 类型, 数据):
         self.写入.append((类型, 数据))
 
 
@@ -27,7 +27,7 @@ def _任务():
 def _ctx(库=None, **设置):
     return SimpleNamespace(
         置脚本状态=Mock(), 设置=SimpleNamespace(**设置) if 设置 else None,
-        数据库=库 or _库(), 机器人标志="t",
+        数据库=库 or _库(), 
     )
 
 
@@ -106,7 +106,7 @@ def _跑搜索(ctx, 命中条件, 最多=40):
 def test_执行_抬高门槛一个周期后回到用户门槛():
     库 = _库(旧评分=[2_000_000] * 30)
     ctx = _ctx(库, 启用搜索门槛自动抬升=True)
-    ctx.数据库.获取机器人设置 = lambda 标志: SimpleNamespace(
+    ctx.数据库.获取设置 = lambda : SimpleNamespace(
         欲进攻的最小资源=700_000, 搜索目标递减间隔次数=10, 搜索目标每次降幅比例=0.1,
         搜索目标最低下限=100_000, 启用搜索门槛自适应=False, 启用搜索门槛自动抬升=True,
     )

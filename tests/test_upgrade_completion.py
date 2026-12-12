@@ -14,9 +14,8 @@ def ocr项(文字, x1, y1, x2, y2):
 
 def 创建上下文(结果):
     上下文 = 任务上下文.__new__(任务上下文)
-    上下文.机器人标志 = "test"
     上下文.数据库 = SimpleNamespace(
-        获取机器人设置=Mock(
+        获取设置=Mock(
             return_value=SimpleNamespace(是否自动确认升级完成=True)
         )
     )
@@ -90,14 +89,14 @@ class 升级完成弹窗测试(unittest.TestCase):
         上下文.检查宝石商店危险页面.assert_not_called()
         上下文.点击已确认安全按钮.assert_not_called()
 
-    def test_弹窗检查间隔内不重复读取机器人设置(self):
+    def test_弹窗检查间隔内不重复读取玩家设置(self):
         上下文 = 创建上下文([])
         上下文._升级完成弹窗检查时间 = time.monotonic()
         上下文._任务计划长时间等待 = True
 
         self.assertFalse(上下文.自动确认升级完成弹窗())
 
-        上下文.数据库.获取机器人设置.assert_not_called()
+        上下文.数据库.获取设置.assert_not_called()
         上下文.检查宝石商店危险页面.assert_not_called()
 
 

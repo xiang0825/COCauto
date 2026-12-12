@@ -399,7 +399,7 @@ class 夜世界学习规则测试(unittest.TestCase):
         数据库 = Mock()
         数据库.获取最新完整状态.return_value = 状态
         上下文 = SimpleNamespace(
-            数据库=数据库, 机器人标志="r", 置脚本状态=Mock(), _夜世界本场兵栏=本场,
+            数据库=数据库, 置脚本状态=Mock(), _夜世界本场兵栏=本场,
             # 主世界残留：夜世界学习不得使用。
             当前兵栏清单=[{"类别": "兵种", "数量": 40}], _本场已确认投放数量=40,
         )
@@ -419,7 +419,7 @@ class 夜世界学习规则测试(unittest.TestCase):
         self.assertTrue(战斗记录可用于策略学习(记录))
         self.assertEqual(学习["下一场建议"], "保持当前下兵")
         上下文.数据库.更新状态.assert_called_once()
-        self.assertEqual(上下文.数据库.更新状态.call_args.args[1], "夜世界战斗学习")
+        self.assertEqual(上下文.数据库.更新状态.call_args.args[0], "夜世界战斗学习")
 
     def test_英雄未下场或兵卡未用完给出夜世界专属建议(self):
         任务, 上下文 = self._任务与上下文({

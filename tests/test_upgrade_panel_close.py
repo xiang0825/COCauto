@@ -25,9 +25,8 @@ class 升级面板关闭安全测试(unittest.TestCase):
         )
         上下文.置脚本状态 = Mock()
         上下文.键盘 = SimpleNamespace(按字符按压=Mock(return_value=True))
-        上下文.机器人标志 = "robot_1"
         上下文.数据库 = SimpleNamespace(
-            获取机器人设置=Mock(
+            获取设置=Mock(
                 return_value=SimpleNamespace(
                     部落冲突包名="com.supercell.clashofclans"
                 )

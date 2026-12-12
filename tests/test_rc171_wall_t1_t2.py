@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 import tempfile
 
 from 任务流程.升级城墙 import 城墙升级任务
-from 数据库.任务数据库 import 任务数据库, 机器人设置
+from 数据库.任务数据库 import 任务数据库, 玩家设置
 from 模块.运行节流与复盘 import (
     推断金水储存参考上限,
     金水是否达到刷墙阈值,
@@ -98,17 +98,16 @@ class T1_建造菜单刷墙测试(unittest.TestCase):
 class T2_刷墙阈值与顺手刷墙测试(unittest.TestCase):
     def test_T2_独立刷墙未达起始阈值不执行且日志打印正确金币阈值(self):
         任务 = 城墙升级任务.__new__(城墙升级任务)
-        设置 = 机器人设置(
+        设置 = 玩家设置(
             开启刷墙=True,
             刷墙起始金币=8_000_000,
             刷墙起始圣水=9_000_000,
         )
         状态记录 = []
         上下文 = SimpleNamespace(
-            机器人标志="bot_t2",
             停止事件=threading.Event(),
             置脚本状态=lambda msg: 状态记录.append(str(msg)),
-            数据库=SimpleNamespace(获取机器人设置=Mock(return_value=设置)),
+            数据库=SimpleNamespace(获取设置=Mock(return_value=设置)),
         )
         任务.上下文 = 上下文
         任务.检查功能开启 = Mock(return_value=True)
@@ -127,16 +126,15 @@ class T2_刷墙阈值与顺手刷墙测试(unittest.TestCase):
 
     def test_T2_独立刷墙资源达标后正常执行(self):
         任务 = 城墙升级任务.__new__(城墙升级任务)
-        设置 = 机器人设置(
+        设置 = 玩家设置(
             开启刷墙=True,
             刷墙起始金币=8_000_000,
             刷墙起始圣水=9_000_000,
         )
         上下文 = SimpleNamespace(
-            机器人标志="bot_t2",
             停止事件=threading.Event(),
             置脚本状态=Mock(),
-            数据库=SimpleNamespace(获取机器人设置=Mock(return_value=设置)),
+            数据库=SimpleNamespace(获取设置=Mock(return_value=设置)),
         )
         任务.上下文 = 上下文
         任务.检查功能开启 = Mock(return_value=True)
@@ -168,11 +166,10 @@ class T2_刷墙阈值与顺手刷墙测试(unittest.TestCase):
         仅黑油满 = {"金币": 10_000_000, "圣水": 10_000_000, "黑油": 500_000, "识别成功": True}
         with tempfile.TemporaryDirectory() as 临时目录:
             数据库 = 任务数据库(str(Path(临时目录) / "t2.db"))
-            数据库.更新状态("bot_t2", "工人状态", {"空闲工人": 2, "工人总数": 6, "更新时间": time.time()})
-            设置 = 机器人设置(满仓自动顺手刷墙=True, 刷墙资源阈值比例=90)
+            数据库.更新状态("工人状态", {"空闲工人": 2, "工人总数": 6, "更新时间": time.time()})
+            设置 = 玩家设置(满仓自动顺手刷墙=True, 刷墙资源阈值比例=90)
             机器人 = SimpleNamespace(设置=设置)
             上下文 = SimpleNamespace(
-                机器人标志="bot_t2",
                 数据库=数据库,
                 设置=设置,
                 停止事件=threading.Event(),

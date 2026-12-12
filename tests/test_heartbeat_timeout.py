@@ -11,7 +11,6 @@ from 任务流程.检测游戏登录状态 import 检测游戏登录状态任务
 class 心跳超时测试(unittest.TestCase):
     def _创建机器人(self):
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "robot_1"
         机器人.停止事件 = threading.Event()
         机器人.继续事件 = threading.Event()
         机器人.继续事件.set()
@@ -109,7 +108,6 @@ class 心跳超时测试(unittest.TestCase):
 
     def test_战斗异常不会把游戏切到前台或重启(self):
         上下文 = 任务上下文.__new__(任务上下文)
-        上下文.机器人标志 = "robot_1"
         上下文.置脚本状态 = Mock()
         上下文.发送死亡通知 = Mock()
         上下文.设备 = Mock()
@@ -216,7 +214,6 @@ class 心跳超时测试(unittest.TestCase):
     def test_长时等待期间定期续期心跳不会触发心跳超时(self):
         虚拟时间 = [1000.0]
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "robot_long_wait"
         机器人.停止事件 = threading.Event()
         机器人.继续事件 = threading.Event()
         机器人.继续事件.set()
@@ -230,7 +227,6 @@ class 心跳超时测试(unittest.TestCase):
         机器人.记录日志 = Mock()
 
         上下文 = 任务上下文.__new__(任务上下文)
-        上下文.机器人标志 = 机器人.机器人标志
         上下文.停止事件 = 机器人.停止事件
         上下文.继续事件 = 机器人.继续事件
         上下文.置脚本状态 = 机器人.记录日志
@@ -268,7 +264,6 @@ class 心跳超时测试(unittest.TestCase):
 
     def test_长时等待期间真正卡死停止续期后仍触发心跳超时(self):
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "robot_stuck"
         机器人.停止事件 = threading.Event()
         机器人.继续事件 = threading.Event()
         机器人.继续事件.set()
@@ -298,7 +293,6 @@ class 心跳超时测试(unittest.TestCase):
     def test_短延时循环不续期心跳以免掩盖活锁(self):
         虚拟时间 = [2000.0]
         上下文 = 任务上下文.__new__(任务上下文)
-        上下文.机器人标志 = "robot_livelock"
         上下文.停止事件 = threading.Event()
         上下文.继续事件 = threading.Event()
         上下文.继续事件.set()

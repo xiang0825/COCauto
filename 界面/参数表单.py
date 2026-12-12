@@ -17,6 +17,14 @@ from 应用 import 任务计划 as 计划
 from 界面.组件 import 标签
 
 
+# 只在某个开关打开时才生效的参数：开关关着时把参数行变灰，免得以为改了有用。
+# 已核对执行代码：高速下兵方式只在启用高速下兵时用；自动配兵玩法只在启用自动配兵时用。
+字段依赖: dict[str, str] = {
+    "高速下兵方式": "是否启用高速下兵",
+    "自动配兵玩法": "是否自动配兵",
+}
+
+
 class 参数表单(QWidget):
     """显示一页参数；任何修改都调用 ``修改回调``。"""
 
@@ -56,7 +64,16 @@ class 参数表单(QWidget):
 
     def _修改回调(self):
         self.刷新修改标记()
+        self._刷新字段依赖()
         self._外部修改回调()
+
+    def _刷新字段依赖(self):
+        for 字段名, 开关名 in 字段依赖.items():
+            行 = self._行.get(字段名)
+            开关 = self.编辑器.get(开关名)
+            if 行 is None or not isinstance(开关, QAbstractButton):
+                continue
+            行[0].setEnabled(开关.isChecked())
 
     @staticmethod
     def _占整行(字段: 计划.参数字段) -> bool:
@@ -91,6 +108,7 @@ class 参数表单(QWidget):
             for 文本 in 页.提示:
                 self._布局.addWidget(标签(文本, "提示条", 换行=True))
         self._布局.addStretch(1)
+        self._刷新字段依赖()
 
     def _切换专家区(self, 展开: bool):
         if self.专家区 is not None:
@@ -319,9 +337,9 @@ class 参数表单(QWidget):
 
 def _默认设置():
     try:
-        from 数据库.任务数据库 import 机器人设置
+        from 数据库.任务数据库 import 玩家设置
 
-        return 机器人设置()
+        return 玩家设置()
     except Exception:
         return None
 

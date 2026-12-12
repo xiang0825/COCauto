@@ -24,7 +24,6 @@ class _假ADB屏幕:
 def _构造上下文(日志列表: list[str] | None = None, 屏幕=None) -> 任务上下文:
     日志 = 日志列表 if 日志列表 is not None else []
     return 任务上下文(
-        机器人标志="test_bot",
         数据库=SimpleNamespace(),
         消息队列=queue.Queue(),
         继续事件=threading.Event(),

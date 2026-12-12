@@ -27,7 +27,7 @@ def _配置稳定的控制台输出():
 
 _配置稳定的控制台输出()
 
-from 数据库.任务数据库 import 任务数据库, 机器人设置
+from 数据库.任务数据库 import 任务数据库, 玩家设置
 from 模块.ADB设备操作类 import ADB设备操作类
 from 线程.自动化机器人 import 自动化机器人
 
@@ -48,14 +48,16 @@ class 自动重启策略:
 
     def __init__(self, 时钟=time.monotonic):
         self._时钟 = 时钟
-        self._状态: dict[str, dict] = {}
+        self._状态: dict | None = None
         self._锁 = threading.RLock()
 
-    def _取(self, 标志: str) -> dict:
-        return self._状态.setdefault(标志, {
-            "停止线程": None, "停止时间": 0.0, "上次重启": None,
-            "上次尝试": None, "连续失败": 0, "已放弃": False, "复核中": False,
-        })
+    def _取(self) -> dict:
+        if self._状态 is None:
+            self._状态 = {
+                "停止线程": None, "停止时间": 0.0, "上次重启": None,
+                "上次尝试": None, "连续失败": 0, "已放弃": False, "复核中": False,
+            }
+        return self._状态
 
     @classmethod
     def 原因可自动重启(cls, 原因: str) -> bool:
@@ -65,21 +67,21 @@ class 自动重启策略:
         # 内存保护：重启只会再次压垮主机，必须人工处理。
         return "内存" not in 原因
 
-    def 记录人工操作(self, 标志: str) -> None:
+    def 记录人工操作(self) -> None:
         """人工开始/停止后清零：人工永远优先，失败计数从头算。"""
         with self._锁:
-            self._状态.pop(标志, None)
+            self._状态 = None
 
-    def 判定(self, 标志: str, 线程标识, 原因: str, 已暂停: bool) -> str:
+    def 判定(self, 线程标识, 原因: str, 已暂停: bool) -> str:
         """返回 'ignore' | 'wait' | 'give_up' | 'check'。
 
         线程标识：已停止的主线程对象 id，用来区分“同一次停止”和“新的停止”。
         """
         with self._锁:
-            return self._判定(标志, 线程标识, 原因, 已暂停)
+            return self._判定(线程标识, 原因, 已暂停)
 
-    def _判定(self, 标志: str, 线程标识, 原因: str, 已暂停: bool) -> str:
-        状态 = self._取(标志)
+    def _判定(self, 线程标识, 原因: str, 已暂停: bool) -> str:
+        状态 = self._取()
         现在 = self._时钟()
         if 状态["停止线程"] != 线程标识:
             # 新的一次停止。重启后不到稳定清零时间又停了，算这次重启失败。
@@ -92,7 +94,7 @@ class 自动重启策略:
             状态["上次重启"] = None
         if not self.原因可自动重启(原因):
             if 原因 not in ("", "未启动"):
-                self.记录人工操作(标志)
+                self.记录人工操作()
             return "ignore"
         if 已暂停 or 状态["复核中"]:
             return "ignore"
@@ -108,10 +110,10 @@ class 自动重启策略:
         状态["上次尝试"] = 现在
         return "check"
 
-    def 复核结果(self, 标志: str, 已重启: bool, 人工介入: bool = False) -> None:
+    def 复核结果(self, 已重启: bool, 人工介入: bool = False) -> None:
         """复核线程结束时调用。人工介入不计失败，只解除“复核中”。"""
         with self._锁:
-            状态 = self._状态.get(标志)
+            状态 = self._状态
             if 状态 is None:
                 # 复核期间人工操作已清空状态：这次复核作废，不重建、不计数。
                 return
@@ -123,32 +125,32 @@ class 自动重启策略:
             else:
                 状态["连续失败"] += 1
 
-    def 连续失败(self, 标志: str) -> int:
+    def 连续失败(self) -> int:
         with self._锁:
-            状态 = self._状态.get(标志)
+            状态 = self._状态
             return int(状态["连续失败"]) if 状态 else 0
 
 
 # ==== 监控中心 ====
 class 机器人监控中心:
-    """增强型监控服务"""
+    """管理唯一的任务引擎（一个模拟器里的一个游戏）：心跳、自动重启、关闭。"""
 
-    # 关窗时等待所有机器人主线程退出的总时长上限（秒）。
+    # 关窗时等待主线程退出的总时长上限（秒）。
     关闭等待主线程秒 = 5.0
 
-    def __init__(self,日志队列=None):
-        self.机器人池 = {}
+    def __init__(self, 日志队列=None):
+        self.机器人: 自动化机器人 | None = None
         # UI 停顿或窗口缩放时，日志不能无限堆积到内存；数据库仍保留
         # 日志历史，队列只承担实时显示职责。
         self.日志队列 = 日志队列 or queue.Queue(maxsize=2000)
         # 监控消息只是短暂的内部通知，设置上限避免异常线程持续产生日志时
-        # 把消息无限堆进内存；详细历史仍由机器人自己的数据库保存。
+        # 把消息无限堆进内存；详细历史仍由数据库保存。
         self.全局消息队列 = queue.Queue(maxsize=500)
         self.数据库 = 任务数据库()
-        self.运行标志 = True#用于控制监控线程退出的标志
+        self.运行标志 = True  # 用于控制监控线程退出的标志
         self.自动重启 = 自动重启策略()
 
-        # 启动监控线程,监控每一个机器人的行为
+        # 启动监控线程，监控任务引擎的心跳
         self.监控线程 = threading.Thread(
             target=self._监控循环,
             name="机器人监控线程",
@@ -156,95 +158,57 @@ class 机器人监控中心:
         )
         self.监控线程.start()
 
-
-
-    def 创建机器人(self,机器人标志: str, 初始设置: 机器人设置 = None):
-
-        if 机器人标志 in self.机器人池:
-            raise ValueError(f"机器人标志[{机器人标志}],已存在")
-        else:
-            机器人实例 = 自动化机器人(机器人标志, self.全局消息队列, self.数据库,self.日志队列)
-
+    def 创建机器人(self, 初始设置: 玩家设置 = None) -> 自动化机器人:
+        """创建任务引擎（只有一个；已创建时直接返回）。"""
         if 初始设置:
-            self.数据库.保存机器人设置(机器人标志, 初始设置)
+            self.数据库.保存设置(初始设置)
+        if self.机器人 is None:
+            self.机器人 = 自动化机器人(self.全局消息队列, self.数据库, self.日志队列)
+        return self.机器人
 
-        self.机器人池[机器人标志] = 机器人实例
+    def 创建并启动机器人(self, 初始设置: 玩家设置 = None):
+        """创建任务引擎并启动"""
+        self.创建机器人(初始设置)
+        self.启动机器人()
 
-    def 创建并启动机器人(self, 机器人标志: str, 初始设置: 机器人设置 = None):
-        """创建机器人并启动"""
-        self.创建机器人(机器人标志,初始设置)
-        self.启动机器人(机器人标志)
-
-    def 启动机器人(self, 机器人标志: str):
-        """通过统一护栏启动机器人，禁止同一 ADB 设备被并行占用。"""
-        if 机器人标志 not in self.机器人池:
-            raise ValueError(f"机器人标志[{机器人标志}]不存在")
-        self._检查设备是否已被其它机器人占用(机器人标志)
-        self.机器人池[机器人标志].启动()
+    def 启动机器人(self):
+        if self.机器人 is None:
+            raise ValueError("任务引擎尚未创建")
+        self.机器人.启动()
         # 人工启动（界面/F1）把自动重启的失败计数清零。
         策略 = getattr(self, "自动重启", None)
         if 策略 is not None:
-            策略.记录人工操作(机器人标志)
-
-    def _检查设备是否已被其它机器人占用(self, 机器人标志: str) -> None:
-        """启动前阻止多个机器人同时控制同一模拟器。"""
-        当前设置 = self.数据库.获取机器人设置(机器人标志)
-        当前序列号 = str(
-            getattr(当前设置, "ADB设备序列号", "") or ""
-        ).strip()
-        if not 当前序列号:
-            return
-
-        for 其它标志, 其它机器人 in self.机器人池.items():
-            if 其它标志 == 机器人标志:
-                continue
-            停止事件 = getattr(其它机器人, "停止事件", None)
-            # 没有停止事件的旧/测试替身按“占用中”处理，保持 fail-closed。
-            if 停止事件 is None or not 停止事件.is_set():
-                其它设置 = self.数据库.获取机器人设置(其它标志)
-                其它序列号 = str(
-                    getattr(其它设置, "ADB设备序列号", "") or ""
-                ).strip()
-                if 其它序列号 and 其它序列号 == 当前序列号:
-                    raise RuntimeError(
-                        f"ADB 设备 {当前序列号} 已被机器人[{其它标志}]占用，"
-                        f"禁止同时启动机器人[{机器人标志}]"
-                    )
+            策略.记录人工操作()
 
     def 关闭(self):
         """关闭监控中心，确保桌面程序退出时不留下后台进程。"""
         self.运行标志 = False
-        机器人列表 = list(self.机器人池.values())
-        for 机器人 in 机器人列表:
+        机器人 = self.机器人
+        if 机器人 is not None:
             try:
                 机器人.停止("控制台关闭", 等待=False)
             except Exception:
                 pass
-        # 先等主线程收尾（写完最后几条日志），调用方随后才轮转/清空日志。
-        截止 = time.monotonic() + self.关闭等待主线程秒
-        for 机器人 in 机器人列表:
+            # 先等主线程收尾（写完最后几条日志），调用方随后才轮转/清空日志。
             主线程 = getattr(机器人, "主线程", None)
-            if 主线程 is None or 主线程 is threading.current_thread():
-                continue
-            try:
-                if 主线程.is_alive():
-                    主线程.join(timeout=max(0.0, 截止 - time.monotonic()))
-            except Exception:
-                pass
+            if 主线程 is not None and 主线程 is not threading.current_thread():
+                try:
+                    if 主线程.is_alive():
+                        主线程.join(timeout=self.关闭等待主线程秒)
+                except Exception:
+                    pass
         if hasattr(self, "监控线程") and self.监控线程.is_alive():
             # 监控循环最多每秒检查一次；短等待即可释放数据库和互斥锁。
             self.监控线程.join(timeout=2)
 
     def _监控循环(self):
-        """持续监控所有机器人的状态"""
+        """持续监控任务引擎的状态"""
         while self.运行标志:
-            # 检查任务状态
-            for 用户标识, 线程 in list(self.机器人池.items()):
-                # print("监控中")
+            线程 = self.机器人
+            if 线程 is not None:
                 超时状态, 原因 = 线程.检查超时()
-                if  超时状态:
-
-                    self._加入全局消息队列(f"机器人{用户标识} "+原因)
+                if 超时状态:
+                    self._加入全局消息队列("机器人 " + 原因)
                     留证 = getattr(线程, "保存异常现场", None)
                     if callable(留证):
                         留证("心跳超时", 原因)
@@ -253,20 +217,19 @@ class 机器人监控中心:
                     # 这里绝不把任意应用拉到前台，也不立即重建线程；只有
                     # 冷却后只读确认回到主世界主页，才由自动重启策略重启。
                     self._加入全局消息队列(
-                        f"机器人{用户标识} 已安全停止；不切换、重启或关闭任何 Android 应用，"
+                        "机器人已安全停止；不切换、重启或关闭任何 Android 应用，"
                         "确认回到主世界主页后才会自动重启。"
                     )
 
                 try:
-                    self._检查自动重启(用户标识, 线程)
+                    self._检查自动重启(线程)
                 except Exception as 异常:
                     print(f"[监控中心] 自动重启检查失败：{异常}")
 
-                # 处理消息
             self._处理消息()
             time.sleep(1)
 
-    def _检查自动重启(self, 标志: str, 机器人) -> None:
+    def _检查自动重启(self, 机器人) -> None:
         停止事件 = getattr(机器人, "停止事件", None)
         if 停止事件 is None or not 停止事件.is_set() or not self.运行标志:
             return
@@ -274,7 +237,7 @@ class 机器人监控中心:
         if 主线程 is None or 主线程.is_alive():
             return
         try:
-            允许 = bool(getattr(self.数据库.获取机器人设置(标志), "非人工停止后自动重启", True))
+            允许 = bool(getattr(self.数据库.获取设置(), "非人工停止后自动重启", True))
         except Exception:
             允许 = False
         if not 允许:
@@ -282,7 +245,7 @@ class 机器人监控中心:
         继续事件 = getattr(机器人, "继续事件", None)
         已暂停 = 继续事件 is not None and not 继续事件.is_set()
         原因 = str(getattr(机器人, "停止原因", "") or "")
-        动作 = self.自动重启.判定(标志, id(主线程), 原因, 已暂停)
+        动作 = self.自动重启.判定(id(主线程), 原因, 已暂停)
         if 动作 == "give_up":
             文本 = (
                 f"非人工停止后自动重启已连续失败 {self.自动重启.最大连续失败} 次，"
@@ -291,11 +254,11 @@ class 机器人监控中心:
             self._记录机器人日志(机器人, 文本)
         elif 动作 == "check":
             threading.Thread(
-                target=self._复核并自动重启, args=(标志, 机器人, 原因, 主线程),
-                name=f"自动重启复核-{标志}", daemon=True,
+                target=self._复核并自动重启, args=(机器人, 原因, 主线程),
+                name="自动重启复核", daemon=True,
             ).start()
 
-    def _复核并自动重启(self, 标志: str, 机器人, 原因: str, 原线程) -> None:
+    def _复核并自动重启(self, 机器人, 原因: str, 原线程) -> None:
         已重启 = False
         人工介入 = False
         try:
@@ -314,17 +277,16 @@ class 机器人监控中心:
                 self._记录机器人日志(
                     机器人,
                     f"自动重启前只读复核未确认安全主页或断线弹窗（{说明}），"
-                    f"10 分钟后再试（已失败 {self.自动重启.连续失败(标志) + 1} 次）",
+                    f"10 分钟后再试（已失败 {self.自动重启.连续失败() + 1} 次）",
                 )
                 return
             self._记录机器人日志(机器人, f"非人工停止（{原因}）后已确认可安全重启（{说明}），自动重启任务计划")
-            self._检查设备是否已被其它机器人占用(标志)
             机器人.启动()
             已重启 = True
         except Exception as 异常:
             self._记录机器人日志(机器人, f"自动重启失败：{异常}")
         finally:
-            self.自动重启.复核结果(标志, 已重启, 人工介入=人工介入)
+            self.自动重启.复核结果(已重启, 人工介入=人工介入)
 
     @staticmethod
     def _记录机器人日志(机器人, 文本: str) -> None:
@@ -334,14 +296,14 @@ class 机器人监控中心:
             print(f"[监控中心] {文本}")
 
     def _处理消息(self):
-        """处理来自各个机器人的消息"""
+        """处理来自任务引擎的消息"""
         while True:
             try:
                 消息 = self.全局消息队列.get_nowait()
             except queue.Empty:
                 break
             if isinstance(消息, dict) and 消息.get("类型") == "死亡通知":
-                self.处理死亡通知(消息["机器人标志"], 消息.get("原因", ""))
+                self.处理死亡通知(消息.get("原因", ""))
             else:
                 print(f"[监控中心消息] {time.ctime()}: {消息}")
             self.全局消息队列.task_done()
@@ -361,170 +323,129 @@ class 机器人监控中心:
             except queue.Full:
                 pass
 
-    def 处理死亡通知(self, 机器人标志: str, 死亡原因: str):
-        """处理机器人发起的死亡通知
+    def 处理死亡通知(self, 死亡原因: str):
+        """处理任务引擎发起的死亡通知
 
-        注意：机器人线程会自己设置停止事件并退出；连接、超时和战斗
+        注意：任务线程会自己设置停止事件并退出；连接、超时和战斗
         中异常只安全停止，不把 Android 前台切走或自动重启游戏。
         """
-        self._加入全局消息队列(f"机器人 {机器人标志} 报告死亡，原因：{死亡原因}")
+        self._加入全局消息队列(f"机器人报告死亡，原因：{死亡原因}")
         from 核心.异常 import 文本命中安全锁
 
         if 文本命中安全锁(死亡原因):
             self._加入全局消息队列(
-                f"机器人 {机器人标志} 因连接、超时或战斗安全锁停止；已禁止自动重启以避免切换游戏页面。"
+                "机器人因连接、超时或战斗安全锁停止；已禁止自动重启以避免切换游戏页面。"
                 "修复连接或确认页面后请从界面手动启动。"
             )
             return
-        # 未分类异常也不能自动重建机器人。未知错误时页面、ADB 前台和
+        # 未分类异常也不能自动重建。未知错误时页面、ADB 前台和
         # 游戏状态都没有得到确认；自动重启会把一次异常放大成重复点击、
         # 反复切前台，甚至触发 CoC 的退出/断线流程。保留原实例和现场，
         # 由用户确认模拟器画面后从 UI 手动继续。
         self._加入全局消息队列(
-            f"机器人 {机器人标志} 因未分类任务异常安全停止；已禁止自动重启，"
+            "机器人因未分类任务异常安全停止；已禁止自动重启，"
             "请确认模拟器页面和 ADB 状态后从界面手动启动。"
         )
 
 
-def 停止所有活跃机器人(监控系统, 超时秒: float = 10.0) -> list[str]:
-    """停止并限时等待所有活跃机器人主线程退出，返回仍未退出的标志列表。"""
+def 停止机器人(监控系统, 超时秒: float = 10.0) -> bool:
+    """停止并限时等待任务引擎主线程退出；返回是否已退出。"""
     监控系统.运行标志 = False
-    超时未退出 = []
-    for 标志, 机器人实例 in list(监控系统.机器人池.items()):
-        主线程 = getattr(机器人实例, "主线程", None)
-        if 主线程 is not None and 主线程.is_alive():
-            try:
-                机器人实例.停止("手动终止", 等待=False)
-            except TypeError:
-                机器人实例.停止("手动终止")
-            if 主线程.is_alive():
-                主线程.join(timeout=超时秒)
-            if 主线程.is_alive():
-                超时未退出.append(标志)
-    return 超时未退出
-
-
-# ==== 使用示例 ====
-if __name__ == "__main__":
-    # ==== 命令行解析 ====
-    parser = argparse.ArgumentParser(description="不打开界面，直接按已保存的任务计划开始运行")
-
-    parser.add_argument(
-        "--机器人",
-        action="append",
-        nargs="+",  # 每个机器人是一组参数
-        required=False,
-        help="""机器人参数示例：
-    --机器人 标志=robot_1 服务器=国际服 最小资源=200000 刷墙 英雄=弓箭女皇,亡灵王子
-    标志必填，其它可选，刷墙/刷主世界/刷夜世界只要存在即开启"""
-    )
-
-    args = parser.parse_args()
-    if not args.机器人:
-        # 控制台只控制一个游戏：未指定时使用界面正在使用的那份配置。
-        from 应用.控制器 import 选择主实例ID
-        args.机器人 = [[f"标志={选择主实例ID(任务数据库())}"]]
-
-    # ==== 初始化监控系统 ====
-    # 注意：这里假设 机器人监控中心 已经定义
-    机器人监控系统 = 机器人监控中心()
-
-
-    # ==== 帮助函数：解析一组参数为字典 ====
-    def 解析机器人参数(参数列表):
-        参数字典 = {}
-        for item in 参数列表:
-            if "=" in item:
-                key, value = item.split("=", 1)
-                参数字典[key] = value
-            else:
-                # 布尔参数
-                参数字典[item] = True
-        return 参数字典
-
-
-    # ==== 遍历每个机器人参数组并启动机器人 ====
-    for 单机器人参数 in args.机器人:
-        参数字典 = 解析机器人参数(单机器人参数)
-        标志 = 参数字典.get("标志")
-        if not 标志:
-            print("每个机器人必须指定标志")
-            continue
-
-        # 获取数据库旧设置
-        旧设置 = 机器人监控系统.数据库.获取机器人设置(标志)
-        if not 旧设置:
-            旧设置 = 机器人设置()
-
-        # 判断是否只传入了标志参数
-        # 参数字典中可能包含"标志"和其他参数，如果只有"标志"，则直接使用旧设置
-        传入参数数量 = len([k for k in 参数字典.keys() if k != "标志"])
-
-        if 传入参数数量 == 0:
-            # 只传了标志，直接使用旧设置
-            最终设置 = 旧设置
-        else:
-            # 处理英雄列表参数
-            欲升级的英雄列表 = None
-            if "英雄" in 参数字典:
-                # 将逗号分隔的字符串转换为列表
-                欲升级的英雄列表 = [英雄.strip() for 英雄 in 参数字典["英雄"].split(",") if 英雄.strip()]
-
-            # 从旧设置复制后只覆盖命令行明确传入的字段。旧实现重新
-            # 构造 dataclass，漏掉的开关会回到默认值（例如传“刷墙”
-            # 会意外打开“建议建筑”任务），导致任务计划被悄悄改变。
-            最终设置 = replace(旧设置)
-            if "服务器" in 参数字典:
-                最终设置.服务器 = 参数字典["服务器"]
-                最终设置.__post_init__()
-            if "最小资源" in 参数字典:
-                最终设置.欲进攻的最小资源 = int(参数字典["最小资源"])
-            if "刷墙" in 参数字典:
-                最终设置.开启刷墙 = True
-            if "边缘比例" in 参数字典:
-                最终设置.欲进攻资源建筑靠近地图边缘最小比例 = float(参数字典["边缘比例"])
-            if "刷墙金币" in 参数字典:
-                最终设置.刷墙起始金币 = int(参数字典["刷墙金币"])
-            if "刷墙圣水" in 参数字典:
-                最终设置.刷墙起始圣水 = int(参数字典["刷墙圣水"])
-            if "刷主世界" in 参数字典:
-                最终设置.是否刷主世界 = True
-            if "刷夜世界" in 参数字典:
-                最终设置.是否刷夜世界 = True
-            if 欲升级的英雄列表:
-                最终设置.欲升级的英雄或建筑 = 欲升级的英雄列表
-
-        # 创建并启动机器人
-        机器人监控系统.创建并启动机器人(标志, 最终设置)
-        print(f"已启动机器人: {标志}")
-
-    # 等待所有机器人线程结束
+    机器人实例 = getattr(监控系统, "机器人", None)
+    主线程 = getattr(机器人实例, "主线程", None)
+    if 主线程 is None or not 主线程.is_alive():
+        return True
     try:
-        短暂延迟 = 10  # 秒数，用于确认没有重启
+        机器人实例.停止("手动终止", 等待=False)
+    except TypeError:
+        机器人实例.停止("手动终止")
+    if 主线程.is_alive():
+        主线程.join(timeout=超时秒)
+    return not 主线程.is_alive()
+
+
+def _解析覆盖项(参数列表) -> dict:
+    参数字典 = {}
+    for 项 in 参数列表 or ():
+        if "=" in 项:
+            键, 值 = 项.split("=", 1)
+            参数字典[键] = 值
+        else:
+            # 布尔参数
+            参数字典[项] = True
+    return 参数字典
+
+
+def 应用覆盖项(旧设置: 玩家设置, 参数字典: dict) -> 玩家设置:
+    """从旧设置复制后只覆盖命令行明确传入的字段。
+
+    重新构造 dataclass 会让漏掉的开关回到默认值（例如传“刷墙”会意外打开
+    “建议建筑”任务），导致任务计划被悄悄改变。
+    """
+    if not 参数字典:
+        return 旧设置
+    最终设置 = replace(旧设置)
+    if "服务器" in 参数字典:
+        最终设置.服务器 = 参数字典["服务器"]
+        最终设置.__post_init__()
+    if "最小资源" in 参数字典:
+        最终设置.欲进攻的最小资源 = int(参数字典["最小资源"])
+    if "刷墙" in 参数字典:
+        最终设置.开启刷墙 = True
+    if "边缘比例" in 参数字典:
+        最终设置.欲进攻资源建筑靠近地图边缘最小比例 = float(参数字典["边缘比例"])
+    if "刷墙金币" in 参数字典:
+        最终设置.刷墙起始金币 = int(参数字典["刷墙金币"])
+    if "刷墙圣水" in 参数字典:
+        最终设置.刷墙起始圣水 = int(参数字典["刷墙圣水"])
+    if "刷主世界" in 参数字典:
+        最终设置.是否刷主世界 = True
+    if "刷夜世界" in 参数字典:
+        最终设置.是否刷夜世界 = True
+    if "英雄" in 参数字典:
+        英雄列表 = [英雄.strip() for 英雄 in str(参数字典["英雄"]).split(",") if 英雄.strip()]
+        if 英雄列表:
+            最终设置.欲升级的英雄或建筑 = 英雄列表
+    return 最终设置
+
+
+# ==== 命令行入口 ====
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="不打开界面，直接按已保存的任务计划开始运行")
+    parser.add_argument(
+        "覆盖项",
+        nargs="*",
+        help="""可选，临时覆盖已保存的设置，例如：
+    服务器=国际服 最小资源=200000 刷墙 英雄=弓箭女皇,亡灵王子
+    刷墙/刷主世界/刷夜世界只要出现即开启；不写就完全按界面保存的设置运行""",
+    )
+    args = parser.parse_args()
+
+    机器人监控系统 = 机器人监控中心()
+    最终设置 = 应用覆盖项(机器人监控系统.数据库.获取设置(), _解析覆盖项(args.覆盖项))
+    机器人监控系统.创建并启动机器人(最终设置)
+    print("已启动机器人")
+
+    # 等待任务线程结束
+    try:
+        确认次数 = 10  # 连续 10 秒没有活动线程才退出，用于确认没有自动重启
 
         空闲计数 = 0
-        确认次数 = 短暂延迟  # 每秒检查一次
-
         while True:
-            活跃线程 = [
-                r.主线程
-                for r in 机器人监控系统.机器人池.values()
-                if hasattr(r, "主线程") and r.主线程.is_alive()
-            ]
-            if not 活跃线程:
+            主线程 = getattr(机器人监控系统.机器人, "主线程", None)
+            if 主线程 is None or not 主线程.is_alive():
                 空闲计数 += 1
             else:
                 空闲计数 = 0  # 有线程活动，重置计数
 
             if 空闲计数 >= 确认次数:
-                print("所有机器人线程已结束，监控系统退出")
+                print("任务线程已结束，监控系统退出")
                 break
 
             sleep(1)
     except KeyboardInterrupt:
-        print("收到退出信号，停止所有机器人")
-        超时未退出 = 停止所有活跃机器人(机器人监控系统, 超时秒=10.0)
-        if 超时未退出:
-            print(f"以下机器人主线程等待超时未退出：{', '.join(超时未退出)}")
+        print("收到退出信号，停止机器人")
+        if 停止机器人(机器人监控系统, 超时秒=10.0):
+            print("机器人已安全停止，退出程序")
         else:
-            print("所有机器人已安全停止，退出程序")
+            print("机器人主线程等待超时未退出")

@@ -590,8 +590,7 @@ class 实机截图回放测试(unittest.TestCase):
             op=SimpleNamespace(
                 获取屏幕图像cv=lambda x1, y1, x2, y2, **_k: 图像[y1:y2, x1:x2]
             ),
-            数据库=SimpleNamespace(获取最新完整状态=lambda _标志: 状态),
-            机器人标志="robot_test",
+            数据库=SimpleNamespace(获取最新完整状态=lambda : 状态),
             置脚本状态=lambda 文本, **_k: 日志.append(文本),
         )
         资源任务 = 更新夜世界资源状态任务.__new__(更新夜世界资源状态任务)

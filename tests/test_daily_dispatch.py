@@ -147,9 +147,9 @@ class 日常任务打包测试(unittest.TestCase):
 
     def test_新界面任务列表能看到新任务且默认关闭(self):
         from 应用 import 任务计划 as 计划
-        from 数据库.任务数据库 import 机器人设置
+        from 数据库.任务数据库 import 玩家设置
 
-        行 = {r.键: r for r in 计划.任务行列表(机器人设置())}
+        行 = {r.键: r for r in 计划.任务行列表(玩家设置())}
         for 键 in ("night_star_bonus", "capital_donate", "capital_raid", "keep_busy"):
             self.assertIn(键, 行)
             self.assertFalse(行[键].已启用, 键)
@@ -161,19 +161,19 @@ class 自动捐兵已删除测试(unittest.TestCase):
         import importlib.util
         from dataclasses import fields
 
-        from 数据库.任务数据库 import 任务计划定义映射, 机器人设置
+        from 数据库.任务数据库 import 任务计划定义映射, 玩家设置
 
         self.assertNotIn("donate_troops", 任务计划定义映射)
         self.assertIsNone(importlib.util.find_spec("任务流程.日常.捐兵"))
-        self.assertFalse([f.name for f in fields(机器人设置) if "捐兵" in f.name])
+        self.assertFalse([f.name for f in fields(玩家设置) if "捐兵" in f.name])
 
     def test_旧配置里的捐兵字段被安全忽略(self):
-        from 数据库.任务数据库 import 任务数据库, 机器人设置
+        from 数据库.任务数据库 import 任务数据库, 玩家设置
 
-        规范 = 任务数据库._规范化机器人设置JSON(
+        规范 = 任务数据库._规范化玩家设置JSON(
             {"是否自动捐兵": True, "捐兵兵种": ["野蛮人"], "任务计划顺序": ["donate_troops", "main_resource"]}
         )
-        设置 = 机器人设置(**规范)
+        设置 = 玩家设置(**规范)
         self.assertNotIn("donate_troops", 设置.任务计划顺序)
 
 

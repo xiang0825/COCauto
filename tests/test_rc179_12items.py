@@ -17,7 +17,7 @@ import numpy as np
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from 数据库.任务数据库 import 任务数据库, 机器人设置
+from 数据库.任务数据库 import 任务数据库, 玩家设置
 from 任务流程.建造菜单公共 import (
     建造菜单公共Mixin,
     写入满墙记忆,
@@ -38,7 +38,6 @@ from 线程.自动化机器人 import 自动化机器人
 def _造最小上下文(db=None):
     日志 = []
     ctx = SimpleNamespace(
-        机器人标志="robot_1",
         数据库=db,
         停止事件=threading.Event(),
         置脚本状态=lambda 文本, *a, **k: 日志.append(str(文本)),
@@ -51,7 +50,7 @@ def _造最小上下文(db=None):
         _内存保护已触发=False,
         _任务计划等待原因="",
         任务计划等待秒=0.0,
-        设置=机器人设置(),
+        设置=玩家设置(),
         日志=日志,
     )
     return ctx
@@ -115,8 +114,8 @@ class TestItem3And12BuildMenuAndWallUpgrade(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             db = 任务数据库(os.path.join(d, "t.db"))
             t0 = 1_700_000_000.0
-            写入满墙记忆(db, "robot_1", 大厅等级=9, 配置指纹="cfg1", 资源上限指纹={"金币": 4_000_000}, 当前时间=t0)
-            记忆 = 读取满墙记忆(db, "robot_1")
+            写入满墙记忆(db, 大厅等级=9, 配置指纹="cfg1", 资源上限指纹={"金币": 4_000_000}, 当前时间=t0)
+            记忆 = 读取满墙记忆(db)
             有效, _ = 满墙记忆是否有效(记忆, 大厅等级=9, 配置指纹="cfg1", 资源上限指纹={"金币": 4_000_000}, 当前时间=t0 + 3600)
             self.assertTrue(有效)
             # 超 24 小时自动恢复
@@ -129,8 +128,8 @@ class TestItem3And12BuildMenuAndWallUpgrade(unittest.TestCase):
             有效4, _ = 满墙记忆是否有效(记忆, 大厅等级=9, 配置指纹="cfg2", 资源上限指纹={"金币": 4_000_000}, 当前时间=t0 + 60)
             self.assertFalse(有效4)
             # 清除后失效
-            清除满墙记忆(db, "robot_1")
-            有效5, _ = 满墙记忆是否有效(读取满墙记忆(db, "robot_1"), 大厅等级=9, 当前时间=t0 + 60)
+            清除满墙记忆(db)
+            有效5, _ = 满墙记忆是否有效(读取满墙记忆(db), 大厅等级=9, 当前时间=t0 + 60)
             self.assertFalse(有效5)
 
     def test_3_夜世界刷墙OCR为空或异常不写24h记忆_有效扫完无墙才写(self):
@@ -152,7 +151,7 @@ class TestItem3And12BuildMenuAndWallUpgrade(unittest.TestCase):
                  mock.patch.object(任务, "_识别建造菜单", side_effect=[菜单页, []]):
                 self.assertFalse(任务.执行())
             self.assertFalse(任务.未找到城墙)
-            self.assertIsNone(读取满墙记忆(db, "robot_1", 状态键="夜世界满墙记忆"))
+            self.assertIsNone(读取满墙记忆(db, 状态键="夜世界满墙记忆"))
 
         # 2) 滚动后 OCR 抛异常 -> 不写入 24h 无墙记忆
         with tempfile.TemporaryDirectory() as d:
@@ -167,7 +166,7 @@ class TestItem3And12BuildMenuAndWallUpgrade(unittest.TestCase):
                  mock.patch.object(任务, "_识别建造菜单", side_effect=[菜单页, RuntimeError("ocr boom")]):
                 self.assertFalse(任务.执行())
             self.assertFalse(任务.未找到城墙)
-            self.assertIsNone(读取满墙记忆(db, "robot_1", 状态键="夜世界满墙记忆"))
+            self.assertIsNone(读取满墙记忆(db, 状态键="夜世界满墙记忆"))
 
         # 3) OCR 非空且扫到底（内容不再变化）无城墙 -> 写入 24h 无墙记忆
         with tempfile.TemporaryDirectory() as d:
@@ -182,7 +181,7 @@ class TestItem3And12BuildMenuAndWallUpgrade(unittest.TestCase):
                  mock.patch.object(任务, "_识别建造菜单", side_effect=[菜单页, 菜单页]):
                 self.assertFalse(任务.执行())
             self.assertTrue(任务.未找到城墙)
-            记忆 = 读取满墙记忆(db, "robot_1", 状态键="夜世界满墙记忆")
+            记忆 = 读取满墙记忆(db, 状态键="夜世界满墙记忆")
             self.assertIsNotNone(记忆)
             self.assertEqual(记忆.get("大厅等级"), 9)
 
@@ -197,15 +196,15 @@ class TestItem4And5WaitAndRest(unittest.TestCase):
             self.assertEqual(自动化机器人._计算夜世界防空跑等待秒(ctx, 无可用建筑大师=True), 1200.0)
             self.assertEqual(自动化机器人._计算夜世界防空跑等待秒(ctx), 900.0)
             # 建筑大师剩余时间在 900~1800 内按实际值，超出则钳位
-            db.更新状态("robot_1", "夜世界建筑大师剩余秒", 1350)
+            db.更新状态("夜世界建筑大师剩余秒", 1350)
             self.assertEqual(自动化机器人._计算夜世界防空跑等待秒(ctx), 1350.0)
-            db.更新状态("robot_1", "夜世界建筑大师剩余秒", 300)
+            db.更新状态("夜世界建筑大师剩余秒", 300)
             self.assertEqual(自动化机器人._计算夜世界防空跑等待秒(ctx), 900.0)
-            db.更新状态("robot_1", "夜世界建筑大师剩余秒", 5000)
+            db.更新状态("夜世界建筑大师剩余秒", 5000)
             self.assertEqual(自动化机器人._计算夜世界防空跑等待秒(ctx), 1800.0)
 
             # 满仓待机节流 + 心跳续期 + 停止事件立即响应
-            bot = 自动化机器人("robot_1", queue.Queue(), db, queue.Queue())
+            bot = 自动化机器人(queue.Queue(), db, queue.Queue())
             bot.停止事件.clear()
             bot._防空跑等待步长秒 = 0.05
             场景列表 = []
@@ -233,7 +232,7 @@ class TestItem4And5WaitAndRest(unittest.TestCase):
     def test_5_自动休息结束后复核在线与安全主页及断线重连(self):
         with tempfile.TemporaryDirectory() as d:
             db = 任务数据库(os.path.join(d, "t.db"))
-            bot = 自动化机器人("robot_1", queue.Queue(), db, queue.Queue())
+            bot = 自动化机器人(queue.Queue(), db, queue.Queue())
             # 1) 在线且安全主页 -> 通过
             ctx = _造最小上下文(db)
             ctx.设备 = SimpleNamespace(确认在线=mock.Mock(return_value=True))
@@ -285,10 +284,10 @@ class TestItem7And8DeployMemoryAndVersionStats(unittest.TestCase):
     def test_8_按版本号累计三星率与平均摧毁率复用单行快照(self):
         with tempfile.TemporaryDirectory() as d:
             db = 任务数据库(os.path.join(d, "t.db"))
-            db.更新版本战斗统计("robot_1", 版本号="rc178 · 1234abcd", 世界="主世界", 星数=3, 摧毁率=100)
-            db.更新版本战斗统计("robot_1", 版本号="rc178", 世界="主世界", 星数=2, 摧毁率=80)
-            db.更新版本战斗统计("robot_1", 版本号="rc179", 世界="夜世界", 星数=3, 摧毁率=100)
-            统计 = db.获取版本战斗统计("robot_1")
+            db.更新版本战斗统计(版本号="rc178 · 1234abcd", 世界="主世界", 星数=3, 摧毁率=100)
+            db.更新版本战斗统计(版本号="rc178", 世界="主世界", 星数=2, 摧毁率=80)
+            db.更新版本战斗统计(版本号="rc179", 世界="夜世界", 星数=3, 摧毁率=100)
+            统计 = db.获取版本战斗统计()
             self.assertIn("rc178", 统计)
             self.assertIn("rc179", 统计)
             self.assertEqual(统计["rc178"]["主世界"]["场次"], 2)
@@ -311,12 +310,12 @@ class TestItemF6IssueBundle(unittest.TestCase):
             db_dir = 根 / "数据库"
             db_dir.mkdir()
             db = 任务数据库(str(db_dir / "任务系统.db"))
-            设置 = 机器人设置(
+            设置 = 玩家设置(
                 官方API令牌="eyJ_SUPER_SECRET_TOKEN_123456789",
                 ADB设备序列号="127.0.0.1:5555",
             )
-            db.保存机器人设置("robot_1", 设置)
-            db.更新状态("robot_1", "过夜运行看板", {"待命次数": 2, "恢复已用": 1, "恢复上限": 5, "恢复剩余": 4})
+            db.保存设置(设置)
+            db.更新状态("过夜运行看板", {"待命次数": 2, "恢复已用": 1, "恢复上限": 5, "恢复剩余": 4})
 
             中心 = 1_700_000_500.0
             with db._获取连接() as conn:
@@ -357,8 +356,8 @@ class TestItemF6IssueBundle(unittest.TestCase):
                 self.assertNotIn("eyJ_SUPER_SECRET_TOKEN_123456789", db片段文本)
                 self.assertNotIn("127.0.0.1:5555", db片段文本)
                 片段 = json.loads(db片段文本)
-                self.assertEqual(片段["机器人设置"]["robot_1"]["官方API令牌"], 问题包.已去除)
-                self.assertIn("过夜运行看板", 片段["运行时状态"]["robot_1"])
+                self.assertEqual(片段["玩家设置"]["官方API令牌"], 问题包.已去除)
+                self.assertIn("过夜运行看板", 片段["运行时状态"])
 
     def test_F6_macOS打包默认输出目录(self):
         with tempfile.TemporaryDirectory() as fake_home:
@@ -477,7 +476,7 @@ class TestItem9And10AndF9UiAndDashboard(unittest.TestCase):
     def test_F9_过夜运行看板指标汇总(self):
         with tempfile.TemporaryDirectory() as d:
             db = 任务数据库(os.path.join(d, "t.db"))
-            bot = 自动化机器人("robot_1", queue.Queue(), db, queue.Queue())
+            bot = 自动化机器人(queue.Queue(), db, queue.Queue())
             bot._本次会话待命次数 = 3
             ctx = _造最小上下文(db)
             ctx._会话OCR总次数 = 20
@@ -491,7 +490,7 @@ class TestItem9And10AndF9UiAndDashboard(unittest.TestCase):
             self.assertEqual(快照["恢复剩余"], 4)
             self.assertEqual(快照["OCR失败率"], 10.0)
             self.assertEqual(快照["平均下兵耗时秒"], 15.0)
-            读回 = db.获取最新完整状态("robot_1").状态数据["过夜运行看板"]
+            读回 = db.获取最新完整状态().状态数据["过夜运行看板"]
             self.assertEqual(读回["平均下兵耗时秒"], 15.0)
 
     def test_9_10_F9_UI展示合盖提示与夜世界状态与过夜看板(self):
@@ -508,7 +507,6 @@ class TestItem9And10AndF9UiAndDashboard(unittest.TestCase):
             ini = os.path.join(d, "ui.ini")
             db = 任务数据库(os.path.join(d, "t.db"))
             db.更新状态(
-                "robot_1",
                 "夜世界刷墙防空跑状态",
                 {
                     "夜世界满仓自动刷墙": True,
@@ -518,7 +516,6 @@ class TestItem9And10AndF9UiAndDashboard(unittest.TestCase):
                 },
             )
             db.更新状态(
-                "robot_1",
                 "过夜运行看板",
                 {
                     "待命次数": 2,
@@ -531,14 +528,14 @@ class TestItem9And10AndF9UiAndDashboard(unittest.TestCase):
             )
             池 = {}
 
-            def 创建(机器人标志, 初始设置=None):
-                池[机器人标志] = SimpleNamespace(
-                    机器人标志=机器人标志, 当前状态="已停止", 停止原因="未启动",
+            def 创建(初始设置=None):
+                监控.机器人 = SimpleNamespace(
+                    当前状态="已停止", 停止原因="未启动",
                     停止=mock.Mock(), 暂停=mock.Mock(), 继续=mock.Mock(),
                 )
 
             监控 = SimpleNamespace(
-                机器人池=池, 数据库=db, 创建机器人=创建,
+                机器人=None, 数据库=db, 创建机器人=创建,
                 启动机器人=mock.Mock(), 关闭=mock.Mock(), 运行标志=True,
             )
             控制器 = 应用控制器(监控)
@@ -593,14 +590,14 @@ class TestItem9And10AndF9UiAndDashboard(unittest.TestCase):
                 db = 任务数据库(os.path.join(d, "t.db"))
                 池 = {}
 
-                def 创建(机器人标志, 初始设置=None):
-                    池[机器人标志] = SimpleNamespace(
-                        机器人标志=机器人标志, 当前状态="已停止", 停止原因="未启动",
+                def 创建(初始设置=None):
+                    监控.机器人 = SimpleNamespace(
+                        当前状态="已停止", 停止原因="未启动",
                         停止=mock.Mock(), 暂停=mock.Mock(), 继续=mock.Mock(),
                     )
 
                 监控 = SimpleNamespace(
-                    机器人池=池, 数据库=db, 创建机器人=创建,
+                    机器人=None, 数据库=db, 创建机器人=创建,
                     启动机器人=mock.Mock(), 关闭=mock.Mock(), 运行标志=True,
                 )
                 控制器 = 应用控制器(监控)

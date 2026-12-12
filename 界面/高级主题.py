@@ -52,7 +52,7 @@ try:
 except ImportError:  # pragma: no cover - 极端精简环境回退
     QSvgRenderer = None
 
-from 界面.主题 import 配色, _下拉图标, _勾选图标
+from 界面.主题 import 配色, _下拉图标, _勾选图标, 界面字体族, 等宽字体族
 
 # ==================================================================== 色彩与样式常量
 主底色 = "#0F1115"
@@ -75,8 +75,8 @@ from 界面.主题 import 配色, _下拉图标, _勾选图标
 文字次色 = "#9CA3AF"
 文字弱色 = "#6B7280"
 
-界面字体栈 = '"Microsoft YaHei UI", "PingFang SC", "Segoe UI", sans-serif'
-等宽字体栈 = '"Cascadia Mono", "Consolas", "JetBrains Mono", "Microsoft YaHei UI", monospace'
+界面字体栈 = 界面字体族
+等宽字体栈 = 等宽字体族
 
 高级深色 = 配色(
     名称="高级暗黑",
@@ -312,6 +312,7 @@ QTimeEdit:focus, QPlainTextEdit:focus {{
     background: {卡片底色};
 }}
 QComboBox::drop-down {{ border: none; width: 24px; }}
+QComboBox:disabled, QLineEdit:disabled {{ color: {文字弱色}; }}
 QComboBox::down-arrow {{ image: url({下拉}); width: 12px; height: 12px; }}
 QComboBox QAbstractItemView {{
     background: {悬浮底色};
@@ -740,6 +741,26 @@ class 呼吸状态指示灯(QWidget):
 
 
 # ==================================================================== 控件 2：滑动开关
+# 当前界面配色：生成样式表时写入。开关是自绘控件，不吃样式表，文字和关闭底色
+# 必须跟着配色走，否则浅色主题下白字落在白底上看不见。
+_开关配色: 配色 | None = None
+
+
+def 设置开关配色(色: 配色 | None) -> None:
+    global _开关配色
+    _开关配色 = 色
+
+
+def _开关颜色() -> tuple[str, str, str, bool]:
+    """返回 (文字色, 弱文字色, 关闭底色, 是否暗色)。"""
+    色 = _开关配色
+    if 色 is None or 色.名称 != "浅色":
+        文字 = 色.文字 if 色 is not None else 文字主色
+        弱 = 色.弱文字 if 色 is not None else 文字弱色
+        return 文字, 弱, "#1E222B", True
+    return 色.文字, 色.弱文字, "#CBD2DB", False
+
+
 class 滑动开关(QAbstractButton):
     """圆角胶囊滑动开关（120ms 过渡动效），兼容 QAbstractButton 接口。"""
 
@@ -822,7 +843,8 @@ class 滑动开关(QAbstractButton):
         圆角 = 轨道矩形.height() / 2.0
 
         t = max(0.0, min(1.0, self._滑块位置))
-        关底 = QColor("#1E222B")
+        文字色, 弱文字色, 关底色, 暗色 = _开关颜色()
+        关底 = QColor(关底色)
         开底 = self._强调色
         底色 = QColor(
             int(关底.red() + (开底.red() - 关底.red()) * t),
@@ -830,7 +852,8 @@ class 滑动开关(QAbstractButton):
             int(关底.blue() + (开底.blue() - 关底.blue()) * t),
             160 if not self.isEnabled() else 255,
         )
-        边框 = QColor(255, 255, 255, 26) if t < 0.5 else QColor(开底.red(), 开底.green(), 开底.blue(), 190)
+        关边框 = QColor(255, 255, 255, 26) if 暗色 else QColor(0, 0, 0, 30)
+        边框 = 关边框 if t < 0.5 else QColor(开底.red(), 开底.green(), 开底.blue(), 190)
 
         画笔.setPen(QPen(边框, 1.0))
         画笔.setBrush(底色)
@@ -849,7 +872,7 @@ class 滑动开关(QAbstractButton):
 
         文本 = self.text().strip()
         if 文本:
-            画笔.setPen(QColor(文字主色 if self.isEnabled() else 文字弱色))
+            画笔.setPen(QColor(文字色 if self.isEnabled() else 弱文字色))
             文本矩形 = QRectF(
                 self._轨道宽 + 10.0,
                 0.0,

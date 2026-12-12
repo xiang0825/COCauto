@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from 数据库.任务数据库 import 机器人设置
+from 数据库.任务数据库 import 玩家设置
 from 线程.自动化机器人 import 自动化机器人
 from tests.test_night_wall_rc176 import _造上下文
 
@@ -12,10 +12,9 @@ from tests.test_night_wall_rc176 import _造上下文
 class 夜世界刷墙安全中止冷却测试(unittest.TestCase):
     def _造机器人(self):
         bot = 自动化机器人.__new__(自动化机器人)
-        bot.机器人标志 = "robot_1"
         bot.停止事件 = threading.Event()
         bot.数据库 = MagicMock()
-        bot.数据库.获取机器人设置.return_value = 机器人设置(
+        bot.数据库.获取设置.return_value = 玩家设置(
             是否刷夜世界=True,
             资源打满后动作="继续打鱼",
             夜世界满仓自动刷墙=True,

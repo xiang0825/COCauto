@@ -584,7 +584,6 @@ class 打开研究面板任务(基础任务):
                     # 归类为“多按钮弹窗”。研究按钮已经由实验室标题/研究
                     # OCR 双重确认，因此从这里开始临时放行研究流程点击。
                     setattr(self.上下文, "_研究面板已确认", True)
-                    研究前画面 = self._获取全屏画面()
                     if self.上下文.点击(*map(round, 研究位置), 是否精确点击=True) is False:
                         setattr(self.上下文, "_研究面板已确认", False)
                         if not self._安全取消建筑选中():

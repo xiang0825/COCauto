@@ -9,7 +9,7 @@ import cv2
 
 from 任务流程.日常 import 主世界星级奖励 as 星级
 from 任务流程.日常 import 日常公共
-from 数据库.任务数据库 import 任务计划定义映射, 机器人设置, 默认任务计划顺序
+from 数据库.任务数据库 import 任务计划定义映射, 玩家设置, 默认任务计划顺序
 
 根目录 = pathlib.Path(__file__).resolve().parents[1]
 模式页样本 = 根目录 / "tests" / "回放样本" / "16比9" / "battle_mode_menu_grey_ranked_20261211.jpg"
@@ -19,16 +19,16 @@ class 假数据库:
     def __init__(self):
         self.状态 = {}
 
-    def 获取最新完整状态(self, 标志):
+    def 获取最新完整状态(self):
         return SimpleNamespace(状态数据=dict(self.状态))
 
-    def 更新状态(self, 标志, 类型, 数据):
+    def 更新状态(self, 类型, 数据):
         self.状态[类型] = 数据
 
 
 def 构造(每场开箱=(0,), 战斗成功=True, 模式页倒计时秒=None, **设置项):
     上下文 = SimpleNamespace(
-        机器人标志="t", 数据库=假数据库(), 设置=机器人设置(**设置项),
+        数据库=假数据库(), 设置=玩家设置(**设置项),
         置脚本状态=Mock(), 脚本延时=Mock(), 请求任务计划等待=Mock(),
         _主世界胜利之星宝箱次数=0, _军队未满待机=False,
     )
@@ -105,7 +105,7 @@ class 任务流程测试(unittest.TestCase):
 
     def test_跨日重置但保留冷却截止(self):
         任务, 上下文, _ = 构造()
-        日常公共.写入任务记录(上下文.数据库, "t", 星级.任务键,
+        日常公共.写入任务记录(上下文.数据库, 星级.任务键,
                          {"日期": "2000-01-01", "场次": 9, "宝箱": 1, "冷却截止": time.time() + 600})
         记录 = 任务.读取今日记录()
         self.assertEqual((记录["场次"], 记录["宝箱"]), (0, 0))
@@ -116,19 +116,19 @@ class 注册测试(unittest.TestCase):
     def test_任务注册在主世界刷资源之前且默认关闭(self):
         self.assertIn("main_star_bonus", 任务计划定义映射)
         self.assertLess(默认任务计划顺序.index("main_star_bonus"), 默认任务计划顺序.index("main_resource"))
-        self.assertFalse(机器人设置().是否主世界星级奖励)
+        self.assertFalse(玩家设置().是否主世界星级奖励)
 
     def test_拿星模式覆盖生效玩法(self):
         from 任务流程.军队配置.阵容预设 import 生效玩法
 
-        设置 = 机器人设置()
+        设置 = 玩家设置()
         self.assertEqual(生效玩法(设置, SimpleNamespace(_拿星模式=True)), (True, "稳健三星"))
         self.assertEqual(生效玩法(设置, SimpleNamespace(_拿星模式=False)), 生效玩法(设置))
 
     def test_拿星模式不提前撤退(self):
         from 任务流程.主世界打鱼 import 提前撤退
 
-        适用, 原因 = 提前撤退.适用本场(SimpleNamespace(设置=机器人设置(), _拿星模式=True))
+        适用, 原因 = 提前撤退.适用本场(SimpleNamespace(设置=玩家设置(), _拿星模式=True))
         self.assertFalse(适用)
         self.assertIn("稳健三星", 原因)
 

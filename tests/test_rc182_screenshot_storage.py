@@ -33,7 +33,6 @@ class 截图存储瘦身与满额停写测试(unittest.TestCase):
 
     def _构造上下文(self):
         上下文 = 任务上下文.__new__(任务上下文)
-        上下文.机器人标志 = "robot_storage"
         上下文.置脚本状态 = Mock()
         上下文.记录警告 = Mock()
         上下文.消息队列 = None
@@ -72,7 +71,6 @@ class 截图存储瘦身与满额停写测试(unittest.TestCase):
                 "20261204_080000_001_未知页面",
                 "未知页面",
                 "测试取证",
-                机器人标志="r1",
                 当前图像=图,
                 根目录=根,
             )
@@ -211,11 +209,10 @@ class 截图存储瘦身与满额停写测试(unittest.TestCase):
             (旧子目录 / "当前.png").write_bytes(b"X" * 1_200_000)
 
             机器人 = 自动化机器人.__new__(自动化机器人)
-            机器人.机器人标志 = "robot_cb"
             机器人.数据库 = SimpleNamespace(
                 文件路径=任务数据库.默认数据库路径(),
-                获取机器人设置=lambda _标志: SimpleNamespace(异常现场保留份数=30),
-                查询日志历史=lambda _标志, 最大条数=40: [],
+                获取设置=lambda : SimpleNamespace(异常现场保留份数=30),
+                查询日志历史=lambda 最大条数=40: [],
             )
             机器人.记录日志 = Mock()
 

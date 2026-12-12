@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from 应用 import 任务计划 as 计划
-from 数据库.任务数据库 import 机器人设置
+from 数据库.任务数据库 import 玩家设置
 from 界面.参数表单 import 参数表单
 from 界面.组件 import 后台执行, 提示信息, 提示错误, 标签, 横排, 确认
 
@@ -96,7 +96,7 @@ class _参数页(QWidget):
         return 错误 is None
 
     def 恢复默认(self):
-        默认 = 机器人设置()
+        默认 = 玩家设置()
 
         def 修改(设置):
             for 字段 in self.页.字段:
@@ -160,7 +160,7 @@ class 高级设置窗口(QDialog):
         常规布局.addLayout(横排(标签("界面主题", "次要"), self.主题按钮, None))
         from 界面.高级主题 import 滑动开关
 
-        # 托盘开关是界面偏好（QSettings），不写进机器人设置；默认关闭＝关窗即退出。
+        # 托盘开关是界面偏好（QSettings），不写进玩家设置；默认关闭＝关窗即退出。
         self._托盘开关 = 托盘开关
         self.托盘开关 = 滑动开关("关闭窗口时最小化到系统托盘（关闭时点 × 直接退出程序）")
         self.托盘开关.setVisible(托盘开关 is not None)

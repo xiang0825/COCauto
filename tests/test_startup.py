@@ -14,8 +14,7 @@ class 启动模拟器状态测试(unittest.TestCase):
         日志 = []
         设置 = SimpleNamespace(部落冲突包名="com.supercell.clashofclans")
         上下文 = SimpleNamespace(
-            机器人标志="robot_test",
-            数据库=SimpleNamespace(获取机器人设置=Mock(return_value=设置)),
+            数据库=SimpleNamespace(获取设置=Mock(return_value=设置)),
             设备=设备,
             置脚本状态=lambda 文本, *_参数, **_关键字: 日志.append(文本),
             脚本延时=Mock(),
@@ -60,7 +59,7 @@ class 启动模拟器状态测试(unittest.TestCase):
         设备.是否已启动.return_value = True
         设备.获取当前前台包名.return_value = "app.lawnchair"
         上下文, 日志 = self._上下文(设备)
-        上下文.数据库.获取机器人设置.return_value.自动启动游戏 = False
+        上下文.数据库.获取设置.return_value.自动启动游戏 = False
         self.assertFalse(启动模拟器任务(上下文).执行())
         设备.打开应用.assert_not_called()
 

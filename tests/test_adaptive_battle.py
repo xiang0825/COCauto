@@ -67,8 +67,7 @@ class 自适应战斗测试(unittest.TestCase):
             op=SimpleNamespace(
                 获取屏幕图像cv=Mock(return_value=np.zeros((79, 137, 3), dtype=np.uint8)),
             ),
-            数据库=SimpleNamespace(获取机器人设置=Mock(return_value=设置)),
-            机器人标志="robot_1",
+            数据库=SimpleNamespace(获取设置=Mock(return_value=设置)),
             置脚本状态=日志.append,
             是否内存异常=lambda _异常: False,
             触发内存保护=Mock(),
@@ -123,8 +122,7 @@ class 自适应战斗测试(unittest.TestCase):
         任务.ocr引擎 = Mock(side_effect=按可见区域OCR)
         设置 = SimpleNamespace(战利品优先级="均衡")
         上下文 = SimpleNamespace(
-            数据库=SimpleNamespace(获取机器人设置=Mock(return_value=设置)),
-            机器人标志="测试机器人",
+            数据库=SimpleNamespace(获取设置=Mock(return_value=设置)),
             置脚本状态=Mock(),
             是否内存异常=Mock(return_value=False),
             触发内存保护=Mock(),
@@ -209,7 +207,7 @@ class 自适应战斗测试(unittest.TestCase):
 
     def test_胜利打断连续低表现序列(self):
         class 数据库:
-            def 获取最新完整状态(self, _标志):
+            def 获取最新完整状态(self):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -219,13 +217,13 @@ class 自适应战斗测试(unittest.TestCase):
                     }
                 })
 
-        上下文 = SimpleNamespace(数据库=数据库(), 机器人标志="测试")
+        上下文 = SimpleNamespace(数据库=数据库())
         任务 = 进攻任务.__new__(进攻任务)
         self.assertEqual(任务.读取自适应进攻策略(上下文), "集中资源")
 
     def test_胜利后按已保存建议保留有效进攻策略(self):
         class 数据库:
-            def 获取最新完整状态(self, _标志):
+            def 获取最新完整状态(self):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -236,13 +234,13 @@ class 自适应战斗测试(unittest.TestCase):
                     }
                 })
 
-        上下文 = SimpleNamespace(数据库=数据库(), 机器人标志="测试")
+        上下文 = SimpleNamespace(数据库=数据库())
         任务 = 进攻任务.__new__(进攻任务)
         self.assertEqual(任务.读取自适应进攻策略(上下文), "分散探索")
 
     def test_结构化分散建议不被诊断文字覆盖(self):
         class 数据库:
-            def 获取最新完整状态(self, _标志):
+            def 获取最新完整状态(self):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -258,13 +256,13 @@ class 自适应战斗测试(unittest.TestCase):
                     }
                 })
 
-        上下文 = SimpleNamespace(数据库=数据库(), 机器人标志="测试")
+        上下文 = SimpleNamespace(数据库=数据库())
         任务 = 进攻任务.__new__(进攻任务)
         self.assertEqual(任务.读取自适应进攻策略(上下文), "分散探索")
 
     def test_结构化提高可达评分建议被实际读取(self):
         class 数据库:
-            def 获取最新完整状态(self, _标志):
+            def 获取最新完整状态(self):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -280,7 +278,7 @@ class 自适应战斗测试(unittest.TestCase):
                     }
                 })
 
-        上下文 = SimpleNamespace(数据库=数据库(), 机器人标志="测试")
+        上下文 = SimpleNamespace(数据库=数据库())
         任务 = 进攻任务.__new__(进攻任务)
         self.assertEqual(
             任务.读取自适应进攻策略(上下文),
@@ -289,7 +287,7 @@ class 自适应战斗测试(unittest.TestCase):
 
     def test_结构化集中资源建议优先于冲突诊断文字并落实集中主力(self):
         class 数据库:
-            def 获取最新完整状态(self, _标志):
+            def 获取最新完整状态(self):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -304,14 +302,14 @@ class 自适应战斗测试(unittest.TestCase):
                     }
                 })
 
-        上下文 = SimpleNamespace(数据库=数据库(), 机器人标志="测试")
+        上下文 = SimpleNamespace(数据库=数据库())
         任务 = 进攻任务.__new__(进攻任务)
 
         self.assertEqual(任务.读取自适应进攻策略(上下文), "集中主力")
 
     def test_单方向零星失败覆盖过期的集中建议(self):
         class 数据库:
-            def 获取最新完整状态(self, _标志):
+            def 获取最新完整状态(self):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -329,14 +327,14 @@ class 自适应战斗测试(unittest.TestCase):
                     }
                 })
 
-        上下文 = SimpleNamespace(数据库=数据库(), 机器人标志="测试")
+        上下文 = SimpleNamespace(数据库=数据库())
         任务 = 进攻任务.__new__(进攻任务)
 
         self.assertEqual(任务.读取自适应进攻策略(上下文), "分散探索")
 
     def test_提高目标可达评分后稳健三星在可靠入口分散至两个方向(self):
         class 数据库:
-            def 获取最新完整状态(self, _标志):
+            def 获取最新完整状态(self):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -350,7 +348,6 @@ class 自适应战斗测试(unittest.TestCase):
         日志 = []
         上下文 = SimpleNamespace(
             数据库=数据库(),
-            机器人标志="测试",
             设置=SimpleNamespace(
                 是否自动配兵=True,
                 自动配兵玩法="稳健三星",
@@ -378,7 +375,7 @@ class 自适应战斗测试(unittest.TestCase):
 
     def test_资源优先分散探索会先跨方向选目标再受兵力上限截断(self):
         class 数据库:
-            def 获取最新完整状态(self, _标志):
+            def 获取最新完整状态(self):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -391,7 +388,6 @@ class 自适应战斗测试(unittest.TestCase):
 
         上下文 = SimpleNamespace(
             数据库=数据库(),
-            机器人标志="测试",
             设置=SimpleNamespace(
                 是否自动配兵=False,
                 自动配兵玩法="资源优先",
@@ -423,7 +419,7 @@ class 自适应战斗测试(unittest.TestCase):
 
     def test_一星胜利不当作低表现(self):
         class 数据库:
-            def 获取最新完整状态(self, _标志):
+            def 获取最新完整状态(self):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -433,13 +429,13 @@ class 自适应战斗测试(unittest.TestCase):
                     }
                 })
 
-        上下文 = SimpleNamespace(数据库=数据库(), 机器人标志="测试")
+        上下文 = SimpleNamespace(数据库=数据库())
         任务 = 进攻任务.__new__(进攻任务)
         self.assertEqual(任务.读取自适应进攻策略(上下文), "集中资源")
 
     def test_连续低表现时前二十个候选临时提高评分与可达门槛(self):
         class 数据库:
-            def 获取最新完整状态(self, _标志):
+            def 获取最新完整状态(self):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -450,7 +446,7 @@ class 自适应战斗测试(unittest.TestCase):
                     }
                 })
 
-        上下文 = SimpleNamespace(数据库=数据库(), 机器人标志="测试")
+        上下文 = SimpleNamespace(数据库=数据库())
         任务 = 搜索目标敌人任务.__new__(搜索目标敌人任务)
         评分, 可达比例, 说明 = 任务.获取自适应资源筛选门槛(上下文, 1)
         self.assertEqual(评分, 6.0)
@@ -469,7 +465,7 @@ class 自适应战斗测试(unittest.TestCase):
 
     def test_未有效投兵的失败不会加严资源搜索门槛(self):
         class 数据库:
-            def 获取最新完整状态(self, _标志):
+            def 获取最新完整状态(self):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -493,7 +489,7 @@ class 自适应战斗测试(unittest.TestCase):
                     }
                 })
 
-        上下文 = SimpleNamespace(数据库=数据库(), 机器人标志="测试")
+        上下文 = SimpleNamespace(数据库=数据库())
         任务 = 搜索目标敌人任务.__new__(搜索目标敌人任务)
 
         评分, 可达比例, 说明 = 任务.获取自适应资源筛选门槛(上下文, 1)
@@ -504,7 +500,7 @@ class 自适应战斗测试(unittest.TestCase):
 
     def test_未有效投兵的失败不会触发分散进攻策略(self):
         class 数据库:
-            def 获取最新完整状态(self, _标志):
+            def 获取最新完整状态(self):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -523,7 +519,7 @@ class 自适应战斗测试(unittest.TestCase):
                     }
                 })
 
-        上下文 = SimpleNamespace(数据库=数据库(), 机器人标志="测试")
+        上下文 = SimpleNamespace(数据库=数据库())
         任务 = 进攻任务.__new__(进攻任务)
 
         self.assertEqual(任务.读取自适应进攻策略(上下文), "集中资源")
@@ -535,11 +531,10 @@ class 自适应战斗测试(unittest.TestCase):
         上下文 = SimpleNamespace(
             op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=object())),
             设置=设置,
-            数据库=SimpleNamespace(获取机器人设置=Mock(return_value=SimpleNamespace(
+            数据库=SimpleNamespace(获取设置=Mock(return_value=SimpleNamespace(
                 战利品优先级="金币",
                 欲进攻资源建筑靠近地图边缘最小比例=0.25,
             ))),
-            机器人标志="测试",
             置脚本状态=日志.append,
         )
         任务 = 搜索目标敌人任务.__new__(搜索目标敌人任务)
@@ -576,11 +571,10 @@ class 自适应战斗测试(unittest.TestCase):
         上下文 = SimpleNamespace(
             op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=object())),
             设置=设置,
-            数据库=SimpleNamespace(获取机器人设置=Mock(return_value=SimpleNamespace(
+            数据库=SimpleNamespace(获取设置=Mock(return_value=SimpleNamespace(
                 战利品优先级="黑水",
                 欲进攻资源建筑靠近地图边缘最小比例=0.25,
             ))),
-            机器人标志="测试",
             置脚本状态=日志.append,
         )
         任务 = 搜索目标敌人任务.__new__(搜索目标敌人任务)
@@ -605,7 +599,7 @@ class 自适应战斗测试(unittest.TestCase):
 
     def test_胜利后不沿用之前的低表现目标筛选门槛(self):
         class 数据库:
-            def 获取最新完整状态(self, _标志):
+            def 获取最新完整状态(self):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -616,7 +610,7 @@ class 自适应战斗测试(unittest.TestCase):
                     }
                 })
 
-        上下文 = SimpleNamespace(数据库=数据库(), 机器人标志="测试")
+        上下文 = SimpleNamespace(数据库=数据库())
         任务 = 搜索目标敌人任务.__new__(搜索目标敌人任务)
         评分, 可达比例, 说明 = 任务.获取自适应资源筛选门槛(上下文, 1)
         self.assertEqual(评分, 5.0)
@@ -625,7 +619,7 @@ class 自适应战斗测试(unittest.TestCase):
 
     def test_第九个候选仍保持提高目标可达评分门槛(self):
         class 数据库:
-            def 获取最新完整状态(self, _标志):
+            def 获取最新完整状态(self):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -636,7 +630,7 @@ class 自适应战斗测试(unittest.TestCase):
                     }
                 })
 
-        上下文 = SimpleNamespace(数据库=数据库(), 机器人标志="测试")
+        上下文 = SimpleNamespace(数据库=数据库())
         任务 = 搜索目标敌人任务.__new__(搜索目标敌人任务)
         评分, 可达比例, 说明 = 任务.获取自适应资源筛选门槛(上下文, 9)
         self.assertEqual(评分, 6.0)
@@ -647,7 +641,7 @@ class 自适应战斗测试(unittest.TestCase):
         for 建议 in ("集中资源", "分散探索"):
             with self.subTest(下一场建议=建议):
                 class 数据库:
-                    def 获取最新完整状态(self, _标志):
+                    def 获取最新完整状态(self):
                         return SimpleNamespace(状态数据={
                             "战斗学习": {
                                 "近期": [
@@ -659,7 +653,7 @@ class 自适应战斗测试(unittest.TestCase):
                             }
                         })
 
-                上下文 = SimpleNamespace(数据库=数据库(), 机器人标志="测试")
+                上下文 = SimpleNamespace(数据库=数据库())
                 任务 = 搜索目标敌人任务.__new__(搜索目标敌人任务)
                 评分, 可达比例, 说明 = 任务.获取自适应资源筛选门槛(上下文, 1)
                 self.assertEqual(评分, 6.0)
@@ -668,7 +662,7 @@ class 自适应战斗测试(unittest.TestCase):
 
     def test_超出自适应候选上限后同时放宽总分与可达门槛(self):
         class 数据库:
-            def 获取最新完整状态(self, _标志):
+            def 获取最新完整状态(self):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -679,7 +673,7 @@ class 自适应战斗测试(unittest.TestCase):
                     }
                 })
 
-        上下文 = SimpleNamespace(数据库=数据库(), 机器人标志="测试")
+        上下文 = SimpleNamespace(数据库=数据库())
         任务 = 搜索目标敌人任务.__new__(搜索目标敌人任务)
         评分, 可达比例, 说明 = 任务.获取自适应资源筛选门槛(上下文, 16)
         self.assertEqual(评分, 5.0)
@@ -688,14 +682,14 @@ class 自适应战斗测试(unittest.TestCase):
 
     def test_自适应门槛不会低于基础评分门槛(self):
         class 数据库:
-            def 获取最新完整状态(self, _标志):
+            def 获取最新完整状态(self):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "下一场建议": "提高目标可达评分",
                     }
                 })
 
-        上下文 = SimpleNamespace(数据库=数据库(), 机器人标志="测试")
+        上下文 = SimpleNamespace(数据库=数据库())
         任务 = 搜索目标敌人任务.__new__(搜索目标敌人任务)
         with patch.object(搜索目标敌人任务, "资源易窃取最低评分", 7.0):
             评分, 可达比例, _ = 任务.获取自适应资源筛选门槛(上下文, 1)
@@ -704,10 +698,10 @@ class 自适应战斗测试(unittest.TestCase):
 
     def test_没有学习反馈时仍保持用户设定的五分门槛(self):
         class 数据库:
-            def 获取最新完整状态(self, _标志):
+            def 获取最新完整状态(self):
                 return SimpleNamespace(状态数据={})
 
-        上下文 = SimpleNamespace(数据库=数据库(), 机器人标志="测试")
+        上下文 = SimpleNamespace(数据库=数据库())
         任务 = 搜索目标敌人任务.__new__(搜索目标敌人任务)
         self.assertEqual(
             任务.获取自适应资源筛选门槛(上下文),
@@ -716,7 +710,7 @@ class 自适应战斗测试(unittest.TestCase):
 
     def test_进攻策略会读取提高可达评分建议(self):
         class 数据库:
-            def 获取最新完整状态(self, _标志):
+            def 获取最新完整状态(self):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -727,13 +721,13 @@ class 自适应战斗测试(unittest.TestCase):
                     }
                 })
 
-        上下文 = SimpleNamespace(数据库=数据库(), 机器人标志="测试")
+        上下文 = SimpleNamespace(数据库=数据库())
         任务 = 进攻任务.__new__(进攻任务)
         self.assertEqual(任务.读取自适应进攻策略(上下文), "提高目标可达评分")
 
     def test_进攻策略将集中资源建议落实为集中主力(self):
         class 数据库:
-            def 获取最新完整状态(self, _标志):
+            def 获取最新完整状态(self):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -744,7 +738,7 @@ class 自适应战斗测试(unittest.TestCase):
                     }
                 })
 
-        上下文 = SimpleNamespace(数据库=数据库(), 机器人标志="测试")
+        上下文 = SimpleNamespace(数据库=数据库())
         任务 = 进攻任务.__new__(进攻任务)
         self.assertEqual(任务.读取自适应进攻策略(上下文), "集中主力")
 
@@ -1158,10 +1152,10 @@ class 自适应战斗测试(unittest.TestCase):
         延时.assert_called_once_with(500)
         self.assertTrue(any("3/3个" in 文本 for 文本 in 日志))
 
-    def test_数字迟迟不降时最多复读三次后停止(self):
+    def test_数字迟迟不降时有限重试后停止(self):
         任务 = 进攻任务.__new__(进攻任务)
         任务.战斗是否仍在进行 = Mock(return_value=True)
-        任务.读取槽位显示兵量 = Mock(side_effect=[3, 3, 3, 3, 3])
+        任务.读取槽位显示兵量 = Mock(return_value=3)
         任务.读取兵栏槽位图像 = Mock(return_value=None)
         点击 = Mock(return_value=True)
         延时 = Mock()
@@ -1174,8 +1168,8 @@ class 自适应战斗测试(unittest.TestCase):
             本场进攻方向=["左上"], 点击=点击, 置脚本状态=日志.append, 脚本延时=延时,
         )
         self.assertTrue(任务.执行已识别闪电法术(上下文))
-        self.assertEqual(延时.call_count, 3)
-        self.assertEqual(点击.call_count, 2)  # 选卡 + 1 次落点
+        self.assertEqual(延时.call_count, 9)  # 每次落点最多复读 3 次
+        self.assertEqual(点击.call_count, 6)  # 选卡+落点，共 3 轮（首次 + 重试 2 次）
         self.assertTrue(any("未确认下降" in 文本 for 文本 in 日志))
 
     def test_闪电法术未确认数量时不盲点槽位(self):
@@ -2022,8 +2016,7 @@ class 自适应战斗测试(unittest.TestCase):
         读取区域 = []
         设置 = SimpleNamespace(漏下兵种检测格数=1)
         上下文 = SimpleNamespace(
-            机器人标志="测试",
-            数据库=SimpleNamespace(获取机器人设置=lambda _标志: 设置),
+            数据库=SimpleNamespace(获取设置=lambda : 设置),
             当前兵栏清单=[{
                 "槽位": 1,
                 "类别": "兵种",
@@ -2077,8 +2070,7 @@ class 自适应战斗测试(unittest.TestCase):
             {"槽位": 5, "类别": "兵种", "数量": 2, "区域": 区域[5], "名称": "弓箭手"},
         ]
         上下文 = SimpleNamespace(
-            机器人标志="测试",
-            数据库=SimpleNamespace(获取机器人设置=lambda _标志: 设置),
+            数据库=SimpleNamespace(获取设置=lambda : 设置),
             当前兵栏清单=清单,
             op=SimpleNamespace(
                 获取屏幕图像cv=lambda *_区域: np.zeros((40, 30, 3), dtype=np.uint8),

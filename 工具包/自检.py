@@ -40,7 +40,7 @@ def 运行自检(报告路径: str) -> int:
     def 数据库():
         from 数据库.任务数据库 import 任务数据库
         库 = 任务数据库()
-        return f"{库.文件路径}；配置 {list(库.查询所有机器人设置())}"
+        return f"{库.文件路径}；{'已有设置' if 库.已有设置() else '尚无设置（用默认值）'}"
 
     记("数据库", 数据库)
 
@@ -99,26 +99,20 @@ def 运行自检(报告路径: str) -> int:
         import ssl  # noqa: F401  缺少 ssl 时这里直接失败
         from 数据库.任务数据库 import 任务数据库
         from 服务 import 官方API
-        已配置 = [
-            (标志, 设置) for 标志, 设置 in 任务数据库().查询所有机器人设置().items()
-            if 设置.官方API令牌 and 设置.玩家标签
-        ]
-        if not 已配置:
+        设置 = 任务数据库().获取设置()
+        if not (设置.官方API令牌 and 设置.玩家标签):
             try:
                 官方API.获取玩家("selftest-invalid-token", "#2PP", 重试次数=0)
             except 官方API.官方API错误 as 异常:
                 if 异常.状态码 == 403:
-                    return "HTTPS 正常，可连到官方 API（尚无机器人填写 Token）"
+                    return "HTTPS 正常，可连到官方 API（尚未填写 Token）"
                 raise
             return "HTTPS 正常"
-        结果 = []
-        for 标志, 设置 in 已配置:
-            try:
-                摘要 = 官方API.同步账号(设置.官方API令牌, 设置.玩家标签)
-                结果.append(f"{标志}：{摘要.名字}（{摘要.标签}）大本营{摘要.大本营}")
-            except 官方API.官方API错误 as 异常:
-                结果.append(f"{标志}：{异常}")
-        return "；".join(结果)
+        try:
+            摘要 = 官方API.同步账号(设置.官方API令牌, 设置.玩家标签)
+            return f"{摘要.名字}（{摘要.标签}）大本营{摘要.大本营}"
+        except 官方API.官方API错误 as 异常:
+            return str(异常)
 
     记("官方 API", 官方API连通)
 

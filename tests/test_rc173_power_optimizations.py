@@ -13,7 +13,7 @@ import numpy as np
 from PySide6.QtWidgets import QApplication
 
 from 任务流程.主世界打鱼.等待战斗结束并回营 import 等待战斗结束并回营任务
-from 数据库.任务数据库 import 任务数据库, 机器人设置
+from 数据库.任务数据库 import 任务数据库, 玩家设置
 from 核心.ADB屏幕 import ADB屏幕
 from 模块.ADB设备操作类 import ADB设备操作类
 from 模块.运行节流与复盘 import (
@@ -273,9 +273,9 @@ class ADB低频缓存与子进程减负测试(unittest.TestCase):
 
 
 class 自动休息窗口与UI测试(unittest.TestCase):
-    def _创建机器人与上下文(self, 设置: 机器人设置):
-        数据库 = SimpleNamespace(获取机器人设置=lambda _标志: 设置)
-        机器人 = 自动化机器人("bot_rest", queue.Queue(), 数据库, queue.Queue())
+    def _创建机器人与上下文(self, 设置: 玩家设置):
+        数据库 = SimpleNamespace(获取设置=lambda : 设置)
+        机器人 = 自动化机器人(queue.Queue(), 数据库, queue.Queue())
         机器人.停止事件.clear()
         机器人.继续事件.set()
         机器人._自动休息等待步长秒 = 1.0
@@ -297,7 +297,7 @@ class 自动休息窗口与UI测试(unittest.TestCase):
         return 机器人, 上下文, 场景记录, 状态日志
 
     def test_默认关闭与战斗中不触发自动休息(self):
-        设置 = 机器人设置()
+        设置 = 玩家设置()
         self.assertFalse(设置.启用自动休息)
         self.assertEqual(设置.连续运行休息分钟, 90)
         self.assertEqual(设置.单次休息分钟, 10)
@@ -318,7 +318,7 @@ class 自动休息窗口与UI测试(unittest.TestCase):
         上下文.释放识别模型.assert_not_called()
 
     def test_达到连续运行时长后进入自动休息并续心跳且结束后重置计时(self):
-        设置 = 机器人设置(启用自动休息=True, 连续运行休息分钟=10, 单次休息分钟=2)
+        设置 = 玩家设置(启用自动休息=True, 连续运行休息分钟=10, 单次休息分钟=2)
         机器人, 上下文, 场景记录, 状态日志 = self._创建机器人与上下文(设置)
         当前时间 = [1000.0]
         机器人._自动休息连续工作起始时间 = 1000.0
@@ -357,7 +357,7 @@ class 自动休息窗口与UI测试(unittest.TestCase):
             self.assertFalse(机器人._检查并执行自动休息(上下文))
 
     def test_自动休息期间收到停止事件立即退出(self):
-        设置 = 机器人设置(启用自动休息=True, 连续运行休息分钟=10, 单次休息分钟=15)
+        设置 = 玩家设置(启用自动休息=True, 连续运行休息分钟=10, 单次休息分钟=15)
         机器人, 上下文, 场景记录, 状态日志 = self._创建机器人与上下文(设置)
         当前时间 = [1000.0 + 11 * 60]
         机器人._自动休息连续工作起始时间 = 1000.0
@@ -378,15 +378,15 @@ class 自动休息窗口与UI测试(unittest.TestCase):
         with tempfile.TemporaryDirectory() as 临时目录:
             数据库路径 = os.path.join(临时目录, "test_rest.db")
             数据库 = 任务数据库(数据库路径)
-            原始 = 机器人设置(启用自动休息=True, 连续运行休息分钟=120, 单次休息分钟=15)
-            数据库.保存机器人设置("bot1", 原始)
-            读回 = 数据库.获取机器人设置("bot1")
+            原始 = 玩家设置(启用自动休息=True, 连续运行休息分钟=120, 单次休息分钟=15)
+            数据库.保存设置(原始)
+            读回 = 数据库.获取设置()
             self.assertTrue(读回.启用自动休息)
             self.assertEqual(读回.连续运行休息分钟, 120)
             self.assertEqual(读回.单次休息分钟, 15)
 
             # 越界值安全规范化
-            越界 = 机器人设置(启用自动休息=True, 连续运行休息分钟=1, 单次休息分钟=999)
+            越界 = 玩家设置(启用自动休息=True, 连续运行休息分钟=1, 单次休息分钟=999)
             self.assertEqual(越界.连续运行休息分钟, 10)
             self.assertEqual(越界.单次休息分钟, 180)
 
@@ -394,7 +394,7 @@ class 自动休息窗口与UI测试(unittest.TestCase):
         _确保QApp()
         from 界面.高级设置 import 高级设置窗口
 
-        当前设置 = 机器人设置()
+        当前设置 = 玩家设置()
 
         class _假计划:
             def __init__(self):

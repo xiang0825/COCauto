@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, Mock, patch
 import cv2
 import numpy as np
 
-from 数据库.任务数据库 import 机器人设置
+from 数据库.任务数据库 import 玩家设置
 
 夹具 = Path(__file__).parent / "fixtures"
 
@@ -113,15 +113,15 @@ class 战后暂停与资源复用测试(unittest.TestCase):
 
     def test_战后稳定暂停默认3秒且可配并限幅(self):
         机器人 = self._机器人()
-        self.assertEqual(机器人设置().战后稳定暂停秒, 3)
-        self.assertEqual(机器人._战后稳定暂停秒(SimpleNamespace(设置=机器人设置())), 3.0)
+        self.assertEqual(玩家设置().战后稳定暂停秒, 3)
+        self.assertEqual(机器人._战后稳定暂停秒(SimpleNamespace(设置=玩家设置())), 3.0)
         self.assertEqual(机器人._战后稳定暂停秒(SimpleNamespace(设置=SimpleNamespace(战后稳定暂停秒=10))), 10.0)
         self.assertEqual(机器人._战后稳定暂停秒(SimpleNamespace(设置=SimpleNamespace(战后稳定暂停秒=999))), 30.0)
         self.assertEqual(机器人._战后稳定暂停秒(SimpleNamespace(设置=SimpleNamespace(战后稳定暂停秒="x"))), 3.0)
         self.assertEqual(机器人._战后稳定暂停秒(SimpleNamespace(设置=None)), 3.0)
 
     def test_设置归一化与界面字段(self):
-        设置 = 机器人设置(战后稳定暂停秒=99, 夜世界刷墙停止阈值比例=20)
+        设置 = 玩家设置(战后稳定暂停秒=99, 夜世界刷墙停止阈值比例=20)
         self.assertEqual(设置.战后稳定暂停秒, 30)
         self.assertEqual(设置.夜世界刷墙停止阈值比例, 50)
         from 应用.任务计划 import 任务参数表, 高级参数表
@@ -164,11 +164,10 @@ class 主循环接线测试(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as 临时目录:
             数据库 = 任务数据库(str(Path(临时目录) / "loop.db"))
-            设置 = 机器人设置(资源打满后动作="继续打鱼")
-            数据库.保存机器人设置("bot", 设置)
-            数据库.更新状态("bot", "家乡资源", {"金币": 1_000_000, "圣水": 1_000_000, "黑油": 10_000, "识别成功": True})
+            设置 = 玩家设置(资源打满后动作="继续打鱼")
+            数据库.保存设置(设置)
+            数据库.更新状态("家乡资源", {"金币": 1_000_000, "圣水": 1_000_000, "黑油": 10_000, "识别成功": True})
             机器人 = 自动化机器人.__new__(自动化机器人)
-            机器人.机器人标志 = "bot"
             机器人.数据库 = 数据库
             机器人.停止事件 = threading.Event()
             for 名 in ("_进入并确认主世界", "_断线时恢复游戏连接", "_清理残留英雄升级详情",
@@ -177,7 +176,7 @@ class 主循环接线测试(unittest.TestCase):
             机器人._存在已到检查点的外层任务 = Mock(return_value=None)
             机器人._检查并执行自动休息 = Mock()
             上下文 = SimpleNamespace(
-                机器人标志="bot", 数据库=数据库, 设置=设置, 停止事件=机器人.停止事件,
+                数据库=数据库, 设置=设置, 停止事件=机器人.停止事件,
                 置脚本状态=Mock(), 脚本延时=Mock(), 识别点击画面=Mock(),
                 op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=np.zeros((600, 800, 3), np.uint8))),
                 _资源计划已打满=False,
@@ -188,7 +187,7 @@ class 主循环接线测试(unittest.TestCase):
             def _资源更新(_上下文):
                 OCR次数["n"] += 1
                 金 = 1_000_000 + OCR次数["n"] * 100_000
-                数据库.更新状态("bot", "家乡资源", {"金币": 金, "圣水": 金, "黑油": 10_000, "识别成功": True})
+                数据库.更新状态("家乡资源", {"金币": 金, "圣水": 金, "黑油": 10_000, "识别成功": True})
                 return SimpleNamespace(执行=Mock(return_value=True))
 
             def _打鱼(_上下文):
@@ -376,8 +375,7 @@ def _夜墙任务(资源序列, **kw):
 
     任务 = 升级夜世界城墙任务.__new__(升级夜世界城墙任务)
     任务.上下文 = SimpleNamespace(
-        置脚本状态=Mock(), 设置=kw.pop("设置", 机器人设置()), 停止事件=threading.Event(),
-        机器人标志="bot",
+        置脚本状态=Mock(), 设置=kw.pop("设置", 玩家设置()), 停止事件=threading.Event(),
     )
     任务.最大升级块数 = 8
     任务.历史峰值 = {"金币": 6_500_000, "圣水": 6_500_000}
@@ -417,7 +415,7 @@ class 夜世界刷墙停止阈值测试(unittest.TestCase):
     def test_按设置停止阈值_且优先仍高的货币(self):
         任务 = _夜墙任务(
             [{"金币": 6_100_000, "圣水": 5_000_000}, {"金币": 5_000_000, "圣水": 5_000_000}],
-            设置=机器人设置(夜世界刷墙停止阈值比例=93),
+            设置=玩家设置(夜世界刷墙停止阈值比例=93),
         )
         self.assertEqual(任务.停止阈值比例, 93)
         with patch("任务流程.夜世界.升级夜世界城墙.更新夜世界资源状态任务") as 更新:
@@ -440,10 +438,10 @@ class _假库:
     def __init__(self):
         self.状态 = {}
 
-    def 获取最新完整状态(self, _标志):
+    def 获取最新完整状态(self):
         return SimpleNamespace(状态数据=dict(self.状态))
 
-    def 更新状态(self, _标志, 键, 值):
+    def 更新状态(self, 键, 值):
         self.状态[键] = 值
 
 
@@ -452,7 +450,7 @@ class 夜世界拒点墙组记忆测试(unittest.TestCase):
         from 任务流程.夜世界.升级夜世界城墙 import 升级夜世界城墙任务
 
         任务 = 升级夜世界城墙任务.__new__(升级夜世界城墙任务)
-        任务.上下文 = SimpleNamespace(置脚本状态=Mock(), 数据库=_假库(), 机器人标志="bot")
+        任务.上下文 = SimpleNamespace(置脚本状态=Mock(), 数据库=_假库())
         return 任务
 
     def test_记住后24小时内跳过_过期恢复(self):
@@ -507,7 +505,7 @@ class 夜世界拒点墙组记忆测试(unittest.TestCase):
         任务 = 升级夜世界城墙任务.__new__(升级夜世界城墙任务)
         库 = _假库()
         任务.上下文 = SimpleNamespace(
-            置脚本状态=Mock(), 数据库=库, 机器人标志="bot", 点击=Mock(return_value=True),
+            置脚本状态=Mock(), 数据库=库, 点击=Mock(return_value=True),
             停止事件=threading.Event(),
         )
         任务._记住拒绝分组("城墙|50000")
@@ -542,7 +540,7 @@ class 夜世界资源计数动画测试(unittest.TestCase):
         if 旧资源:
             数据["夜世界资源"] = dict(旧资源, 识别成功=True)
         上下文 = SimpleNamespace(
-            置脚本状态=Mock(), 脚本延时=Mock(), 机器人标志="bot",
+            置脚本状态=Mock(), 脚本延时=Mock(), 
             数据库=SimpleNamespace(
                 获取最新完整状态=Mock(return_value=SimpleNamespace(状态数据=数据)),
                 获取近期夜世界资源峰值=Mock(return_value=峰值 or {}),
@@ -615,7 +613,7 @@ class 启动资源基线测试(unittest.TestCase):
         新读数 = {"金币": 15_000_000, "圣水": 20_100_000, "黑油": 48_100, "识别成功": True}
         上下文 = SimpleNamespace(
             op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=np.zeros((160, 210, 3), np.uint8))),
-            脚本延时=Mock(), 置脚本状态=Mock(), 机器人标志="bot", _最近存在合法消耗=False,
+            脚本延时=Mock(), 置脚本状态=Mock(), _最近存在合法消耗=False,
             数据库=SimpleNamespace(
                 获取最新完整状态=Mock(return_value=SimpleNamespace(状态数据={"家乡资源": 原资源})),
                 更新状态=Mock(),
@@ -634,7 +632,7 @@ class 启动资源基线测试(unittest.TestCase):
         任务, 上下文 = self._构造(False)
         self.assertTrue(任务.执行())
         上下文.数据库.更新状态.assert_called_once()
-        self.assertEqual(上下文.数据库.更新状态.call_args.args[2]["金币"], 15_000_000)
+        self.assertEqual(上下文.数据库.更新状态.call_args.args[1]["金币"], 15_000_000)
         self.assertTrue(上下文._本会话资源基线已确认)
         self.assertFalse(上下文._资源待校准)
 

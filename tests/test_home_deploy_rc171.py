@@ -267,13 +267,12 @@ class 主力集中测试(unittest.TestCase):
 
     def test_资源模式分散探索最多两个方向(self):
         class 数据库:
-            def 获取最新完整状态(self, _标志):
+            def 获取最新完整状态(self):
                 return SimpleNamespace(状态数据={"战斗学习": {
                     "近期": [], "下一场建议": "分散探索"}})
 
         上下文 = SimpleNamespace(
             数据库=数据库(),
-            机器人标志="测试",
             设置=SimpleNamespace(是否自动配兵=False, 自动配兵玩法="资源优先", 战利品优先级="均衡"),
             当前兵栏清单=[],
             置脚本状态=Mock(),

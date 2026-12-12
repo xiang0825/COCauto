@@ -18,7 +18,6 @@ def _登录任务(页面序列):
     上下文 = SimpleNamespace(
         op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=屏幕)),
         数据库=Mock(),
-        机器人标志="robot_test",
         停止事件=threading.Event(),
         置脚本状态=Mock(),
         脚本延时=Mock(),
