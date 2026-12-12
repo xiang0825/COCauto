@@ -985,6 +985,15 @@ class 玩家设置:
         }
     )
 
+    是否自动使用战斗糕点: bool = field(
+        default=False,
+        metadata={
+            "显示名称": "进攻前自动使用战斗糕点",
+            "描述": "零食盒里有没用的战斗糕点（下一场掠夺 2/3/4 倍）时，主世界进攻前自动用一个；金币和圣水都满时不用",
+            "UI类型": "bool"
+        }
+    )
+
     满仓自动顺手刷墙: bool = field(
         default=False,
         metadata={
@@ -1136,6 +1145,7 @@ class 玩家设置:
         ]
         self.部落竞赛检查间隔分钟 = max(10, min(240, self._安全整型(self.部落竞赛检查间隔分钟, 30)))
         self.部落竞赛个人积分上限 = max(0, self._安全整型(self.部落竞赛个人积分上限, 0))
+        self.是否自动使用战斗糕点 = bool(self.是否自动使用战斗糕点)
         self.满仓自动顺手刷墙 = bool(self.满仓自动顺手刷墙)
         self.夜世界满仓自动刷墙 = bool(self.夜世界满仓自动刷墙)
         self.夜世界满仓防空跑 = bool(self.夜世界满仓防空跑)

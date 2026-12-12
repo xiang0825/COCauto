@@ -188,6 +188,23 @@ class 下兵区域Mixin:
             return None
         return (int(上), int(下)) if 0 < int(上) < int(下) < 600 else None
 
+    @staticmethod
+    def _落点会碰到兵栏卡片(上下文, x: int, y: int) -> bool:
+        """卡片正上方留出余量，避免把“下兵”点成“换选另一张卡”。
+
+        实机 2026-12-12 14:33：连点雷龙时有一下压到攻城卡上沿，选中被切走、
+        攻城器械被放出，之后每一下都提示“请选择其他兵种”，雷龙和英雄整场没下。
+        英雄/攻城卡放出后会上抬约 25px、上方还有装备图标，余量要更大。
+        """
+        for 项 in getattr(上下文, "当前兵栏清单", None) or []:
+            区域 = 项.get("区域") if isinstance(项, dict) else None
+            if not 区域 or not (int(区域[0]) - 8 <= x <= int(区域[2]) + 8):
+                continue
+            余量 = 30 if 项.get("类别") in {"英雄", "攻城器械"} else 13
+            if y > int(区域[1]) - 余量:
+                return True
+        return False
+
     def 下兵点是否位于可下兵区域(
         self,
         上下文: 任务上下文,
@@ -208,6 +225,8 @@ class 下兵区域Mixin:
         # 兵栏在参考坐标约 y=493 开始；旧的 y<=500 会把下兵点落到
         # 法术卡牌上，造成“法术已用完”并把后续兵种全部锁死。
         if not (20 <= x <= 780 and 20 <= y <= self.可下兵安全底边):
+            return False
+        if self._落点会碰到兵栏卡片(上下文, x, y):
             return False
         地图纵向 = self._长屏地图层纵向范围(上下文)
         if 地图纵向 is not None and not (地图纵向[0] + 8 <= y <= 地图纵向[1] - 8):
@@ -508,6 +527,165 @@ class 下兵区域Mixin:
             return False
         return 左边 >= 0.85 and 右边 >= 0.85
 
+    兵栏右移步长 = 62
+    兵栏右移最低增益 = 0.35
+
+    def 战中画面检查(self, 上下文: 任务上下文) -> None:
+        """下兵途中：先选掉“选择一项奖励”弹窗，再核对兵栏有没有多出一张卡。"""
+        if not isinstance(getattr(上下文, "_战斗开始兵栏画面", None), np.ndarray):
+            return
+        self._先选掉战斗奖励弹窗(上下文)
+        self.同步兵栏位置(上下文)
+
+    def 同步兵栏位置(self, 上下文: 任务上下文, 图像=None) -> bool:
+        """奖励兵/法术会插进兵栏，把后面的卡整体右移一格；认出后更新各卡区域。
+
+        实机 2026-12-12 15:04、15:10、15:14：补闪电时误点到奖励兵卡，之后仍按
+        旧位置点闪电，每场剩 5、6 个没放。做法：每张卡用开战时的图案，比较原位
+        和右移一格哪个更像，再找整体最吻合的插入点（13 场截图回放：3 场真右移
+        全部命中，其余零误报）。槽位编号不变，只改区域。
+        """
+        战前 = getattr(上下文, "_战斗开始兵栏画面", None)
+        清单 = [
+            项 for 项 in (getattr(上下文, "当前兵栏清单", None) or [])
+            if isinstance(项, dict) and 项.get("区域")
+        ]
+        if not isinstance(战前, np.ndarray) or 战前.shape[:2] != (600, 800) or len(清单) < 2:
+            return False
+        if 图像 is None:
+            图像 = self._获取屏幕图像(上下文, 0, 0, 800, 600, 强制刷新=True)
+        if (
+            not isinstance(图像, np.ndarray) or 图像.shape != 战前.shape
+            or self._战斗画面被压暗(图像)
+        ):
+            return False
+        清单 = sorted(清单, key=lambda 项: int(项["区域"][0]))
+        战前灰, 现在灰 = (cv2.cvtColor(图, cv2.COLOR_BGR2GRAY) for 图 in (战前, 图像))
+
+        实际偏移: dict[int, tuple[float, int]] = {}
+
+        def 相似度(左: int, 偏移: int) -> float:
+            模板 = 战前灰[518:560, 左 + 6:左 + 50]
+            窗左 = max(0, 左 + 偏移 - 2)
+            窗口 = 现在灰[512:566, 窗左:左 + 偏移 + 58]
+            if 窗口.shape[1] < 模板.shape[1] or 模板.std() < 3:
+                return 0.0
+            _, 分数, _, 位置 = cv2.minMaxLoc(
+                cv2.matchTemplate(窗口, 模板, cv2.TM_CCOEFF_NORMED)
+            )
+            if 偏移:
+                实际偏移[左] = (float(分数), 窗左 + 位置[0] - 6 - 左)
+            return float(分数)
+
+        左边 = [int(项["区域"][0]) for 项 in 清单]
+        原位 = [相似度(左, 0) for 左 in 左边]
+        右移 = [相似度(左, self.兵栏右移步长) for 左 in 左边]
+        单次 = [序 for 序, 项 in enumerate(清单) if 项.get("类别") in {"英雄", "攻城器械"}]
+        # 奖励只会是兵或法术：插入点不可能在攻城/英雄这一段中间。
+        候选 = [
+            序 for 序 in range(len(清单))
+            if not 单次 or 序 <= 单次[0] or 序 > 单次[-1]
+        ]
+        if not 候选:
+            return False
+        增益, 插入 = max(
+            (sum(右移[序:]) - sum(原位[序:]), 序) for 序 in 候选
+        )
+        吻合度 = (sum(原位[:插入]) + sum(右移[插入:])) / len(清单)
+        # 结算页没有兵栏，原位和右移都不像，不能当成右移。
+        if 增益 < self.兵栏右移最低增益 or 吻合度 < 0.6:
+            return False
+
+        # 用最像的那张卡量出真实右移量（实测 60~64，各场略有不同）。
+        步长 = max(实际偏移.get(左, (0.0, self.兵栏右移步长)) for 左 in 左边[插入:])[1]
+        新战前 = 战前.copy()
+        for 项 in reversed(清单[插入:]):
+            左, 上, 右, 下 = [int(值) for 值 in 项["区域"]]
+            新左 = min(左 + 步长, 800 - (右 - 左))
+            新战前[上:下, 新左:新左 + 右 - 左] = 战前[上:下, 左:右]
+            项["区域"] = (新左, 上, 新左 + 右 - 左, 下)
+        新卡区域 = (左边[插入], *[int(值) for 值 in self._原区域(清单[插入], 左边[插入])])
+        上下文._战斗开始兵栏画面 = 新战前
+        上下文.本场兵栏槽位 = None
+        上下文.置脚本状态(f"兵栏多出一张奖励卡，第{插入 + 1}张起整体右移一格，已更新位置")
+        法术起点 = next((序 for 序, 项 in enumerate(清单) if 项.get("类别") == "药水"), len(清单))
+        if 插入 <= (单次[0] if 单次 else 法术起点 - 1):
+            数量 = self.读取槽位显示兵量(上下文, 新卡区域)
+            if 数量 != 0:
+                self._登记奖励兵(上下文, 新卡区域, 数量 or 1)
+        return True
+
+    @staticmethod
+    def _原区域(右移后项: dict, 原左: int) -> tuple[int, int, int]:
+        左, 上, 右, 下 = [int(值) for 值 in 右移后项["区域"]]
+        return 上, 原左 + 右 - 左, 下
+
+    @staticmethod
+    def _登记奖励兵(上下文: 任务上下文, 区域, 数量: int) -> None:
+        """插在攻城/英雄前面的是兵，排进清单，收尾复核时一起放；奖励法术不动。"""
+        清单 = 上下文.当前兵栏清单
+        槽位 = 100 + len(清单)
+        清单.insert(0, {
+            "槽位": 槽位, "类别": "兵种", "名称": "奖励兵", "数量": int(数量),
+            "数量已确认": False, "区域": tuple(int(值) for 值 in 区域),
+        })
+        上下文.置脚本状态("奖励的是兵，收尾时一起放出去")
+
+    def 兵栏卡片明确未选中(self, 上下文: 任务上下文, 兵栏项: dict) -> bool:
+        """这张卡左侧没有白色选中框，说明手里选的不是它（或什么都没选）。
+
+        只看左边框：右边框会被相邻卡片遮住（雷龙卡实测只有 0.16），选中的卡
+        左边框恒为 1.00，没选中的不超过 0.3。读不到画面时返回 False。
+        """
+        try:
+            左, 上, _右, 下 = [int(值) for 值 in 兵栏项["区域"]]
+            图像 = self._获取屏幕图像(
+                上下文, max(0, 左 - 6), 上 + 17, 左 + 6, 下 - 14, 强制刷新=True
+            )
+            if 图像.ndim != 3 or 图像.shape[0] < 40 or 图像.shape[1] < 8:
+                return False
+            return float((图像.min(axis=2) > 185).mean(axis=0).max()) < 0.5
+        except (KeyError, TypeError, ValueError, AttributeError, RuntimeError):
+            return False
+
+    def _重新选中丢失的卡片(self, 上下文: 任务上下文, 兵栏项: dict) -> bool:
+        """落点被拒后复核：确实没选中且还有单位时重新点卡，返回是否已重选。"""
+        类别 = 兵栏项.get("类别")
+        if 类别 not in {"兵种", "英雄", "攻城器械"} or getattr(上下文, "op", None) is None:
+            return False
+        画面 = self._获取屏幕图像(上下文, 0, 0, 800, 600, 强制刷新=True)
+        if 画面.shape[:2] == (600, 800):
+            if self._战斗画面被压暗(画面):
+                # 这一下是被“选择一项奖励”弹窗挡住的：选掉后原点再试。
+                self.战中画面检查(上下文)
+                return True
+            self.同步兵栏位置(上下文, 画面)
+            for 项 in getattr(上下文, "当前兵栏清单", None) or []:
+                if 项.get("槽位") == 兵栏项.get("槽位") and 项.get("区域"):
+                    兵栏项["区域"] = 项["区域"]  # 收尾复核传进来的是副本
+        if not self.兵栏卡片明确未选中(上下文, 兵栏项):
+            return False
+        if 类别 == "兵种":
+            图像 = self.读取兵栏槽位图像(上下文, 兵栏项)
+            if not isinstance(图像, np.ndarray) or self.是否为灰色图片(图像, 灰色比例阈值=0.85):
+                return False
+        elif not self.单次单位仍未部署(上下文, 兵栏项):
+            # 英雄/攻城已经在场上时点它的卡会触发技能/放出援军，绝不重选。
+            return False
+        if 画面.shape[:2] == (600, 800) and 类别 == "兵种" and self.读取槽位显示兵量(
+            上下文, 兵栏项["区域"]
+        ) == 0:
+            return False
+        左, 上, 右, 下 = [int(值) for 值 in 兵栏项["区域"]]
+        上下文.置脚本状态(
+            f"{兵栏项.get('名称', '当前兵种')}的选中状态已丢失（不是落点问题），重新选中再下"
+        )
+        if 上下文.点击((左 + 右) // 2, (上 + 下) // 2, 是否精确点击=True) is False:
+            return False
+        上下文._当前选中兵栏槽位 = 兵栏项.get("槽位")
+        上下文.脚本延时(120)
+        return True
+
     def 单次单位仍未部署(self, 上下文: 任务上下文, 兵栏项: dict) -> bool:
         """英雄/攻城卡与开战前画面几乎一样，说明整场还没放出去。
 
@@ -522,7 +700,14 @@ class 下兵区域Mixin:
         战前槽位 = 战前[上:下, 左:右]
         if 战前槽位.shape != 现在.shape or 现在.size == 0:
             return False
-        return float(np.mean(cv2.absdiff(战前槽位, 现在))) / 255.0 < 0.04
+        # 兵栏右移后会有一两个像素的错位（实测 0.055），左右各试 3 像素取最像的。
+        最小差 = 1.0
+        宽 = 现在.shape[1]
+        for 错位 in range(-3, 4):
+            前 = 战前槽位[:, max(0, -错位):宽 - max(0, 错位)]
+            后 = 现在[:, max(0, 错位):宽 - max(0, -错位)]
+            最小差 = min(最小差, float(np.mean(cv2.absdiff(前, 后))) / 255.0)
+        return 最小差 < 0.075
 
     def 判断下兵反馈(self, 下兵前图像, 下兵后图像, 兵栏项: dict) -> bool:
         """通过兵栏前后变化判断游戏是否真正接受了下兵。"""

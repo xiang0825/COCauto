@@ -33,12 +33,39 @@ class 策略测试(unittest.TestCase):
 
     def test_冷却十分钟后才复核且复核期间不重复(self):
         线程 = object()
-        self.assertEqual(self.策略.判定(线程, "无心跳", False), "wait")
+        self.assertEqual(self.策略.判定(线程, "未处理异常：x", False), "wait")
         self.时钟.t = 599
-        self.assertEqual(self.策略.判定(线程, "无心跳", False), "wait")
+        self.assertEqual(self.策略.判定(线程, "未处理异常：x", False), "wait")
         self.时钟.t = 600
+        self.assertEqual(self.策略.判定(线程, "未处理异常：x", False), "check")
+        self.assertEqual(self.策略.判定(线程, "未处理异常：x", False), "ignore")
+
+    def test_无心跳第一次一分钟就复核_没确认不计失败_之后十分钟一次(self):
+        线程 = object()
+        self.assertEqual(self.策略.判定(线程, "无心跳", False), "wait")
+        self.时钟.t = 59
+        self.assertEqual(self.策略.判定(线程, "无心跳", False), "wait")
+        self.时钟.t = 60
         self.assertEqual(self.策略.判定(线程, "无心跳", False), "check")
-        self.assertEqual(self.策略.判定(线程, "无心跳", False), "ignore")
+        self.策略.复核结果(已重启=False)
+        self.assertEqual(self.策略.连续失败(), 0)
+        self.时钟.t = 659
+        self.assertEqual(self.策略.判定(线程, "无心跳", False), "wait")
+        self.时钟.t = 660
+        self.assertEqual(self.策略.判定(线程, "无心跳", False), "check")
+        self.策略.复核结果(已重启=False)
+        self.assertEqual(self.策略.连续失败(), 1)
+
+    def test_快速重启后很快又无心跳_不再走一分钟(self):
+        线程1, 线程2 = object(), object()
+        self.策略.判定(线程1, "无心跳", False)
+        self.时钟.t = 60
+        self.策略.判定(线程1, "无心跳", False)
+        self.策略.复核结果(已重启=True)
+        self.时钟.t = 200
+        self.assertEqual(self.策略.判定(线程2, "无心跳", False), "wait")
+        self.时钟.t = 300
+        self.assertEqual(self.策略.判定(线程2, "无心跳", False), "wait")
 
     def test_未确认主页三次后放弃且只提醒一次(self):
         线程 = object()

@@ -53,7 +53,8 @@ class 奖励卡片:
         return (
             self.已有 is not None
             and self.上限 is not None
-            and self.上限 > 0
+            # 上限末尾的 0 会漏读（实机“1000/1000”读成 1000/0、1000/100）。
+            and self.已有 > 0
             and self.已有 >= self.上限
         )
 
