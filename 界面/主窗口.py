@@ -176,6 +176,7 @@ class 主窗口(QMainWindow):
         self.光条 = 运行光条()
         纵.addWidget(self.光条)
         纵.addWidget(self._构建数据条())
+        纵.addWidget(self._构建今日条())
         纵.addWidget(self._构建提醒条())
         self.运行页 = 运行页(self.上下文, self.切换悬浮窗, self.打开高级设置)
         纵.addWidget(self.运行页, 1)
@@ -219,7 +220,7 @@ class 主窗口(QMainWindow):
         self.方案按钮.clicked.connect(self.打开方案)
         self.工具按钮 = QPushButton("工具")
         self.工具按钮.setObjectName("链接")  # 次要功能：不画边框，800 宽时也不挤掉“F1 开始”
-        self.工具按钮.setToolTip("小工具：账号档案、兵种搭配资料、新手号（和主功能分开）")
+        self.工具按钮.setToolTip("小工具：玩家数据识别、今日活动、兵种搭配资料、新手号（和主功能分开）")
         self.工具按钮.clicked.connect(self.打开小工具)
         self.设置按钮 = QPushButton("高级设置")
         self.设置按钮.clicked.connect(lambda: self.打开高级设置())
@@ -269,6 +270,43 @@ class 主窗口(QMainWindow):
         竞赛布局.addWidget(self.竞赛任务文字)
         布局.addWidget(竞赛, 2)
         return 条
+
+    def _构建今日条(self) -> QWidget:
+        """今天有什么活动、还剩多久（像 MAA 首页的今日提示）。"""
+        外 = QWidget()
+        布局 = QHBoxLayout(外)
+        布局.setContentsMargins(16, 7, 16, 0)
+        布局.setSpacing(8)
+        self.今日文字 = 省略标签("")
+        self.今日文字.setObjectName("数据名")
+        布局.addWidget(self.今日文字, 1)
+        全部 = QPushButton("全部活动")
+        全部.setObjectName("链接")
+        全部.setCursor(Qt.PointingHandCursor)
+        全部.clicked.connect(lambda: self.打开小工具("今日活动"))
+        布局.addWidget(全部)
+        self._今日下次计算 = 0.0
+        return 外
+
+    def 今日活动(self):
+        """（进行中，快开始）；主界面一行和“今日活动”页共用。"""
+        from 任务流程.日常 import 日常公共
+        from 任务流程.活动.活动日历 import 加载活动日历
+        from 模块 import 今日活动
+
+        库 = self.控制器.数据库
+        return 今日活动.汇总(
+            日历=加载活动日历(), 游戏=日常公共.读取任务记录(库, 今日活动.记录键),
+            排位=日常公共.读取任务记录(库, "ranked_state"),
+        )
+
+    def _刷新今日条(self):
+        if time.monotonic() < self._今日下次计算:
+            return
+        self._今日下次计算 = time.monotonic() + 30
+        from 模块 import 今日活动
+
+        self.今日文字.设置文本("📅 " + 今日活动.一句话(*self.今日活动()))
 
     def _构建提醒条(self) -> QWidget:
         外 = QWidget()
@@ -331,11 +369,13 @@ class 主窗口(QMainWindow):
         self._高级设置.raise_()
         self._高级设置.activateWindow()
 
-    def 打开小工具(self):
+    def 打开小工具(self, 页名: str | None = None):
         from 界面.小工具 import 小工具窗口
 
         if self._工具窗 is None:
-            self._工具窗 = 小工具窗口(self, self._最近资源)
+            self._工具窗 = 小工具窗口(self, self._最近资源, self.控制器, self.今日活动)
+        if isinstance(页名, str):      # 按钮的 clicked 会传 bool
+            self._工具窗.切到(页名)
         self._工具窗.show()
         self._工具窗.raise_()
         self._工具窗.activateWindow()
@@ -615,7 +655,7 @@ class 主窗口(QMainWindow):
 
     def _查看提醒(self):
         if self._当前提醒 is None:
-            self.打开小工具()      # 第一页就是账号档案
+            self.打开小工具("玩家数据")
             return
         self.运行页.切换模式("异常")
 
@@ -638,6 +678,7 @@ class 主窗口(QMainWindow):
             self._刷新运行控制()
             self._刷新状态栏()
             self._刷新数据条()
+            self._刷新今日条()
             self._刷新提醒()
             self._刷新运行任务()
             self._刷新托盘()

@@ -97,6 +97,24 @@ def test_只认材料够的免费订单(引擎):
     assert 领.订单刷新秒(_读(引擎, 图)) == 19 * 3600 + 14 * 60
 
 
+def test_读铸造积分(引擎):
+    assert 领.铸造积分(_读(引擎, _图("craft_orders"))) == 2419
+    assert 领.铸造积分([("1000/1000", (104, 527)), ("24/250", (538, 526))]) is None
+
+
+def test_交完原地换新订单_看积分不误报(引擎, monkeypatch):
+    """同一格马上出现新订单、按钮没变：积分涨了就算交成；积分没动就停下。"""
+    monkeypatch.setattr(领, "铸造活动进行中", lambda: True)
+    for 后分, 期望 in ((2925, "交了 4 个"), (2419, "没确认交付")):
+        积分 = iter([2419, 后分] + [后分, 后分 + 500, 后分 + 500, 后分 + 900, 后分 + 900, 后分 + 1400])
+        monkeypatch.setattr(领, "铸造积分", lambda _文: next(积分, 9999))
+        上下文, 状态, _, 日志 = _场景(
+            引擎, lambda 页, x, y: "craft_orders" if 页 == "craft_orders" and 在(x, y, 485, 255, 585, 290) else _铸造转移(页, x, y),
+            _铸造画面(), 是否自动铸造活动=True)
+        领.顺手做一遍(上下文)
+        assert any(期望 in 文 for 文 in 日志), 日志
+
+
 def _铸造转移(页, x, y):
     if 页 == "home_panned" and 推车(x, y):
         return "craft_orders"

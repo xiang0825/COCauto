@@ -49,9 +49,9 @@ def _外形(原文: list[str]) -> str:
 def _留图(上下文, 图像) -> None:
     import cv2
 
-    from 工具包.运行路径 import 可写数据根目录
+    from 工具包.运行路径 import 打包版数据根目录
 
-    根 = 可写数据根目录()
+    根 = 打包版数据根目录()
     if 根 is None:
         return
     目录 = 根 / "数据集" / "功能页面" / "排位"

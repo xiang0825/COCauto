@@ -107,10 +107,10 @@ def _场景(引擎, monkeypatch, tmp_path, *, 有导出=True, 剪贴板给数据
             状态["页"] = "more_bottom"
         return True
 
-    monkeypatch.setattr(采集.sys, "platform", "darwin")
     monkeypatch.setattr(采集, "等剪贴板秒", 0.5)
-    monkeypatch.setattr(采集, "读剪贴板", lambda: 板["文"])
-    monkeypatch.setattr(采集, "写剪贴板", lambda 文: 板.update(文=文))
+    monkeypatch.setattr(采集.剪贴板, "可用", lambda: True)
+    monkeypatch.setattr(采集.剪贴板, "读文字", lambda: 板["文"])
+    monkeypatch.setattr(采集.剪贴板, "写文字", lambda 文: 板.update(文=文))
     monkeypatch.setattr(账号档案, "档案目录", lambda: tmp_path)
     数据库 = SimpleNamespace(
         获取最新完整状态=lambda: SimpleNamespace(状态数据=dict(库)), 更新状态=lambda 键, 值: 库.update({键: 值}),
@@ -124,13 +124,12 @@ def _场景(引擎, monkeypatch, tmp_path, *, 有导出=True, 剪贴板给数据
     return 上下文, 状态, 点击, 日志, 板
 
 
-def test_完整采集并还原剪贴板_当天不重复(引擎, monkeypatch, tmp_path):
+def test_完整采集并还原剪贴板(引擎, monkeypatch, tmp_path):
     上下文, 状态, 点击, 日志, 板 = _场景(引擎, monkeypatch, tmp_path)
     assert 采集.尝试更新账号档案(上下文), 日志
     assert 状态["页"] == "home" and 板["文"] == "用户原来复制的东西"
     assert 账号档案.读取最新(tmp_path).大本营 == 19
-    次数 = len(点击)
-    assert not 采集.尝试更新账号档案(上下文) and len(点击) == 次数
+    assert len(点击) == 5      # 头像、设置、更多设置、复制、关闭
 
 
 def test_找不到导出或剪贴板没数据_关掉页面不误点(引擎, monkeypatch, tmp_path):
@@ -154,15 +153,15 @@ def test_界面导入和显示(tmp_path, monkeypatch):
     from PySide6.QtGui import QGuiApplication
     from PySide6.QtWidgets import QApplication
 
-    from 界面.小工具 import 账号档案页
+    from 界面.小工具 import 玩家数据页
 
     应用 = QApplication.instance() or QApplication([])
     assert 应用
     文 = {"v": "随便一段文字"}
     monkeypatch.setattr(QGuiApplication, "clipboard", staticmethod(lambda: SimpleNamespace(text=lambda: 文["v"])))
-    页 = 账号档案页(lambda: {"金币": 14760478, "圣水": 29816519, "黑油": 500000}, tmp_path)
+    页 = 玩家数据页(lambda: {"金币": 14760478, "圣水": 29816519, "黑油": 500000}, tmp_path)
     页.刷新()
-    assert "还没有档案" in 页.概况.text() and 页.表.rowCount() == 0
+    assert "还没有数据" in 页.概况.text() and 页.表.rowCount() == 0
     页._导入()
     assert "不是村庄数据" in 页.提示.text()
     文["v"] = 导出

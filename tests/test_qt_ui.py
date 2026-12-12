@@ -81,7 +81,7 @@ class 主窗口测试(unittest.TestCase):
         self.窗口.工具按钮.click()
         self.应用.processEvents()
         工具 = self.窗口._工具窗
-        self.assertEqual([工具.导航.item(行).text() for 行 in range(工具.导航.count())], ["账号档案", "兵种搭配", "新手号"])
+        self.assertEqual([工具.导航.item(行).text() for 行 in range(工具.导航.count())], ["玩家数据", "今日活动", "兵种搭配", "新手号"])
         搭配 = 工具.页面["兵种搭配"]
         搭配.等级.setCurrentIndex(搭配.等级.findData(7))
         self.assertIn("飞龙 ×10", 搭配.推荐.text())
@@ -176,6 +176,30 @@ class 主窗口测试(unittest.TestCase):
         self.assertEqual(self.窗口.主按钮.text(), "继续")
         self.窗口._主按钮点击()
         self.实例.继续.assert_called_once()
+
+    def test_玩家数据页_按开始识别才读(self):
+        self.窗口.打开小工具("玩家数据")
+        页 = self.窗口._工具窗.页面["玩家数据"]
+        self.assertIn("还没有数据", 页.概况.text())
+        self.实例.识别中 = False
+        self.实例.开始识别玩家数据 = mock.Mock(side_effect=lambda: setattr(self.实例, "识别中", True))
+        页.识别按钮.click()
+        self.实例.开始识别玩家数据.assert_called_once()
+        self.assertEqual((页.识别按钮.text(), 页.识别按钮.isEnabled()), ("识别中…", False))
+        self.实例.识别中 = False
+        页._看进度()
+        self.assertEqual((页.识别按钮.text(), 页.识别按钮.isEnabled()), ("开始识别", True))
+        self.assertIn("没读到", 页.提示.text())
+
+    def test_主界面显示今日活动_点开看全部(self):
+        self.窗口._今日下次计算 = 0
+        self.窗口._刷新今日条()
+        self.assertIn("今天：", self.窗口.今日文字.全文())
+        self.窗口.打开小工具("今日活动")
+        页 = self.窗口._工具窗.页面["今日活动"]
+        self.assertGreaterEqual(页.表.rowCount(), 1)      # 突袭周末总在“进行中”或“快开始”里
+        self.assertIn("突袭周末", {页.表.item(行, 0).text() for 行 in range(页.表.rowCount())})
+        self.assertIn("商人每周免费货品", 页.固定.text())
 
     def test_开始前先保存尚未提交的任务设置(self):
         计划 = self.运行页.计划
@@ -451,7 +475,7 @@ class 主窗口测试(unittest.TestCase):
             self.assertFalse(self.窗口._提醒外框.isHidden())
             self.assertIn("2/6 个工人", self.窗口.提醒文字.全文())
             self.窗口._查看提醒()
-            self.assertEqual(self.窗口._工具窗.导航.currentItem().text(), "账号档案")
+            self.assertEqual(self.窗口._工具窗.导航.currentItem().text(), "玩家数据")
             self.窗口._关闭提醒()
             self.assertTrue(self.窗口._提醒外框.isHidden())
 

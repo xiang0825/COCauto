@@ -1,0 +1,2 @@
+# Windows 批处理必须是 CRLF；原样保存，别让 git 转换
+*.cmd -text

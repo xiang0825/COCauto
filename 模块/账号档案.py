@@ -160,7 +160,7 @@ def 空闲提醒(档: 档案, 现在: float | None = None) -> list[str]:
     return 行
 
 
-def 提醒文字(档: 档案 | None, 现在: float | None = None, 最久小时: float = 12) -> str:
+def 提醒文字(档: 档案 | None, 现在: float | None = None, 最久小时: float = 24) -> str:
     """主界面提醒条用的一句话；档案太旧就不提醒（用户可能已经自己安排了）。"""
     现在 = time.time() if 现在 is None else 现在
     if 档 is None or 现在 - 档.时间 > 最久小时 * 3600:

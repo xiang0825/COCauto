@@ -254,7 +254,7 @@ class 自动化机器人:
         except Exception:
             return False
 
-    def 启动(self):
+    def 启动(self, 只识别: bool = False):
         启停锁 = getattr(self, "_启停锁", None)
         if 启停锁 is None:
             启停锁 = threading.RLock()
@@ -269,13 +269,13 @@ class 自动化机器人:
                 # 停止事件已置位但旧线程仍在收尾：绝不能 clear 共享停止事件，
                 # 否则旧线程会丢失停止信号并与新线程并发操作同一设备。
                 raise RuntimeError("上一轮任务线程仍在停止中，请等待其完全退出后再开始；若长时间（超过约1分钟）仍显示“停止中”，说明上一轮卡在设备调用里，请重启本程序")
-            self._启动_已加锁()
+            self._启动_已加锁(只识别)
         finally:
             启停锁.release()
 
-    def _启动_已加锁(self):
+    def _启动_已加锁(self, 只识别: bool = False):
         设置 = self.数据库.获取设置()
-        if not self._任务计划顺序(设置):
+        if not 只识别 and not self._任务计划顺序(设置):
             raise RuntimeError("没有启用任何任务；请先在任务计划中勾选要运行的任务。")
         包名 = getattr(设置, "部落冲突包名", None) or "com.supercell.clashofclans"
         # 连接页启用自动检测且尚未保存 serial 时，按 CoC 包名和当前前台
@@ -336,10 +336,12 @@ class 自动化机器人:
             自动检测=getattr(设置, "ADB自动检测路径", True),
             允许实体设备=允许实体设备,
         )
-        self.数据库.记录日志("开始运行任务计划", time.time() + 60)
+        self.数据库.记录日志("开始识别玩家数据" if 只识别 else "开始运行任务计划", time.time() + 60)
         self._最近心跳续期 = None
         if self.停止事件.is_set():
             self.停止原因 = ""
+            self._待识别 = False
+            self._只识别 = 只识别
             # 在启动线程前就进入运行态。否则 F1 后初始化期间会短暂显示
             # “暂停中”，且此时按 F2 的暂停可能被上下文初始化重新 set 覆盖。
             self.继续事件.set()
@@ -363,6 +365,37 @@ class 自动化机器人:
             控制器 = 防休眠控制器(日志回调=getattr(self, "置脚本状态", None))
             self._防休眠控制器 = 控制器
         return 控制器
+
+    识别结束原因 = "玩家数据识别结束"
+
+    def 开始识别玩家数据(self) -> None:
+        """停着的时候单独读一次（像 MAA 的“干员识别”）：不跑任务计划，读完就停。"""
+        self.启动(只识别=True)
+
+    def 打完就识别(self) -> bool:
+        """正在打主世界时：记下来，这场打完回到主页读一次，然后接着打。"""
+        if not getattr(self, "_主世界刷资源中", False) or self.停止事件.is_set():
+            return False
+        self._待识别 = True
+        return True
+
+    @property
+    def 识别中(self) -> bool:
+        """单独识别正在跑，或已经排队等这场打完。"""
+        单独 = getattr(self, "_只识别", False) and self._旧任务线程仍存活()
+        return bool(单独 or getattr(self, "_待识别", False))
+
+    def _识别玩家数据(self, 上下文) -> bool:
+        """已在主世界主页时调用：读账号档案，再看一眼游戏里的活动列表，约 30 秒。"""
+        from 任务流程.日常 import 更新账号档案, 读取活动
+
+        成功 = 更新账号档案.尝试更新账号档案(上下文)
+        try:
+            读取活动.读取(上下文)
+        except Exception as 异常:
+            上下文.置脚本状态(f"今日活动读取出错，不影响玩家数据：{异常}")
+        上下文.置脚本状态("玩家数据识别完成" if 成功 else "玩家数据没读到，请看上面的日志")
+        return 成功
 
     def 暂停(self):
         """标记暂停状态"""
@@ -400,6 +433,7 @@ class 自动化机器人:
         if self.停止事件.is_set() and self.停止原因:
             return
         self.停止原因 = (停止原因 or "外部停止").strip()
+        self._待识别 = False
         try:
             self.记录日志(f"收到外部停止请求：{self.停止原因}", 300, "警告")
         except Exception:
@@ -957,6 +991,14 @@ class 自动化机器人:
         return False
 
     def _执行主世界刷资源计划(self, 上下文, 检测登录) -> bool:
+        self._主世界刷资源中 = True
+        try:
+            return self._主世界刷资源循环(上下文, 检测登录)
+        finally:
+            self._主世界刷资源中 = False
+            self._待识别 = False
+
+    def _主世界刷资源循环(self, 上下文, 检测登录) -> bool:
         上下文.置脚本状态("开始执行主世界打鱼任务,当打满资源时结束本项")
         上下文._待命恢复世界 = "主世界"
         上下文._内层让出外层调度 = False
@@ -997,6 +1039,9 @@ class 自动化机器人:
             记录趋势 = getattr(self, "_记录进程资源趋势", None)
             if callable(记录趋势):
                 记录趋势(上下文)
+            if getattr(self, "_待识别", False):
+                self._待识别 = False
+                self._识别玩家数据(上下文)
             # 收集资源或上一场战后可能新打开英雄详情；进入下一轮资源 OCR
             # 之前重新检查连接并用既有英雄专用关闭器收尾，不能让遮挡页
             # 泄漏到打鱼入口。普通主页上关闭器不发送任何输入。
@@ -1182,26 +1227,27 @@ class 自动化机器人:
             上下文._资源待校准 = False
             上下文.本场战前资源 = dict(当前状态.状态数据.get("家乡资源", {}))
             上下文.脚本延时(random.randint(500, 3000))
-            if getattr(getattr(self, "设置", None), "是否自动更新账号档案", False):
-                from 任务流程.日常 import 更新账号档案
+            # 用户 2026-12-12：开机要快。玩家数据只在用户按“开始识别”时读；
+            # 铸造活动等小事等第一场打完再做，不耽误开打。
+            if getattr(上下文, "_本次已打过一场", False):
+                from 任务流程.日常 import 每日领取
 
-                更新账号档案.尝试更新账号档案(上下文)
-            from 任务流程.日常 import 每日领取
+                上下文._进攻前资源已变 = False
+                每日领取.顺手做一遍(上下文, 上下文.本场战前资源, 历史峰值)
+                if 上下文._进攻前资源已变:
+                    continue  # 收了宝库：重新读一次资源，免得算错本场收益
+                if getattr(getattr(self, "设置", None), "是否自动炼金转换", False):
+                    from 任务流程.日常 import 炼金转换
 
-            上下文._进攻前资源已变 = False
-            每日领取.顺手做一遍(上下文, 上下文.本场战前资源, 历史峰值)
-            if 上下文._进攻前资源已变:
-                continue  # 收了宝库：重新读一次资源，免得算错本场收益
-            if getattr(getattr(self, "设置", None), "是否自动炼金转换", False):
-                from 任务流程.日常 import 炼金转换
-
-                if 炼金转换.尝试转换(上下文, 上下文.本场战前资源, 历史峰值):
-                    continue  # 资源变了，重新读一次再打，免得算错本场收益
+                    if 炼金转换.尝试转换(上下文, 上下文.本场战前资源, 历史峰值):
+                        continue  # 资源变了，重新读一次再打，免得算错本场收益
             if getattr(getattr(self, "设置", None), "是否自动使用战斗糕点", False):
                 from 任务流程.日常 import 战斗糕点
 
                 if not 战斗糕点.资源都满了(上下文.本场战前资源, 历史峰值):
                     战斗糕点.尝试使用战斗糕点(上下文)
+            if getattr(self, "_待识别", False):
+                continue  # 还在主页就按了“开始识别”：先读再打
             本场战斗成功 = 主世界打鱼任务(上下文).执行()
             # 主世界入口明确发现军队容量未满时，这不是一场已经结束的
             # 战斗。不能进入下面的战后 OCR/资源净变化流程，也不能把
@@ -1239,6 +1285,7 @@ class 自动化机器人:
                     "保留当前游戏画面等待人工处理"
                 )
                 return False
+            上下文._本次已打过一场 = True
             if 本场战斗成功 and not self.停止事件.is_set():
                 # 主世界打鱼任务内部已经做过一次回营确认，但外层资源循环
                 # 仍然不能把“子任务返回 True”当成“当前画面就是主页”。
@@ -1266,7 +1313,8 @@ class 自动化机器人:
                 ):
                     setattr(上下文, 属性名, None)
                 gc.collect()
-                暂停秒 = self._战后稳定暂停秒(上下文)
+                # 等着识别时不用歇：接下来不会马上开打。
+                暂停秒 = 0 if getattr(self, "_待识别", False) else self._战后稳定暂停秒(上下文)
                 上下文.置脚本状态(
                     f"战后稳定窗口：已释放截图缓存，暂停{暂停秒:g}秒避免模拟器无响应杀掉游戏"
                 )
@@ -4415,7 +4463,8 @@ class 自动化机器人:
             设置, 上下文 = self._初始化任务上下文()
             self._当前上下文 = 上下文
         except Exception as 异常:
-            self.停止原因 = f"初始化失败：{异常}"
+            # 单独识别失败时不能留下“初始化失败”，否则自动重启会去跑整个任务计划。
+            self.停止原因 = self.识别结束原因 if getattr(self, "_只识别", False) else f"初始化失败：{异常}"
             self.停止事件.set()
             try:
                 self.记录日志(f"[错误] 机器人初始化失败：{异常}", 300, "错误")
@@ -4469,7 +4518,10 @@ class 自动化机器人:
                 return
             if not self._接管启动时战斗(上下文, 检测登录):
                 return
-
+            if getattr(self, "_只识别", False):
+                if self._进入并确认主世界(上下文, "识别玩家数据"):
+                    self._识别玩家数据(上下文)
+                return
 
             设置 = self.设置
             self._同步官方账号数据(上下文, 强制=True)
@@ -4749,10 +4801,14 @@ class 自动化机器人:
                 pass
             # 早期检查直接 return、截图异常和任务分支主动退出都必须把
             # 线程状态收敛为“已停止”；保留已有的外部停止或异常原因。
+            if getattr(self, "_只识别", False):
+                # 不管成没成，都不能被当成“打鱼中途出错”而自动重启任务计划。
+                self.停止原因 = self.识别结束原因
             if not self.停止原因:
                 self.停止原因 = "任务流程提前结束，请查看最后日志"
             self.停止事件.set()
-            self._异常退出留证(上下文)
+            if not getattr(self, "_只识别", False):
+                self._异常退出留证(上下文)
             if 上下文 is not None:
                 try:
                     上下文.释放识别模型()

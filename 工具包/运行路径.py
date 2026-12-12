@@ -30,6 +30,18 @@ def 可写数据根目录(创建: bool = True) -> Path | None:
     return None
 
 
+def 打包版数据根目录() -> Path | None:
+    """正式版的可写目录：macOS 是用户数据目录，Windows 是 exe 所在目录；源码运行返回 None。
+
+    只在“正式版才写、源码和测试不写”的地方用（战斗档案、留证截图）。
+    """
+    if 是macOS打包环境():
+        return 获取macOS数据根目录()
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return None
+
+
 def 解析数据子路径(
     *片段: str,
     默认基准: str | Path | None = None,

@@ -1,37 +1,132 @@
+<div align="center">
+
+<img src="docs/图片/logo.png" width="112" alt="COCauto 图标">
+
 # COCauto · 城控
 
-[![Latest Release](https://img.shields.io/github/v/release/xiang0825/COCauto?label=Latest%20Release)](https://github.com/xiang0825/COCauto/releases/latest)
+**《部落冲突》桌面挂机助手**：自动搜对手、进攻、收资源，界面像 MAA 一样勾选就能跑。
 
-《部落冲突》桌面自动化工具，通过 ADB 控制安卓模拟器。本项目与 Supercell 无关；自动化操作可能违反游戏规则，使用者需自行承担账号风险。
+[![最新版本](https://img.shields.io/github/v/release/xiang0825/COCauto?label=最新版本&color=f59e0b&style=flat-square)](https://github.com/xiang0825/COCauto/releases/latest)
+[![下载次数](https://img.shields.io/github/downloads/xiang0825/COCauto/total?label=下载&color=22c55e&style=flat-square)](https://github.com/xiang0825/COCauto/releases)
+![平台](https://img.shields.io/badge/平台-macOS%20%7C%20Windows-3b82f6?style=flat-square)
+![Python](https://img.shields.io/badge/Python-3.12-64748b?style=flat-square)
 
-## 支持平台
+[**下载**](#-下载) · [能做什么](#-能做什么) · [怎么开始](#-怎么开始) · [使用说明](docs/使用说明.md) · [更新日志](docs/更新日志.md)
 
-- **macOS（主要开发与实测平台）**：BlueStacks Air，安装为 `/Applications/COCauto.app`。
-- **Windows**：MuMu 等模拟器，从 [GitHub Releases](https://github.com/xiang0825/COCauto/releases) 下载发布包，完整解压后运行 **部落冲突.exe**（保留同级 **_internal** 目录）。Windows 版目前不再随每个版本实测。
+<img src="docs/图片/主界面.png" width="880" alt="主界面">
 
-模拟器需要自行安装和启动；程序可按任务设置通过 ADB 启动游戏。手机控制与计划任务自动启动已从主线移除（提交 `8f5276a`）。
+<sub>截图里的数字是示例</sub>
 
-## 使用
+</div>
 
-- [简明使用说明](docs/使用说明.md)：启动、F1/F2、任务选项与旧版回滚。
-- [更新日志](docs/更新日志.md) · [待办路线图](docs/待办路线图.md)
-- [免责声明](docs/法律声明/免责声明.md) · [风险分析](docs/法律声明/风险分析.md)
+> [!WARNING]
+> 自动化操作违反游戏的服务条款，**账号有被封的风险**，请自行承担。本项目仅供学习研究，与 Supercell 无关。详见[免责声明](docs/法律声明/免责声明.md)。
 
-F1 开始或继续，F2 暂停；暂停机器人不会暂停游戏内倒计时。部落竞赛奖励由主人手动领取。
+## 📥 下载
 
-## 开发者（macOS）
+到 [**最新版本页面**](https://github.com/xiang0825/COCauto/releases/latest) 的 Assets 里选：
 
-源码用 Python 3.12 + PySide6。
+| 系统 | 下载哪个 | 怎么装 |
+|---|---|---|
+| 🍎 **macOS**（Apple 芯片） | `COCauto-macOS-….zip` | 解压，把 `COCauto.app` 拖进「应用程序」 |
+| 🪟 **Windows** 10 / 11（64 位，测试中） | `COCauto-Windows.cmd` | 双击，自动装好最新版并在桌面放图标 |
+
+<details>
+<summary><b>macOS 第一次打开提示「无法验证开发者」</b></summary>
+
+打开一次后，到「系统设置 → 隐私与安全性」，往下找到 COCauto，点「仍要打开」。只需要做一次。
+
+</details>
+
+<details>
+<summary><b>Windows 双击以后会发生什么</b></summary>
+
+- 有现成的 Windows 包就直接下载安装；没有就在你的电脑上自动打一个 exe，约 10～20 分钟，需要 5 GB 空间，临时文件用完会删掉。
+- 装在 `%LOCALAPPDATA%\COCauto`。以后双击桌面图标就行，有新版会先问你。
+- 更新只换程序，设置和数据库不动；新程序自检不过会保留原来的版本。
+- 弹出蓝色安全提示时，点「更多信息 → 仍要运行」。
+- Windows 版还没有在真实电脑上完整实测，遇到问题欢迎到 [Issues](https://github.com/xiang0825/COCauto/issues) 反馈。
+
+</details>
+
+## ✨ 能做什么
+
+| | |
+|---|---|
+| ⚔️ **主世界打鱼**<br>按资源门槛搜对手；闪电先打防空火箭，主力单侧推进，王按血量放技能；打完核对兵有没有漏放 | 🌙 **夜世界打鱼**<br>两场连打，第一场活下来的兵第二场继续放；收圣水车 |
+| 🎁 **每日小事**<br>铸造活动领奖、商人免费货品、宝库，不耽误开打 | 📅 **今日活动**<br>从游戏里读出正在进行的活动、还剩多久、什么快开始 |
+| 🏰 **玩家数据**<br>一键识别大本营、建筑、兵种、王、装备等级和升级剩余时间，并给出升级建议 | 🧱 **升级与刷墙**<br>资源够时刷墙；可指定建筑、战宠、研究目标（默认全关） |
+| 🏆 **部落竞赛**<br>只接打鱼能顺手完成的任务 | 🛡️ **整晚稳定**<br>断线重连、卡住自动恢复；看不懂的画面宁可不点 |
+
+<div align="center">
+<img src="docs/图片/今日活动.png" width="49%" alt="今日活动">
+<img src="docs/图片/玩家数据.png" width="49%" alt="玩家数据">
+</div>
+
+### 绝不会做的事
+
+- **不花真钱**：带价格的按钮、通行证、礼包一律不点。
+- **不花宝石**：加速、刷新、补足资源都不点。
+- **不替你说话**：向部落请求增援这类会用你名字发消息的功能，默认关闭，由你决定。
+
+## 🚀 怎么开始
+
+1. 装好安卓模拟器并登录游戏。macOS 用 [BlueStacks Air](https://www.bluestacks.com/mac)（主要实测环境），Windows 可用 MuMu、BlueStacks 等。
+2. 打开 COCauto，在「模拟器连接」里点一键检测。
+3. 勾选要做的任务，按 **F1** 开始，**F2** 暂停。
+
+第一次建议只勾「主世界 → 刷资源」，看它打两三场再放着挂机。更多说明见[使用说明](docs/使用说明.md)。
+
+## ❓ 常见问题
+
+<details>
+<summary><b>会不会把我的资源花光？</b></summary>
+
+刷墙和各种升级默认都是关的，只有你打开才会用金币、圣水或黑油。宝石和真钱都不会用。
+
+</details>
+
+<details>
+<summary><b>需要一直开着屏幕吗？</b></summary>
+
+不用盯着，但电脑不能睡眠，模拟器要开着。程序运行时会阻止系统自动睡眠。
+
+</details>
+
+<details>
+<summary><b>支持手机吗？</b></summary>
+
+不支持，只控制电脑上的安卓模拟器。
+
+</details>
+
+<details>
+<summary><b>程序会上传我的账号信息吗？</b></summary>
+
+不会。截图、日志和玩家数据都只存在你的电脑上。程序只在这些时候联网：检查新版本；你开启 Scrcpy 截图时下载它的组件；你自己填了官方 API Token 时，向 Supercell 官方接口查询账号。
+
+</details>
+
+## 🛠️ 从源码运行
+
+<details>
+<summary>给开发者</summary>
+
+Python 3.12 + PySide6，识别用 OpenCV、RapidOCR 和 YOLO（ONNX Runtime）。
 
 ```bash
-python UI入口.py                                   # 运行界面
-python 主入口.py                                   # 无界面运行机器人
-python -m pytest -q -p no:cacheprovider -n 6 tests  # 全量测试（需 pytest-xdist）
-bash scripts/静态检查.sh                            # 静态检查（未定义名字、没用的变量、语法错误）
-bash 发布Mac.sh rcNNN                              # 一键发版：静态检查→测试→提交推送→打包→备份旧版→安装→自检
-bash 发布Mac.sh --回滚 [rcNNN]                     # 回滚到备份的旧版
+pip install -r requirements.txt
+python UI入口.py                                     # 打开界面
+python -m pytest -q -p no:cacheprovider -n 6 tests   # 全量测试（需要 pytest、pytest-xdist）
+bash scripts/静态检查.sh
+bash 发布Mac.sh rcNNN                                # 测试 → 推送 → 打包 → 安装 → 自检 → 上架
 ```
 
-实测、ADB 端口、数据库位置等约定见 [待办路线图](docs/待办路线图.md) 的「工作约定」。
+- [核心架构](docs/核心文档/核心架构.md) · [任务开发](docs/开发指南/02-开发第一个任务.md) · [待办路线图](docs/待办路线图.md)
+- 请不要提交本地数据库、日志和带玩家名字的截图。
 
-请勿把本地数据库、日志、虚拟环境或构建缓存提交到仓库。
+</details>
+
+## 📄 许可
+
+[MIT 许可附加免责条款](LICENSE)。《部落冲突》及相关商标属于 Supercell Oy，本项目与 Supercell 没有关联，也未获其认可。

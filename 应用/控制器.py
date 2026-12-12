@@ -182,6 +182,39 @@ class 应用控制器:
         if self._实例 is not None:
             self._实例.暂停()
 
+    # ---------------------------------------------------------- 玩家数据识别
+    @property
+    def 识别中(self) -> bool:
+        return getattr(self._实例, "识别中", False) is True
+
+    def 识别玩家数据(self) -> str:
+        """“开始识别”按钮：停着就单独读一次；正在打就等这场打完读。返回给用户看的一句话。"""
+        实例 = self._实例
+        if 实例 is None:
+            return "控制台还没准备好，请稍等"
+        if self.识别中:
+            return "已经在识别了，请稍等"
+        if self.状态 == 状态运行中:
+            if 实例.打完就识别():
+                return "好的，这场打完回到村庄就读（约 30 秒），读完接着打"
+            return "现在的任务不在主世界打鱼，请先按“停止”再识别"
+        if self.状态 == 状态暂停中:
+            return "现在是暂停状态，请先按“停止”或“继续”再识别"
+        if self.状态 == 状态停止中 or self._任务线程存活():
+            return "上一轮还在停止，请过几秒再按"
+        if not self._清理锁.acquire(blocking=False):
+            return "正在整理上次的日志，请几秒后再按"
+        try:
+            self._启动代数 += 1
+            self._待清理 = False
+            实例.开始识别玩家数据()
+            self._开始时间 = time.time()
+        except Exception as 异常:
+            return f"没法开始：{异常}"
+        finally:
+            self._清理锁.release()
+        return "正在识别，约 1 分钟，期间不要点模拟器"
+
     def 继续(self) -> None:
         实例 = self._实例
         if 实例 is None:
@@ -218,6 +251,8 @@ class 应用控制器:
         if 状态 != 状态已停止 or self._日志清理中:
             return False
         刚停止 = 上次 in (状态运行中, 状态暂停中, 状态停止中)
+        if 刚停止 and getattr(self._实例, "停止原因", "") == "玩家数据识别结束":
+            return False      # 只是识别了一次：日志留着，别把上次打鱼的备份顶掉
         # 上次因线程超时未退出而没清：线程真正退出后再触发一次。
         补清 = self._待清理 and not self._任务线程存活()
         if 刚停止 or 补清:

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QHBoxLayout, QHeaderView, QListWidget, QListWidgetItem, QPushButton,
@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from 界面.组件 import 卡片, 标签, 横排
-from 模块 import 升级建议, 知识库, 账号档案
+from 模块 import 今日活动, 升级建议, 知识库, 账号档案
 
 _名称角色 = Qt.UserRole + 1
 
@@ -108,21 +108,33 @@ def _时长(秒: float) -> str:
     return f"{天} 天 {时} 小时" if 天 else f"{时} 小时 {分 % 60} 分" if 时 else f"{分} 分钟"
 
 
-class 账号档案页(QWidget):
-    """大本营、建筑、兵种等级和升级剩余时间；数据来自游戏自带的“导出村庄数据”。"""
+class 玩家数据页(QWidget):
+    """像 MAA 的“干员识别”：按“开始识别”才读，平时显示上一次的结果。
+
+    数据来自游戏自带的“导出村庄数据”：大本营、建筑、兵种等级和升级剩余时间。
+    """
 
     列 = ("名称", "等级", "数量", "最高", "状态")
 
-    def __init__(self, 取资源=None, 目录=None):
+    def __init__(self, 取资源=None, 目录=None, 控制器=None):
         super().__init__()
-        self._取资源, self._目录, self._档 = 取资源, 目录, None
+        self._取资源, self._目录, self._档, self._控制器 = 取资源, 目录, None, 控制器
+        self._识别前时间 = None
         外层 = QVBoxLayout(self)
         外层.setContentsMargins(22, 16, 22, 16)
         外层.setSpacing(10)
         self.导入按钮 = QPushButton("从剪贴板导入")
-        self.导入按钮.setToolTip("游戏里：头像 → 设置 → 更多设置 → 数据导出 → 复制，然后点这里")
+        self.导入按钮.setToolTip("不想让程序操作时用：游戏里点 头像 → 设置 → 更多设置 → 数据导出 → 复制，再点这里")
         self.导入按钮.clicked.connect(self._导入)
-        外层.addLayout(横排(标签("账号档案", "卡片标题"), None, self.导入按钮))
+        self.识别按钮 = QPushButton("开始识别")
+        self.识别按钮.setObjectName("主按钮")
+        self.识别按钮.setToolTip("读一次大本营、建筑、兵种、王、装备的等级。停着时约 1 分钟；正在打就等这场打完再读")
+        self.识别按钮.clicked.connect(self._开始识别)
+        self.识别按钮.setVisible(控制器 is not None)
+        外层.addLayout(横排(标签("玩家数据", "卡片标题"), None, self.导入按钮, self.识别按钮))
+        self._识别计时 = QTimer(self)
+        self._识别计时.setInterval(1000)
+        self._识别计时.timeout.connect(self._看进度)
         self.概况 = 标签("", 换行=True)
         外层.addWidget(self.概况)
         self.世界, self.类别 = QComboBox(), QComboBox()
@@ -145,11 +157,33 @@ class 账号档案页(QWidget):
     def showEvent(self, 事件):
         super().showEvent(事件)
         self.刷新()
+        if self._控制器 is not None and self._控制器.识别中:
+            self._识别计时.start()
+        self._看进度()
 
     def 刷新(self):
         self._档 = 账号档案.读取最新(self._目录)
         self._写概况()
         self._换世界()
+
+    def _开始识别(self):
+        self._识别前时间 = self._档.时间 if self._档 else 0
+        self.提示.setText(self._控制器.识别玩家数据())
+        self._看进度()
+        if self._控制器.识别中:
+            self._识别计时.start()
+
+    def _看进度(self):
+        在识别 = self._控制器 is not None and self._控制器.识别中
+        self.识别按钮.setEnabled(not 在识别)
+        self.识别按钮.setText("识别中…" if 在识别 else "开始识别")
+        if 在识别 or not self._识别计时.isActive():
+            return
+        self._识别计时.stop()
+        self.刷新()
+        新 = self._档 is not None and self._档.时间 > (self._识别前时间 or 0)
+        if not 新:
+            self.提示.setText("这次没读到，下面还是上一次的结果。原因看主界面的日志；也可以在游戏里复制后点“从剪贴板导入”。")
 
     def _导入(self):
         try:
@@ -165,12 +199,12 @@ class 账号档案页(QWidget):
     def _写概况(self):
         档 = self._档
         if 档 is None:
-            self.概况.setText("还没有档案。开始主世界打鱼后会自动读（每 6 小时一次），也可以在游戏里复制后点右上角导入。")
+            self.概况.setText("还没有数据。点右上角“开始识别”读一次。")
             self.提示.setText("")
             return
         现在 = time.time()
         空闲, 总数 = 档.工人(现在)
-        行 = [f"{档.大本营} 本（夜世界 {档.夜世界大本营} 本）　工人空闲 {空闲}/{总数}　更新于 "
+        行 = [f"{档.大本营} 本（夜世界 {档.夜世界大本营} 本）　工人空闲 {空闲}/{总数}　识别于 "
               + time.strftime("%m-%d %H:%M", time.localtime(档.时间))]
         资源 = self._取资源() if callable(self._取资源) else None
         if 资源:
@@ -217,6 +251,67 @@ class 账号档案页(QWidget):
                 self.表.setItem(行, 列, QTableWidgetItem(str(值)))
 
 
+class 今日活动页(QWidget):
+    """现在有什么活动、还剩多久、什么快开始，以及程序管不管。"""
+
+    列 = ("活动", "时间", "程序会做吗")
+
+    def __init__(self, 取活动=None, 控制器=None):
+        super().__init__()
+        self._取活动, self._控制器 = 取活动, 控制器
+        外层 = QVBoxLayout(self)
+        外层.setContentsMargins(22, 16, 22, 16)
+        外层.setSpacing(10)
+        外层.addWidget(标签("今日活动", "卡片标题"))
+        self.表 = QTableWidget(0, len(self.列))
+        self.表.setHorizontalHeaderLabels(self.列)
+        self.表.verticalHeader().setVisible(False)
+        self.表.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.表.setSelectionMode(QTableWidget.NoSelection)
+        头 = self.表.horizontalHeader()
+        头.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        头.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        头.setSectionResizeMode(2, QHeaderView.Stretch)
+        外层.addWidget(self.表, 1)
+        self.固定 = 标签("", "次要", 换行=True)
+        外层.addWidget(self.固定)
+        self.提示 = 标签("", "弱", 换行=True)
+        外层.addWidget(self.提示)
+
+    def showEvent(self, 事件):
+        super().showEvent(事件)
+        self.刷新()
+
+    def 刷新(self, 现在: float | None = None):
+        现在 = time.time() if 现在 is None else 现在
+        进行中, 快开始 = self._取活动() if callable(self._取活动) else ([], [])
+        try:
+            设置 = self._控制器.数据库.获取设置()
+        except Exception:
+            设置 = None
+        行们 = []
+        for 项 in 进行中:
+            if 项.主要:
+                行们.append((项.名称, f"进行中，剩 {今日活动.时长(项.结束 - 现在)}" if 项.结束 else "进行中",
+                           今日活动.程序会做(项.名称, 设置)))
+        for 项 in 快开始:
+            行们.append((项.名称, f"{项.开始文字(现在)} 开始", 今日活动.程序会做(项.名称, 设置)))
+        for 项 in 进行中:
+            if not 项.主要:
+                行们.append((项.名称, f"剩 {今日活动.时长(项.结束 - 现在)}", "皮肤或公告，不用管"))
+        self.表.setRowCount(len(行们))
+        for 行, 值们 in enumerate(行们):
+            for 列, 值 in enumerate(值们):
+                self.表.setItem(行, 列, QTableWidgetItem(值))
+        铸造中 = any("铸造" in 项.名称 for 项 in 进行中)
+        self.固定.setText("固定刷新\n" + "\n".join("· " + 文 for 文 in 今日活动.固定刷新(现在, 铸造中)))
+        self.提示.setText(
+            "活动名称和剩余时间来自游戏里的“活动”页，程序每天看一次。"
+            if any(项.来源 == "游戏" and 项.结束 for 项 in 进行中)
+            else "还没读过游戏里的“活动”页，先用随程序带的日历，可能不全。打完第一场后会自动读一次，或到“玩家数据”点“开始识别”。"
+        )
+
+
 class 新手号页(QWidget):
     """新手号托管的入口。功能还没做完，只说明规则和进度，不放能点的开关。"""
 
@@ -245,7 +340,7 @@ class 新手号页(QWidget):
 
 
 class 小工具窗口(QDialog):
-    def __init__(self, 父=None, 取资源=None):
+    def __init__(self, 父=None, 取资源=None, 控制器=None, 取活动=None):
         super().__init__(父)
         self.setWindowTitle("小工具")
         self.setObjectName("根")
@@ -265,9 +360,12 @@ class 小工具窗口(QDialog):
         横.addWidget(侧栏)
         self.栈 = QStackedWidget()
         横.addWidget(self.栈, 1)
-        self.页面 = {"账号档案": 账号档案页(取资源), "兵种搭配": 兵种搭配页(), "新手号": 新手号页()}
+        self.页面 = {"玩家数据": 玩家数据页(取资源, 控制器=控制器), "今日活动": 今日活动页(取活动, 控制器), "兵种搭配": 兵种搭配页(), "新手号": 新手号页()}
         for 名称, 页 in self.页面.items():
             self.导航.addItem(名称)
             self.栈.addWidget(页)
         self.导航.currentRowChanged.connect(self.栈.setCurrentIndex)
         self.导航.setCurrentRow(0)
+
+    def 切到(self, 页名: str) -> None:
+        self.导航.setCurrentRow(list(self.页面).index(页名))

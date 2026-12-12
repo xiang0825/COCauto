@@ -114,9 +114,36 @@ def 运行自检(报告路径: str) -> int:
         except 官方API.官方API错误 as 异常:
             return str(异常)
 
-    记("官方 API", 官方API连通)
+    # 自动打包的机器上没有模拟器，也不该去连外部服务：只验证程序本身能跑。
+    无设备 = os.environ.get("COC_SELFTEST_NO_DEVICE") == "1"
+    if 无设备:
+        def 界面():
+            os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+            from PySide6.QtWidgets import QApplication
+            from 界面.小工具 import 小工具窗口
+            应用 = QApplication.instance() or QApplication([])
+            窗口 = 小工具窗口()
+            窗口.show()
+            应用.processEvents()
+            return f"{len(窗口.页面)} 个小工具页"
 
-    检测结果 = 记("模拟器一键检测", lambda: _检测())
+        记("界面", 界面)
+
+        def 随包资源():
+            from pathlib import Path
+            from 任务流程.日常 import 每日领取
+            from 模块 import 账号档案
+            缺 = [名 for 名 in 每日领取.入口阈值 if not (每日领取.图片库 / "主页入口" / f"{名}.png").is_file()]
+            缺 += [名 for 名 in ("大本营", "防空火箭") if not list((Path(每日领取.图片库) / 名).glob("*.png"))]
+            if 缺 or not 账号档案.编号表():
+                raise FileNotFoundError(f"缺少随包资源：{缺 or '游戏编号.json'}")
+            return f"游戏编号 {len(账号档案.编号表())} 项"
+
+        记("随包资源", 随包资源)
+    else:
+        记("官方 API", 官方API连通)
+
+    检测结果 = None if 无设备 else 记("模拟器一键检测", lambda: _检测())
     if 检测结果 and 检测结果[0]:
         adb路径, 序列号 = 检测结果
 

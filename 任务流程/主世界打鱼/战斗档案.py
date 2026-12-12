@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from 工具包.运行路径 import 可写数据根目录
+from 工具包.运行路径 import 打包版数据根目录
 
 文件名 = "战斗档案.jsonl"
 截图目录名 = "对手基地"
@@ -29,7 +29,7 @@ def 档案目录() -> Path | None:
     指定 = os.environ.get("COC_BATTLE_ARCHIVE_DIR")
     if 指定:
         return Path(指定)
-    根 = 可写数据根目录()
+    根 = 打包版数据根目录()
     return 根 / "数据集" / "战斗档案" if 根 is not None else None
 
 

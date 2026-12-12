@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
-# 一键发版（Mac）：升版本 → 全量测试 → 提交并推送 → 打包 → 备份旧版 → 安装 → 自检。
+# 一键发版：升版本 → 全量测试 → 提交并推送 → 打包 → 备份旧版 → 安装 → 自检
+#           → GitHub Release 同时放 macOS 的 app 和 Windows 的 exe。
 #
-# 用法：bash 发布Mac.sh rc195 [--不推送] [--跳过测试]
+# 用法：bash 发布Mac.sh rc195 [--不推送] [--跳过测试] [--不上架]
+#   - Windows：总是附上一键启动文件 COCauto-Windows.cmd。启用了自动打包
+#     （存在 .github/workflows/windows.yml）时，还会等 GitHub 打好 Windows 压缩包，约 15~30 分钟。
+#     该有的文件都齐了才公开；缺一个就一直是草稿，别人看不到。
+#   - 等待途中断了没关系，之后补一句：bash 发布Mac.sh --完成上架 rc195
+#   - 更新说明可用 COC_RELEASE_NOTES 指定一个文本文件；不写就用提交说明。
 #   - 工作区里尚未提交的改动会和版本号一起提交（提交说明可用 COC_RELEASE_MSG 指定）。
 #   - 旧版 /Applications/COCauto.app 备份到 ~/Library/Application Support/COCauto/回滚/，只保留最近 3 个。
 #   - COCauto 正在运行时拒绝替换（避免用户跑着的旧进程和新文件混用）。
@@ -43,6 +49,67 @@ self_check() {
     grep -q "全部通过" "${REPORT}" 2>/dev/null || die "自检未全部通过，报告：${REPORT}"
 }
 
+# ------------------------------------------------------------ 上架到 GitHub Release
+release_tag() { git tag --list "v*-$1" --sort=-creatordate | head -1; }
+
+windows_ci() { [[ -f "${REPO_ROOT}/.github/workflows/windows.yml" ]]; }
+
+release_notes() {
+    if [[ -n "${COC_RELEASE_NOTES:-}" ]]; then cat "${COC_RELEASE_NOTES}"; else git log -1 --format='%s'; fi
+    cat <<'NOTES'
+
+### 📥 下载哪个
+
+| 系统 | 文件 | 怎么装 |
+|---|---|---|
+| 🍎 macOS（Apple 芯片） | `COCauto-macOS-….zip` | 解压，把 `COCauto.app` 拖进「应用程序」。第一次打开若提示无法验证开发者，到「系统设置 → 隐私与安全性」点「仍要打开」 |
+| 🪟 Windows 10 / 11（测试中） | `COCauto-Windows.cmd` | 双击，自动装好最新版并在桌面放图标；没有现成的包时会在你的电脑上打一个 exe（约 10～20 分钟） |
+
+macOS 版每次都在 BlueStacks 上实打过再发布。Windows 版还没有在真实电脑上完整实测，遇到问题请到 Issues 反馈。
+
+> 自动化操作违反游戏服务条款，账号有被封的风险，请自行承担。
+NOTES
+}
+
+# 草稿里两个系统的包都齐了才公开。返回 1 = 还没齐。
+finish_release() {
+    local TAG="$1" NAMES
+    NAMES="$(gh release view "${TAG}" --json assets --jq '.assets[] | select(.size > 0) | .name')"
+    local WANT WANTS=("COCauto-macOS-.*\.zip" "COCauto-macOS-.*\.zip\.sha256" "COCauto-Windows\.cmd")
+    if windows_ci; then WANTS+=("COCauto-Windows-.*\.zip" "COCauto-Windows-.*\.zip\.sha256"); fi
+    for WANT in "${WANTS[@]}"; do
+        grep -Eq "^${WANT}$" <<<"${NAMES}" || { echo "还缺：${WANT}"; return 1; }
+    done
+    gh release edit "${TAG}" --draft=false --latest >/dev/null || { echo "公开失败，仍是草稿"; return 1; }
+    echo "已公开：$(gh release view "${TAG}" --json url --jq .url)"
+}
+
+wait_windows() {
+    local TAG="$1" RUN="" I
+    for I in $(seq 1 30); do
+        RUN="$(gh run list --workflow windows.yml --branch "${TAG}" --limit 1 --json databaseId --jq '.[0].databaseId // empty' 2>/dev/null || true)"
+        [[ -n "${RUN}" ]] && break
+        sleep 5
+    done
+    [[ -n "${RUN}" ]] || die "没看到 Windows 打包任务启动；Release 仍是草稿。检查 .github/workflows/windows.yml 是否已推送"
+    echo "Windows 打包中：$(gh run view "${RUN}" --json url --jq .url)"
+    gh run watch "${RUN}" --exit-status --interval 20 >/dev/null 2>&1 \
+        || die "Windows 打包失败，Release 仍是草稿（别人看不到）。看原因：gh run view ${RUN} --log-failed；修好后重跑，再执行 bash 发布Mac.sh --完成上架 ${VER:-rcNNN}"
+}
+
+if [[ "${1:-}" == "--完成上架" ]]; then
+    cd "${REPO_ROOT}"
+    VER="${2:-}"
+    [[ "${VER}" =~ ^rc[0-9]+$ ]] || die "用法：bash 发布Mac.sh --完成上架 rcNNN"
+    TAG="$(release_tag "${VER}")"
+    [[ -n "${TAG}" ]] || die "找不到 ${VER} 的标签"
+    finish_release "${TAG}" && exit 0
+    windows_ci || die "包还没齐（见上面），补传后再执行一次"
+    wait_windows "${TAG}"
+    finish_release "${TAG}" || die "Windows 任务结束了，但包还没齐"
+    exit 0
+fi
+
 # ------------------------------------------------------------ 回滚
 if [[ "${1:-}" == "--回滚" ]]; then
     app_running && die "COCauto 正在运行，请先退出再回滚"
@@ -61,10 +128,11 @@ fi
 VER="${1:-}"
 [[ "${VER}" =~ ^rc[0-9]+$ ]] || die "用法：bash 发布Mac.sh rcNNN [--不推送] [--跳过测试]"
 shift
-DO_PUSH=1; DO_TEST=1
+DO_PUSH=1; DO_TEST=1; DO_RELEASE=1
 for ARG in "$@"; do
     case "${ARG}" in
-        --不推送) DO_PUSH=0 ;;
+        --不推送) DO_PUSH=0; DO_RELEASE=0 ;;
+        --不上架) DO_RELEASE=0 ;;
         --跳过测试) DO_TEST=0 ;;
         *) die "未知参数：${ARG}" ;;
     esac
@@ -74,6 +142,10 @@ done
 [[ -x "${PYTHON}" ]] || die "找不到 Python：${PYTHON}"
 cd "${REPO_ROOT}"
 app_running && die "COCauto 正在运行，请先退出（替换运行中的 App 会让旧进程读到新文件）"
+if [[ ${DO_RELEASE} -eq 1 ]]; then
+    gh auth status >/dev/null 2>&1 || die "GitHub 还没登录（gh auth login），或加 --不上架 只装本机"
+    [[ -z "$(release_tag "${VER}")" ]] || die "${VER} 已经有标签了，换一个版本号"
+fi
 
 if [[ ${DO_TEST} -eq 1 ]]; then
     step "静态检查"
@@ -116,4 +188,27 @@ ditto "${BUILD_ROOT}/dist/COCauto.app" "${APP}"
 step "自检"
 self_check
 echo
-echo "发布完成：$(installed_ver)（$(git rev-parse --short HEAD)）。回滚：bash 发布Mac.sh --回滚"
+echo "本机安装完成：$(installed_ver)（$(git rev-parse --short HEAD)）。回滚：bash 发布Mac.sh --回滚"
+
+if [[ ${DO_RELEASE} -eq 1 ]]; then
+    step "上架 GitHub Release（macOS + Windows）"
+    DAY="$(date +%Y-%m-%d)"
+    TAG="v${DAY//-/.}-${VER}"
+    ZIP="COCauto-macOS-${DAY}-${VER}.zip"
+    git tag -a "${TAG}" -m "COCauto ${TAG}"
+    release_notes > "${BUILD_ROOT}/release_notes.md"
+    # 先推标签让 Windows 那边开工，再建草稿；草稿几秒就好，Windows 打包要十几分钟。
+    git push -q origin "${TAG}"
+    gh release create "${TAG}" --draft --verify-tag --title "COCauto ${TAG}" --notes-file "${BUILD_ROOT}/release_notes.md" >/dev/null
+    (
+        cd "${BUILD_ROOT}"
+        rm -f "${ZIP}" "${ZIP}.sha256"
+        # 用刚打好的包，不用 /Applications 里的：后者一启动就可能被系统加上标记。
+        ditto -c -k --sequesterRsrc --keepParent dist/COCauto.app "${ZIP}"
+        shasum -a 256 "${ZIP}" > "${ZIP}.sha256"
+        gh release upload "${TAG}" "${ZIP}" "${ZIP}.sha256" "${REPO_ROOT}/COCauto-Windows.cmd" --clobber -R xiang0825/COCauto
+    )
+    echo "macOS 包和 Windows 一键启动文件已传到草稿：${ZIP}"
+    if windows_ci; then wait_windows "${TAG}"; fi
+    finish_release "${TAG}" || die "文件还没齐；补好后执行 bash 发布Mac.sh --完成上架 ${VER}"
+fi

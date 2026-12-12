@@ -1,0 +1,145 @@
+# 在 GitHub 的 Windows 机器上打包 部落冲突.exe（Mac 上打不了 Windows 包）。
+#
+# **还没启用**：放在这里 GitHub 不会运行它。启用要把它放到 .github/workflows/windows.yml，
+# 推送那个文件需要 GitHub 登录带 workflow 权限（gh auth refresh -h github.com -s workflow）。
+#
+# - 推送 v*-rc* 标签（由 发布Mac.sh 完成）：测试 → 打包 → 校验 → 自检 → 传到同名 Release。
+# - 推送 ci/** 分支或手动运行：只验证能打包，产物留在本次运行里，不发布。
+name: Windows 打包
+
+on:
+  push:
+    tags: ["v*-rc*"]
+    branches: ["ci/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    outputs:
+      name: ${{ steps.pack.outputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: 安装依赖
+        run: |
+          python -m pip install -r requirements.txt pytest==9.2.0 pytest-xdist==3.9.0
+
+      - name: 全量测试
+        run: python -m pytest -q -p no:cacheprovider -n 4 tests
+
+      - name: 打包
+        run: |
+          $before = Get-Content 版本号.txt -Raw
+          python -m PyInstaller --noconfirm --clean 自动脚本.spec
+          if ($LASTEXITCODE -ne 0) { throw "PyInstaller 失败" }
+          if ((Get-Content 版本号.txt -Raw) -ne $before) { throw "打包过程改动了版本号" }
+
+      - name: 校验包内代码和资源
+        run: python scripts/verify_packaged_modules.py dist/部落冲突/部落冲突.exe
+
+      - name: 启动 exe 自检
+        env:
+          COC_SELFTEST_NO_DEVICE: "1"
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP "selftest.txt"
+          $exe = (Resolve-Path dist/部落冲突/部落冲突.exe).Path
+          $p = Start-Process -FilePath $exe -ArgumentList "--自检", $report -PassThru
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "自检 3 分钟没结束" }
+          Get-Content $report -Encoding utf8
+          if ($p.ExitCode -ne 0) { throw "自检未通过" }
+          Write-Host "--- 正常打开界面 25 秒"
+          $g = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 25
+          if ($g.HasExited) { throw "界面打开后自己退出了，退出码 $($g.ExitCode)" }
+          Stop-Process -Id $g.Id -Force
+          Start-Sleep -Seconds 2
+          # 试运行产生的数据库、日志不能进发布包
+          Get-ChildItem dist/部落冲突 | Where-Object { $_.Name -notin "部落冲突.exe", "_internal" } |
+            ForEach-Object { Write-Host "清掉试运行产物：$($_.Name)"; Remove-Item $_.FullName -Recurse -Force }
+
+      - name: 压缩
+        id: pack
+        run: |
+          $ver = (Get-Content 版本号.txt -Raw).Trim()
+          $date = if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -match '^v(\d{4})\.(\d{2})\.(\d{2})-') { "$($Matches[1])-$($Matches[2])-$($Matches[3])" } else { Get-Date -Format "yyyy-MM-dd" }
+          $name = "COCauto-Windows-$date-$ver.zip"
+          Push-Location dist
+          7z a -tzip -mx=7 -mcu=on "../$name" 部落冲突 | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw "压缩失败" }
+          Pop-Location
+          $hash = (Get-FileHash $name -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name" | Out-File "$name.sha256" -Encoding ascii
+          Write-Host "$name  $([math]::Round((Get-Item $name).Length/1MB)) MB  $hash"
+          "name=$name" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            COCauto-Windows-*.zip
+            COCauto-Windows-*.zip.sha256
+          compression-level: 0
+          retention-days: 7
+
+  launcher:
+    # 真的在干净的 Windows 上双击一次 COCauto-Windows.cmd：下载、（必要时）打包、自检、打开。
+    if: github.ref_type != 'tag'
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: 运行一键启动
+        shell: pwsh
+        env:
+          COC_NO_PAUSE: "1"
+        run: |
+          # 放到带中文和空格的路径，用系统自带的 cmd + PowerShell 5.1 跑
+          $d = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP "下载 文件夹")
+          Copy-Item COCauto-Windows.cmd $d
+          cmd /c "`"$d\COCauto-Windows.cmd`""
+          if ($LASTEXITCODE -ne 0) { throw "一键启动失败" }
+          Start-Sleep -Seconds 25
+          $root = Join-Path $env:LOCALAPPDATA "COCauto"
+          $p = Get-Process -Name 部落冲突 -ErrorAction SilentlyContinue | Where-Object Path -eq (Join-Path $root "部落冲突.exe")
+          if (-not $p) { throw "程序没有开着" }
+          $lnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "COCauto.lnk"
+          if (-not (Test-Path $lnk)) { throw "桌面没有图标" }
+          if (Test-Path (Join-Path $root "build")) { throw "临时文件没清掉" }
+          Get-Content (Join-Path $root "_internal/版本号.txt") -Encoding utf8
+          Stop-Process -Id $p.Id -Force
+
+  release:
+    # 写权限只给这一步；打包那台机器只有读权限。
+    if: github.ref_type == 'tag'
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+      - name: 传到 Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum -c ./*.sha256
+          gh release upload "$GITHUB_REF_NAME" COCauto-Windows-*.zip COCauto-Windows-*.zip.sha256 --clobber
