@@ -1,0 +1,273 @@
+"""小工具窗口：和主功能分开的次要功能（类似 MAA 的“小工具”页）。
+
+主界面只管大号的日常托管；新手号、资料查询这类都放这里，不进主任务列表，
+也不读写大号的设置。
+"""
+from __future__ import annotations
+
+import time
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import (
+    QComboBox, QDialog, QHBoxLayout, QHeaderView, QListWidget, QListWidgetItem, QPushButton,
+    QScrollArea, QFrame, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+)
+
+from 界面.组件 import 卡片, 标签, 横排
+from 模块 import 升级建议, 知识库, 账号档案
+
+_名称角色 = Qt.UserRole + 1
+
+
+def _滚动页() -> tuple[QScrollArea, QVBoxLayout]:
+    滚动 = QScrollArea()
+    滚动.setWidgetResizable(True)
+    滚动.setFrameShape(QFrame.NoFrame)
+    滚动.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    内容 = QWidget()
+    布局 = QVBoxLayout(内容)
+    布局.setContentsMargins(22, 16, 22, 16)
+    布局.setSpacing(12)
+    滚动.setWidget(内容)
+    return 滚动, 布局
+
+
+def _清单文字(单位数: dict[str, int]) -> str:
+    return "、".join(f"{名} ×{数}" for 名, 数 in 单位数.items()) or "无"
+
+
+class 兵种搭配页(QWidget):
+    """选大本营等级，看推荐阵容；点任意单位看怎么用。只查资料，不改配兵。"""
+
+    def __init__(self):
+        super().__init__()
+        外层 = QVBoxLayout(self)
+        外层.setContentsMargins(22, 16, 22, 16)
+        外层.setSpacing(10)
+        self.等级 = QComboBox()
+        for 等级 in range(2, 知识库.最高大本营 + 1):
+            self.等级.addItem(f"{等级} 本", 等级)
+        外层.addWidget(标签("兵种搭配", "卡片标题"))
+        外层.addLayout(横排(标签("大本营", "次要"), self.等级, None))
+        self.推荐 = 标签("", 换行=True)
+        外层.addWidget(self.推荐)
+        分栏 = QSplitter(Qt.Horizontal)
+        self.列表 = QListWidget()
+        self.说明 = 标签("", 换行=True)
+        self.说明.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        self.说明.setContentsMargins(12, 4, 4, 4)
+        分栏.addWidget(self.列表)
+        分栏.addWidget(self.说明)
+        分栏.setStretchFactor(0, 1)
+        分栏.setStretchFactor(1, 2)
+        外层.addWidget(分栏, 1)
+        外层.addWidget(标签("资料来自第三方攻略，只供查看，不会改动配兵。", "弱", 换行=True))
+        self.等级.currentIndexChanged.connect(self._刷新)
+        self.列表.currentItemChanged.connect(self._显示用法)
+        self.等级.setCurrentIndex(self.等级.count() - 1)
+        self._刷新()
+
+    def _刷新(self, *_):
+        等级 = int(self.等级.currentData())
+        阵容 = 知识库.推荐阵容(等级)
+        行 = [
+            f"推荐阵容：{阵容.名称}（人口 {知识库.人口合计(阵容.兵种)}/{知识库.军营容量[阵容.大本营]}）",
+            f"兵种：{_清单文字(阵容.兵种)}",
+            f"法术：{_清单文字(阵容.法术)}",
+        ]
+        if 阵容.攻城:
+            行.append(f"攻城器械：{阵容.攻城}")
+        行.append("打法：" + " → ".join(阵容.步骤))
+        self.推荐.setText("\n".join(行))
+        self.列表.clear()
+        for 项 in 知识库.已解锁(等级):
+            条目 = QListWidgetItem(f"{项.种类}　{项.名称}")
+            条目.setData(_名称角色, 项.名称)
+            self.列表.addItem(条目)
+        self.列表.setCurrentRow(0)
+
+    def _显示用法(self, 条目, *_):
+        if 条目 is None:
+            self.说明.setText("")
+            return
+        名称 = 条目.data(_名称角色)
+        行 = [知识库.怎么用(名称)]
+        装备 = 知识库.推荐装备(名称, 大本营=int(self.等级.currentData()))
+        if 装备:
+            行.append("普通装备搭配：" + " + ".join(装备))
+        战宠 = [宠.名称 for 宠 in 知识库.战宠 if 名称 in 宠.适合]
+        if 战宠:
+            行.append("适合的战宠（14 本起）：" + "、".join(战宠))
+        self.说明.setText("\n\n".join(行))
+
+
+def _时长(秒: float) -> str:
+    分 = max(0, int(秒 // 60))
+    天, 时 = 分 // 1440, 分 % 1440 // 60
+    return f"{天} 天 {时} 小时" if 天 else f"{时} 小时 {分 % 60} 分" if 时 else f"{分} 分钟"
+
+
+class 账号档案页(QWidget):
+    """大本营、建筑、兵种等级和升级剩余时间；数据来自游戏自带的“导出村庄数据”。"""
+
+    列 = ("名称", "等级", "数量", "最高", "状态")
+
+    def __init__(self, 取资源=None, 目录=None):
+        super().__init__()
+        self._取资源, self._目录, self._档 = 取资源, 目录, None
+        外层 = QVBoxLayout(self)
+        外层.setContentsMargins(22, 16, 22, 16)
+        外层.setSpacing(10)
+        self.导入按钮 = QPushButton("从剪贴板导入")
+        self.导入按钮.setToolTip("游戏里：头像 → 设置 → 更多设置 → 数据导出 → 复制，然后点这里")
+        self.导入按钮.clicked.connect(self._导入)
+        外层.addLayout(横排(标签("账号档案", "卡片标题"), None, self.导入按钮))
+        self.概况 = 标签("", 换行=True)
+        外层.addWidget(self.概况)
+        self.世界, self.类别 = QComboBox(), QComboBox()
+        self.世界.addItems(["主世界", "夜世界"])
+        self.进度 = 标签("", "次要")
+        外层.addLayout(横排(self.世界, self.类别, self.进度, None))
+        self.表 = QTableWidget(0, len(self.列))
+        self.表.setHorizontalHeaderLabels(self.列)
+        self.表.verticalHeader().setVisible(False)
+        self.表.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.表.setSelectionMode(QTableWidget.NoSelection)
+        self.表.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.表.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        外层.addWidget(self.表, 1)
+        self.提示 = 标签("", "弱", 换行=True)
+        外层.addWidget(self.提示)
+        self.世界.currentIndexChanged.connect(self._换世界)
+        self.类别.currentIndexChanged.connect(self._填表)
+
+    def showEvent(self, 事件):
+        super().showEvent(事件)
+        self.刷新()
+
+    def 刷新(self):
+        self._档 = 账号档案.读取最新(self._目录)
+        self._写概况()
+        self._换世界()
+
+    def _导入(self):
+        try:
+            账号档案.保存(QGuiApplication.clipboard().text(), self._目录)
+        except 账号档案.导出格式错误:
+            self.提示.setText("剪贴板里不是村庄数据。请在游戏里点：头像 → 设置 → 更多设置 → 数据导出 → 复制。")
+            return
+        except OSError as 异常:
+            self.提示.setText(f"保存失败：{异常}")
+            return
+        self.刷新()
+
+    def _写概况(self):
+        档 = self._档
+        if 档 is None:
+            self.概况.setText("还没有档案。开始主世界打鱼后会自动读（每 6 小时一次），也可以在游戏里复制后点右上角导入。")
+            self.提示.setText("")
+            return
+        现在 = time.time()
+        空闲, 总数 = 档.工人(现在)
+        行 = [f"{档.大本营} 本（夜世界 {档.夜世界大本营} 本）　工人空闲 {空闲}/{总数}　更新于 "
+              + time.strftime("%m-%d %H:%M", time.localtime(档.时间))]
+        资源 = self._取资源() if callable(self._取资源) else None
+        if 资源:
+            行.append("　".join(f"{名} {int(资源[名]):,}" for 名 in ("金币", "圣水", "黑油") if 资源.get(名) is not None))
+        行.append("可用的王：" + ("、".join(f"{项.名称} {项.等级} 级" for 项 in 档.可用英雄(现在)) or "都在升级"))
+        升级中 = 档.升级中(现在)
+        if 升级中:
+            行.append("最快完成：" + "；".join(
+                f"{项.名称}（还要 {_时长(项.完成时间 - 现在)}）" for 项 in 升级中[:3]))
+        提醒 = 账号档案.空闲提醒(档, 现在)
+        if 提醒:
+            行.append("现在空着：" + "、".join(提醒))
+        行 += [f"建议　{文}" for 文 in 升级建议.现在可以做(档, 现在=现在)]
+        旧 = 账号档案.读取上一天(档, self._目录)
+        变化 = 账号档案.变化(旧, 档) if 旧 else []
+        if 变化:
+            行.append(f"比 {time.strftime('%m-%d', time.localtime(旧.时间))} 多了：" + "、".join(变化[:8]))
+        self.概况.setText("\n".join(行))
+        self.提示.setText("“最高”按已收录的资料计算，游戏更新后可能偏低。"
+                        + (f"有 {len(档.未收录)} 种新内容还没有中文名。" if 档.未收录 else ""))
+
+    def _换世界(self, *_):
+        世界, 原类 = self.世界.currentText(), self.类别.currentText()
+        self.类别.blockSignals(True)
+        self.类别.clear()
+        if self._档:
+            self.类别.addItems([类 for 类 in 账号档案.类别顺序 if self._档.某类(类, 世界)])
+            self.类别.setCurrentIndex(max(0, self.类别.findText(原类)))
+        self.类别.blockSignals(False)
+        self._填表()
+
+    def _填表(self, *_):
+        档, 世界, 类 = self._档, self.世界.currentText(), self.类别.currentText()
+        项们 = sorted(档.某类(类, 世界), key=lambda 项: (-项.还差, 项.名称)) if 档 and 类 else []
+        进度 = 档.进度(类, 世界) if 项们 else None
+        self.进度.setText(f"完成 {进度:.0%}" if 进度 is not None else "")
+        现在 = time.time()
+        self.表.setRowCount(len(项们))
+        for 行, 项 in enumerate(项们):
+            升级中 = (项.完成时间 or 0) > 现在
+            状态 = (f"升级中，还要 {_时长(项.完成时间 - 现在)}" if 升级中 else "资料未收录" if 项.上限 is None
+                    else "已到资料上限" if not 项.还差 else f"还差 {项.还差} 级")
+            for 列, 值 in enumerate((项.名称, 项.等级, 项.数量, 项.上限 or "—", 状态)):
+                self.表.setItem(行, 列, QTableWidgetItem(str(值)))
+
+
+class 新手号页(QWidget):
+    """新手号托管的入口。功能还没做完，只说明规则和进度，不放能点的开关。"""
+
+    def __init__(self):
+        super().__init__()
+        外层 = QVBoxLayout(self)
+        外层.setContentsMargins(0, 0, 0, 0)
+        滚动, 布局 = _滚动页()
+        外层.addWidget(滚动)
+        布局.addWidget(标签("新手号托管", "卡片标题"))
+        布局.addWidget(标签("准备中，还不能使用", "次要"))
+        规则 = 卡片("做好以后是这样")
+        for 文 in (
+            "从新手教程开始，建造、升级、研究、打仗全部由程序自己决定。",
+            "工人和游戏里送的宝石都可以用；任何要花真钱的按钮一律不点。",
+            "和主界面的大号完全分开：单独的模拟器、单独的设置和记录。大号的规则不变。",
+        ):
+            规则.布局.addWidget(标签("· " + 文, 换行=True))
+        布局.addWidget(规则)
+        提醒 = 卡片("注意")
+        提醒.布局.addWidget(标签(
+            "自动游玩违反游戏服务条款，账号有被封的风险。请用和大号没有关联的账号。", 换行=True
+        ))
+        布局.addWidget(提醒)
+        布局.addStretch(1)
+
+
+class 小工具窗口(QDialog):
+    def __init__(self, 父=None, 取资源=None):
+        super().__init__(父)
+        self.setWindowTitle("小工具")
+        self.setObjectName("根")
+        self.setMinimumSize(680, 460)
+        self.resize(820, 580)
+        横 = QHBoxLayout(self)
+        横.setContentsMargins(0, 0, 0, 0)
+        横.setSpacing(0)
+        侧栏 = QWidget()
+        侧栏.setObjectName("侧栏")
+        侧栏.setFixedWidth(140)
+        侧布局 = QVBoxLayout(侧栏)
+        侧布局.setContentsMargins(10, 14, 10, 12)
+        self.导航 = QListWidget()
+        self.导航.setObjectName("设置导航")
+        侧布局.addWidget(self.导航)
+        横.addWidget(侧栏)
+        self.栈 = QStackedWidget()
+        横.addWidget(self.栈, 1)
+        self.页面 = {"账号档案": 账号档案页(取资源), "兵种搭配": 兵种搭配页(), "新手号": 新手号页()}
+        for 名称, 页 in self.页面.items():
+            self.导航.addItem(名称)
+            self.栈.addWidget(页)
+        self.导航.currentRowChanged.connect(self.栈.setCurrentIndex)
+        self.导航.setCurrentRow(0)

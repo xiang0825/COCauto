@@ -119,8 +119,10 @@ class 主窗口(QMainWindow):
         self._关闭中 = False
         self._提醒已读至 = time.time() - 提醒有效秒
         self._当前提醒 = None
+        self._空闲文字, self._空闲已读, self._空闲下次计算 = "", "", 0.0
         self._战报窗 = None
         self._方案窗 = None
+        self._工具窗 = None
         self._图标状态 = None
 
         数据库 = 控制器.数据库
@@ -185,8 +187,8 @@ class 主窗口(QMainWindow):
         顶栏 = QWidget()
         顶栏.setObjectName("顶栏")
         布局 = QHBoxLayout(顶栏)
-        布局.setContentsMargins(14, 10, 14, 10)
-        布局.setSpacing(10)
+        布局.setContentsMargins(12, 10, 12, 10)
+        布局.setSpacing(7)
         from 界面.高级主题 import 呼吸状态指示灯
 
         self.指示灯 = 呼吸状态指示灯("待机", 12)
@@ -215,9 +217,13 @@ class 主窗口(QMainWindow):
         self.方案按钮 = QPushButton("方案")
         self.方案按钮.setToolTip("配置方案：一键切换、差异预览、撤销、导入导出")
         self.方案按钮.clicked.connect(self.打开方案)
+        self.工具按钮 = QPushButton("工具")
+        self.工具按钮.setObjectName("链接")  # 次要功能：不画边框，800 宽时也不挤掉“F1 开始”
+        self.工具按钮.setToolTip("小工具：账号档案、兵种搭配资料、新手号（和主功能分开）")
+        self.工具按钮.clicked.connect(self.打开小工具)
         self.设置按钮 = QPushButton("高级设置")
         self.设置按钮.clicked.connect(lambda: self.打开高级设置())
-        for 按钮 in (self.主按钮, self.停止按钮, self.战报按钮, self.方案按钮, self.设置按钮):
+        for 按钮 in (self.主按钮, self.停止按钮, self.战报按钮, self.方案按钮, self.工具按钮, self.设置按钮):
             按钮.setCursor(Qt.PointingHandCursor)
             布局.addWidget(按钮, 0, Qt.AlignVCenter)
         return 顶栏
@@ -325,6 +331,22 @@ class 主窗口(QMainWindow):
         self._高级设置.raise_()
         self._高级设置.activateWindow()
 
+    def 打开小工具(self):
+        from 界面.小工具 import 小工具窗口
+
+        if self._工具窗 is None:
+            self._工具窗 = 小工具窗口(self, self._最近资源)
+        self._工具窗.show()
+        self._工具窗.raise_()
+        self._工具窗.activateWindow()
+
+    def _最近资源(self) -> dict:
+        """程序最近一次读到的主世界金币、圣水、黑油。"""
+        try:
+            return dict((self.控制器.数据库.获取最新完整状态().状态数据 or {}).get("家乡资源") or {})
+        except Exception:
+            return {}
+
     def 打开战报(self):
         from 界面.方案A部件 import 战报窗口
 
@@ -390,7 +412,7 @@ class 主窗口(QMainWindow):
         self.战报按钮.setIcon(创建矢量图标("战报", 普通, 16))
         self.方案按钮.setIcon(创建矢量图标("刷新", 普通, 16))
         self.设置按钮.setIcon(创建矢量图标("设置", 普通, 16))
-        for 按钮 in (self.主按钮, self.停止按钮, self.战报按钮, self.方案按钮, self.设置按钮):
+        for 按钮 in (self.主按钮, self.停止按钮, self.战报按钮, self.方案按钮, self.工具按钮, self.设置按钮):
             按钮.setIconSize(QSize(16, 16))
 
     def _保存未提交设置(self):
@@ -511,7 +533,11 @@ class 主窗口(QMainWindow):
         项 = self.聚合器.最近异常(max(self._提醒已读至, time.time() - 提醒有效秒))
         self._当前提醒 = 项
         if 项 is None:
-            self._提醒外框.setVisible(False)
+            # 没有异常时，提醒大号有没有工人、实验室、帮手空着。
+            文字 = self._空闲提醒文字()
+            self._提醒外框.setVisible(bool(文字))
+            if 文字:
+                self.提醒文字.设置文本("💡 " + 文字)
             return
         文本 = f"⚠ {time.strftime('%H:%M', time.localtime(项.时间戳))}  {展示文本(项.内容)}"
         self.提醒文字.设置文本(文本)
@@ -575,12 +601,29 @@ class 主窗口(QMainWindow):
         if self.托盘生效:
             self.托盘.更新运行状态(self.控制器.状态, self.今日摘要())
 
+    def _空闲提醒文字(self) -> str:
+        """每 30 秒重算一次；点过“知道了”就不再显示同一句。"""
+        if time.monotonic() >= self._空闲下次计算:
+            from 模块 import 账号档案
+
+            self._空闲下次计算 = time.monotonic() + 30
+            try:
+                self._空闲文字 = 账号档案.提醒文字(账号档案.读取最新())
+            except Exception:
+                self._空闲文字 = ""
+        return "" if self._空闲文字 == self._空闲已读 else self._空闲文字
+
     def _查看提醒(self):
+        if self._当前提醒 is None:
+            self.打开小工具()      # 第一页就是账号档案
+            return
         self.运行页.切换模式("异常")
 
     def _关闭提醒(self):
         if self._当前提醒 is not None:
             self._提醒已读至 = self._当前提醒.时间戳
+        else:
+            self._空闲已读 = self._空闲文字
         self._刷新提醒()
 
     # ================================================================ 定时
@@ -786,7 +829,7 @@ class 主窗口(QMainWindow):
         if self.托盘 is not None:
             self.托盘.关闭()
             self.托盘 = None
-        for 窗 in (self._战报窗, self._方案窗):
+        for 窗 in (self._战报窗, self._方案窗, self._工具窗):
             if 窗 is not None:
                 窗.close()
         self.控制器.关闭()

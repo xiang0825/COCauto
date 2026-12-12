@@ -1,3 +1,4 @@
+import os
 import sys
 import tempfile
 import threading
@@ -605,7 +606,7 @@ class 模型空闲懒释放测试(unittest.TestCase):
 
 
 class 连续低星自动留档测试(unittest.TestCase):
-    def test_连续两场低星触发留档且胜场重置计数并严格不删旧图(self):
+    def test_连续两场低星触发留档且胜场重置计数_超上限删最旧的(self):
         with tempfile.TemporaryDirectory() as 临时目录:
             目录 = Path(临时目录) / "低星复盘"
             日志: list[str] = []
@@ -655,7 +656,12 @@ class 连续低星自动留档测试(unittest.TestCase):
             self.assertIsNotNone(归档2)
             self.assertTrue(归档2.exists())
 
-            # 再来第 4 场低星：已达上限 2，应停止写入且绝对不删除归档1/归档2
+            # 别的文件不是本功能存的，永远不删。
+            别的 = 目录 / "用户自己放的.png"
+            别的.write_bytes(b"x")
+            os.utime(别的, (1, 1))
+            os.utime(归档1, (100, 100))
+            # 再来第 4 场低星：超过上限 2，删最旧的归档1（用户 2026-12-12 同意）
             归档3 = 记录器.记录战局(
                 屏幕图像=截图,
                 星数=0,
@@ -664,12 +670,11 @@ class 连续低星自动留档测试(unittest.TestCase):
                 日志回调=日志.append,
                 时间文本="20261125_120200_003",
             )
-            self.assertIsNone(归档3)
-            现有文件 = sorted(p.name for p in 目录.glob("*.png"))
-            self.assertEqual(len(现有文件), 2)
-            self.assertTrue(归档1.exists())
+            self.assertTrue(归档3.exists())
+            self.assertFalse(归档1.exists())
             self.assertTrue(归档2.exists())
-            self.assertTrue(any("不执行删除" in 项 for 项 in 日志))
+            self.assertTrue(别的.exists())
+            self.assertEqual(len(list(目录.glob("low_star_*.png"))), 2)
 
     def test_回营记录战斗结果连续两场低星自动写入复盘目录(self):
         with tempfile.TemporaryDirectory() as 临时目录:

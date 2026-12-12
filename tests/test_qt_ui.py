@@ -60,6 +60,10 @@ class 主窗口测试(unittest.TestCase):
         )
         self.控制器 = 应用控制器(self.监控中心)
         self.队列 = queue.Queue()
+        # 空闲提醒不读本机真实的账号档案。
+        self._档案补丁 = mock.patch("模块.账号档案.读取最新", lambda *_: None)
+        self._档案补丁.start()
+        self.addCleanup(self._档案补丁.stop)
         with mock.patch("界面.主窗口.全局快捷键"):
             self.窗口 = 主窗口(self.控制器, self.队列, "rc-test")
         with mock.patch.object(self.窗口, "_检查更新"):
@@ -69,6 +73,28 @@ class 主窗口测试(unittest.TestCase):
         self.实例 = self.监控中心.机器人
         self.运行页 = self.窗口.运行页
 
+    def test_小工具独立窗口_不影响主任务列表和大号设置(self):
+        from PySide6.QtWidgets import QAbstractButton, QPushButton
+
+        self.assertIsNone(self.窗口._工具窗)
+        设置前 = self.数据库.获取设置()
+        self.窗口.工具按钮.click()
+        self.应用.processEvents()
+        工具 = self.窗口._工具窗
+        self.assertEqual([工具.导航.item(行).text() for 行 in range(工具.导航.count())], ["账号档案", "兵种搭配", "新手号"])
+        搭配 = 工具.页面["兵种搭配"]
+        搭配.等级.setCurrentIndex(搭配.等级.findData(7))
+        self.assertIn("飞龙 ×10", 搭配.推荐.text())
+        for 行 in range(搭配.列表.count()):
+            搭配.列表.setCurrentRow(行)
+            self.assertNotIn("知识库里没有", 搭配.说明.text())
+        # 新手号还没做完：页面上不能有看起来能用的按钮。
+        self.assertEqual(工具.页面["新手号"].findChildren(QPushButton), [])
+        self.assertEqual(
+            [钮 for 钮 in 工具.页面["新手号"].findChildren(QAbstractButton) if 钮.isVisible()], []
+        )
+        self.assertEqual(self.数据库.获取设置(), 设置前)
+
     def tearDown(self):
         self.窗口._关闭中 = True
         if self.窗口._高级设置 is not None:
@@ -76,6 +102,10 @@ class 主窗口测试(unittest.TestCase):
         self.窗口.close()
         self._设置补丁.stop()
         self.应用.setQuitOnLastWindowClosed(True)
+        # 真正销毁窗口；否则每次套样式都会重排之前所有测试留下的窗口，越跑越慢。
+        from PySide6.QtCore import QCoreApplication, QEvent
+        self.窗口.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
     def _打开高级页(self, 键):
         with mock.patch.object(self.窗口, "_检查更新"):
@@ -413,6 +443,17 @@ class 主窗口测试(unittest.TestCase):
         文本 = self.运行页.视图.toPlainText()
         self.assertIn("资源不足", 文本)
         self.assertNotIn("页面识别", 文本)
+
+    def test_没有异常时提醒条显示空着的工人_知道了就不再显示(self):
+        with mock.patch("模块.账号档案.提醒文字", lambda *_: "有 2/6 个工人空着（20:50 读取）"):
+            self.窗口._空闲下次计算 = 0
+            self.窗口._刷新提醒()
+            self.assertFalse(self.窗口._提醒外框.isHidden())
+            self.assertIn("2/6 个工人", self.窗口.提醒文字.全文())
+            self.窗口._查看提醒()
+            self.assertEqual(self.窗口._工具窗.导航.currentItem().text(), "账号档案")
+            self.窗口._关闭提醒()
+            self.assertTrue(self.窗口._提醒外框.isHidden())
 
     def test_提醒条显示最近异常并可关闭和查看(self):
         self.队列.put({"内容": "未知页面超过 180 秒，进入安全待命失败", "记录时间": time.time()})

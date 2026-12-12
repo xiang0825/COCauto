@@ -265,7 +265,7 @@ def _写入复盘PNG(目标路径: Path, 屏幕图像: Any) -> bool:
 
 
 class 低星战局复盘记录器:
-    """连续出现低星/低摧毁战局时自动留档截图，按战斗世界隔离计数且严格只增不删。"""
+    """连续出现低星/低摧毁战局时自动留档截图，按战斗世界隔离计数；超过上限删最旧的。"""
 
     def __init__(
         self,
@@ -288,7 +288,6 @@ class 低星战局复盘记录器:
         self.默认战斗世界 = 规范化战斗世界(战斗世界)
         self._世界连续低星次数: dict[str, int] = {}
         self.累计留档数: int = 0
-        self._已提示上限: bool = False
 
     @property
     def 连续低星次数(self) -> int:
@@ -343,17 +342,6 @@ class 低星战局复盘记录器:
 
         try:
             self.输出目录.mkdir(parents=True, exist_ok=True)
-            现有数量 = sum(1 for _ in self.输出目录.glob("*.png"))
-            if 现有数量 >= self.最大留档数:
-                if not self._已提示上限:
-                    self._已提示上限 = True
-                    self._日志(
-                        日志回调,
-                        f"[{规范世界}] 低星复盘目录「{self.输出目录}」截图数已达上限 {self.最大留档数}，"
-                        "已停止新增写入（严格保留已有文件，不执行删除）",
-                    )
-                return None
-
             现在 = time.time()
             时间戳 = 时间文本 or f"{time.strftime('%Y%m%d_%H%M%S', time.localtime(现在))}_{int((现在 % 1) * 1000):03d}"
             世界标识 = _世界文件名标识(规范世界)
@@ -369,6 +357,10 @@ class 低星战局复盘记录器:
                 self._日志(日志回调, f"[{规范世界}] 低星复盘截图 PNG 编码失败，跳过留档")
                 return None
             self.累计留档数 += 1
+            # 用户 2026-12-12 同意自动删最旧的：只删本功能自己存的 low_star_*.png。
+            旧图 = sorted(self.输出目录.glob("low_star_*.png"), key=lambda 文件: (文件.stat().st_mtime, 文件.name))
+            for 文件 in 旧图[:-self.最大留档数]:
+                文件.unlink(missing_ok=True)
             self._日志(
                 日志回调,
                 f"[{规范世界}] 连续第 {当前连续} 场低星战局（星数={星数标识}，摧毁率={摧毁标识}%），"

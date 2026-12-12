@@ -178,8 +178,8 @@ def test_c3_craft_event_reminder_logged_once_never_clicks():
         点击=lambda *_a, **_k: (点击次数.append(1), True)[1],
     )
 
-    时刻1 = datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc)
-    时刻2 = datetime(2026, 12, 10, 10, 0, tzinfo=timezone.utc)
+    时刻1 = datetime(2026, 12, 10, 10, 0, tzinfo=timezone.utc)
+    时刻2 = datetime(2026, 12, 11, 10, 0, tzinfo=timezone.utc)
 
     # 首轮、同日二轮、跨日三轮均只提醒一次（按活动 id 去重），且 0 次点击
     首次 = 机器人._检查活动日历提醒(上下文, 首轮=True, 现在=时刻1)

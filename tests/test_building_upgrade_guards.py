@@ -98,6 +98,10 @@ class 建筑升级边界测试(unittest.TestCase):
         self.assertTrue(任务.安全跳过)
         任务.尝试选中指定建筑.assert_not_called()
         self.assertTrue(任务._明确非普通建筑("雷電泰坦"))
+        for 王 in ("野蠻人之王", "野人之王", "弓箭女皇", "亡靈王子", "飛盾戰神", "大守護者", "飛龍公爵"):
+            self.assertTrue(任务._明确非普通建筑(王), 王)
+        for 建筑 in ("加农炮", "英雄殿堂", "巨型特斯拉"):
+            self.assertFalse(任务._明确非普通建筑(建筑), 建筑)
 
     def test_建筑扫描收到停止请求后不再OCR或滑动(self):
         任务 = 寻找建筑.__new__(寻找建筑)

@@ -19,12 +19,12 @@ import numpy as np
 
 
 @lru_cache(maxsize=4)
-def _加载模板(目录: str) -> tuple:
+def _加载模板(目录: str, 高: int = 模板高, 宽: int = 模板宽) -> tuple:
     """返回 ((轮廓权重, [去均值模板, 模板能量]…)…)；相同轮廓的放一组，少算几次。"""
     组: dict[bytes, tuple] = {}
     for 文件 in sorted(Path(目录).glob("*.png")):
         图 = cv2.imdecode(np.fromfile(str(文件), dtype=np.uint8), cv2.IMREAD_UNCHANGED)
-        if 图 is None or 图.shape != (模板高, 模板宽, 4):
+        if 图 is None or 图.shape != (高, 宽, 4):
             continue
         权重 = (图[:, :, 3] > 127).astype(np.float32)
         彩色 = 图[:, :, :3].astype(np.float32)

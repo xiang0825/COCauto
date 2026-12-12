@@ -18,6 +18,7 @@ from typing import Any, Iterable
 from 工具包.商店安全词 import (
     _规范文本 as _规范危险文本,
     匹配商店付费危险词,
+    匹配真钱价格,
     商店付费危险词_规范,
 )
 from 工具包.识别参数 import 资源候选目录
@@ -95,7 +96,7 @@ def 含危险词(文本: Any) -> bool:
     规范 = _规范危险文本(原始)
     if any(_规范危险文本(词) in 规范 for 词 in 危险词):
         return True
-    return 匹配商店付费危险词(原始) is not None
+    return 匹配商店付费危险词(原始) is not None or 匹配真钱价格(原始, 严格=True) is not None
 
 
 def 今天(现在: float | None = None) -> str:

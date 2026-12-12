@@ -208,6 +208,9 @@ class 打开进攻页面任务(基础任务):
     @staticmethod
     def _读取胜利之星状态(上下文) -> None:
         """拿星模式下在模式页顺手 OCR 胜利之星倒计时（只读，不点击）。"""
+        from 任务流程.主世界打鱼 import 排位状态
+
+        排位状态.顺手读取(上下文)
         if not getattr(上下文, "_拿星模式", False):
             return
         OCR = getattr(上下文, "局部OCR", None)

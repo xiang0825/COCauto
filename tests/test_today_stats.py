@@ -101,6 +101,12 @@ class 主界面参数分层测试(unittest.TestCase):
         self.assertEqual(缺少, set())
         self.assertIn("内存保护提交额度阈值MB", {字段.字段 for 字段 in 计划.高级参数表["adv_general"].字段})
 
+    def test_高级设置每一页都在侧栏里(self):
+        """页顺序是写死的名单；漏加的页用户根本打不开（2026-12-12 差点漏掉“每日领取”）。"""
+        from 应用 import 任务计划 as 计划
+        from 界面.高级设置 import 页顺序
+        self.assertEqual(set(计划.高级参数表) - set(页顺序), set())
+
     def test_主界面每个任务最多六个常用参数(self):
         from 应用 import 任务计划 as 计划
         for 键, 页 in 计划.主界面参数表.items():
