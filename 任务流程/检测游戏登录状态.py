@@ -1465,7 +1465,8 @@ class 检测游戏登录状态任务(基础任务):
                 命中, 详情 = 评估(图像)
             except Exception as 异常:
                 return False, f"视距预检异常：{异常}"
-            if not 命中:
+            过多 = getattr(上下文, "外围地形过多", None)
+            if not 命中 or (callable(过多) and 过多(详情) is True):
                 return False, 详情
         return True, 详情
 
