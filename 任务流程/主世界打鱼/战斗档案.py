@@ -5,22 +5,32 @@
 成立——两个想法都差点凭感觉改进去。这里把对手布局和结果一起存下来。
 
 战斗结束后才计算，不占进攻时间；只记录，不参与任何决策；失败不影响回营。
+
+rc204 起每场多记：打法、排位能拿几杯、丢星原因、怎么结束的、什么时候下完兵、奖励选了
+什么，另留战斗过程小图和搜到的对手图。截图上有别人的名字，只留在本机，不能放进仓库。
 """
 from __future__ import annotations
 
 import json
 import math
 import os
+import shutil
 import time
 from pathlib import Path
 
 import numpy as np
 
 from 工具包.运行路径 import 打包版数据根目录
+from 模块.学习 import 战斗时间线
+from 模块.学习.评估 import 丢星原因, 排位杯数, 现在的打法
 
 文件名 = "战斗档案.jsonl"
 截图目录名 = "对手基地"
 最多截图数 = 300
+过程目录名 = "战斗过程"      # 每场约 2~3 MB
+最多过程数 = 60
+搜到目录名 = "搜到的基地"      # 以后教程序认建筑用，留原始大小
+最多搜到数 = 500
 进攻侧防空距离 = 190
 
 
@@ -31,6 +41,50 @@ def 档案目录() -> Path | None:
         return Path(指定)
     根 = 打包版数据根目录()
     return 根 / "数据集" / "战斗档案" if 根 is not None else None
+
+
+def 程序版本() -> str:
+    from 工具包.版本管理 import _获取版本文件路径
+
+    try:
+        return Path(_获取版本文件路径()).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _写图(文件: Path, 图像, 质量: int) -> None:
+    import cv2
+
+    成功, 数据 = cv2.imencode(".jpg", 图像, [cv2.IMWRITE_JPEG_QUALITY, 质量])
+    if 成功:
+        文件.parent.mkdir(parents=True, exist_ok=True)
+        文件.write_bytes(数据.tobytes())
+
+
+def 留对手图(上下文) -> None:
+    """搜到的每个对手（包括跳过的）留一张原始大小的图；没打包或出错就跳过。"""
+    目录 = 档案目录()
+    原图 = getattr(getattr(上下文, "op", None), "_原始截图缓存", None)
+    if 目录 is None or not isinstance(原图, np.ndarray):
+        return
+    try:
+        子目录 = 目录 / 搜到目录名
+        _写图(子目录 / f"{int(time.time() * 1000)}.jpg", 原图, 85)
+        for 旧图 in sorted(子目录.glob("*.jpg"))[:-最多搜到数]:
+            旧图.unlink(missing_ok=True)
+    except Exception as 异常:
+        上下文.置脚本状态(f"对手截图没存成，不影响搜索：{异常}")
+
+
+def _存过程(目录: Path, 时间: int, 线) -> None:
+    根 = 目录 / 过程目录名
+    本场 = 根 / str(时间)
+    本场.mkdir(parents=True, exist_ok=True)
+    for 秒, 数据 in 线.图:
+        (本场 / f"{int(秒):03d}.jpg").write_bytes(数据)
+    旧的 = sorted((项 for 项 in 根.iterdir() if 项.is_dir()), key=lambda 项: 项.name)[:-最多过程数]
+    for 项 in 旧的:
+        shutil.rmtree(项, ignore_errors=True)
 
 
 def 到边距离(点, 边) -> float:
@@ -62,13 +116,8 @@ def 分析布局(图像, 图片库, 方向: str, 边表: dict, 顶点) -> dict:
 
 
 def _保存截图(目录: Path, 时间: int, 图像) -> None:
-    import cv2
-
     截图目录 = 目录 / 截图目录名
-    截图目录.mkdir(parents=True, exist_ok=True)
-    成功, 数据 = cv2.imencode(".jpg", 图像, [cv2.IMWRITE_JPEG_QUALITY, 88])
-    if 成功:
-        (截图目录 / f"{时间}.jpg").write_bytes(数据.tobytes())
+    _写图(截图目录 / f"{时间}.jpg", 图像, 88)
     for 旧图 in sorted(截图目录.glob("*.jpg"))[:-最多截图数]:
         旧图.unlink(missing_ok=True)
 
@@ -76,7 +125,9 @@ def _保存截图(目录: Path, 时间: int, 图像) -> None:
 def 保存(上下文, 学习记录: dict, 图片库=None) -> dict | None:
     """把本场结果和布局追加成一行；没有开战截图或目录时跳过。"""
     图像 = getattr(上下文, "_本场对手基地画面", None)
-    上下文._本场对手基地画面 = None      # 每场只写一次，也避免错配到下一场
+    线 = getattr(上下文, "_战斗时间线", None)
+    上下文._本场对手基地画面 = 上下文._战斗时间线 = None      # 每场只写一次，也避免错配到下一场
+    战斗时间线.停止收图(上下文)
     目录 = 档案目录()
     if 目录 is None or not isinstance(图像, np.ndarray):
         return None
@@ -88,6 +139,11 @@ def 保存(上下文, 学习记录: dict, 图片库=None) -> dict | None:
         图片库 = 图片库 or Path(__file__).resolve().parents[2] / "img"
         记录 = {
             "时间": int(学习记录.get("时间") or time.time()),
+            "版本": 程序版本(),
+            "打法": getattr(上下文, "本场打法", "") or 现在的打法,
+            "选中概率": float(getattr(上下文, "本场打法概率", 0) or 1.0),
+            "排位杯": 排位杯数(学习记录.get("星数"), 学习记录.get("摧毁率")),
+            "丢星": 丢星原因(学习记录.get("星数"), 学习记录.get("摧毁率")),
             "结果": 学习记录.get("结果"),
             "星数": 学习记录.get("星数"),
             "摧毁率": 学习记录.get("摧毁率"),
@@ -97,12 +153,19 @@ def 保存(上下文, 学习记录: dict, 图片库=None) -> dict | None:
             "部署比例": 学习记录.get("部署比例"),
             "清外围": getattr(上下文, "本场清外围", None),
             "战利品": 学习记录.get("目标战利品"),
+            "英雄技能": {str(名).split("_")[-1]: 值 for 名, 值 in (学习记录.get("英雄技能") or {}).items()},
+            "搜了几个": int(getattr(上下文, "本场搜索次数", 0) or 0),
             **分析布局(图像, 图片库, 方向, 进攻任务.地图边界边, 进攻任务.地图边界顶点),
         }
+        有线 = isinstance(线, 战斗时间线.战斗时间线)
+        if 有线:
+            记录.update(线.摘要(学习记录.get("摧毁率")))
         目录.mkdir(parents=True, exist_ok=True)
         with open(目录 / 文件名, "a", encoding="utf-8") as 句柄:
             句柄.write(json.dumps(记录, ensure_ascii=False) + "\n")
         _保存截图(目录, 记录["时间"], 图像)
+        if 有线:
+            _存过程(目录, 记录["时间"], 线)
         return 记录
     except Exception as 异常:
         上下文.置脚本状态(f"战斗档案保存失败，不影响回营：{异常}")

@@ -81,7 +81,7 @@ class 主窗口测试(unittest.TestCase):
         self.窗口.工具按钮.click()
         self.应用.processEvents()
         工具 = self.窗口._工具窗
-        self.assertEqual([工具.导航.item(行).text() for 行 in range(工具.导航.count())], ["玩家数据", "今日活动", "兵种搭配", "新手号"])
+        self.assertEqual([工具.导航.item(行).text() for 行 in range(工具.导航.count())], ["玩家数据", "今日活动", "学习", "兵种搭配", "新手号"])
         搭配 = 工具.页面["兵种搭配"]
         搭配.等级.setCurrentIndex(搭配.等级.findData(7))
         self.assertIn("飞龙 ×10", 搭配.推荐.text())

@@ -339,6 +339,92 @@ class 新手号页(QWidget):
         布局.addStretch(1)
 
 
+class 学习页(QWidget):
+    """看程序从自己的战斗里学到什么；也从这里开始“记录我手动打”。"""
+
+    列 = ("打法", "场数", "2 星以上", "3 星", "平均杯", "最近 20 场")
+
+    def __init__(self, 控制器=None, 目录=None):
+        super().__init__()
+        self._控制器, self._目录 = 控制器, 目录
+        外层 = QVBoxLayout(self)
+        外层.setContentsMargins(22, 16, 22, 16)
+        外层.setSpacing(10)
+        self.示范按钮 = QPushButton("记录我手动打")
+        self.示范按钮.setObjectName("主按钮")
+        self.示范按钮.setToolTip("你自己在模拟器里打，程序只截图，不点任何东西。用来学你怎么选边、什么时候下王")
+        self.示范按钮.clicked.connect(self._切换示范)
+        self.示范按钮.setVisible(控制器 is not None)
+        外层.addLayout(横排(标签("学习", "卡片标题"), None, self.示范按钮))
+        self.概况 = 标签("", 换行=True)
+        外层.addWidget(self.概况)
+        self.表 = QTableWidget(0, len(self.列))
+        self.表.setHorizontalHeaderLabels(self.列)
+        self.表.verticalHeader().setVisible(False)
+        self.表.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.表.setSelectionMode(QTableWidget.NoSelection)
+        self.表.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        外层.addWidget(self.表, 1)
+        self.提示 = 标签("", "弱", 换行=True)
+        外层.addWidget(self.提示)
+        self._计时 = QTimer(self)
+        self._计时.setInterval(2000)
+        self._计时.timeout.connect(self.刷新)
+
+    def showEvent(self, 事件):
+        super().showEvent(事件)
+        self.刷新()
+        self._计时.start()
+
+    def hideEvent(self, 事件):
+        self._计时.stop()
+        super().hideEvent(事件)
+
+    def _切换示范(self):
+        if self._控制器.示范中:
+            self._控制器.停止("界面停止按钮")
+            self.提示.setText("正在停止记录，请稍等几秒。")
+        else:
+            self.提示.setText(self._控制器.记录示范())
+        self._刷新按钮()
+
+    def _刷新按钮(self):
+        在记 = self._控制器 is not None and self._控制器.示范中
+        self.示范按钮.setText("停止记录" if 在记 else "记录我手动打")
+
+    def 刷新(self):
+        from 任务流程.主世界打鱼 import 战斗档案
+        from 模块.学习 import 示范, 评估
+
+        self._刷新按钮()
+        目录 = self._目录 or 战斗档案.档案目录()
+        打的 = 战斗档案.读取(目录) if 目录 else []
+        手动 = 示范.读取全部(目录 / 示范.目录名) if 目录 else []
+        总 = 评估.汇总(打的)
+        if not 总["场次"]:
+            self.概况.setText("还没有战斗记录。让程序打几场主世界，这里就有数字。")
+        else:
+            低, 高 = 总["两星区间"]
+            丢 = 总["丢星"]
+            self.概况.setText("\n".join((
+                f"一共 {总['场次']} 场：2 星以上 {总['两星率']:.0%}（大约在 {低:.0%}～{高:.0%} 之间），3 星 {总['三星']} 场",
+                f"按排位算，平均一场 {总['平均杯']:.1f} 杯，12 场大约 {总['平均杯'] * 12:.0f} 杯",
+                f"丢星：过了一半但大本营没掉 {丢.get('大本营没掉', 0)} 场；"
+                f"0 星 {丢.get('大本营没掉，也不到一半', 0)} 场；大本营掉了但不到一半 {丢.get('不到一半', 0)} 场",
+            )))
+        行们 = [(名, 成绩, [项 for 项 in 打的 if 评估.打法名(项) == 名]) for 名, 成绩 in 评估.按打法汇总(打的)]
+        if 手动:
+            行们.append(("你手动打的", 评估.汇总(手动), 手动))
+        self.表.setRowCount(len(行们))
+        for 行, (名, 成绩, 项们) in enumerate(行们):
+            近 = 评估.汇总(项们[-20:])
+            值们 = (名, 成绩["场次"], f"{成绩['两星率']:.0%}", 成绩["三星"], f"{成绩['平均杯']:.1f}", f"{近['平均杯']:.1f} 杯")
+            for 列, 值 in enumerate(值们):
+                self.表.setItem(行, 列, QTableWidgetItem(str(值)))
+        if not self.提示.text():
+            self.提示.setText("现在只有一种打法，还没开始自动换打法。杯数按排位的算法换算，不是真的排位杯。")
+
+
 class 小工具窗口(QDialog):
     def __init__(self, 父=None, 取资源=None, 控制器=None, 取活动=None):
         super().__init__(父)
@@ -360,7 +446,7 @@ class 小工具窗口(QDialog):
         横.addWidget(侧栏)
         self.栈 = QStackedWidget()
         横.addWidget(self.栈, 1)
-        self.页面 = {"玩家数据": 玩家数据页(取资源, 控制器=控制器), "今日活动": 今日活动页(取活动, 控制器), "兵种搭配": 兵种搭配页(), "新手号": 新手号页()}
+        self.页面 = {"玩家数据": 玩家数据页(取资源, 控制器=控制器), "今日活动": 今日活动页(取活动, 控制器), "学习": 学习页(控制器), "兵种搭配": 兵种搭配页(), "新手号": 新手号页()}
         for 名称, 页 in self.页面.items():
             self.导航.addItem(名称)
             self.栈.addWidget(页)

@@ -163,6 +163,12 @@ class ADB屏幕:
                 # （点击后反馈）仍显式强制刷新。
                 self._原始截图缓存时间 = time.monotonic()
                 self._帧序号 = int(getattr(self, "_帧序号", 0) or 0) + 1
+                录像 = getattr(self, "_战斗录像", None)
+                if 录像 is not None:
+                    try:
+                        录像.收图(原图)
+                    except Exception:
+                        pass
                 新帧回调 = getattr(self, "_新帧回调", None)
                 if callable(新帧回调):
                     # 异常留证的近期帧缓存（自身节流）；失败绝不影响截图。

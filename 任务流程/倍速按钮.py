@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import time
 
+from 模块.学习 import 战斗时间线
+
 
 class 倍速按钮Mixin:
     # ── 官方最后阶段倍速按钮（rc188 实机）──────────────────────────────
@@ -104,6 +106,7 @@ class 倍速按钮Mixin:
             return False
         self._倍速点击次数 = 已点 + 1
         self._上次倍速点击时间 = time.monotonic()
+        战斗时间线.记(self.上下文, "记事件", "倍速")
         self.上下文.置脚本状态(
             f"{self.倍速世界名}官方倍速按钮当前 {档位}x，点击切换（{self._倍速点击次数}/{int(self.倍速每场最多点击)}），目标 4x"
         )

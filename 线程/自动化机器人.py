@@ -254,7 +254,7 @@ class 自动化机器人:
         except Exception:
             return False
 
-    def 启动(self, 只识别: bool = False):
+    def 启动(self, 只识别: bool = False, 只看: bool = False):
         启停锁 = getattr(self, "_启停锁", None)
         if 启停锁 is None:
             启停锁 = threading.RLock()
@@ -269,13 +269,13 @@ class 自动化机器人:
                 # 停止事件已置位但旧线程仍在收尾：绝不能 clear 共享停止事件，
                 # 否则旧线程会丢失停止信号并与新线程并发操作同一设备。
                 raise RuntimeError("上一轮任务线程仍在停止中，请等待其完全退出后再开始；若长时间（超过约1分钟）仍显示“停止中”，说明上一轮卡在设备调用里，请重启本程序")
-            self._启动_已加锁(只识别)
+            self._启动_已加锁(只识别, 只看)
         finally:
             启停锁.release()
 
-    def _启动_已加锁(self, 只识别: bool = False):
+    def _启动_已加锁(self, 只识别: bool = False, 只看: bool = False):
         设置 = self.数据库.获取设置()
-        if not 只识别 and not self._任务计划顺序(设置):
+        if not (只识别 or 只看) and not self._任务计划顺序(设置):
             raise RuntimeError("没有启用任何任务；请先在任务计划中勾选要运行的任务。")
         包名 = getattr(设置, "部落冲突包名", None) or "com.supercell.clashofclans"
         # 连接页启用自动检测且尚未保存 serial 时，按 CoC 包名和当前前台
@@ -336,12 +336,15 @@ class 自动化机器人:
             自动检测=getattr(设置, "ADB自动检测路径", True),
             允许实体设备=允许实体设备,
         )
-        self.数据库.记录日志("开始识别玩家数据" if 只识别 else "开始运行任务计划", time.time() + 60)
+        self.数据库.记录日志(
+            "开始识别玩家数据" if 只识别 else "开始记录你手动打的战斗，程序不会点任何东西" if 只看 else "开始运行任务计划",
+            time.time() + 60,
+        )
         self._最近心跳续期 = None
         if self.停止事件.is_set():
             self.停止原因 = ""
             self._待识别 = False
-            self._只识别 = 只识别
+            self._只识别, self._只看 = 只识别, 只看
             # 在启动线程前就进入运行态。否则 F1 后初始化期间会短暂显示
             # “暂停中”，且此时按 F2 的暂停可能被上下文初始化重新 set 覆盖。
             self.继续事件.set()
@@ -367,10 +370,19 @@ class 自动化机器人:
         return 控制器
 
     识别结束原因 = "玩家数据识别结束"
+    示范结束原因 = "示范记录结束"
 
     def 开始识别玩家数据(self) -> None:
         """停着的时候单独读一次（像 MAA 的“干员识别”）：不跑任务计划，读完就停。"""
         self.启动(只识别=True)
+
+    def 开始记录示范(self) -> None:
+        """用户自己打，程序只截图记录，按“停止”为止。"""
+        self.启动(只看=True)
+
+    @property
+    def 示范中(self) -> bool:
+        return bool(getattr(self, "_只看", False) and self._旧任务线程仍存活())
 
     def 打完就识别(self) -> bool:
         """正在打主世界时：记下来，这场打完回到主页读一次，然后接着打。"""
@@ -4493,7 +4505,11 @@ class 自动化机器人:
             self._当前上下文 = 上下文
         except Exception as 异常:
             # 单独识别失败时不能留下“初始化失败”，否则自动重启会去跑整个任务计划。
-            self.停止原因 = self.识别结束原因 if getattr(self, "_只识别", False) else f"初始化失败：{异常}"
+            self.停止原因 = (
+                self.识别结束原因 if getattr(self, "_只识别", False)
+                else self.示范结束原因 if getattr(self, "_只看", False)
+                else f"初始化失败：{异常}"
+            )
             self.停止事件.set()
             try:
                 self.记录日志(f"[错误] 机器人初始化失败：{异常}", 300, "错误")
@@ -4519,6 +4535,12 @@ class 自动化机器人:
                 停止事件 is not None and 停止事件.is_set()
             ):
                 防休眠.保持唤醒()
+
+            if getattr(self, "_只看", False):
+                from 模块.学习 import 示范
+
+                示范.记录(上下文)
+                return
 
             检测登录 = 检测游戏登录状态任务(上下文)#检测任务需要重复调用，这里先创建，但是不执行
 
@@ -4833,10 +4855,12 @@ class 自动化机器人:
             if getattr(self, "_只识别", False):
                 # 不管成没成，都不能被当成“打鱼中途出错”而自动重启任务计划。
                 self.停止原因 = self.识别结束原因
+            elif getattr(self, "_只看", False):
+                self.停止原因 = self.示范结束原因
             if not self.停止原因:
                 self.停止原因 = "任务流程提前结束，请查看最后日志"
             self.停止事件.set()
-            if not getattr(self, "_只识别", False):
+            if not (getattr(self, "_只识别", False) or getattr(self, "_只看", False)):
                 self._异常退出留证(上下文)
             if 上下文 is not None:
                 try:

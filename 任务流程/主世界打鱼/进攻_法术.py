@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from 任务流程.基础任务框架 import 任务上下文
+from 模块.学习 import 战斗时间线
 import cv2
 import numpy as np
 import random
@@ -271,6 +272,8 @@ class 法术Mixin:
                         f"防空火箭{当前['点']}已打掉，用了{当前['已放']}个闪电"
                         if 当前["已放"] else f"防空火箭{当前['点']}已经不在了，不再浪费闪电"
                     )
+                    if 当前["已放"]:
+                        战斗时间线.记(上下文, "记打掉防空", 当前["点"])
                     目标.pop(0)
                     if not 当前.get("复查"):
                         已处理 = getattr(上下文, "_本场防空已处理", None) or []

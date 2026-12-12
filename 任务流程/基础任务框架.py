@@ -630,6 +630,9 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         )
         if not self.点击已确认安全按钮(*选中.点击坐标, 延时=300):
             return False
+        战斗时间线 = getattr(self, "_战斗时间线", None)
+        if 战斗时间线 is not None:
+            战斗时间线.奖励.append(奖励.卡片说明(选中)[:30])
         延时函数 = getattr(self, "脚本延时", None)
         for 序号 in range(6):
             if callable(延时函数):
