@@ -22,33 +22,31 @@ class 运行时状态存储测试(unittest.TestCase):
     def test_战斗摘要只更新当前快照而保留滚动学习数据(self):
         for 场次 in range(40):
             self.数据库.更新状态(
-                "robot_1",
                 "战斗学习",
                 {"总场次": 场次 + 1, "近期": [{"场次": 场次 + 1}]},
             )
             self.数据库.更新状态(
-                "robot_1",
                 "战斗胜率",
                 {"完成场次": 场次 + 1, "胜场": 场次 // 2},
             )
 
         self.assertEqual(self._状态记录数("robot_1", "战斗学习"), 1)
         self.assertEqual(self._状态记录数("robot_1", "战斗胜率"), 1)
-        状态 = self.数据库.获取最新完整状态("robot_1").状态数据
+        状态 = self.数据库.获取最新完整状态().状态数据
         self.assertEqual(状态["战斗学习"]["总场次"], 40)
         self.assertEqual(状态["战斗学习"]["近期"], [{"场次": 40}])
         self.assertEqual(状态["战斗胜率"]["完成场次"], 40)
 
-    def test_资源状态仍保留历史且机器人之间相互独立(self):
-        self.数据库.更新状态("robot_1", "家乡资源", {"金币": 100})
-        self.数据库.更新状态("robot_1", "家乡资源", {"金币": 200})
-        self.数据库.更新状态("robot_2", "战斗学习", {"总场次": 1})
+    def test_资源状态仍保留历史(self):
+        self.数据库.更新状态("家乡资源", {"金币": 100})
+        self.数据库.更新状态("家乡资源", {"金币": 200})
+        self.数据库.更新状态("战斗学习", {"总场次": 1})
 
         self.assertEqual(self._状态记录数("robot_1", "家乡资源"), 2)
-        self.assertEqual(self._状态记录数("robot_2", "战斗学习"), 1)
+        self.assertEqual(self._状态记录数("robot_1", "战斗学习"), 1)
         self.assertEqual(
             [条目["数据"]["金币"] for 条目 in self.数据库.获取状态历史(
-                "robot_1", "家乡资源", 最大条数=10
+                状态类型="家乡资源", 最大条数=10
             )],
             [200, 100],
         )
@@ -66,18 +64,18 @@ class 运行时状态存储测试(unittest.TestCase):
             )
             conn.commit()
 
-        self.数据库.更新状态("robot_1", "战斗学习", {"总场次": 3})
+        self.数据库.更新状态("战斗学习", {"总场次": 3})
 
         self.assertEqual(self._状态记录数("robot_1", "战斗学习"), 2)
         self.assertEqual(
             [条目["数据"]["总场次"] for 条目 in self.数据库.获取状态历史(
-                "robot_1", "战斗学习", 最大条数=10
+                最大条数=10
             )],
             [3, 1],
         )
 
     def test_状态JSON保留中文避免unicode转义膨胀(self):
-        self.数据库.更新状态("robot_1", "家乡资源", {"金币": 12345})
+        self.数据库.更新状态("家乡资源", {"金币": 12345})
         with self.数据库._获取连接() as conn:
             状态值 = conn.execute(
                 """SELECT 状态值 FROM 运行时状态
@@ -98,9 +96,9 @@ class 运行时状态存储测试(unittest.TestCase):
         )
         for 轮次 in range(10):
             for 类型 in 快照类型们:
-                self.数据库.更新状态("robot_1", 类型, {"轮次": 轮次 + 1})
+                self.数据库.更新状态(类型, {"轮次": 轮次 + 1})
 
-        完整 = self.数据库.获取最新完整状态("robot_1").状态数据
+        完整 = self.数据库.获取最新完整状态().状态数据
         for 类型 in 快照类型们:
             self.assertEqual(self._状态记录数("robot_1", 类型), 1, 类型)
             self.assertEqual(完整[类型]["轮次"], 10, 类型)

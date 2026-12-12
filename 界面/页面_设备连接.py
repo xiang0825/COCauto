@@ -26,7 +26,6 @@ class 设备连接页(页面基类):
 
     def __init__(self, 上下文, 纵向: bool = False):
         super().__init__(上下文)
-        self._机器人ID = None
         self._服务 = 设备服务(上下文.控制器.数据库)
         self._设备信息 = {}
         self._原图: QPixmap | None = None
@@ -153,7 +152,6 @@ class 设备连接页(页面基类):
 
     # ================================================================ 载入
     def 载入(self):
-        self._机器人ID = self.控制器.实例ID
         self._原图 = None
         self.预览.setPixmap(QPixmap())
         self.预览.setText("连接后点击“测试截图”核对画面。")
@@ -162,7 +160,7 @@ class 设备连接页(页面基类):
 
     def _刷新当前连接(self):
         self.控制器.设置已变更()
-        表单 = self._服务.读取表单(self._机器人ID)
+        表单 = self._服务.读取表单()
         self.adb路径.setText(表单.adb路径)
         self.自动检测.blockSignals(True)
         self.自动检测.setChecked(表单.自动检测路径)
@@ -222,11 +220,10 @@ class 设备连接页(页面基类):
         self.结果列表.clear()
         self.使用按钮.setEnabled(False)
         self._检测日志行: list[str] = []
-        机器人ID = self._机器人ID
         数据库 = self.控制器.数据库
 
         def 工作():
-            return 服务模块.一键检测(数据库, 机器人ID, 进度=self._进度.文本.emit)
+            return 服务模块.一键检测(数据库, 进度=self._进度.文本.emit)
 
         self._后台("正在查找模拟器…", 工作, self._检测完成, 显示=self.检测日志)
 
@@ -280,7 +277,6 @@ class 设备连接页(页面基类):
         try:
             服务模块.使用检测结果(
                 self.控制器.数据库,
-                self._机器人ID,
                 self._检测adb,
                 条目.序列号,
                 是实体手机=(条目.类型 == "实体手机"),
@@ -293,7 +289,7 @@ class 设备连接页(页面基类):
 
     def _自动检测变化(self, 选中):
         try:
-            服务模块.设置自动检测(self.控制器.数据库, self._机器人ID, 选中)
+            服务模块.设置自动检测(self.控制器.数据库, 选中)
         except Exception as 异常:
             提示错误(self, "保存失败", str(异常))
 
@@ -313,7 +309,7 @@ class 设备连接页(页面基类):
                 self.允许实体设备.blockSignals(False)
                 return
         try:
-            服务模块.设置允许实体设备(self.控制器.数据库, self._机器人ID, 选中)
+            服务模块.设置允许实体设备(self.控制器.数据库, 选中)
         except Exception as 异常:
             提示错误(self, "保存失败", str(异常))
             self._刷新当前连接()
@@ -409,7 +405,7 @@ class 设备连接页(页面基类):
 
     def 保存(self):
         try:
-            路径 = self._服务.保存(self._机器人ID, self._表单())
+            路径 = self._服务.保存(self._表单())
         except Exception as 异常:
             提示错误(self, "保存失败", str(异常))
             return
@@ -420,8 +416,7 @@ class 设备连接页(页面基类):
 
     # ================================================================ 截图
     def 测试截图(self):
-        表单 = self._服务.读取表单(self._机器人ID)
-        机器人ID = self._机器人ID
+        表单 = self._服务.读取表单()
 
         def 完成(图像):
             self._原图 = QPixmap.fromImage(BGR转图像(图像))
@@ -429,7 +424,7 @@ class 设备连接页(页面基类):
             self.预览尺寸.setText(f"{图像.shape[1]} × {图像.shape[0]}")
             self.状态.setText("连接和截图正常，可以开始任务。")
 
-        self._后台("正在获取截图…", lambda: self._服务.测试截图(机器人ID, 表单), 完成)
+        self._后台("正在获取截图…", lambda: self._服务.测试截图(表单), 完成)
 
     def _刷新预览(self):
         if self._原图 is None or self._原图.isNull():

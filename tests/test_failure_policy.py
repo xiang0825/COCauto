@@ -10,12 +10,12 @@ class 异常停止策略测试(unittest.TestCase):
         监控中心 = 机器人监控中心.__new__(机器人监控中心)
         监控中心.全局消息队列 = queue.Queue()
         旧机器人 = object()
-        监控中心.机器人池 = {"robot_1": 旧机器人}
+        监控中心.机器人 = 旧机器人
         监控中心.创建并启动机器人 = mock.Mock()
 
-        监控中心.处理死亡通知("robot_1", "未处理异常：OCR 引擎状态未知")
+        监控中心.处理死亡通知("未处理异常：OCR 引擎状态未知")
 
-        self.assertIs(监控中心.机器人池["robot_1"], 旧机器人)
+        self.assertIs(监控中心.机器人, 旧机器人)
         监控中心.创建并启动机器人.assert_not_called()
         消息 = []
         while not 监控中心.全局消息队列.empty():

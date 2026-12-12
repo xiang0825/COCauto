@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from 应用.任务计划 import 应用参数, 所有参数字段
-from 数据库.任务数据库 import 任务数据库, 机器人设置
+from 数据库.任务数据库 import 任务数据库, 玩家设置
 from 核心.ADB屏幕 import ADB屏幕
 from 模块.ADB设备操作类 import ADB设备操作类
 from 模块.运行节流与复盘 import (
@@ -157,7 +157,6 @@ class 防系统休眠测试(unittest.TestCase):
 
     def _构造测试机器人(self, 调用记录: list[tuple[int, int]]):
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "bot_sleep"
         机器人.停止事件 = threading.Event()
         机器人.继续事件 = threading.Event()
         机器人.继续事件.set()
@@ -173,7 +172,6 @@ class 防系统休眠测试(unittest.TestCase):
 
     def _构造真实上下文(self, 机器人):
         上下文 = object.__new__(任务上下文)
-        上下文.机器人标志 = 机器人.机器人标志
         上下文.停止事件 = 机器人.停止事件
         上下文.继续事件 = 机器人.继续事件
         上下文.置脚本状态 = Mock()
@@ -195,7 +193,7 @@ class 防系统休眠测试(unittest.TestCase):
         机器人 = self._构造测试机器人(调用记录)
         上下文 = self._构造真实上下文(机器人)
         上下文.数据库 = Mock()
-        机器人._初始化任务上下文 = Mock(return_value=(机器人设置(), 上下文))
+        机器人._初始化任务上下文 = Mock(return_value=(玩家设置(), 上下文))
 
         进入延时 = threading.Event()
         工作线程ID = [0]
@@ -249,7 +247,7 @@ class 防系统休眠测试(unittest.TestCase):
         机器人 = self._构造测试机器人(调用记录)
         上下文 = self._构造真实上下文(机器人)
         上下文.数据库 = Mock()
-        机器人._初始化任务上下文 = Mock(return_value=(机器人设置(), 上下文))
+        机器人._初始化任务上下文 = Mock(return_value=(玩家设置(), 上下文))
 
         进入延时 = threading.Event()
         已触发继续 = threading.Event()
@@ -317,7 +315,7 @@ class 防系统休眠测试(unittest.TestCase):
         主线程ID = threading.get_ident()
         机器人 = self._构造测试机器人(调用记录)
         上下文 = self._构造真实上下文(机器人)
-        机器人._初始化任务上下文 = Mock(return_value=(机器人设置(), 上下文))
+        机器人._初始化任务上下文 = Mock(return_value=(玩家设置(), 上下文))
 
         工作线程ID = [0]
 
@@ -532,9 +530,8 @@ class 模型空闲懒释放测试(unittest.TestCase):
     def test_连续打鱼短间隔不释放模型且空闲超阈值才释放(self):
         当前单调 = [1000.0]
         上下文 = object.__new__(任务上下文)
-        上下文.机器人标志 = "bot_lazy"
-        设置 = 机器人设置(模型空闲释放秒数=600)
-        上下文.数据库 = SimpleNamespace(获取机器人设置=lambda _: 设置)
+        设置 = 玩家设置(模型空闲释放秒数=600)
+        上下文.数据库 = SimpleNamespace(获取设置=lambda: 设置)
         上下文.置脚本状态 = Mock()
         上下文.op = SimpleNamespace(检查主机内存预算=Mock(return_value=(True, "预算充足")))
         OCR = _测试OCR包装()
@@ -583,9 +580,8 @@ class 模型空闲懒释放测试(unittest.TestCase):
     def test_主机内存预算紧张时即使未达空闲阈值也立即释放(self):
         当前单调 = [500.0]
         上下文 = object.__new__(任务上下文)
-        上下文.机器人标志 = "bot_mem"
-        设置 = 机器人设置(模型空闲释放秒数=0)  # 即使关闭定时空闲，内存紧张仍应立即释放
-        上下文.数据库 = SimpleNamespace(获取机器人设置=lambda _: 设置)
+        设置 = 玩家设置(模型空闲释放秒数=0)  # 即使关闭定时空闲，内存紧张仍应立即释放
+        上下文.数据库 = SimpleNamespace(获取设置=lambda: 设置)
         上下文.置脚本状态 = Mock()
         上下文.op = SimpleNamespace(
             检查主机内存预算=Mock(return_value=(False, "可用提交额度不足 512MB"))
@@ -681,7 +677,6 @@ class 连续低星自动留档测试(unittest.TestCase):
             数据库 = 任务数据库(str(Path(临时目录) / "test.db"))
             任务 = 等待战斗结束并回营任务.__new__(等待战斗结束并回营任务)
             任务.上下文 = SimpleNamespace(
-                机器人标志="bot_review",
                 数据库=数据库,
                 置脚本状态=Mock(),
                 本场目标战利品={},
@@ -777,7 +772,6 @@ class 连续低星自动留档测试(unittest.TestCase):
             状态日志: list[str] = []
 
             上下文 = SimpleNamespace(
-                机器人标志="bot_worlds",
                 数据库=数据库,
                 置脚本状态=lambda msg, *_a, **_kw: 状态日志.append(str(msg)),
                 本场目标战利品={},
@@ -837,13 +831,13 @@ class 连续低星自动留档测试(unittest.TestCase):
 
 class 满仓顺手刷墙策略测试(unittest.TestCase):
     def test_默认开关关闭与配置参数校验边界(self):
-        默认 = 机器人设置()
+        默认 = 玩家设置()
         self.assertFalse(默认.满仓自动顺手刷墙)
         self.assertEqual(默认.刷墙资源阈值比例, 90)
         self.assertEqual(默认.单次顺手刷墙上限, 2)
         self.assertEqual(默认.模型空闲释放秒数, 600)
 
-        越界 = 机器人设置(
+        越界 = 玩家设置(
             满仓自动顺手刷墙=1,
             刷墙资源阈值比例=150,
             单次顺手刷墙上限=9,
@@ -855,7 +849,7 @@ class 满仓顺手刷墙策略测试(unittest.TestCase):
         self.assertEqual(越界.模型空闲释放秒数, 0)
 
         # _安全整型 校验必须排除 bool 与 None，回落到安全默认值
-        布尔与空值 = 机器人设置(
+        布尔与空值 = 玩家设置(
             刷墙资源阈值比例=True,
             单次顺手刷墙上限=False,
             模型空闲释放秒数=None,
@@ -870,7 +864,7 @@ class 满仓顺手刷墙策略测试(unittest.TestCase):
         self.assertIn("单次顺手刷墙上限", 字段映射)
         self.assertIn("模型空闲释放秒数", 字段映射)
 
-        设置 = 机器人设置()
+        设置 = 玩家设置()
         已应用 = 应用参数(
             设置,
             "resource_policy",
@@ -898,34 +892,33 @@ class 满仓顺手刷墙策略测试(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as 临时目录:
             数据库 = 任务数据库(str(Path(临时目录) / "workers.db"))
-            上下文 = SimpleNamespace(机器人标志="bot_w", 数据库=数据库, op=None)
+            上下文 = SimpleNamespace(数据库=数据库, op=None)
 
             # 0 空闲工人 -> 不可用
-            数据库.更新状态("bot_w", "工人状态", {"空闲工人": 0, "工人总数": 5, "更新时间": time.time()})
+            数据库.更新状态("工人状态", {"空闲工人": 0, "工人总数": 5, "更新时间": time.time()})
             可用, _ = 检查是否存在可用工人(上下文, 允许刷新=False)
             self.assertFalse(可用)
 
             # 哥布林 1/7 假空闲 -> 不可用
-            数据库.更新状态("bot_w", "工人状态", {"空闲工人": 1, "工人总数": 7, "更新时间": time.time()})
+            数据库.更新状态("工人状态", {"空闲工人": 1, "工人总数": 7, "更新时间": time.time()})
             可用, 原因 = 检查是否存在可用工人(上下文, 允许刷新=False)
             self.assertFalse(可用)
             self.assertIn("哥布林", 原因)
 
             # 真实空闲工人 1/5 -> 可用
-            数据库.更新状态("bot_w", "工人状态", {"空闲工人": 1, "工人总数": 5, "更新时间": time.time()})
+            数据库.更新状态("工人状态", {"空闲工人": 1, "工人总数": 5, "更新时间": time.time()})
             可用, _ = 检查是否存在可用工人(上下文, 允许刷新=False)
             self.assertTrue(可用)
 
     def test_满仓顺手刷墙开关控制与上限及异常安全跳过(self):
         with tempfile.TemporaryDirectory() as 临时目录:
             数据库 = 任务数据库(str(Path(临时目录) / "wall_opt.db"))
-            数据库.更新状态("bot_wall", "工人状态", {"空闲工人": 2, "工人总数": 5, "更新时间": time.time()})
+            数据库.更新状态("工人状态", {"空闲工人": 2, "工人总数": 5, "更新时间": time.time()})
             资源 = {"金币": 20_000_000, "圣水": 20_000_000, "黑油": 300_000, "识别成功": True}
 
             # 1. 默认关闭时不触发
-            机器人关 = SimpleNamespace(设置=机器人设置(满仓自动顺手刷墙=False))
+            机器人关 = SimpleNamespace(设置=玩家设置(满仓自动顺手刷墙=False))
             上下文 = SimpleNamespace(
-                机器人标志="bot_wall",
                 数据库=数据库,
                 停止事件=threading.Event(),
                 置脚本状态=Mock(),
@@ -936,8 +929,8 @@ class 满仓顺手刷墙策略测试(unittest.TestCase):
             假墙任务类.assert_not_called()
 
             # 2. 开启开关且即使主开关 开启刷墙=False，仍应按 1~2 块上限执行
-            设置开 = 机器人设置(开启刷墙=False, 满仓自动顺手刷墙=True, 单次顺手刷墙上限=2)
-            数据库.保存机器人设置("bot_wall", 设置开)
+            设置开 = 玩家设置(开启刷墙=False, 满仓自动顺手刷墙=True, 单次顺手刷墙上限=2)
+            数据库.保存设置(设置开)
             机器人开 = SimpleNamespace(设置=设置开)
             上下文.设置 = 设置开
 
@@ -964,7 +957,7 @@ class 满仓顺手刷墙策略测试(unittest.TestCase):
     def test_主世界刷资源满仓处触发顺手刷墙并在资源下降后继续打鱼(self):
         with tempfile.TemporaryDirectory() as 临时目录:
             数据库 = 任务数据库(str(Path(临时目录) / "main_loop.db"))
-            设置 = 机器人设置(
+            设置 = 玩家设置(
                 开启刷墙=False,
                 满仓自动顺手刷墙=True,
                 刷墙资源阈值比例=90,
@@ -972,16 +965,14 @@ class 满仓顺手刷墙策略测试(unittest.TestCase):
                 资源打满后动作="退出",
                 黑油储存上限=500_000,
             )
-            数据库.保存机器人设置("bot_farm", 设置)
-            数据库.更新状态("bot_farm", "工人状态", {"空闲工人": 2, "工人总数": 5, "更新时间": time.time()})
+            数据库.保存设置(设置)
+            数据库.更新状态("工人状态", {"空闲工人": 2, "工人总数": 5, "更新时间": time.time()})
             数据库.更新状态(
-                "bot_farm",
                 "家乡资源",
                 {"金币": 20_000_000, "圣水": 20_000_000, "黑油": 500_000, "识别成功": True},
             )
 
             机器人 = 自动化机器人.__new__(自动化机器人)
-            机器人.机器人标志 = "bot_farm"
             机器人.数据库 = 数据库
             机器人.停止事件 = threading.Event()
             机器人._进入并确认主世界 = Mock(return_value=True)
@@ -992,7 +983,6 @@ class 满仓顺手刷墙策略测试(unittest.TestCase):
             机器人._满仓继续打鱼 = Mock(return_value=False)
 
             上下文 = SimpleNamespace(
-                机器人标志="bot_farm",
                 数据库=数据库,
                 设置=设置,
                 停止事件=机器人.停止事件,
@@ -1009,13 +999,11 @@ class 满仓顺手刷墙策略测试(unittest.TestCase):
                 _模拟资源更新.n = 次数
                 if 次数 == 1:
                     数据库.更新状态(
-                        "bot_farm",
                         "家乡资源",
                         {"金币": 20_000_000, "圣水": 20_000_000, "黑油": 500_000, "识别成功": True},
                     )
                 else:
                     数据库.更新状态(
-                        "bot_farm",
                         "家乡资源",
                         {"金币": 15_000_000, "圣水": 16_000_000, "黑油": 500_000, "识别成功": True},
                     )

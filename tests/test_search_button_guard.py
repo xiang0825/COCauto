@@ -257,12 +257,11 @@ class 高等级阵营筛选测试(unittest.TestCase):
             ),
             op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=np.zeros((600, 800, 3), dtype=np.uint8))),
             数据库=SimpleNamespace(
-                获取机器人设置=lambda _标志: SimpleNamespace(
+                获取设置=lambda : SimpleNamespace(
                     欲进攻的最小资源=100,
                     欲进攻资源建筑靠近地图边缘最小比例=0.5,
                 )
             ),
-            机器人标志="测试机器人",
             置脚本状态=Mock(),
         )
         任务.等待下一个按钮出现 = Mock(return_value=True)
@@ -338,7 +337,7 @@ class 高等级阵营筛选测试(unittest.TestCase):
 
     def test_低表现期间黑油达标也不放宽七成可达率门槛(self):
         任务 = self._创建搜索任务("资源优先")
-        任务.上下文.数据库.获取机器人设置 = Mock(return_value=SimpleNamespace(
+        任务.上下文.数据库.获取设置 = Mock(return_value=SimpleNamespace(
             战利品优先级="黑水",
             欲进攻的最小资源=100,
             欲进攻资源建筑靠近地图边缘最小比例=0.5,

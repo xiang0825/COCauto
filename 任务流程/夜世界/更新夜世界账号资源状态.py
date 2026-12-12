@@ -62,7 +62,7 @@ class 更新夜世界资源状态任务(基础任务):
         可信 = bool(资源字典.get("位数已校验", False))
         上下文._夜世界资源可信 = 可信
         上下文.数据库.更新状态(
-            上下文.机器人标志, "夜世界资源", {**资源字典, "可信": 可信}
+            "夜世界资源", {**资源字典, "可信": 可信}
         )
         return True
 
@@ -79,7 +79,7 @@ class 更新夜世界资源状态任务(基础任务):
         if not callable(获取状态):
             return
         try:
-            状态 = 获取状态(上下文.机器人标志)
+            状态 = 获取状态()
             数据 = getattr(状态, "状态数据", None) or {}
             资源 = 数据.get("夜世界资源") if isinstance(数据, dict) else None
             if not isinstance(资源, dict) or not 资源.get("识别成功", False):
@@ -89,7 +89,6 @@ class 更新夜世界资源状态任务(基础任务):
             import time as _时间
 
             数据库.更新状态(
-                上下文.机器人标志,
                 "夜世界资源",
                 {
                     **资源,
@@ -108,7 +107,7 @@ class 更新夜世界资源状态任务(基础任务):
         if not callable(获取状态):
             return None
         try:
-            状态 = 获取状态(上下文.机器人标志)
+            状态 = 获取状态()
             数据 = getattr(状态, "状态数据", None) or {}
             资源 = 数据.get("夜世界资源") if isinstance(数据, dict) else None
             if not isinstance(资源, dict) or not 资源.get("识别成功", False):
@@ -150,7 +149,7 @@ class 更新夜世界资源状态任务(基础任务):
         if not callable(获取峰值):
             return {}
         try:
-            峰值 = 获取峰值(上下文.机器人标志)
+            峰值 = 获取峰值()
             return 峰值 if isinstance(峰值, dict) else {}
         except Exception:
             return {}

@@ -11,7 +11,7 @@ import numpy as np
 
 from 任务流程.日常 import 日常公共
 from 任务流程.日常.夜世界星星 import 夜世界星星任务, 奖励日, 距下次重置秒, 默认参数, 读取参数
-from 数据库.任务数据库 import 任务计划定义映射, 机器人设置
+from 数据库.任务数据库 import 任务计划定义映射, 玩家设置
 
 根目录 = pathlib.Path(__file__).resolve().parents[1]
 
@@ -20,17 +20,17 @@ class 假数据库:
     def __init__(self):
         self.状态 = {}
 
-    def 获取最新完整状态(self, 标志):
+    def 获取最新完整状态(self):
         return SimpleNamespace(状态数据=dict(self.状态))
 
-    def 更新状态(self, 标志, 类型, 数据):
+    def 更新状态(self, 类型, 数据):
         self.状态[类型] = 数据
 
 
 def 构造(页面序列=("夜世界主页",), 每场奖励=(0,), 战斗成功=True, 参数=None, **设置项):
     页面 = list(页面序列)
     上下文 = SimpleNamespace(
-        机器人标志="t", 数据库=假数据库(), 设置=机器人设置(**设置项),
+        数据库=假数据库(), 设置=玩家设置(**设置项),
         置脚本状态=Mock(), 脚本延时=Mock(), 请求任务计划等待=Mock(),
         _夜世界星级奖励确认次数=0, 处理战斗星级奖励弹窗=Mock(),
     )
@@ -89,7 +89,7 @@ class 计数测试(unittest.TestCase):
 
     def test_跨日重置(self):
         任务, 上下文, _ = 构造()
-        日常公共.写入任务记录(上下文.数据库, "t", "night_star_bonus",
+        日常公共.写入任务记录(上下文.数据库, "night_star_bonus",
                        {"日期": "2000-01-01", "场次": 9, "星级奖励": 1, "已领满": True})
         self.assertFalse(任务.今日已完成())
         self.assertEqual(任务.读取今日记录()["场次"], 0)
@@ -184,13 +184,13 @@ class 时间测试(unittest.TestCase):
 
 class 注册测试(unittest.TestCase):
     def test_默认关闭已注册且资源JSON已实机校准(self):
-        self.assertFalse(机器人设置().是否夜世界星星奖励)
+        self.assertFalse(玩家设置().是否夜世界星星奖励)
         self.assertIn("night_star_bonus", 任务计划定义映射)
         参数 = 读取参数()
         self.assertTrue(日常公共.已校准(参数))
 
     def test_设置夹取(self):
-        设置 = 机器人设置(夜世界每日星级奖励次数=99, 夜世界星星每日最多场次=0)
+        设置 = 玩家设置(夜世界每日星级奖励次数=99, 夜世界星星每日最多场次=0)
         self.assertEqual(设置.夜世界每日星级奖励次数, 5)
         self.assertEqual(设置.夜世界星星每日最多场次, 1)
 

@@ -51,14 +51,13 @@ def _造部落竞赛任务(时刻: datetime, *, 活动日历配置: dict | None 
     状态存储 = {}
 
     class _假库:
-        def 获取最新完整状态(self, _标志):
+        def 获取最新完整状态(self):
             return SimpleNamespace(状态数据=dict(状态存储))
 
-        def 更新状态(self, _标志, 键, 值):
+        def 更新状态(self, 键, 值):
             状态存储[键] = dict(值)
 
     上下文 = SimpleNamespace(
-        机器人标志="robot_cal_test",
         数据库=_假库(),
         设置=SimpleNamespace(
             是否部落竞赛接任务=True,
@@ -167,14 +166,13 @@ def test_c3_craft_event_reminder_logged_once_never_clicks():
     状态存储 = {}
 
     class _假库:
-        def 获取最新完整状态(self, _标志):
+        def 获取最新完整状态(self):
             return SimpleNamespace(状态数据=dict(状态存储))
 
-        def 更新状态(self, _标志, 键, 值):
+        def 更新状态(self, 键, 值):
             状态存储[键] = dict(值)
 
     上下文 = SimpleNamespace(
-        机器人标志="robot_c3",
         数据库=_假库(),
         置脚本状态=lambda 文本: 日志.append(str(文本)),
         点击=lambda *_a, **_k: (点击次数.append(1), True)[1],

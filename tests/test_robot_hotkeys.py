@@ -9,7 +9,6 @@ from 线程.自动化机器人 import 自动化机器人
 
 class _机器人:
     def __init__(self):
-        self.机器人标志 = "robot_1"
         self.当前状态 = "已停止"
         self.停止 = mock.Mock()
 
@@ -24,15 +23,14 @@ class 机器人快捷键测试(unittest.TestCase):
     def _控制器(self, 机器人):
         启动次数 = []
 
-        def 启动机器人(_标志):
+        def 启动机器人():
             启动次数.append(1)
             机器人.当前状态 = "运行中"
 
         监控中心 = SimpleNamespace(
-            机器人池={"robot_1": 机器人}, 启动机器人=启动机器人, 数据库=mock.Mock(),
+            机器人=机器人, 启动机器人=启动机器人, 数据库=mock.Mock(),
         )
         控制器 = 应用控制器(监控中心)
-        控制器.实例ID = "robot_1"
         return 控制器, 启动次数
 
     def test_界面停止按钮传递明确停止原因(self):
@@ -50,8 +48,8 @@ class 机器人快捷键测试(unittest.TestCase):
             是否刷主世界=True,
         )
         数据库 = mock.Mock()
-        数据库.获取机器人设置.return_value = 设置
-        机器人 = 自动化机器人("robot_1", queue.Queue(), 数据库, queue.Queue())
+        数据库.获取设置.return_value = 设置
+        机器人 = 自动化机器人(queue.Queue(), 数据库, queue.Queue())
         with mock.patch(
             "线程.自动化机器人.ADB设备操作类.解析ADB路径",
             return_value="adb",
@@ -76,8 +74,7 @@ class 机器人快捷键测试(unittest.TestCase):
         self.assertEqual(len(启动次数), 1)
 
     def test_未初始化时热键不做任何事(self):
-        控制器, 启动次数 = self._控制器(_机器人())
-        控制器.实例ID = "不存在"
+        控制器, 启动次数 = self._控制器(None)
         self.assertFalse(控制器.开始或继续())
         self.assertFalse(控制器.仅暂停())
         self.assertEqual(启动次数, [])

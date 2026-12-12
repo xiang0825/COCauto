@@ -24,7 +24,7 @@ class 选目标Mixin:
         返回:
             有效目标列表，每个目标包含中心坐标
         """
-        边缘距离限制 = 上下文.数据库.获取机器人设置(上下文.机器人标志).欲进攻资源建筑靠近地图边缘最小比例
+        边缘距离限制 = 上下文.数据库.获取设置().欲进攻资源建筑靠近地图边缘最小比例
 
         有效目标列表 = []
         for 片段 in 检测结果列表:
@@ -114,9 +114,9 @@ class 选目标Mixin:
         原始值 = getattr(设置, "集中主力目标上限", None) if 设置 is not None else None
         if not (isinstance(原始值, (int, float, str)) and not isinstance(原始值, bool)):
             数据库 = getattr(上下文, "数据库", None) if 上下文 is not None else None
-            if 数据库 is not None and callable(getattr(数据库, "获取机器人设置", None)):
+            if 数据库 is not None and callable(getattr(数据库, "获取设置", None)):
                 try:
-                    库设置 = 数据库.获取机器人设置(上下文.机器人标志)
+                    库设置 = 数据库.获取设置()
                     候选 = getattr(库设置, "集中主力目标上限", None)
                     if isinstance(候选, (int, float, str)) and not isinstance(候选, bool):
                         原始值 = 候选
@@ -634,7 +634,7 @@ class 选目标Mixin:
     def 读取自适应进攻策略(self, 上下文: 任务上下文) -> str:
         """使用最近结果调整下一场入口分布的可解释反馈规则。"""
         try:
-            完整状态 = 上下文.数据库.获取最新完整状态(上下文.机器人标志)
+            完整状态 = 上下文.数据库.获取最新完整状态()
             学习 = 完整状态.状态数据.get("战斗学习", {})
             近期 = list(学习.get("近期", []))[-3:]
             下一场建议 = str(学习.get("下一场建议", "") or "")

@@ -47,16 +47,15 @@ class 主窗口测试(unittest.TestCase):
         )
         self._设置补丁.start()
         self.数据库 = 任务数据库(os.path.join(tempfile.mkdtemp(), "t.db"))
-        self.池 = {}
-
-        def 创建机器人(机器人标志, 初始设置=None):
-            self.池[机器人标志] = SimpleNamespace(
-                机器人标志=机器人标志, 当前状态="已停止", 停止原因="未启动",
+        def 创建机器人(初始设置=None):
+            self.监控中心.机器人 = SimpleNamespace(
+                当前状态="已停止", 停止原因="未启动",
                 停止=mock.Mock(), 暂停=mock.Mock(), 继续=mock.Mock(),
             )
+            return self.监控中心.机器人
 
         self.监控中心 = SimpleNamespace(
-            机器人池=self.池, 数据库=self.数据库, 创建机器人=创建机器人,
+            机器人=None, 数据库=self.数据库, 创建机器人=创建机器人,
             启动机器人=mock.Mock(), 关闭=mock.Mock(), 运行标志=True,
         )
         self.控制器 = 应用控制器(self.监控中心)
@@ -67,7 +66,7 @@ class 主窗口测试(unittest.TestCase):
             self.窗口.show()
             self.窗口.载入()
         self.应用.processEvents()
-        self.实例 = self.池["robot_1"]
+        self.实例 = self.监控中心.机器人
         self.运行页 = self.窗口.运行页
 
     def tearDown(self):
@@ -86,7 +85,7 @@ class 主窗口测试(unittest.TestCase):
 
     # ------------------------------------------------------------ 结构
     def test_只有一个游戏且单屏没有导航页(self):
-        self.assertEqual(list(self.池), ["robot_1"])
+        self.assertIsNotNone(self.监控中心.机器人)
         self.assertFalse(hasattr(self.窗口, "机器人选择"))
         self.assertFalse(hasattr(self.窗口, "_导航按钮"))
         self.assertEqual(self.窗口.minimumWidth(), 800)
@@ -154,8 +153,8 @@ class 主窗口测试(unittest.TestCase):
         计划.子开关["main_resource"].setChecked(True)
         self.assertTrue(计划.有未保存修改)
         self.窗口._主按钮点击()
-        self.监控中心.启动机器人.assert_called_once_with("robot_1")
-        self.assertTrue(self.数据库.获取机器人设置("robot_1").是否刷主世界)
+        self.监控中心.启动机器人.assert_called_once_with()
+        self.assertTrue(self.数据库.获取设置().是否刷主世界)
 
     def test_热键只在合法状态下动作(self):
         self.实例.当前状态 = "运行中"
@@ -172,7 +171,7 @@ class 主窗口测试(unittest.TestCase):
     def test_运行中显示当前动作与已运行时长(self):
         self.实例.当前状态 = "运行中"
         self.控制器._开始时间 = time.time() - 3700
-        self.窗口.聚合器.最新阶段["robot_1"] = (time.time(), "搜索第 12 个村庄")
+        self.窗口.聚合器.最新阶段 = (time.time(), "搜索第 12 个村庄")
         self.窗口._每秒刷新()
         self.assertIn("搜索第 12 个村庄", self.窗口.当前动作.全文())
         self.assertIn("已运行 1:01", self.窗口.当前动作.全文())
@@ -203,7 +202,7 @@ class 主窗口测试(unittest.TestCase):
         self.assertFalse(页.保存())
         self.assertIn("未保存", 页.状态.text())
         self.assertNotEqual(
-            self.数据库.获取机器人设置("robot_1").欲进攻资源建筑靠近地图边缘最小比例, 5,
+            self.数据库.获取设置().欲进攻资源建筑靠近地图边缘最小比例, 5,
         )
 
     def test_官方账号数据页可填写保存且令牌遮挡(self):
@@ -217,7 +216,7 @@ class 主窗口测试(unittest.TestCase):
         页.表单.编辑器["玩家标签"].setText("#ABC123")
         页.表单.编辑器["官方数据同步间隔分钟"].setText("60")
         self.assertTrue(页.保存())
-        设置 = self.数据库.获取机器人设置("robot_1")
+        设置 = self.数据库.获取设置()
         self.assertEqual((设置.官方API令牌, 设置.玩家标签, 设置.官方数据同步间隔分钟),
                          ("测试令牌", "#ABC123", 60))
 
@@ -235,7 +234,7 @@ class 主窗口测试(unittest.TestCase):
         兵种框["超级野蛮人"].setChecked(True)
         兵种框["超级哥布林"].setChecked(True)
         self.assertTrue(页.保存())
-        设置 = self.数据库.获取机器人设置("robot_1")
+        设置 = self.数据库.获取设置()
         self.assertTrue(设置.是否自动配置军队)
         self.assertEqual(设置.配兵兵种, ["超级哥布林", "超级野蛮人"])
         截图路径 = os.environ.get("COC_UI_SNAPSHOT")
@@ -260,11 +259,11 @@ class 主窗口测试(unittest.TestCase):
         self.assertTrue(页.保存())
         计划._编辑器["刷墙起始金币"].setText("7654321")
         self.assertTrue(计划.保存())
-        设置 = self.数据库.获取机器人设置("robot_1")
+        设置 = self.数据库.获取设置()
         self.assertEqual((设置.最大搜索次数, 设置.刷墙起始金币), (321, 7654321))
 
     def test_恢复默认只恢复本页(self):
-        from 数据库.任务数据库 import 机器人设置
+        from 数据库.任务数据库 import 玩家设置
         设置窗 = self._打开高级页("adv_search")
         页 = 设置窗.页面["adv_search"]
         页.表单.编辑器["最大搜索次数"].setText("321")
@@ -274,14 +273,14 @@ class 主窗口测试(unittest.TestCase):
         计划._编辑器["刷墙起始金币"].setText("7654321")
         self.assertTrue(计划.保存())
         页.恢复默认()
-        设置 = self.数据库.获取机器人设置("robot_1")
-        self.assertEqual(设置.最大搜索次数, 机器人设置().最大搜索次数)
+        设置 = self.数据库.获取设置()
+        self.assertEqual(设置.最大搜索次数, 玩家设置().最大搜索次数)
         self.assertEqual(设置.刷墙起始金币, 7654321)
 
     def test_服务器在常规页保存(self):
         设置窗 = self._打开高级页("adv_general")
         设置窗.服务器.setCurrentText("调试服务器")
-        self.assertEqual(self.数据库.获取机器人设置("robot_1").服务器, "调试服务器")
+        self.assertEqual(self.数据库.获取设置().服务器, "调试服务器")
 
     def test_自动重启开关在常规页可关闭(self):
         设置窗 = self._打开高级页("adv_general")
@@ -290,7 +289,7 @@ class 主窗口测试(unittest.TestCase):
         self.assertTrue(开关.isChecked())
         开关.setChecked(False)
         self.assertTrue(页.保存())
-        self.assertFalse(self.数据库.获取机器人设置("robot_1").非人工停止后自动重启)
+        self.assertFalse(self.数据库.获取设置().非人工停止后自动重启)
 
     def test_留证页不再显示通知设置(self):
         设置窗 = self._打开高级页("adv_evidence")
@@ -304,13 +303,13 @@ class 主窗口测试(unittest.TestCase):
         计划 = self.运行页.计划
         计划.选择任务("wall")
         # 引擎在运行中自动绑定了新设备（直接写库）；界面手里还是旧设置对象。
-        库中 = self.数据库.获取机器人设置("robot_1")
+        库中 = self.数据库.获取设置()
         库中.ADB设备序列号 = "127.0.0.1:16416"
         库中.ADB已确认模拟器 = True
-        self.数据库.保存机器人设置("robot_1", 库中)
+        self.数据库.保存设置(库中)
         计划._编辑器["刷墙起始金币"].setText("1234567")
         self.assertTrue(计划.保存())
-        设置 = self.数据库.获取机器人设置("robot_1")
+        设置 = self.数据库.获取设置()
         self.assertEqual(设置.ADB设备序列号, "127.0.0.1:16416")
         self.assertEqual(设置.刷墙起始金币, 1234567)
 
@@ -318,12 +317,12 @@ class 主窗口测试(unittest.TestCase):
         计划 = self.运行页.计划
         from 数据库.任务数据库 import 任务组顺序
 
-        组顺序 = 任务组顺序(self.数据库.获取机器人设置("robot_1").任务计划顺序)
+        组顺序 = 任务组顺序(self.数据库.获取设置().任务计划顺序)
         行 = 组顺序.index("upgrade")
         计划.任务列表.setCurrentRow(行)
         计划._移动(-1)
         计划.保存()
-        新顺序 = self.数据库.获取机器人设置("robot_1").任务计划顺序
+        新顺序 = self.数据库.获取设置().任务计划顺序
         self.assertEqual(任务组顺序(新顺序)[行 - 1], "upgrade")
         # 子任务按组连续排列
         from 数据库.任务数据库 import 子任务所属组
@@ -331,12 +330,12 @@ class 主窗口测试(unittest.TestCase):
         self.assertEqual(len([i for i in range(1, len(分段)) if 分段[i] != 分段[i - 1]]), len(组顺序) - 1)
         计划._全部勾选(False)
         计划.保存()
-        self.assertEqual(set(self.数据库.获取机器人设置("robot_1").已停用任务组), set(组顺序))
+        self.assertEqual(set(self.数据库.获取设置().已停用任务组), set(组顺序))
         计划._全部勾选(True)
         计划.选择任务("wall")
         计划.子开关["wall"].setChecked(True)
         计划.保存()
-        设置 = self.数据库.获取机器人设置("robot_1")
+        设置 = self.数据库.获取设置()
         self.assertEqual(设置.已停用任务组, [])
         self.assertTrue(设置.开启刷墙)
         self.assertIn("1/", 计划.任务列表.item(计划.任务列表.currentRow()).text())
@@ -345,9 +344,9 @@ class 主窗口测试(unittest.TestCase):
     def test_今日数据条显示统计与竞赛积分(self):
         from 数据库 import 今日统计
         for 结果 in ("胜利", "胜利", "失败"):
-            今日统计.记录战斗(self.数据库, "robot_1", 结果, 2)
-        今日统计.记录收益(self.数据库, "robot_1", {"金币": 1_200_000, "圣水": 900_000, "黑油": 3000})
-        self.数据库.更新状态("robot_1", "部落竞赛检查记录", {
+            今日统计.记录战斗(self.数据库, 结果, 2)
+        今日统计.记录收益(self.数据库, {"金币": 1_200_000, "圣水": 900_000, "黑油": 3000})
+        self.数据库.更新状态("部落竞赛检查记录", {
             "个人积分": [2350, 4000], "个人积分时间": time.time(), "当前任务": "掠夺（200分）",
         })
         self.控制器._概况缓存 = None
@@ -368,8 +367,7 @@ class 主窗口测试(unittest.TestCase):
         self.assertIn("暂无积分", self.窗口.竞赛文字.text())
 
     def test_实时日志显示在运行页(self):
-        self.队列.put({"内容": "[10:00:00] 战斗结果：胜利；星数：2；摧毁率：60%；当前胜率：50.0%；英雄技能：{}",
-                     "机器人ID": "robot_1", "记录时间": 1e9})
+        self.队列.put({"内容": "[10:00:00] 战斗结果：胜利；星数：2；摧毁率：60%；当前胜率：50.0%；英雄技能：{}", "记录时间": 1e9})
         self.窗口._消费日志()
         self.窗口.打开页面("一键运行")
         self.assertIn("战斗胜利 · 2★ · 摧毁 60%", self.运行页.视图.toPlainText())
@@ -406,8 +404,8 @@ class 主窗口测试(unittest.TestCase):
 
     def test_日志三档筛选(self):
         现在 = time.time()
-        self.队列.put({"内容": "页面识别：页面=主世界主页", "机器人ID": "robot_1", "记录时间": 现在})
-        self.队列.put({"内容": "[警告] 资源不足，跳过刷墙", "机器人ID": "robot_1", "记录时间": 现在 + 1})
+        self.队列.put({"内容": "页面识别：页面=主世界主页", "记录时间": 现在})
+        self.队列.put({"内容": "[警告] 资源不足，跳过刷墙", "记录时间": 现在 + 1})
         self.窗口._消费日志()
         self.运行页.切换模式("全部")
         self.assertIn("页面识别", self.运行页.视图.toPlainText())
@@ -417,7 +415,7 @@ class 主窗口测试(unittest.TestCase):
         self.assertNotIn("页面识别", 文本)
 
     def test_提醒条显示最近异常并可关闭和查看(self):
-        self.队列.put({"内容": "未知页面超过 180 秒，进入安全待命失败", "机器人ID": "robot_1", "记录时间": time.time()})
+        self.队列.put({"内容": "未知页面超过 180 秒，进入安全待命失败", "记录时间": time.time()})
         self.窗口._消费日志()
         self.窗口._每秒刷新()
         self.assertFalse(self.窗口._提醒外框.isHidden())
@@ -469,7 +467,7 @@ class 主窗口测试(unittest.TestCase):
 
     def test_运行中高亮当前任务行(self):
         self.实例.当前状态 = "运行中"
-        self.队列.put({"内容": "按任务计划执行：wall", "机器人ID": "robot_1", "记录时间": time.time()})
+        self.队列.put({"内容": "按任务计划执行：wall", "记录时间": time.time()})
         self.窗口._消费日志()
         self.窗口._每秒刷新()
         计划 = self.运行页.计划
@@ -507,8 +505,8 @@ class 主窗口测试(unittest.TestCase):
         索引.刷新(同步=True)
         self.运行页.现场图 = 索引
         self.运行页.视图.现场图查找 = 索引.查找
-        self.队列.put({"内容": "[警告] 未知页面，进入待命", "机器人ID": "robot_1", "记录时间": 现在 + 5})
-        self.队列.put({"内容": "部落竞赛：接取任务", "机器人ID": "robot_1", "记录时间": 现在 + 6})
+        self.队列.put({"内容": "[警告] 未知页面，进入待命", "记录时间": 现在 + 5})
+        self.队列.put({"内容": "部落竞赛：接取任务", "记录时间": 现在 + 6})
         self.窗口._消费日志()
         self.运行页.切换模式("全部")
         文本 = self.运行页.视图.toPlainText()
@@ -527,7 +525,7 @@ class 主窗口测试(unittest.TestCase):
 
         with mock.patch("界面.方案A部件.后台执行"):
             战报 = self.窗口.打开战报()
-        战报.显示(战报服务(self.数据库).生成战报("robot_1"))
+        战报.显示(战报服务(self.数据库).生成战报())
         self.assertIn("对比昨日", 战报.副标题.text())
         self.assertEqual(set(战报.单元), {键 for 键, *_ in 战报.指标})
         战报.曲线.grab()
@@ -541,15 +539,15 @@ class 主窗口测试(unittest.TestCase):
         方案窗.列表.setCurrentRow(名称.index("隐哥冲黑油"))
         self.assertTrue(方案窗.等待空闲())
         self.assertGreater(方案窗.差异表.rowCount(), 0)
-        原值 = self.数据库.获取机器人设置("robot_1").战利品优先级
+        原值 = self.数据库.获取设置().战利品优先级
         方案窗._应用()
         self.assertTrue(方案窗.等待空闲())
-        self.assertEqual(self.数据库.获取机器人设置("robot_1").战利品优先级, "黑水")
+        self.assertEqual(self.数据库.获取设置().战利品优先级, "黑水")
         self.assertEqual(self.运行页.计划.设置.战利品优先级, "黑水")
         self.assertTrue(方案窗.撤销按钮.isEnabled())
         方案窗._撤销()
         self.assertTrue(方案窗.等待空闲())
-        self.assertEqual(self.数据库.获取机器人设置("robot_1").战利品优先级, 原值)
+        self.assertEqual(self.数据库.获取设置().战利品优先级, 原值)
         self.assertEqual(self.运行页.计划.设置.战利品优先级, 原值)
         路径 = os.path.join(tempfile.mkdtemp(), "方案.json")
         方案窗.导出文件("隐哥冲黑油", 路径)
@@ -700,10 +698,10 @@ class 主窗口测试(unittest.TestCase):
         self.assertEqual(编辑器.text(), "1536")
         编辑器.setText("2048")
         self.assertTrue(页.保存())
-        self.assertEqual(self.数据库.获取机器人设置("robot_1").内存保护提交额度阈值MB, 2048)
+        self.assertEqual(self.数据库.获取设置().内存保护提交额度阈值MB, 2048)
         编辑器.setText("100")
         self.assertFalse(页.保存())
-        self.assertEqual(self.数据库.获取机器人设置("robot_1").内存保护提交额度阈值MB, 2048)
+        self.assertEqual(self.数据库.获取设置().内存保护提交额度阈值MB, 2048)
         设置窗.close()
         self.窗口._高级设置 = None
         设置窗 = self._打开高级页("adv_general")
@@ -780,7 +778,7 @@ class 主窗口测试(unittest.TestCase):
         with 补丁:
             self.窗口.设置最小化到托盘(True)
         self.assertTrue(self.窗口.最小化到托盘)
-        self.assertNotIn("托盘", "".join(vars(self.数据库.获取机器人设置("robot_1"))))
+        self.assertNotIn("托盘", "".join(vars(self.数据库.获取设置())))
         self.窗口.设置最小化到托盘(False)
         self.assertFalse(self.窗口.最小化到托盘)
 

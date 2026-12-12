@@ -9,7 +9,7 @@ import numpy as np
 import cv2
 
 from 数据库.任务数据库 import (
-    机器人设置,
+    玩家设置,
     默认任务计划顺序,
     任务计划定义列表,
 )
@@ -34,12 +34,11 @@ from 核心.核心异常们 import 图像获取失败
 class 任务计划测试(unittest.TestCase):
     def test_满仓待机检测到资源已下降后重新执行任务计划(self):
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "测试机器人"
         机器人.停止事件 = threading.Event()
         机器人.停止原因 = ""
-        设置 = 机器人设置(资源打满后动作="待机")
+        设置 = 玩家设置(资源打满后动作="待机")
         机器人.数据库 = SimpleNamespace(
-            获取机器人设置=Mock(return_value=设置),
+            获取设置=Mock(return_value=设置),
         )
         上下文 = SimpleNamespace(
             页面恢复失败=False,
@@ -76,7 +75,7 @@ class 任务计划测试(unittest.TestCase):
         机器人._满仓待机并监测断线.assert_called_once()
 
     def test_全新机器人默认不启用业务任务(self):
-        设置 = 机器人设置()
+        设置 = 玩家设置()
         机器人 = 自动化机器人.__new__(自动化机器人)
         self.assertEqual(机器人._任务计划顺序(设置), [])
         self.assertFalse(设置.是否刷主世界)
@@ -85,8 +84,7 @@ class 任务计划测试(unittest.TestCase):
 
     def test_空任务计划拒绝启动且不连接设备(self):
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "测试机器人"
-        机器人.数据库 = SimpleNamespace(获取机器人设置=Mock(return_value=机器人设置()))
+        机器人.数据库 = SimpleNamespace(获取设置=Mock(return_value=玩家设置()))
         with patch("线程.自动化机器人.ADB设备操作类") as 设备类:
             with self.assertRaisesRegex(RuntimeError, "没有启用任何任务"):
                 机器人.启动()
@@ -94,7 +92,6 @@ class 任务计划测试(unittest.TestCase):
 
     def test_启动早期检查返回时线程状态会收尾(self):
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "测试机器人"
         机器人.停止事件 = threading.Event()
         机器人.停止原因 = ""
         机器人._初始化任务上下文 = Mock()
@@ -102,7 +99,7 @@ class 任务计划测试(unittest.TestCase):
             op=SimpleNamespace(安全清理=Mock()),
             释放识别模型=Mock(),
         )
-        机器人._初始化任务上下文.return_value = (机器人设置(), 上下文)
+        机器人._初始化任务上下文.return_value = (玩家设置(), 上下文)
 
         with patch("线程.自动化机器人.检测游戏登录状态任务"), \
              patch("线程.自动化机器人.启动模拟器任务") as 启动模拟器, \
@@ -118,7 +115,6 @@ class 任务计划测试(unittest.TestCase):
 
     def test_截图异常退出时保留异常原因并标记已停止(self):
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "测试机器人"
         机器人.停止事件 = threading.Event()
         机器人.停止原因 = ""
         上下文 = SimpleNamespace(
@@ -127,7 +123,7 @@ class 任务计划测试(unittest.TestCase):
             发送死亡通知=Mock(),
         )
         机器人._初始化任务上下文 = Mock(
-            return_value=(机器人设置(), 上下文)
+            return_value=(玩家设置(), 上下文)
         )
 
         with patch("线程.自动化机器人.检测游戏登录状态任务"), \
@@ -141,11 +137,10 @@ class 任务计划测试(unittest.TestCase):
 
     def test_人工回到主世界后页面恢复失败会重新开始任务计划(self):
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "测试机器人"
         机器人.停止事件 = threading.Event()
         机器人.停止原因 = ""
-        设置 = 机器人设置()
-        机器人.数据库 = SimpleNamespace(获取机器人设置=Mock(return_value=设置))
+        设置 = 玩家设置()
+        机器人.数据库 = SimpleNamespace(获取设置=Mock(return_value=设置))
         上下文 = SimpleNamespace(
             op=SimpleNamespace(安全清理=Mock()),
             释放识别模型=Mock(),
@@ -309,13 +304,11 @@ class 任务计划测试(unittest.TestCase):
         """战后断线弹窗必须先恢复，不能让 OCR 解析弹窗并抛异常。"""
         机器人 = 自动化机器人.__new__(自动化机器人)
         机器人.停止事件 = threading.Event()
-        机器人.机器人标志 = "测试机器人"
         状态 = SimpleNamespace(
             状态数据={"家乡资源": {"金币": 1000000, "圣水": 1000000, "黑油": 10000}}
         )
         上下文 = SimpleNamespace(
             页面恢复失败=False,
-            机器人标志="测试机器人",
             数据库=SimpleNamespace(获取最新完整状态=Mock(return_value=状态), 获取近期家乡资源峰值=Mock(return_value={})),
             置脚本状态=Mock(),
             脚本延时=Mock(),
@@ -340,11 +333,9 @@ class 任务计划测试(unittest.TestCase):
     def test_主世界战斗模式选择页跳过遮挡下的资源收集点击(self):
         机器人 = 自动化机器人.__new__(自动化机器人)
         机器人.停止事件 = threading.Event()
-        机器人.机器人标志 = "测试机器人"
         上下文 = SimpleNamespace(
             页面恢复失败=False,
             _主世界战斗模式选择页=True,
-            机器人标志="测试机器人",
             置脚本状态=Mock(),
             脚本延时=Mock(),
         )
@@ -362,13 +353,11 @@ class 任务计划测试(unittest.TestCase):
         """半满军队只请求冷却，不得伪装成一场已完成战斗。"""
         机器人 = 自动化机器人.__new__(自动化机器人)
         机器人.停止事件 = threading.Event()
-        机器人.机器人标志 = "测试机器人"
         状态 = SimpleNamespace(
             状态数据={"家乡资源": {"金币": 1000000, "圣水": 1000000, "黑油": 10000}}
         )
         上下文 = SimpleNamespace(
             页面恢复失败=False,
-            机器人标志="测试机器人",
             数据库=SimpleNamespace(获取最新完整状态=Mock(return_value=状态), 获取近期家乡资源峰值=Mock(return_value={})),
             置脚本状态=Mock(),
             脚本延时=Mock(),
@@ -406,11 +395,9 @@ class 任务计划测试(unittest.TestCase):
         """资源 OCR 持续失败时必须退出当前轮并交给任务计划冷却。"""
         机器人 = 自动化机器人.__new__(自动化机器人)
         机器人.停止事件 = threading.Event()
-        机器人.机器人标志 = "测试机器人"
         状态 = SimpleNamespace(状态数据={})
         上下文 = SimpleNamespace(
             页面恢复失败=False,
-            机器人标志="测试机器人",
             数据库=SimpleNamespace(
                 获取最新完整状态=Mock(return_value=状态),
             ),
@@ -450,16 +437,14 @@ class 任务计划测试(unittest.TestCase):
     def test_明确资源打满才设置资源计划完成标志(self):
         机器人 = 自动化机器人.__new__(自动化机器人)
         机器人.停止事件 = threading.Event()
-        机器人.机器人标志 = "测试机器人"
         机器人.数据库 = SimpleNamespace(
-            获取机器人设置=Mock(return_value=机器人设置(战利品优先级="均衡"))
+            获取设置=Mock(return_value=玩家设置(战利品优先级="均衡"))
         )
         状态 = SimpleNamespace(
             状态数据={"家乡资源": {"金币": 1000000, "圣水": 1000000, "黑油": 10000}}
         )
         上下文 = SimpleNamespace(
             页面恢复失败=False,
-            机器人标志="测试机器人",
             数据库=SimpleNamespace(获取最新完整状态=Mock(return_value=状态), 获取近期家乡资源峰值=Mock(return_value={})),
             置脚本状态=Mock(),
             脚本延时=Mock(),
@@ -481,9 +466,8 @@ class 任务计划测试(unittest.TestCase):
     def test_黑水优先且黑水满仓时禁止发起下一场(self):
         机器人 = 自动化机器人.__new__(自动化机器人)
         机器人.停止事件 = threading.Event()
-        机器人.机器人标志 = "测试机器人"
         机器人.数据库 = SimpleNamespace(
-            获取机器人设置=Mock(return_value=机器人设置(
+            获取设置=Mock(return_value=玩家设置(
                 战利品优先级="黑水",
                 黑油储存上限=480_000,
             ))
@@ -496,7 +480,6 @@ class 任务计划测试(unittest.TestCase):
         }})
         上下文 = SimpleNamespace(
             页面恢复失败=False,
-            机器人标志="测试机器人",
             数据库=SimpleNamespace(
                 获取最新完整状态=Mock(return_value=状态),
                 获取近期家乡资源峰值=Mock(return_value={}),
@@ -521,9 +504,8 @@ class 任务计划测试(unittest.TestCase):
     def test_满仓且设置继续打鱼时照常发起进攻(self):
         机器人 = 自动化机器人.__new__(自动化机器人)
         机器人.停止事件 = threading.Event()
-        机器人.机器人标志 = "测试机器人"
         机器人.数据库 = SimpleNamespace(
-            获取机器人设置=Mock(return_value=机器人设置(
+            获取设置=Mock(return_value=玩家设置(
                 战利品优先级="均衡", 资源打满后动作="继续打鱼",
             ))
         )
@@ -532,7 +514,6 @@ class 任务计划测试(unittest.TestCase):
         }})
         上下文 = SimpleNamespace(
             页面恢复失败=False,
-            机器人标志="测试机器人",
             数据库=SimpleNamespace(
                 获取最新完整状态=Mock(return_value=状态),
                 获取近期家乡资源峰值=Mock(return_value={}),
@@ -562,8 +543,8 @@ class 任务计划测试(unittest.TestCase):
         self.assertIn("继续打鱼", 日志)
 
     def test_资源打满后动作接受继续打鱼(self):
-        self.assertEqual(机器人设置(资源打满后动作="继续打鱼").资源打满后动作, "继续打鱼")
-        self.assertEqual(机器人设置(资源打满后动作="乱填").资源打满后动作, "退出")
+        self.assertEqual(玩家设置(资源打满后动作="继续打鱼").资源打满后动作, "继续打鱼")
+        self.assertEqual(玩家设置(资源打满后动作="乱填").资源打满后动作, "退出")
 
     def test_启动时已有战斗先回营再执行任务计划(self):
         机器人 = 自动化机器人.__new__(自动化机器人)
@@ -607,7 +588,7 @@ class 任务计划测试(unittest.TestCase):
         战斗任务.return_value.执行.assert_called_once_with()
 
     def test_计划状态来自机器人配置(self):
-        设置 = 机器人设置(
+        设置 = 玩家设置(
             是否刷主世界=True,
             是否刷夜世界=False,
             开启刷墙=True,
@@ -627,7 +608,7 @@ class 任务计划测试(unittest.TestCase):
         self.assertEqual(生成任务计划(None), [])
 
     def test_资源打满动作和任务顺序有默认值并可规范化(self):
-        设置 = 机器人设置(资源打满后动作="未知值", 任务计划顺序=["night_resource", "night_resource", "unknown"])
+        设置 = 玩家设置(资源打满后动作="未知值", 任务计划顺序=["night_resource", "night_resource", "unknown"])
 
         self.assertEqual(设置.资源打满后动作, "退出")
         self.assertEqual(设置.任务计划顺序[0], "night_resource")
@@ -635,13 +616,13 @@ class 任务计划测试(unittest.TestCase):
         self.assertIn("main_resource", 设置.任务计划顺序)
 
     def test_旧天鹰任务键会被迁移掉(self):
-        设置 = 机器人设置(任务计划顺序=["eagle", "main_resource", "eagle"])
+        设置 = 玩家设置(任务计划顺序=["eagle", "main_resource", "eagle"])
 
         self.assertNotIn("eagle", 默认任务计划顺序)
         self.assertNotIn("eagle", 设置.任务计划顺序)
 
     def test_所有可选任务都有对应的计划入口(self):
-        设置 = 机器人设置(
+        设置 = 玩家设置(
             是否刷主世界=True,
             是否部落竞赛接任务=True,
             是否刷夜世界=True,
@@ -746,11 +727,10 @@ class 任务计划测试(unittest.TestCase):
 
     def test_ADB初始化失败会安全停止并留下错误日志(self):
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "测试机器人"
         机器人.停止事件 = threading.Event()
         机器人.数据库 = SimpleNamespace(
-            获取机器人设置=Mock(
-                return_value=机器人设置(
+            获取设置=Mock(
+                return_value=玩家设置(
                     ADB已确认模拟器=True,
                     ADB设备序列号="127.0.0.1:16416",
                 )
@@ -779,15 +759,15 @@ class 任务计划测试(unittest.TestCase):
             "每日通知时间": "23:30",
             "开启刷墙": True,
         }
-        规范化 = 任务数据库._规范化机器人设置JSON(旧设置)
+        规范化 = 任务数据库._规范化玩家设置JSON(旧设置)
         self.assertEqual(规范化, {"开启刷墙": True})
-        设置 = 机器人设置(**规范化)
+        设置 = 玩家设置(**规范化)
         for 字段 in 旧设置:
             if 字段 != "开启刷墙":
                 self.assertFalse(hasattr(设置, 字段))
 
     def test_战利品优先级和自动配兵配置有安全默认值(self):
-        设置 = 机器人设置(
+        设置 = 玩家设置(
             战利品优先级="未知",
             自动配兵玩法="未知",
             高速下兵方式="未知",
@@ -871,14 +851,12 @@ class 任务计划测试(unittest.TestCase):
     def test_夜世界圣水车未完成时禁止继续下一场战斗(self):
         机器人 = 自动化机器人.__new__(自动化机器人)
         机器人.停止事件 = threading.Event()
-        机器人.机器人标志 = "测试机器人"
         状态 = SimpleNamespace(
             状态数据={"夜世界资源": {"金币": 123456, "圣水": 234567, "识别成功": True}}
         )
         上下文 = SimpleNamespace(
             页面恢复失败=False,
             _夜世界大本营等级=7,
-            机器人标志="测试机器人",
             数据库=SimpleNamespace(获取最新完整状态=Mock(return_value=状态), 获取近期家乡资源峰值=Mock(return_value={})),
             识别点击画面=Mock(return_value=SimpleNamespace(页面="夜世界主页")),
             置脚本状态=Mock(),
@@ -911,13 +889,11 @@ class 任务计划测试(unittest.TestCase):
     def test_夜世界没有圣水车时跳过收集但继续战斗(self):
         机器人 = 自动化机器人.__new__(自动化机器人)
         机器人.停止事件 = threading.Event()
-        机器人.机器人标志 = "测试机器人"
         状态 = SimpleNamespace(
             状态数据={"夜世界资源": {"金币": 123456, "圣水": 234567, "识别成功": True}}
         )
         上下文 = SimpleNamespace(
             页面恢复失败=False,
-            机器人标志="测试机器人",
             数据库=SimpleNamespace(获取最新完整状态=Mock(return_value=状态), 获取近期家乡资源峰值=Mock(return_value={})),
             识别点击画面=Mock(return_value=SimpleNamespace(页面="夜世界主页")),
             置脚本状态=Mock(),
@@ -1549,7 +1525,6 @@ class 任务计划测试(unittest.TestCase):
     def test_战斗回营失败时禁止开启下一轮(self):
         机器人 = 自动化机器人.__new__(自动化机器人)
         机器人.停止事件 = threading.Event()
-        机器人.机器人标志 = "测试机器人"
         机器人._进入并确认主世界 = Mock(return_value=True)
         机器人._取已确认家乡资源 = Mock(
             return_value={"金币": 1, "圣水": 1, "黑油": 0}
@@ -1557,7 +1532,6 @@ class 任务计划测试(unittest.TestCase):
         状态 = SimpleNamespace(状态数据={"家乡资源": {"金币": 1, "圣水": 1, "黑油": 0}})
         上下文 = SimpleNamespace(
             数据库=SimpleNamespace(获取最新完整状态=Mock(return_value=状态), 获取近期家乡资源峰值=Mock(return_value={})),
-            机器人标志="测试机器人",
             识别点击画面=Mock(return_value=SimpleNamespace(页面="主世界主页")),
             置脚本状态=Mock(),
             脚本延时=Mock(),
@@ -1682,7 +1656,6 @@ class 任务计划测试(unittest.TestCase):
         上下文 = SimpleNamespace(
             置脚本状态=Mock(),
             数据库=Mock(),
-            机器人标志="测试机器人",
         )
         任务 = 更新夜世界资源状态任务.__new__(更新夜世界资源状态任务)
         任务.上下文 = 上下文
@@ -1717,16 +1690,14 @@ class 任务计划测试(unittest.TestCase):
 
     def test_研究实验室不可用时作为正常跳过不阻断任务计划(self):
         上下文 = SimpleNamespace(
-            设置=机器人设置(欲升级的兵种或法术="雷电法术"),
+            设置=玩家设置(欲升级的兵种或法术="雷电法术"),
             页面恢复失败=False,
             置脚本状态=Mock(),
             数据库=Mock(),
-            机器人标志="测试机器人",
         )
         任务 = 兵种或法术升级任务.__new__(兵种或法术升级任务)
         任务.上下文 = 上下文
         任务.数据库 = 上下文.数据库
-        任务.机器人标志 = 上下文.机器人标志
         任务._检查冷却时间 = Mock(return_value=True)
         with patch("任务流程.兵种或法术升级.打开研究面板任务") as 打开研究面板:
             打开研究面板.return_value.执行.return_value = False
@@ -1740,18 +1711,16 @@ class 任务计划测试(unittest.TestCase):
 
     def test_战宠小屋不可用时作为正常跳过不阻断任务计划(self):
         上下文 = SimpleNamespace(
-            设置=机器人设置(欲升级的战宠="莱希"),
+            设置=玩家设置(欲升级的战宠="莱希"),
             页面恢复失败=False,
             置脚本状态=Mock(),
             数据库=Mock(
                 获取最新完整状态=Mock(return_value=SimpleNamespace(状态数据={}))
             ),
-            机器人标志="测试机器人",
         )
         任务 = 战宠升级任务.__new__(战宠升级任务)
         任务.上下文 = 上下文
         任务.数据库 = 上下文.数据库
-        任务.机器人标志 = 上下文.机器人标志
         with patch("任务流程.战宠升级.寻找战宠小屋任务") as 寻找小屋:
             寻找小屋.return_value.执行.return_value = False
             self.assertTrue(任务.执行())
@@ -1760,7 +1729,7 @@ class 任务计划测试(unittest.TestCase):
 
     def test_建筑和英雄未配置时作为正常跳过不阻断任务计划(self):
         上下文 = SimpleNamespace(
-            设置=机器人设置(
+            设置=玩家设置(
                 欲升级的英雄或建筑=[],
                 是否升级建议升级的建筑=False,
             ),
@@ -1781,7 +1750,7 @@ class 任务计划测试(unittest.TestCase):
             上下文._任务计划等待原因 = 原因
 
         上下文 = SimpleNamespace(
-            设置=机器人设置(
+            设置=玩家设置(
                 欲升级的英雄或建筑=["兵营"],
                 是否升级建议升级的建筑=True,
                 建筑升级检查间隔=0,
@@ -1790,7 +1759,6 @@ class 任务计划测试(unittest.TestCase):
             任务计划等待秒=5.0,
             置脚本状态=Mock(),
             请求任务计划等待=请求等待,
-            机器人标志="测试机器人",
         )
         数据库 = Mock(
             获取最新完整状态=Mock(return_value=SimpleNamespace(状态数据={})),
@@ -1799,7 +1767,6 @@ class 任务计划测试(unittest.TestCase):
         任务 = 建筑升级任务.__new__(建筑升级任务)
         任务.上下文 = 上下文
         任务.数据库 = 数据库
-        任务.机器人标志 = 上下文.机器人标志
         任务._清理残留研究目标页 = Mock(return_value=True)
         任务._升级提交后确认主世界 = Mock(return_value=True)
 
@@ -1818,7 +1785,6 @@ class 任务计划测试(unittest.TestCase):
             第二个别名 = 建筑升级任务.__new__(建筑升级任务)
             第二个别名.上下文 = 上下文
             第二个别名.数据库 = 数据库
-            第二个别名.机器人标志 = 上下文.机器人标志
             self.assertTrue(第二个别名.执行())
 
         self.assertEqual(寻找.call_count, 2)
@@ -1830,14 +1796,13 @@ class 任务计划测试(unittest.TestCase):
 
     def test_英雄当前不可升级安全跳过且不记录建筑任务失败(self):
         上下文 = SimpleNamespace(
-            设置=机器人设置(
+            设置=玩家设置(
                 欲升级的英雄或建筑=["野蛮人之王"],
                 是否升级建议升级的建筑=False,
                 建筑升级检查间隔=0,
             ),
             页面恢复失败=False,
             置脚本状态=Mock(),
-            机器人标志="测试机器人",
         )
         数据库 = Mock(
             获取最新完整状态=Mock(return_value=SimpleNamespace(状态数据={})),
@@ -1846,7 +1811,6 @@ class 任务计划测试(unittest.TestCase):
         任务 = 建筑升级任务.__new__(建筑升级任务)
         任务.上下文 = 上下文
         任务.数据库 = 数据库
-        任务.机器人标志 = 上下文.机器人标志
 
         with patch("任务流程.建筑升级.更新工人状态任务") as 工人状态, \
              patch("任务流程.建筑升级.寻找建筑") as 寻找, \
@@ -1871,7 +1835,7 @@ class 任务计划测试(unittest.TestCase):
 
     def test_建议建筑无安全目标时请求检查退避而不是五秒重试(self):
         上下文 = SimpleNamespace(
-            设置=机器人设置(
+            设置=玩家设置(
                 欲升级的英雄或建筑=[],
                 是否升级建议升级的建筑=True,
                 建筑升级检查间隔=0,
@@ -1879,7 +1843,6 @@ class 任务计划测试(unittest.TestCase):
             页面恢复失败=False,
             置脚本状态=Mock(),
             请求任务计划等待=Mock(),
-            机器人标志="测试机器人",
         )
         数据库 = Mock(
             获取最新完整状态=Mock(return_value=SimpleNamespace(状态数据={})),
@@ -1888,7 +1851,6 @@ class 任务计划测试(unittest.TestCase):
         任务 = 建筑升级任务.__new__(建筑升级任务)
         任务.上下文 = 上下文
         任务.数据库 = 数据库
-        任务.机器人标志 = 上下文.机器人标志
 
         with patch("任务流程.建筑升级.更新工人状态任务") as 工人状态, \
              patch("任务流程.建筑升级.寻找建筑") as 寻找:
@@ -1907,7 +1869,7 @@ class 任务计划测试(unittest.TestCase):
     def test_建议候选全部安全跳过后不再做转场工人OCR(self):
         """本轮候选处理完后直接退避，不能把转场空帧记录成任务失败。"""
         上下文 = SimpleNamespace(
-            设置=机器人设置(
+            设置=玩家设置(
                 欲升级的英雄或建筑=[],
                 是否升级建议升级的建筑=True,
                 建筑升级检查间隔=0,
@@ -1915,7 +1877,6 @@ class 任务计划测试(unittest.TestCase):
             页面恢复失败=False,
             置脚本状态=Mock(),
             请求任务计划等待=Mock(),
-            机器人标志="测试机器人",
         )
         数据库 = Mock(
             获取最新完整状态=Mock(return_value=SimpleNamespace(状态数据={})),
@@ -1924,7 +1885,6 @@ class 任务计划测试(unittest.TestCase):
         任务 = 建筑升级任务.__new__(建筑升级任务)
         任务.上下文 = 上下文
         任务.数据库 = 数据库
-        任务.机器人标志 = 上下文.机器人标志
 
         第一个候选 = SimpleNamespace(
             执行=Mock(return_value=True),
@@ -1959,13 +1919,12 @@ class 任务计划测试(unittest.TestCase):
 
     def test_固定建筑提交后先收尾面板再结束任务(self):
         上下文 = SimpleNamespace(
-            设置=机器人设置(
+            设置=玩家设置(
                 欲升级的英雄或建筑=["兵营"],
                 是否升级建议升级的建筑=False,
                 建筑升级检查间隔=0,
             ),
             置脚本状态=Mock(),
-            机器人标志="测试机器人",
             请求任务计划等待=Mock(),
         )
         数据库 = Mock(
@@ -1975,7 +1934,6 @@ class 任务计划测试(unittest.TestCase):
         任务 = 建筑升级任务.__new__(建筑升级任务)
         任务.上下文 = 上下文
         任务.数据库 = 数据库
-        任务.机器人标志 = 上下文.机器人标志
 
         with patch("任务流程.建筑升级.更新工人状态任务") as 工人状态, \
              patch("任务流程.建筑升级.寻找建筑") as 寻找, \
@@ -1998,7 +1956,7 @@ class 满仓内层调度与净变化防护测试(unittest.TestCase):
         状态数据 = {"家乡资源": dict(初始家乡资源)}
         记录历史 = []
 
-        def 更新状态(_标志, 键, 值):
+        def 更新状态(键, 值):
             if 值 is None:
                 状态数据.pop(键, None)
             else:
@@ -2007,7 +1965,7 @@ class 满仓内层调度与净变化防护测试(unittest.TestCase):
 
         return (
             SimpleNamespace(
-                获取最新完整状态=Mock(side_effect=lambda _标志: SimpleNamespace(状态数据=dict(状态数据))),
+                获取最新完整状态=Mock(side_effect=lambda : SimpleNamespace(状态数据=dict(状态数据))),
                 获取近期家乡资源峰值=Mock(return_value={}),
                 更新状态=Mock(side_effect=更新状态),
             ),
@@ -2020,10 +1978,9 @@ class 满仓内层调度与净变化防护测试(unittest.TestCase):
         战后错读 = {"金币": 15_000_000, "圣水": 20_100_000, "黑油": 201_000, "识别成功": True}
         数据库, 状态数据, 记录历史 = self._构造记忆数据库(战前)
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "测试机器人"
         机器人.停止事件 = threading.Event()
         机器人.数据库 = SimpleNamespace(
-            获取机器人设置=Mock(return_value=机器人设置(资源打满后动作="继续打鱼"))
+            获取设置=Mock(return_value=玩家设置(资源打满后动作="继续打鱼"))
         )
         机器人._进入并确认主世界 = Mock(return_value=True)
         机器人._断线时恢复游戏连接 = Mock(return_value=True)
@@ -2032,9 +1989,8 @@ class 满仓内层调度与净变化防护测试(unittest.TestCase):
         机器人._记录阵容收益 = Mock()
 
         上下文 = SimpleNamespace(
-            机器人标志="测试机器人",
             数据库=数据库,
-            设置=机器人设置(资源打满后动作="继续打鱼"),
+            设置=玩家设置(资源打满后动作="继续打鱼"),
             停止事件=机器人.停止事件,
             页面恢复失败=False,
             置脚本状态=Mock(),
@@ -2047,10 +2003,10 @@ class 满仓内层调度与净变化防护测试(unittest.TestCase):
             次数 = getattr(模拟更新资源, "n", 0) + 1
             模拟更新资源.n = 次数
             if 次数 == 1:
-                数据库.更新状态("测试机器人", "家乡资源", 战前)
+                数据库.更新状态("家乡资源", 战前)
                 return SimpleNamespace(执行=Mock(return_value=True))
             def 战后错读执行():
-                数据库.更新状态("测试机器人", "家乡资源", 战后错读)
+                数据库.更新状态("家乡资源", 战后错读)
                 机器人.停止事件.set()
                 return True
             return SimpleNamespace(执行=Mock(side_effect=战后错读执行))
@@ -2070,10 +2026,9 @@ class 满仓内层调度与净变化防护测试(unittest.TestCase):
         战后 = {"金币": 20_800_000, "圣水": 20_500_000, "黑油": 205_000, "识别成功": True}
         数据库, 状态数据, 记录历史 = self._构造记忆数据库(战前)
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "测试机器人"
         机器人.停止事件 = threading.Event()
         机器人.数据库 = SimpleNamespace(
-            获取机器人设置=Mock(return_value=机器人设置(资源打满后动作="继续打鱼"))
+            获取设置=Mock(return_value=玩家设置(资源打满后动作="继续打鱼"))
         )
         机器人._进入并确认主世界 = Mock(return_value=True)
         机器人._断线时恢复游戏连接 = Mock(return_value=True)
@@ -2082,9 +2037,8 @@ class 满仓内层调度与净变化防护测试(unittest.TestCase):
         机器人._记录阵容收益 = Mock()
 
         上下文 = SimpleNamespace(
-            机器人标志="测试机器人",
             数据库=数据库,
-            设置=机器人设置(资源打满后动作="继续打鱼"),
+            设置=玩家设置(资源打满后动作="继续打鱼"),
             停止事件=机器人.停止事件,
             页面恢复失败=False,
             置脚本状态=Mock(),
@@ -2098,7 +2052,7 @@ class 满仓内层调度与净变化防护测试(unittest.TestCase):
             if 次数 == 1:
                 return SimpleNamespace(执行=Mock(return_value=True))
             def 战后执行():
-                数据库.更新状态("测试机器人", "家乡资源", 战后)
+                数据库.更新状态("家乡资源", 战后)
                 机器人.停止事件.set()
                 return True
             return SimpleNamespace(执行=Mock(side_effect=战后执行))
@@ -2117,10 +2071,9 @@ class 满仓内层调度与净变化防护测试(unittest.TestCase):
         战前 = {"金币": 31_000_000, "圣水": 31_000_000, "黑油": 500_000, "识别成功": True}
         数据库, _, _ = self._构造记忆数据库(战前)
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "测试机器人"
         机器人.停止事件 = threading.Event()
         机器人.数据库 = SimpleNamespace(
-            获取机器人设置=Mock(return_value=机器人设置(资源打满后动作="继续打鱼"))
+            获取设置=Mock(return_value=玩家设置(资源打满后动作="继续打鱼"))
         )
         机器人._进入并确认主世界 = Mock(return_value=True)
         机器人._断线时恢复游戏连接 = Mock(return_value=True)
@@ -2129,9 +2082,8 @@ class 满仓内层调度与净变化防护测试(unittest.TestCase):
 
         import time as _time
         上下文 = SimpleNamespace(
-            机器人标志="测试机器人",
             数据库=数据库,
-            设置=机器人设置(资源打满后动作="继续打鱼"),
+            设置=玩家设置(资源打满后动作="继续打鱼"),
             停止事件=机器人.停止事件,
             页面恢复失败=False,
             置脚本状态=Mock(),
@@ -2172,11 +2124,10 @@ class 满仓内层调度与净变化防护测试(unittest.TestCase):
 
     def test_外层任务循环在主世界让出后立即调度到期任务并记录冷却(self):
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "测试机器人"
         机器人.停止事件 = threading.Event()
         机器人.停止原因 = ""
-        设置 = 机器人设置(资源打满后动作="继续打鱼")
-        机器人.数据库 = SimpleNamespace(获取机器人设置=Mock(return_value=设置))
+        设置 = 玩家设置(资源打满后动作="继续打鱼")
+        机器人.数据库 = SimpleNamespace(获取设置=Mock(return_value=设置))
         上下文 = SimpleNamespace(
             页面恢复失败=False,
             置脚本状态=Mock(),

@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from 应用 import 异常留证, 问题包
-from 数据库.任务数据库 import 任务数据库, 机器人设置
+from 数据库.任务数据库 import 任务数据库, 玩家设置
 
 
 def 图像(值=0):
@@ -37,8 +37,8 @@ def 同步保存(*参数, **关键字):
     return 结果[0] if (已入队 and 结果) else None
 
 
-def 记录并等待(缓存, 标志, 帧):
-    已入队 = 缓存.记录(标志, 帧)
+def 记录并等待(缓存, 帧):
+    已入队 = 缓存.记录(帧)
     异常留证.等待后台空闲()
     return 已入队
 
@@ -58,9 +58,9 @@ class 异常留证测试(unittest.TestCase):
         缓存 = 异常留证.近期帧缓存(帧数=3, 最短间隔秒=1.0, 时钟=钟)
         for 序号 in range(5):
             钟.值 += 2
-            self.assertTrue(记录并等待(缓存, "r1", 图像(序号 * 10)))
+            self.assertTrue(记录并等待(缓存, 图像(序号 * 10)))
         路径 = 同步保存(
-            "心跳超时", "数据库最后日志记录已超时", 机器人标志="r1",
+            "心跳超时", "数据库最后日志记录已超时", 
             当前图像=图像(200), 日志摘要=lambda: ["11-26 10:00:00 开始搜索"],
             根目录=self.根, 帧缓存=缓存, 时钟=钟,
         )
@@ -76,13 +76,13 @@ class 异常留证测试(unittest.TestCase):
     def test_帧缓存节流(self):
         钟 = 时钟()
         缓存 = 异常留证.近期帧缓存(帧数=5, 最短间隔秒=1.5, 时钟=钟)
-        self.assertTrue(记录并等待(缓存, "r1", 图像()))
+        self.assertTrue(记录并等待(缓存, 图像()))
         钟.值 += 0.5
-        self.assertFalse(记录并等待(缓存, "r1", 图像()))
+        self.assertFalse(记录并等待(缓存, 图像()))
         钟.值 += 1.5
-        self.assertTrue(记录并等待(缓存, "r1", 图像()))
-        self.assertEqual(len(缓存.取出("r1")), 2)
-        self.assertFalse(缓存.记录("r1", None))
+        self.assertTrue(记录并等待(缓存, 图像()))
+        self.assertEqual(len(缓存.取出()), 2)
+        self.assertFalse(缓存.记录(None))
 
     def test_截图路径只入队不同步编码(self):
         放行 = threading.Event()
@@ -90,12 +90,12 @@ class 异常留证测试(unittest.TestCase):
         队列.提交(lambda: 放行.wait(5))  # 先堵住后台线程
         缓存 = 异常留证.近期帧缓存(时钟=时钟(), 编码队列=队列)
         开始 = time.monotonic()
-        self.assertTrue(缓存.记录("r1", 图像()))
+        self.assertTrue(缓存.记录(图像()))
         self.assertLess(time.monotonic() - 开始, 0.2)
-        self.assertEqual(缓存.取出("r1"), [])  # 还没编码：截图线程里没做编码
+        self.assertEqual(缓存.取出(), [])  # 还没编码：截图线程里没做编码
         放行.set()
         self.assertTrue(队列.等待空闲(5))
-        self.assertEqual(len(缓存.取出("r1")), 1)
+        self.assertEqual(len(缓存.取出()), 1)
 
     def test_有界队列满了丢弃最旧任务且提交不阻塞(self):
         放行 = threading.Event()
@@ -124,7 +124,7 @@ class 异常留证测试(unittest.TestCase):
 
         开始 = time.monotonic()
         已入队 = 异常留证.保存异常现场(
-            "心跳超时", "卡住", 机器人标志="r1", 当前图像=图像(9),
+            "心跳超时", "卡住", 当前图像=图像(9),
             日志摘要=慢摘要, 根目录=self.根, 帧缓存=异常留证.近期帧缓存(),
             写盘队列=队列, 完成回调=结果.append,
         )
@@ -139,9 +139,9 @@ class 异常留证测试(unittest.TestCase):
     def test_无当前截图时用最近缓存帧(self):
         钟 = 时钟()
         缓存 = 异常留证.近期帧缓存(时钟=钟)
-        记录并等待(缓存, "r1", 图像(5))
+        记录并等待(缓存, 图像(5))
         路径 = 同步保存(
-            "异常退出", "未处理异常", 机器人标志="r1", 根目录=self.根, 帧缓存=缓存, 时钟=钟,
+            "异常退出", "未处理异常", 根目录=self.根, 帧缓存=缓存, 时钟=钟,
         )
         self.assertTrue((路径 / "当前_最近缓存帧.jpg").is_file())
 
@@ -156,7 +156,7 @@ class 异常留证测试(unittest.TestCase):
         for 序号 in range(5):
             钟.值 += 100
             路径列表.append(同步保存(
-                f"类别{序号}", "原因", 机器人标志="r1", 根目录=self.根,
+                f"类别{序号}", "原因", 根目录=self.根,
                 帧缓存=缓存, 时钟=钟, 保留份数=3,
             ))
         剩余 = 异常留证.列出留证目录(self.根)
@@ -167,7 +167,7 @@ class 异常留证测试(unittest.TestCase):
     def test_同类留证节流与关闭(self):
         钟 = 时钟()
         缓存 = 异常留证.近期帧缓存(时钟=钟)
-        参数 = dict(机器人标志="r1", 根目录=self.根, 帧缓存=缓存, 时钟=钟)
+        参数 = dict(根目录=self.根, 帧缓存=缓存, 时钟=钟)
         self.assertIsNotNone(同步保存("未知页面待命", "a", **参数))
         钟.值 += 10
         self.assertIsNone(同步保存("未知页面待命", "b", **参数))
@@ -231,7 +231,6 @@ class 机器人留证接线测试(unittest.TestCase):
         from 线程.自动化机器人 import 自动化机器人
 
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "r1"
         机器人.数据库 = 数据库
         机器人.op = SimpleNamespace(_原始截图缓存=图像(3))
         机器人.记录日志 = Mock()
@@ -242,7 +241,7 @@ class 机器人留证接线测试(unittest.TestCase):
         with tempfile.TemporaryDirectory() as 目录:
             数据库 = Mock()
             数据库.文件路径 = 任务数据库.默认数据库路径()
-            数据库.获取机器人设置.return_value = SimpleNamespace(异常现场保留份数=30)
+            数据库.获取设置.return_value = SimpleNamespace(异常现场保留份数=30)
             数据库.查询日志历史.return_value = []
             机器人 = self._真实留证机器人(数据库)
             with patch.object(异常留证, "程序目录", return_value=Path(目录)):
@@ -263,7 +262,7 @@ class 机器人留证接线测试(unittest.TestCase):
         with tempfile.TemporaryDirectory() as 目录:
             数据库 = Mock()
             数据库.文件路径 = 任务数据库.默认数据库路径()
-            数据库.获取机器人设置.side_effect = 慢设置
+            数据库.获取设置.side_effect = 慢设置
             数据库.查询日志历史.return_value = []
             机器人 = self._真实留证机器人(数据库)
             with patch.object(异常留证, "程序目录", return_value=Path(目录)):
@@ -300,7 +299,7 @@ class 机器人留证接线测试(unittest.TestCase):
             中心.运行标志 = False
 
         线程.停止 = 停止
-        中心.机器人池 = {"r1": 线程}
+        中心.机器人 = 线程
         中心.运行标志 = True
         中心._加入全局消息队列 = Mock()
         中心._检查自动重启 = Mock()
@@ -321,7 +320,7 @@ class 问题包测试(unittest.TestCase):
     def _准备(self, 根: Path):
         (根 / "数据库").mkdir()
         数据库 = 任务数据库(str(根 / "数据库" / "任务系统.db"))
-        数据库.保存机器人设置("r1", 机器人设置(
+        数据库.保存设置(玩家设置(
             官方API令牌="eyJSECRETTOKEN123456",
             玩家标签=self.玩家标签,
             ADB设备序列号=self.序列号,
@@ -337,9 +336,9 @@ class 问题包测试(unittest.TestCase):
             r"截图保存到 C:\Users\zhangsan\Desktop\x.png",
             "部落竞赛：个人积分 3350/10000",
         ):
-            数据库.记录日志("r1", 内容, 现在)
-        数据库.更新状态("r1", "家乡资源", {"金币": 100})
-        数据库.更新状态("r1", "官方账号数据", {
+            数据库.记录日志(内容, 现在)
+        数据库.更新状态("家乡资源", {"金币": 100})
+        数据库.更新状态("官方账号数据", {
             "标签": self.玩家标签, "名字": self.玩家名, "大本营": 16,
             "部落": {"名字": self.部落名, "标签": self.部落标签},
         })
@@ -353,7 +352,7 @@ class 问题包测试(unittest.TestCase):
         异常留证._上次留证.clear()
         结果 = []
         异常留证.保存异常现场(
-            "异常退出", f"boom {self.玩家名}", 机器人标志="r1", 当前图像=图像(), 根目录=根,
+            "异常退出", f"boom {self.玩家名}", 当前图像=图像(), 根目录=根,
             完成回调=结果.append,
         )
         异常留证.等待后台空闲()
@@ -392,14 +391,14 @@ class 问题包测试(unittest.TestCase):
                 "203.0.113.45", "zhangsan", "ZS-PC",
             ):
                 self.assertNotIn(个人信息, 全文, 个人信息)
-            self.assertEqual(配置["r1"]["官方API令牌"], 问题包.已去除)
-            self.assertEqual(配置["r1"]["ADB设备序列号"], 问题包.已去除)
+            self.assertEqual(配置["官方API令牌"], 问题包.已去除)
+            self.assertEqual(配置["ADB设备序列号"], 问题包.已去除)
             # 排查需要的内容仍在
             self.assertIn("开始运行任务计划", 全文)
             self.assertIn("个人积分 3350/10000", 全文)
-            self.assertEqual(状态["r1"]["家乡资源"], {"金币": 100})
-            self.assertNotIn("官方账号数据", [键 for 键 in 状态["r1"] if not 键.startswith("_")])
-            self.assertIn("官方账号数据", 状态["r1"]["_未导出的状态类型"])
+            self.assertEqual(状态["家乡资源"], {"金币": 100})
+            self.assertNotIn("官方账号数据", [键 for 键 in 状态 if not 键.startswith("_")])
+            self.assertIn("官方账号数据", 状态["_未导出的状态类型"])
 
     def test_用户确认后才附带截图(self):
         with tempfile.TemporaryDirectory(prefix="coc-bundle-") as 目录:
@@ -433,11 +432,10 @@ class 问题包按钮测试(unittest.TestCase):
         应用 = QApplication.instance() or QApplication([])
         with tempfile.TemporaryDirectory() as 目录:
             数据库 = 任务数据库(os.path.join(目录, "t.db"))
-            池 = {}
             监控中心 = SimpleNamespace(
-                机器人池=池, 数据库=数据库,
-                创建机器人=lambda 标志, 初始设置=None: 池.__setitem__(标志, SimpleNamespace(
-                    机器人标志=标志, 当前状态="已停止", 停止原因="未启动",
+                机器人=None, 数据库=数据库,
+                创建机器人=lambda 初始设置=None: setattr(监控中心, "机器人", SimpleNamespace(
+                    当前状态="已停止", 停止原因="未启动",
                     停止=Mock(), 暂停=Mock(), 继续=Mock())),
                 启动机器人=Mock(), 关闭=Mock(), 运行标志=True,
             )

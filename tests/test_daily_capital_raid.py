@@ -12,7 +12,7 @@ from 任务流程.日常 import 都城突袭 as 突袭模块
 from 任务流程.日常.都城突袭 import (
     都城突袭任务, 是否突袭周末, 本周末标识, 距突袭周末开始秒, 解析剩余次数,
 )
-from 数据库.任务数据库 import 任务计划定义映射, 机器人设置
+from 数据库.任务数据库 import 任务计划定义映射, 玩家设置
 
 周六 = datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc)   # 2026-11-27 是周五
 周三 = datetime(2026, 11, 25, 12, 0, tzinfo=timezone.utc)
@@ -22,10 +22,10 @@ class 假数据库:
     def __init__(self):
         self.状态 = {}
 
-    def 获取最新完整状态(self, 标志):
+    def 获取最新完整状态(self):
         return SimpleNamespace(状态数据=dict(self.状态))
 
-    def 更新状态(self, 标志, 类型, 数据):
+    def 更新状态(self, 类型, 数据):
         self.状态[类型] = 数据
 
 
@@ -95,7 +95,7 @@ def 构造(现在=周六, 游戏参数=None, **游戏选项):
     p = 游戏参数 or 参数()
     游戏 = 模拟游戏(p, **游戏选项)
     ctx = SimpleNamespace(
-        机器人标志="t", 数据库=假数据库(), 设置=机器人设置(), 置脚本状态=Mock(), 脚本延时=Mock(),
+        数据库=假数据库(), 设置=玩家设置(), 置脚本状态=Mock(), 脚本延时=Mock(),
         请求任务计划等待=Mock(), 页面恢复失败=False, 停止事件=SimpleNamespace(is_set=lambda: False),
         op=SimpleNamespace(获取屏幕图像cv=lambda *a, **k: 游戏.图),
     )
@@ -153,14 +153,14 @@ class 前置拒绝测试(unittest.TestCase):
 
     def test_本周末次数用完后不再进入(self):
         任务, ctx, _ = 构造()
-        日常公共.写入任务记录(ctx.数据库, "t", "capital_raid", {"周末": "2026-11-27", "次数用完": True})
+        日常公共.写入任务记录(ctx.数据库, "capital_raid", {"周末": "2026-11-27", "次数用完": True})
         self.assertTrue(任务.执行())
         ctx.点击.assert_not_called()
 
     def test_默认关闭且已注册(self):
-        self.assertFalse(机器人设置().是否都城突袭出击)
+        self.assertFalse(玩家设置().是否都城突袭出击)
         self.assertIn("capital_raid", 任务计划定义映射)
-        self.assertEqual(机器人设置(都城突袭每轮最多出击=99).都城突袭每轮最多出击, 6)
+        self.assertEqual(玩家设置(都城突袭每轮最多出击=99).都城突袭每轮最多出击, 6)
 
 
 class 出击流程测试(unittest.TestCase):
@@ -171,18 +171,18 @@ class 出击流程测试(unittest.TestCase):
         self.assertEqual(任务.本轮出击, 2)
         self.assertEqual(点(ctx).count((680, 560)), 2)
         self.assertEqual(游戏.下兵次数, 8)
-        记录 = 日常公共.读取任务记录(ctx.数据库, "t", "capital_raid")
+        记录 = 日常公共.读取任务记录(ctx.数据库, "capital_raid")
         self.assertEqual(记录["出击次数"], 2)
         self.assertTrue(记录["次数用完"])
         self.assertFalse(ctx.页面恢复失败)
 
     def test_每轮上限(self):
         任务, ctx, 游戏 = 构造(剩余=5)
-        ctx.设置 = 机器人设置(都城突袭每轮最多出击=1)
+        ctx.设置 = 玩家设置(都城突袭每轮最多出击=1)
         self.assertTrue(任务.执行())
         self.assertEqual(任务.本轮出击, 1)
         self.assertEqual(游戏.页面, "主页")
-        self.assertFalse(日常公共.读取任务记录(ctx.数据库, "t", "capital_raid")["次数用完"])
+        self.assertFalse(日常公共.读取任务记录(ctx.数据库, "capital_raid")["次数用完"])
 
     def test_剩余次数读不出不出击(self):
         任务, ctx, 游戏 = 构造()
@@ -231,7 +231,7 @@ class 出击流程测试(unittest.TestCase):
         self.assertFalse(任务.执行())
         self.assertTrue(ctx.页面恢复失败)
         self.assertNotIn((400, 520), 点(ctx))
-        self.assertEqual(日常公共.读取任务记录(ctx.数据库, "t", "capital_raid")["出击次数"], 1)
+        self.assertEqual(日常公共.读取任务记录(ctx.数据库, "capital_raid")["出击次数"], 1)
 
     def test_下兵中停止后零点击且不标记失败(self):
         任务, ctx, 游戏 = 构造()
@@ -380,12 +380,12 @@ class 剩余次数读不出测试(unittest.TestCase):
                 任务.数据库 = 数据库
             数据库 = ctx.数据库
             # 冷却已过：清掉下次检查时间
-            记录 = 日常公共.读取任务记录(数据库, "t", "capital_raid")
+            记录 = 日常公共.读取任务记录(数据库, "capital_raid")
             if 记录:
                 记录["下次检查时间"] = 0
-                日常公共.写入任务记录(数据库, "t", "capital_raid", 记录)
+                日常公共.写入任务记录(数据库, "capital_raid", 记录)
             self.assertTrue(任务.执行())
-            记录 = 日常公共.读取任务记录(数据库, "t", "capital_raid")
+            记录 = 日常公共.读取任务记录(数据库, "capital_raid")
             self.assertEqual(记录["读不出次数"], 第几次)
             self.assertEqual(记录["次数用完"], 第几次 >= 3)
         self.assertTrue(any("放弃本周末" in str(c.args[0]) for c in ctx.置脚本状态.call_args_list))
@@ -393,16 +393,16 @@ class 剩余次数读不出测试(unittest.TestCase):
         任务2, ctx2, _ = 构造()
         ctx2.数据库 = 任务2.数据库 = 数据库
         记录["下次检查时间"] = 0
-        日常公共.写入任务记录(数据库, "t", "capital_raid", 记录)
+        日常公共.写入任务记录(数据库, "capital_raid", 记录)
         self.assertTrue(任务2.执行())
         ctx2.点击.assert_not_called()
 
     def test_读到次数后清零计数(self):
         任务, ctx, _ = 构造(剩余=1)
-        日常公共.写入任务记录(ctx.数据库, "t", "capital_raid",
+        日常公共.写入任务记录(ctx.数据库, "capital_raid",
                        {"周末": "2026-11-27", "读不出次数": 2, "出击次数": 0, "次数用完": False})
         self.assertTrue(任务.执行())
-        self.assertEqual(日常公共.读取任务记录(ctx.数据库, "t", "capital_raid")["读不出次数"], 0)
+        self.assertEqual(日常公共.读取任务记录(ctx.数据库, "capital_raid")["读不出次数"], 0)
 
     @staticmethod
     def _一轮(数据库, 读法):
@@ -410,10 +410,10 @@ class 剩余次数读不出测试(unittest.TestCase):
         任务, ctx, 游戏 = 构造(剩余=6)
         if 数据库 is not None:
             ctx.数据库 = 任务.数据库 = 数据库
-        记录 = 日常公共.读取任务记录(ctx.数据库, "t", "capital_raid")
+        记录 = 日常公共.读取任务记录(ctx.数据库, "capital_raid")
         if 记录:
             记录["下次检查时间"] = 0
-            日常公共.写入任务记录(ctx.数据库, "t", "capital_raid", 记录)
+            日常公共.写入任务记录(ctx.数据库, "capital_raid", 记录)
         原OCR = 任务.OCR
         计数 = [0]
 
@@ -426,7 +426,7 @@ class 剩余次数读不出测试(unittest.TestCase):
 
         任务.OCR = OCR
         任务.执行()
-        return ctx.数据库, 日常公共.读取任务记录(ctx.数据库, "t", "capital_raid"), ctx
+        return ctx.数据库, 日常公共.读取任务记录(ctx.数据库, "capital_raid"), ctx
 
     def test_同一轮先读到后读不出不写成0(self):
         # 屁股复现：本轮第一次读到并出击，第二次读不出 → 不能被粘性“已读到”清成 0。

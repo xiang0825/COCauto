@@ -394,11 +394,10 @@ def test_research_upgrade_clears_panel_and_flow_flags_on_generic_exception(monke
     from 任务流程.兵种或法术升级.打开要升级的兵种或法术 import 打开要升级的兵种或法术任务
 
     ctx = _造轻量上下文(页面名="主世界主页", 可信度=0.95)
-    ctx.机器人标志 = "bot_test"
     设置 = SimpleNamespace(欲升级的兵种或法术="雷龙", 研究升级检查间隔=1.0)
     ctx.数据库 = SimpleNamespace(
-        获取机器人设置=lambda _id: 设置,
-        获取最新完整状态=lambda _id: SimpleNamespace(状态数据={}),
+        获取设置=lambda : 设置,
+        获取最新完整状态=lambda : SimpleNamespace(状态数据={}),
         更新状态=lambda *_a, **_k: None,
     )
 
@@ -430,11 +429,10 @@ def test_pet_upgrade_exempts_during_flow_clears_on_exit_and_ignores_dead_flag(mo
     import 任务流程.战宠升级 as 战宠模块
 
     ctx = _造轻量上下文(页面名="主世界主页", 可信度=0.95)
-    ctx.机器人标志 = "bot_test"
     设置 = SimpleNamespace(欲升级的战宠="独角", 战宠升级检查间隔=1.0)
     ctx.数据库 = SimpleNamespace(
-        获取机器人设置=lambda _id: 设置,
-        获取最新完整状态=lambda _id: SimpleNamespace(状态数据={}),
+        获取设置=lambda : 设置,
+        获取最新完整状态=lambda : SimpleNamespace(状态数据={}),
         更新状态=lambda *_a, **_k: None,
     )
 

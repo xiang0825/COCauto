@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Tuple, Any, Optional
 
-from 数据库.任务数据库 import 任务数据库, 机器人设置
+from 数据库.任务数据库 import 任务数据库, 玩家设置
 from 核心.ADB屏幕 import ADB屏幕
 from 核心.异常 import 主机内存保护暂停请求, 机器人停止请求
 
@@ -45,7 +45,6 @@ _OCR创建锁 = threading.Lock()
 class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
     奖励候选输入挂起上限秒 = 3.0
 
-    机器人标志: str
     数据库: 任务数据库
     消息队列: queue.Queue
     继续事件: threading.Event
@@ -836,13 +835,13 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         )
 
     @property
-    def 设置(self) -> 机器人设置:
-        配置 = self.数据库.获取机器人设置(self.机器人标志)
+    def 设置(self) -> 玩家设置:
+        配置 = self.数据库.获取设置()
         return 配置
 
     # def 置脚本状态(self, 日志内容:str, 超时的时间:float=60):
-    #     print(f"[机器人消息] {self.机器人标志} {time.strftime('%Y年%m月%d日 %H:%M:%S')}: {日志内容}")
-    #     self.数据库.记录日志(self.机器人标志, 日志内容, time.time() + 超时的时间)
+    #     print(f"[机器人消息] {time.strftime('%Y年%m月%d日 %H:%M:%S')}: {日志内容}")
+    #     self.数据库.记录日志(日志内容, time.time() + 超时的时间)
 
     def 记录正常(self, 文本: str, 超时的时间: float = 60):
         self.置脚本状态(文本, 超时的时间)
@@ -1587,7 +1586,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         目标包名 = str(getattr(设备, "_目标包名", "") or "").strip()
         if not 目标包名:
             try:
-                设置 = self.数据库.获取机器人设置(self.机器人标志)
+                设置 = self.数据库.获取设置()
                 目标包名 = str(getattr(设置, "部落冲突包名", "") or "").strip()
             except Exception:
                 目标包名 = ""
@@ -2819,7 +2818,6 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         # 通知监控中心（仅作通知，监控中心会等待线程自然结束后重启）
         self.消息队列.put({
             "类型": "死亡通知",
-            "机器人标志": self.机器人标志,
             "原因": 原因
         })
 
@@ -2930,7 +2928,6 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             try:
                 入队({
                     "类型": "待命超时告警",
-                    "机器人标志": getattr(self, "机器人标志", "robot"),
                     "原因": 原因,
                     "截图路径": str(保存路径) if 保存路径 else "",
                 })
@@ -2987,7 +2984,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
 
         if 是否重启游戏:
             # 不强制结束游戏进程，避免识别/截图错误造成游戏循环重启。
-            包名 = self.数据库.获取机器人设置(self.机器人标志).部落冲突包名
+            包名 = self.数据库.获取设置().部落冲突包名
             self.置脚本状态("尝试恢复游戏前台（不结束游戏进程）")
             try:
                 self.设备.打开应用(包名)
@@ -3138,7 +3135,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         while True:
             if self.停止事件.is_set():
                 self.置脚本状态("收到停止事件")
-                raise 机器人停止请求(f"收到退出请求,主动退出线程,机器人{self.机器人标志}已关闭")
+                raise 机器人停止请求("收到退出请求,主动退出线程,任务已关闭")
             检查可恢复内存 = getattr(self, "是否可自动恢复主机内存保护", None)
             if callable(检查可恢复内存) and 检查可恢复内存():
                 raise 主机内存保护暂停请求("宿主机内存保护已触发，暂停当前任务并等待恢复")
@@ -3548,7 +3545,6 @@ class 基础任务(ABC):
         )
         # 便捷属性
         self.数据库 = 上下文.数据库
-        self.机器人标志 = 上下文.机器人标志
 
     @property
     def ocr引擎(self):
@@ -3679,6 +3675,8 @@ class 基础任务(ABC):
                 if callable(获取OCR引擎):
                     OCR引擎 = 获取OCR引擎()
                 else:
+                    from 模块.检测.OCR识别器 import 安全OCR引擎
+
                     OCR引擎 = 安全OCR引擎()
                 self.ocr引擎 = OCR引擎
             OCR返回 = OCR引擎(屏幕图像)

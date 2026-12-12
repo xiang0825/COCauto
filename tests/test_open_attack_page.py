@@ -833,7 +833,6 @@ class 打开进攻页面测试(unittest.TestCase):
                 return False
 
         上下文 = SimpleNamespace(
-            机器人标志="robot_1",
             数据库=SimpleNamespace(),
             置脚本状态=Mock(),
             _入口已进入结算=True,
@@ -887,7 +886,6 @@ class 打开进攻页面测试(unittest.TestCase):
                 return True
 
         上下文 = SimpleNamespace(
-            机器人标志="robot_1",
             数据库=SimpleNamespace(),
             置脚本状态=Mock(),
             请求任务计划等待=Mock(),

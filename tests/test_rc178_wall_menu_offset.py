@@ -36,7 +36,6 @@ def _造夜世界上下文(帧序列=None):
         return 帧列表[idx].copy()
 
     ctx = SimpleNamespace(
-        机器人标志="robot_rc178",
         停止事件=threading.Event(),
         数据库=MagicMock(),
         op=SimpleNamespace(获取屏幕图像cv=获取画面),

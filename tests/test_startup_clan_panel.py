@@ -127,7 +127,6 @@ class 启动阶段竞赛面板测试(unittest.TestCase):
     def _任务(self, 清理结果):
         上下文 = SimpleNamespace(
             数据库=Mock(),
-            机器人标志="robot_test",
             清理部落竞赛面板=Mock(return_value=清理结果),
             置脚本状态=Mock(),
             脚本延时=Mock(),

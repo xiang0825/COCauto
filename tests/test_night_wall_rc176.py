@@ -17,7 +17,7 @@ from 工具包.工具函数 import (
     推断夜世界储存参考上限,
     是否夜世界资源打满,
 )
-from 数据库.任务数据库 import 任务数据库, 机器人设置
+from 数据库.任务数据库 import 任务数据库, 玩家设置
 from 线程.自动化机器人 import 自动化机器人
 
 
@@ -27,7 +27,6 @@ def _ocr项(x1, y1, x2, y2, 文本, 置信度=0.95):
 
 def _造上下文(**覆盖):
     ctx = SimpleNamespace(
-        机器人标志="robot_test",
         停止事件=threading.Event(),
         数据库=MagicMock(),
         op=MagicMock(),
@@ -106,26 +105,24 @@ class TestNightWorldCapacityAndDB(unittest.TestCase):
     def test_数据库新配置默认开启且夜世界峰值过滤超上限异常值(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = 任务数据库(str(Path(tmp) / "test.db"))
-            默认 = 机器人设置()
+            默认 = 玩家设置()
             self.assertFalse(默认.夜世界满仓自动刷墙)
             self.assertTrue(默认.夜世界满仓防空跑)
 
-            db.保存机器人设置("robot_1", 默认)
-            读取 = db.获取机器人设置("robot_1")
+            db.保存设置(默认)
+            读取 = db.获取设置()
             self.assertFalse(读取.夜世界满仓自动刷墙)
             self.assertTrue(读取.夜世界满仓防空跑)
 
             db.更新状态(
-                "robot_1",
                 "夜世界资源",
                 {"金币": 6_500_000, "圣水": 3_800_000, "识别成功": True},
             )
             db.更新状态(
-                "robot_1",
                 "夜世界资源",
                 {"金币": 2_300_000, "圣水": 17_159_383, "识别成功": True},
             )
-            峰值 = db.获取近期夜世界资源峰值("robot_1")
+            峰值 = db.获取近期夜世界资源峰值()
             self.assertEqual(峰值["金币"], 6_500_000)
             self.assertEqual(峰值["圣水"], 3_800_000)
 
@@ -186,11 +183,10 @@ class TestNightWorldWallUpgrade(unittest.TestCase):
 class TestNightWorldSchedulingAntiIdle(unittest.TestCase):
     def _造机器人(self, **设置覆盖):
         bot = 自动化机器人.__new__(自动化机器人)
-        bot.机器人标志 = "robot_1"
         bot.停止事件 = threading.Event()
-        设置 = 机器人设置(**设置覆盖)
+        设置 = 玩家设置(**设置覆盖)
         bot.数据库 = MagicMock()
-        bot.数据库.获取机器人设置.return_value = 设置
+        bot.数据库.获取设置.return_value = 设置
         return bot
 
     def test_单边满仓触发刷墙消耗后继续正常打鱼(self):

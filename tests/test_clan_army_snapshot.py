@@ -61,7 +61,7 @@ def 竞赛上下文(**额外):
     值 = dict(
         设置=SimpleNamespace(是否自动配置军队=False, 阵容预设="隐秘哥布林刷资源",
                            配兵兵种=[], 配兵法术=[], 配兵攻城=""),
-        数据库=库, 机器人标志="r", 置脚本状态=Mock(), 脚本延时=Mock(),
+        数据库=库, 置脚本状态=Mock(), 脚本延时=Mock(),
         _部落竞赛配兵配置覆盖={"兵种": {"炸弹人": 0.5}},
         _竞赛配兵关键单位={"兵种": ["炸弹人"]},
         _竞赛配兵任务键="拆墙:摧毁25块城墙",
@@ -103,11 +103,11 @@ class 快照读取测试(unittest.TestCase):
         日志 = " ".join(c.args[0] for c in 任务.上下文.置脚本状态.call_args_list)
         self.assertIn("阵容识别明细（兵种）", 日志)
 
-    def test_高置信攻城识别按账号持久化(self):
+    def test_高置信攻城识别持久化(self):
         库 = Mock()
         库.获取最新完整状态.return_value = SimpleNamespace(状态数据={})
         上下文 = SimpleNamespace(
-            置脚本状态=Mock(), 脚本延时=Mock(), 数据库=库, 机器人标志="account-a",
+            置脚本状态=Mock(), 脚本延时=Mock(), 数据库=库,
             _部落竞赛配兵配置覆盖={"攻城": {"攻城战车": 1}},
         )
         任务 = self._任务(实机OCR表())
@@ -118,8 +118,7 @@ class 快照读取测试(unittest.TestCase):
         self.assertEqual(原因, "")
         self.assertEqual(快照["单位"], {"攻城气球": 1})
         库.更新状态.assert_called_once()
-        账号, 类型, 状态 = 库.更新状态.call_args.args
-        self.assertEqual(账号, "account-a")
+        类型, 状态 = 库.更新状态.call_args.args
         self.assertEqual(类型, 编.最近确认攻城状态类型)
         self.assertEqual(状态["单位"], {"攻城气球": 1})
 
@@ -226,7 +225,7 @@ class 竞赛换兵流程测试(unittest.TestCase):
         任务 = 挂页面桩(新任务(上下文))
         快照值 = {"单位": dict(主人兵种), "容量": [352, 352]}
         保存时快照 = []
-        上下文.数据库.更新状态.side_effect = lambda _r, 类型, 数据: 保存时快照.append((类型, dict(数据)))
+        上下文.数据库.更新状态.side_effect = lambda 类型, 数据: 保存时快照.append((类型, dict(数据)))
         任务._读取分区阵容 = Mock(return_value=(快照值, ""))
         任务._配置分区 = Mock(return_value=({"炸弹人": 45}, (352, 352)))
 
@@ -261,7 +260,7 @@ class 竞赛换兵流程测试(unittest.TestCase):
 
         任务._配置分区.assert_called_once_with("兵种", 主人兵种, (), (), 精确=True, 缺失替补=True)
         self.assertFalse(编.有待恢复竞赛快照(上下文))
-        上下文.数据库.更新状态.assert_called_with("r", 编.快照状态类型, {})
+        上下文.数据库.更新状态.assert_called_with(编.快照状态类型, {})
 
     def test_恢复时与快照一致的分区不点击(self):
         上下文 = 竞赛上下文(_部落竞赛配兵配置覆盖=None)
@@ -393,7 +392,7 @@ class 未开自动配兵不碰军队测试(unittest.TestCase):
         上下文 = SimpleNamespace(
             设置=SimpleNamespace(是否自动配置军队=False, 阵容预设="隐秘哥布林刷资源",
                                配兵兵种=[], 配兵法术=[], 配兵攻城=""),
-            数据库=库, 机器人标志="r", 置脚本状态=Mock(),
+            数据库=库, 置脚本状态=Mock(),
         )
         self.assertFalse(编.有待恢复竞赛快照(上下文))
         任务 = 挂页面桩(新任务(上下文))
@@ -406,12 +405,12 @@ class 未开自动配兵不碰军队测试(unittest.TestCase):
         from 数据库.任务数据库 import 任务数据库
 
         库 = 任务数据库(os.path.join(tempfile.mkdtemp(), "snap.db"))
-        旧 = SimpleNamespace(数据库=库, 机器人标志="r")
+        旧 = SimpleNamespace(数据库=库)
         编.保存竞赛快照(旧, {"任务键": "x", "分区": {"兵种": {"单位": dict(主人兵种), "容量": [352, 352]}}})
-        新 = SimpleNamespace(数据库=库, 机器人标志="r")
+        新 = SimpleNamespace(数据库=库)
         self.assertTrue(编.有待恢复竞赛快照(新))
         编.保存竞赛快照(新, {})
-        self.assertFalse(编.有待恢复竞赛快照(SimpleNamespace(数据库=库, 机器人标志="r")))
+        self.assertFalse(编.有待恢复竞赛快照(SimpleNamespace(数据库=库)))
 
 
 
@@ -771,7 +770,7 @@ class 复审其它项测试(unittest.TestCase):
         库 = Mock()
         库.获取最新完整状态.side_effect = [OSError("locked"), SimpleNamespace(状态数据={
             编.快照状态类型: {"任务键": "x", "分区": {"兵种": {"单位": {"雷龙": 1}, "容量": [30, 30]}}}})]
-        上下文 = SimpleNamespace(数据库=库, 机器人标志="r")
+        上下文 = SimpleNamespace(数据库=库)
         self.assertFalse(编.有待恢复竞赛快照(上下文))
         self.assertTrue(编.有待恢复竞赛快照(上下文))
 

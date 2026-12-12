@@ -19,7 +19,7 @@ from 任务流程.基础任务框架 import 任务上下文
 from 任务流程.建筑升级.升级安全识别 import 定位安全升级按钮
 from 任务流程.夜世界.升级夜世界城墙 import 升级夜世界城墙任务
 from 任务流程.夜世界.夜世界打鱼.打开进攻页面任务 import 打开进攻页面
-from 数据库.任务数据库 import 任务数据库, 机器人设置
+from 数据库.任务数据库 import 任务数据库, 玩家设置
 from 界面.单实例 import _获取互斥体, 释放单实例锁
 from 线程.自动化机器人 import 自动化机器人
 
@@ -37,7 +37,6 @@ def _ocr项(x1, y1, x2, y2, 文本, 置信度=0.95):
 
 def _造上下文(**覆盖):
     ctx = SimpleNamespace(
-        机器人标志="robot_rc176_fix",
         停止事件=threading.Event(),
         数据库=MagicMock(),
         op=MagicMock(),
@@ -125,16 +124,15 @@ class TestIssue1GemFillGuardAndCurrencyFallback(unittest.TestCase):
 
     def test_上层机器人检测到刷墙安全中止本轮立即停手不打鱼(self):
         bot = 自动化机器人.__new__(自动化机器人)
-        bot.机器人标志 = "robot_abort"
         bot.停止事件 = threading.Event()
-        设置 = 机器人设置(
+        设置 = 玩家设置(
             是否刷夜世界=True,
             资源打满后动作="继续打鱼",
             夜世界满仓自动刷墙=True,
             夜世界满仓防空跑=True,
         )
         bot.数据库 = MagicMock()
-        bot.数据库.获取机器人设置.return_value = 设置
+        bot.数据库.获取设置.return_value = 设置
 
         ctx = _造上下文()
         ctx.设置 = 设置
@@ -515,10 +513,10 @@ class TestIssue5DefaultDisabled(unittest.TestCase):
     def test_夜世界满仓自动刷墙默认关闭(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = 任务数据库(str(Path(tmp) / "test_default.db"))
-            默认 = 机器人设置()
+            默认 = 玩家设置()
             self.assertFalse(默认.夜世界满仓自动刷墙)
-            db.保存机器人设置("robot_default", 默认)
-            读取 = db.获取机器人设置("robot_default")
+            db.保存设置(默认)
+            读取 = db.获取设置()
             self.assertFalse(读取.夜世界满仓自动刷墙)
 
 

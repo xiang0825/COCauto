@@ -74,7 +74,7 @@ class 悬浮日志窗(QWidget):
             )
         else:
             self.阶段.setText(
-                self.上下文.聚合器.当前阶段(self.上下文.控制器.实例ID) or "正在运行，等待下一条关键状态…"
+                self.上下文.聚合器.当前阶段() or "正在运行，等待下一条关键状态…"
             )
 
     def closeEvent(self, 事件):

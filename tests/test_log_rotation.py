@@ -17,8 +17,8 @@ class 日志轮转测试(unittest.TestCase):
         self.路径 = self.目录 / "任务系统.db"
         self.库 = 任务数据库(str(self.路径))
         for 序 in range(3):
-            self.库.记录日志("robot_1", f"第{序}条", 0)
-        self.库.更新状态("robot_1", "战斗胜率", {"场次": 5})
+            self.库.记录日志(f"第{序}条", 0)
+        self.库.更新状态("战斗胜率", {"场次": 5})
 
     def _计数(self, 表):
         连接 = sqlite3.connect(self.路径)
@@ -36,7 +36,7 @@ class 日志轮转测试(unittest.TestCase):
         self.assertEqual(self._计数("机器人设置"), 设置数)
         行 = [json.loads(x) for x in (self.目录 / "上次日志.bak.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual([r["内容"] for r in 行], ["第0条", "第1条", "第2条"])
-        self.assertEqual(行[0]["机器人"], "robot_1")
+        self.assertNotIn("机器人", 行[0])
 
     def test_空表时保留上一份备份(self):
         导出并清空任务日志(self.路径)
@@ -47,7 +47,7 @@ class 日志轮转测试(unittest.TestCase):
 
     def test_新会话覆盖旧备份只留一份(self):
         导出并清空任务日志(self.路径)
-        self.库.记录日志("robot_1", "新会话", 0)
+        self.库.记录日志("新会话", 0)
         self.assertEqual(导出并清空任务日志(self.路径), 1)
         self.assertEqual(len((self.目录 / "上次日志.bak.jsonl").read_text(encoding="utf-8").splitlines()), 1)
         self.assertEqual(

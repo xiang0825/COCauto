@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from 应用 import 任务计划 as 计划
-from 数据库.任务数据库 import 任务数据库, 机器人设置
+from 数据库.任务数据库 import 任务数据库, 玩家设置
 from 任务流程.主世界打鱼.搜索敌人 import 搜索目标敌人任务
 from 任务流程.主世界打鱼.进攻 import 进攻任务
 from 任务流程.主世界打鱼.进攻坐标逻辑计算 import 坐标
@@ -35,7 +35,7 @@ class 搜索调优配置兼容与校验测试(unittest.TestCase):
     )
 
     def test_调优默认值与范围钳制(self):
-        默认 = 机器人设置()
+        默认 = 玩家设置()
         self.assertEqual(默认.资源易窃取最低评分, 5.0)
         self.assertEqual(默认.资源边缘距离阈值, 80.0)
         self.assertEqual(默认.自适应评分候选数上限, 15)
@@ -50,7 +50,7 @@ class 搜索调优配置兼容与校验测试(unittest.TestCase):
         self.assertEqual(默认.搜索目标最低下限, 100000)
         self.assertEqual(默认.集中主力目标上限, 2)
 
-        越界 = 机器人设置(
+        越界 = 玩家设置(
             资源易窃取最低评分=99.0,
             资源边缘距离阈值=-5.0,
             自适应评分候选数上限=0,
@@ -83,26 +83,25 @@ class 搜索调优配置兼容与校验测试(unittest.TestCase):
         with tempfile.TemporaryDirectory() as 临时目录:
             数据库路径 = str(Path(临时目录) / "任务系统.db")
             数据库 = 任务数据库(数据库路径)
-            数据库.保存机器人设置("robot_legacy", 机器人设置(欲进攻的最小资源=1400000))
+            数据库.保存设置(玩家设置(欲进攻的最小资源=1400000))
             连接 = sqlite3.connect(数据库路径)
             try:
                 旧数据 = json.loads(
                     连接.execute(
-                        "SELECT 设置JSON FROM 机器人设置 WHERE 机器人标志=?",
-                        ("robot_legacy",),
+                        "SELECT 设置JSON FROM 机器人设置",
                     ).fetchone()[0]
                 )
                 for 字段名 in self.新增字段:
                     旧数据.pop(字段名, None)
                 连接.execute(
-                    "UPDATE 机器人设置 SET 设置JSON=? WHERE 机器人标志=?",
-                    (json.dumps(旧数据), "robot_legacy"),
+                    "UPDATE 机器人设置 SET 设置JSON=?",
+                    (json.dumps(旧数据),),
                 )
                 连接.commit()
             finally:
                 连接.close()
 
-            加载旧设置 = 数据库.获取机器人设置("robot_legacy")
+            加载旧设置 = 数据库.获取设置()
             self.assertEqual(加载旧设置.欲进攻的最小资源, 1400000)
             self.assertEqual(加载旧设置.自适应最低高价值可达折算, 0.50)
             self.assertEqual(加载旧设置.黑水优先最低黑油, 11000)
@@ -110,17 +109,17 @@ class 搜索调优配置兼容与校验测试(unittest.TestCase):
 
             加载旧设置.自适应评分候选数上限 = 12
             加载旧设置.黑水优先最低黑油 = 10500
-            数据库.保存机器人设置("robot_legacy", 加载旧设置)
-            再加载 = 数据库.获取机器人设置("robot_legacy")
+            数据库.保存设置(加载旧设置)
+            再加载 = 数据库.获取设置()
             self.assertEqual(再加载.自适应评分候选数上限, 12)
             self.assertEqual(再加载.黑水优先最低黑油, 10500)
 
     def test_任务计划表单校验新搜敌与集中参数(self):
-        已知字段 = set(机器人设置.__dataclass_fields__)
+        已知字段 = set(玩家设置.__dataclass_fields__)
         for 字段 in 计划.所有参数字段():
             self.assertIn(字段.字段, 已知字段)
 
-        设置 = 机器人设置()
+        设置 = 玩家设置()
         计划.应用参数(
             设置,
             "main_resource",
@@ -165,7 +164,7 @@ class 搜索调优配置兼容与校验测试(unittest.TestCase):
         self.assertEqual((设置.黑水优先前期候选数上限, 设置.黑水优先放宽候选数上限), (30, 30))
 
     def test_数据库配置整型与浮点转换排除布尔值(self):
-        畸形 = 机器人设置(
+        畸形 = 玩家设置(
             黑油储存上限=True,
             下兵间隔毫秒=False,
             部落竞赛检查间隔分钟=True,
@@ -189,27 +188,26 @@ class 搜索调优配置兼容与校验测试(unittest.TestCase):
         with tempfile.TemporaryDirectory() as 临时目录:
             数据库路径 = str(Path(临时目录) / "任务系统.db")
             数据库 = 任务数据库(数据库路径)
-            数据库.保存机器人设置("robot_bool", 机器人设置())
+            数据库.保存设置(玩家设置())
             连接 = sqlite3.connect(数据库路径)
             try:
                 数据 = json.loads(
                     连接.execute(
-                        "SELECT 设置JSON FROM 机器人设置 WHERE 机器人标志=?",
-                        ("robot_bool",),
+                        "SELECT 设置JSON FROM 机器人设置",
                     ).fetchone()[0]
                 )
                 数据["最大搜索次数"] = True
                 数据["集中主力目标上限"] = False
                 数据["黑油储存上限"] = True
                 连接.execute(
-                    "UPDATE 机器人设置 SET 设置JSON=? WHERE 机器人标志=?",
-                    (json.dumps(数据), "robot_bool"),
+                    "UPDATE 机器人设置 SET 设置JSON=?",
+                    (json.dumps(数据),),
                 )
                 连接.commit()
             finally:
                 连接.close()
 
-            加载 = 数据库.获取机器人设置("robot_bool")
+            加载 = 数据库.获取设置()
             self.assertEqual(加载.最大搜索次数, 150)
             self.assertEqual(加载.集中主力目标上限, 2)
             self.assertEqual(加载.黑油储存上限, 500_000)
@@ -219,7 +217,7 @@ class 搜索调优策略逻辑测试(unittest.TestCase):
     @staticmethod
     def _低表现数据库(设置=None):
         class 数据库:
-            def 获取最新完整状态(self, _标志):
+            def 获取最新完整状态(self):
                 return SimpleNamespace(
                     状态数据={
                         "战斗学习": {
@@ -232,17 +230,16 @@ class 搜索调优策略逻辑测试(unittest.TestCase):
                     }
                 )
 
-            def 获取机器人设置(self, _标志):
+            def 获取设置(self):
                 return 设置
 
         return 数据库()
 
     def test_自适应门槛超候选上限后同时放宽评分和可达率(self):
-        设置 = 机器人设置()
+        设置 = 玩家设置()
         上下文 = SimpleNamespace(
             数据库=self._低表现数据库(设置),
             设置=设置,
-            机器人标志="robot_1",
         )
         任务 = 搜索目标敌人任务.__new__(搜索目标敌人任务)
 
@@ -258,7 +255,7 @@ class 搜索调优策略逻辑测试(unittest.TestCase):
         self.assertIn("放宽回基础门槛", 说明16)
 
     def test_自适应可达门槛可自定义或设为零禁用(self):
-        自定义 = 机器人设置(
+        自定义 = 玩家设置(
             资源易窃取最低评分=5.5,
             自适应评分候选数上限=5,
             自适应最低资源评分=7.2,
@@ -267,7 +264,6 @@ class 搜索调优策略逻辑测试(unittest.TestCase):
         上下文 = SimpleNamespace(
             数据库=self._低表现数据库(自定义),
             设置=自定义,
-            机器人标志="robot_1",
         )
         任务 = 搜索目标敌人任务.__new__(搜索目标敌人任务)
 
@@ -287,7 +283,7 @@ class 搜索调优策略逻辑测试(unittest.TestCase):
         self.assertEqual(默认获取("黑水", 55), 6500)
         self.assertEqual(默认获取("黑水", 56), 0)
 
-        自定义设置 = 机器人设置(
+        自定义设置 = 玩家设置(
             黑水优先最低黑油=13000,
             黑水优先前期候选数上限=12,
             黑水优先放宽后最低黑油=7500,
@@ -299,7 +295,7 @@ class 搜索调优策略逻辑测试(unittest.TestCase):
         self.assertEqual(默认获取("黑水", 31, 设置=自定义设置), 0)
 
         # 若外部设置把放宽上限写得小于前期上限，运行期应兜底钳制为至少等于前期上限
-        倒挂设置 = 机器人设置(
+        倒挂设置 = 玩家设置(
             黑水优先最低黑油=12000,
             黑水优先前期候选数上限=30,
             黑水优先放宽后最低黑油=6000,
@@ -316,7 +312,6 @@ class 搜索调优策略逻辑测试(unittest.TestCase):
                 YOLO连续失败熔断次数=True,
             ),
             数据库=None,
-            机器人标志="robot_bool",
         )
         self.assertEqual(
             搜索目标敌人任务._读取搜索限制配置(布尔限制上下文),
@@ -325,7 +320,7 @@ class 搜索调优策略逻辑测试(unittest.TestCase):
 
     def test_搜索目标递减参数可配置且不抬高更低的原始目标(self):
         日志 = []
-        设置 = 机器人设置(
+        设置 = 玩家设置(
             欲进攻的最小资源=1_000_000,
             搜索目标递减间隔次数=8,
             搜索目标每次降幅比例=0.15,
@@ -333,8 +328,7 @@ class 搜索调优策略逻辑测试(unittest.TestCase):
         )
         上下文 = SimpleNamespace(
             设置=设置,
-            数据库=SimpleNamespace(获取机器人设置=Mock(return_value=设置)),
-            机器人标志="robot_1",
+            数据库=SimpleNamespace(获取设置=Mock(return_value=设置)),
             置脚本状态=lambda 文本, **_kw: 日志.append(文本),
         )
         任务 = 搜索目标敌人任务.__new__(搜索目标敌人任务)
@@ -346,7 +340,7 @@ class 搜索调优策略逻辑测试(unittest.TestCase):
         self.assertEqual(任务.调整搜索目标(上下文, 50_000, 80), 50_000)
 
     def test_自定义易窃取评分与边缘距离门槛在单次搜索生效(self):
-        设置 = 机器人设置(
+        设置 = 玩家设置(
             欲进攻的最小资源=500_000,
             战利品优先级="均衡",
             欲进攻资源建筑靠近地图边缘最小比例=0.5,
@@ -357,8 +351,7 @@ class 搜索调优策略逻辑测试(unittest.TestCase):
         上下文 = SimpleNamespace(
             op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=object())),
             设置=设置,
-            数据库=SimpleNamespace(获取机器人设置=Mock(return_value=设置)),
-            机器人标志="robot_1",
+            数据库=SimpleNamespace(获取设置=Mock(return_value=设置)),
             置脚本状态=lambda 文本, **_kw: 日志.append(文本),
         )
         任务 = 搜索目标敌人任务.__new__(搜索目标敌人任务)
@@ -387,7 +380,7 @@ class 搜索调优策略逻辑测试(unittest.TestCase):
         self.assertTrue(any("未超过6.0分" in 项 for 项 in 日志))
 
     def test_安全护栏在调优后依然严格拦截异常与上限(self):
-        设置 = 机器人设置(
+        设置 = 玩家设置(
             最大搜索次数=2,
             最长搜索分钟=15,
             YOLO连续失败熔断次数=2,
@@ -399,8 +392,7 @@ class 搜索调优策略逻辑测试(unittest.TestCase):
         上下文 = SimpleNamespace(
             op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=object())),
             设置=设置,
-            数据库=SimpleNamespace(获取机器人设置=Mock(return_value=设置)),
-            机器人标志="robot_guard",
+            数据库=SimpleNamespace(获取设置=Mock(return_value=设置)),
             停止事件=threading.Event(),
             页面恢复失败=False,
             置脚本状态=lambda 文本, **_kw: 日志.append(文本),
@@ -429,7 +421,7 @@ class 搜索调优策略逻辑测试(unittest.TestCase):
         ]
         for 自动配兵, 玩法 in ((False, "资源优先"), (True, "稳健三星")):
             with self.subTest(自动配兵=自动配兵, 玩法=玩法):
-                设置 = 机器人设置(
+                设置 = 玩家设置(
                     是否自动配兵=自动配兵,
                     自动配兵玩法=玩法,
                     战利品优先级="均衡",
@@ -437,8 +429,7 @@ class 搜索调优策略逻辑测试(unittest.TestCase):
                 )
                 上下文 = SimpleNamespace(
                     设置=设置,
-                    数据库=SimpleNamespace(获取机器人设置=Mock(return_value=设置)),
-                    机器人标志="robot_1",
+                    数据库=SimpleNamespace(获取设置=Mock(return_value=设置)),
                     置脚本状态=Mock(),
                 )
                 任务 = 进攻任务.__new__(进攻任务)

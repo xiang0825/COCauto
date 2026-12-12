@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from 任务流程.军队配置 import 兵种资料
-from 数据库.任务数据库 import 机器人设置
+from 数据库.任务数据库 import 玩家设置
 from 应用 import 任务计划 as 计划
 
 
@@ -38,13 +38,13 @@ class 兵种资料测试(unittest.TestCase):
 
 class 设置测试(unittest.TestCase):
     def test_旧配置默认关闭且未知兵种被过滤(self):
-        设置 = 机器人设置(配兵兵种=["哥布林", "不存在", "哥布林", "巨人"])
+        设置 = 玩家设置(配兵兵种=["哥布林", "不存在", "哥布林", "巨人"])
         self.assertFalse(设置.是否自动配置军队)
         self.assertEqual(设置.配兵兵种, ["哥布林", "巨人"])
-        self.assertEqual(机器人设置().配兵兵种, [])
+        self.assertEqual(玩家设置().配兵兵种, [])
 
     def test_多选参数按选项顺序保存并拒绝未知(self):
-        设置 = 机器人设置()
+        设置 = 玩家设置()
         计划.应用参数(设置, "troop_selection", {"是否自动配置军队": True, "配兵兵种": ["巨人", "超级哥布林"]})
         self.assertTrue(设置.是否自动配置军队)
         self.assertEqual(设置.配兵兵种, ["超级哥布林", "巨人"])

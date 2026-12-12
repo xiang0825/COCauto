@@ -8,24 +8,24 @@ from unittest.mock import Mock
 
 from 任务流程.日常 import 日常公共
 from 任务流程.日常.保持不闲 import 保持不闲任务, 规范目标列表
-from 数据库.任务数据库 import 任务计划定义映射, 机器人设置, 规范化任务计划顺序
+from 数据库.任务数据库 import 任务计划定义映射, 玩家设置, 规范化任务计划顺序
 
 
 class 假数据库:
     def __init__(self):
         self.状态 = {}
 
-    def 获取最新完整状态(self, 标志):
+    def 获取最新完整状态(self):
         return SimpleNamespace(状态数据=dict(self.状态))
 
-    def 更新状态(self, 标志, 类型, 数据):
+    def 更新状态(self, 类型, 数据):
         self.状态[类型] = 数据
 
 
 def 构造上下文(**设置项):
-    设置 = 机器人设置(**设置项)
+    设置 = 玩家设置(**设置项)
     return SimpleNamespace(
-        机器人标志="测试", 数据库=假数据库(), 设置=设置,
+        数据库=假数据库(), 设置=设置,
         置脚本状态=Mock(), 页面恢复失败=False,
         停止事件=SimpleNamespace(is_set=lambda: False),
         任务计划等待秒=5.0,
@@ -70,7 +70,6 @@ def 构造任务(上下文, 面板结果=True, 目标结果=None, 确认结果=N
     任务 = 保持不闲任务.__new__(保持不闲任务)
     任务.上下文 = 上下文
     任务.数据库 = 上下文.数据库
-    任务.机器人标志 = 上下文.机器人标志
     任务.本轮已提交研究 = None
     任务.研究面板任务类, 任务.目标任务类, 任务.确认任务类 = 面板, 目标, 确认
     return 任务, 记录
@@ -201,7 +200,7 @@ class 冷却测试(unittest.TestCase):
 
     def test_执行入口冷却中不点击(self):
         上下文 = 构造上下文(不闲研究优先级=["雷电法术"])
-        日常公共.写入任务记录(上下文.数据库, "测试", "keep_busy", {"下次检查时间": time.time() + 600})
+        日常公共.写入任务记录(上下文.数据库, "keep_busy", {"下次检查时间": time.time() + 600})
         任务, 记录 = 构造任务(上下文)
         self.assertTrue(任务.执行())
         self.assertEqual(记录["面板"], 0)
@@ -209,13 +208,13 @@ class 冷却测试(unittest.TestCase):
 
 class 注册与设置测试(unittest.TestCase):
     def test_默认关闭且已注册(self):
-        设置 = 机器人设置()
+        设置 = 玩家设置()
         self.assertFalse(设置.是否保持实验室工人不闲)
         self.assertIn("keep_busy", 任务计划定义映射)
         self.assertIn("keep_busy", 规范化任务计划顺序(["main_resource"]))
 
     def test_优先级列表清洗与间隔夹取(self):
-        设置 = 机器人设置(不闲研究优先级=[" 雷电法术", "雷电法术", "", "气球兵"],
+        设置 = 玩家设置(不闲研究优先级=[" 雷电法术", "雷电法术", "", "气球兵"],
                     不闲建筑优先级="坏值", 不闲检查间隔分钟=1)
         self.assertEqual(设置.不闲研究优先级, ["雷电法术", "气球兵"])
         self.assertEqual(设置.不闲建筑优先级, [])
@@ -224,7 +223,7 @@ class 注册与设置测试(unittest.TestCase):
     def test_参数页可解析优先级顺序(self):
         from 应用 import 任务计划 as 计划
 
-        设置 = 机器人设置()
+        设置 = 玩家设置()
         计划.应用参数(设置, "keep_busy", {"不闲研究优先级": "飞龙，雷电法术\n气球兵", "不闲检查间隔分钟": "45"})
         self.assertEqual(设置.不闲研究优先级, ["飞龙", "雷电法术", "气球兵"])
         self.assertEqual(设置.不闲检查间隔分钟, 45)
@@ -281,8 +280,8 @@ class 日常公共测试(unittest.TestCase):
 
     def test_今日记录跨日清零(self):
         数据库 = 假数据库()
-        日常公共.写入任务记录(数据库, "t", "k", {"日期": "2000-01-01", "次数": 3, "下次检查时间": 9})
-        记录 = 日常公共.今日记录(数据库, "t", "k")
+        日常公共.写入任务记录(数据库, "k", {"日期": "2000-01-01", "次数": 3, "下次检查时间": 9})
+        记录 = 日常公共.今日记录(数据库, "k")
         self.assertNotIn("次数", 记录)
         self.assertEqual(记录["下次检查时间"], 9)
 

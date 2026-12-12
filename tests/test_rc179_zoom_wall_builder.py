@@ -138,7 +138,6 @@ class Test1最远视距新帧特征(unittest.TestCase):
 # ---------------------------------------------------------------- 2)/3) 主世界刷墙
 def _墙上下文():
     ctx = SimpleNamespace(
-        机器人标志="robot_rc179",
         停止事件=threading.Event(),
         数据库=MagicMock(),
         op=SimpleNamespace(获取屏幕图像cv=lambda *a, **k: np.zeros((600, 800, 3), np.uint8)),

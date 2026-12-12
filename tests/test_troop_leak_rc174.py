@@ -28,8 +28,7 @@ class 主世界漏兵修复测试(unittest.TestCase):
         剩余序列 = [1, 1, 0]
 
         上下文 = SimpleNamespace(
-            机器人标志="测试",
-            数据库=SimpleNamespace(获取机器人设置=lambda _标志: SimpleNamespace(漏下兵种检测格数=3)),
+            数据库=SimpleNamespace(获取设置=lambda : SimpleNamespace(漏下兵种检测格数=3)),
             当前兵栏清单=[
                 {"槽位": 1, "类别": "兵种", "数量": 2, "区域": (50, 500, 100, 580), "名称": "兵种_弓箭手"},
             ],
@@ -69,8 +68,7 @@ class 主世界漏兵修复测试(unittest.TestCase):
         技能释放 = []
 
         上下文 = SimpleNamespace(
-            机器人标志="测试",
-            数据库=SimpleNamespace(获取机器人设置=lambda _标志: SimpleNamespace(漏下兵种检测格数=3)),
+            数据库=SimpleNamespace(获取设置=lambda : SimpleNamespace(漏下兵种检测格数=3)),
             当前兵栏清单=[
                 {"槽位": 1, "类别": "兵种", "数量": 11, "区域": 区域[1], "名称": "兵种_雷龙"},
                 {"槽位": 4, "类别": "攻城器械", "数量": 1, "区域": 区域[4], "名称": "兵种_攻城战车"},

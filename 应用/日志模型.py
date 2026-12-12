@@ -142,7 +142,7 @@ def _是否重点缓存(文本: str, 级别: str) -> bool:
 @dataclass(frozen=True)
 class 日志条目:
     时间戳: float
-    机器人ID: str
+    来源: str  # "运行"：任务引擎写的日志；"系统"：界面操作等
     内容: str
     级别: str = 级别正常
 
@@ -150,7 +150,7 @@ class 日志条目:
 @dataclass(frozen=True)
 class 渲染条目:
     时间戳: float
-    机器人ID: str
+    来源: str
     内容: str
     级别: str
     重复次数: int = 1
@@ -185,17 +185,17 @@ def 合并连续重复(日志列表: Iterable[日志条目], 窗口秒: float = 
         if 结果:
             上一条 = 结果[-1]
             if (
-                上一条.机器人ID == str(项.机器人ID)
+                上一条.来源 == str(项.来源)
                 and 上一条.内容 == 内容
                 and 上一条.级别 == 级别
                 and float(项.时间戳) - float(上一条.时间戳) <= 窗口秒
             ):
                 结果[-1] = 渲染条目(
-                    项.时间戳, 上一条.机器人ID, 上一条.内容, 上一条.级别,
+                    项.时间戳, 上一条.来源, 上一条.内容, 上一条.级别,
                     上一条.重复次数 + 1,
                 )
                 continue
-        结果.append(渲染条目(项.时间戳, str(项.机器人ID), 内容, 级别, 1))
+        结果.append(渲染条目(项.时间戳, str(项.来源), 内容, 级别, 1))
     return 结果
 
 
@@ -209,22 +209,20 @@ class 日志聚合器:
     def __init__(
         self,
         日志队列: queue.Queue | None,
-        读取历史: Callable[[str, float], list] | None = None,
-        获取机器人列表: Callable[[], Iterable[str]] | None = None,
+        读取历史: Callable[[float], list] | None = None,
     ):
         self._队列 = 日志队列
         self._读取历史 = 读取历史
-        self._获取机器人列表 = 获取机器人列表 or (lambda: ())
         self._实时: list[日志条目] = []
         self._操作: list[日志条目] = []
-        self._历史: dict[str, list[日志条目]] = {}
-        self._历史游标: dict[str, float] = {}
+        self._历史: list[日志条目] = []
+        self._历史游标 = 0.0
         self._隐藏截止 = 0.0
-        self.最新阶段: dict[str, tuple[float, str]] = {}
-        # 机器人ID → (时间戳, 任务键|None, 任务名称|None)：最近一条任务边界日志
+        self.最新阶段: tuple[float, str] | None = None
+        # (时间戳, 任务键|None, 任务名称|None)：最近一条任务边界日志
         # （开始任务/完成任务/任务未完成/停止）。名称为 None 表示当前没有任务在执行。
         # 增量记录，不受日志保留条数限制：几小时的打鱼任务也能显示正确。
-        self._任务边界: dict[str, tuple[float, str | None, str | None]] = {}
+        self._任务边界: tuple[float, str | None, str | None] | None = None
         # rc180 P5：任何输入变化都会推进版本号；全部条目()/渲染() 按版本缓存，
         # 没有新日志时每秒的重复排序、去重、正则分类全部跳过。
         self._版本 = 0
@@ -247,17 +245,17 @@ class 日志聚合器:
             self._隐藏截止,
             id(self._实时), len(self._实时),
             id(self._操作), len(self._操作),
-            tuple((键, id(列表), len(列表)) for 键, 列表 in self._历史.items()),
+            id(self._历史), len(self._历史),
         )
 
-    def _记录任务边界(self, 机器人ID: str, 时间戳: float, 内容: str) -> None:
+    def _记录任务边界(self, 时间戳: float, 内容: str) -> None:
         边界 = 解析任务边界(内容)
-        if 边界 is None or 机器人ID == "系统":
+        if 边界 is None:
             return
-        旧 = self._任务边界.get(机器人ID)
+        旧 = self._任务边界
         if 旧 is not None and float(时间戳) < 旧[0]:
             return
-        self._任务边界[机器人ID] = (float(时间戳), 边界[0], 边界[1])
+        self._任务边界 = (float(时间戳), 边界[0], 边界[1])
 
     # ---- 输入 ----
     def 消费实时队列(self, 上限: int = 200) -> bool:
@@ -272,17 +270,16 @@ class 日志聚合器:
                 break
             现在 = time.time()
             if isinstance(消息, Mapping):
-                机器人ID = str(消息.get("机器人ID") or "系统")
                 内容 = str(消息.get("内容", ""))
                 级别 = str(消息.get("级别", 级别正常))
                 try:
                     记录时间 = float(消息.get("记录时间", 现在))
                 except (TypeError, ValueError):
                     记录时间 = 现在
-                self._实时.append(日志条目(记录时间, 机器人ID, 内容, 级别))
-                self._记录任务边界(机器人ID, 记录时间, 内容)
-                if 机器人ID != "系统" and 是否重点(内容, 级别):
-                    self.最新阶段[机器人ID] = (记录时间, 去掉实时前缀(内容)[:150])
+                self._实时.append(日志条目(记录时间, "运行", 内容, 级别))
+                self._记录任务边界(记录时间, 内容)
+                if 是否重点(内容, 级别):
+                    self.最新阶段 = (记录时间, 去掉实时前缀(内容)[:150])
             else:
                 self._实时.append(日志条目(现在, "系统", str(消息), 级别正常))
             try:
@@ -297,36 +294,26 @@ class 日志聚合器:
         return 有变化
 
     def 同步历史(self) -> bool:
-        """增量读取每个机器人的数据库历史。"""
+        """增量读取数据库里的运行日志。"""
         if self._读取历史 is None:
             return False
-        有变化 = False
         try:
-            机器人列表 = list(self._获取机器人列表())
+            记录 = self._读取历史(self._历史游标 + 0.00001)
         except Exception:
-            机器人列表 = []
-        for 机器人ID in 机器人列表:
-            标志 = str(机器人ID)
-            try:
-                记录 = self._读取历史(标志, self._历史游标.get(标志, 0) + 0.00001)
-            except Exception:
-                continue
-            if not 记录:
-                continue
-            有变化 = True
-            self._历史游标[标志] = max(float(项.记录时间) for 项 in 记录)
-            for 项 in sorted(记录, key=lambda 项: float(项.记录时间)):
-                self._记录任务边界(标志, float(项.记录时间), str(项.日志内容))
-            列表 = self._历史.setdefault(标志, [])
-            列表.extend(
-                日志条目(float(项.记录时间), 标志, str(项.日志内容), 级别正常)
-                for 项 in 记录
-            )
-            if len(列表) > self.历史保留条数:
-                self._历史[标志] = 列表[-self.历史保留条数:]
-        if 有变化:
-            self._标记变化()
-        return 有变化
+            return False
+        if not 记录:
+            return False
+        self._历史游标 = max(float(项.记录时间) for 项 in 记录)
+        for 项 in sorted(记录, key=lambda 项: float(项.记录时间)):
+            self._记录任务边界(float(项.记录时间), str(项.日志内容))
+        self._历史 = self._历史 + [
+            日志条目(float(项.记录时间), "运行", str(项.日志内容), 级别正常)
+            for 项 in 记录
+        ]
+        if len(self._历史) > self.历史保留条数:
+            self._历史 = self._历史[-self.历史保留条数:]
+        self._标记变化()
+        return True
 
     def 记录操作(self, 内容: str) -> None:
         self._操作.append(日志条目(time.time(), "系统", f"[操作] {内容}", 级别正常))
@@ -357,12 +344,11 @@ class 日志聚合器:
         self._隐藏截止 = max(self._隐藏截止, 截止 + (0.0 if 保留(截止) else 1e-6))
         self._实时 = [项 for 项 in self._实时 if 保留(项.时间戳)]
         self._操作 = [项 for 项 in self._操作 if 保留(项.时间戳)]
-        self._历史 = {
-            标志: [项 for 项 in 列表 if 保留(项.时间戳)]
-            for 标志, 列表 in self._历史.items()
-        }
-        self.最新阶段 = {键: 值 for 键, 值 in self.最新阶段.items() if 保留(值[0])}
-        self._任务边界 = {键: 值 for 键, 值 in self._任务边界.items() if 保留(值[0])}
+        self._历史 = [项 for 项 in self._历史 if 保留(项.时间戳)]
+        if self.最新阶段 is not None and not 保留(self.最新阶段[0]):
+            self.最新阶段 = None
+        if self._任务边界 is not None and not 保留(self._任务边界[0]):
+            self._任务边界 = None
         self._标记变化()
 
     # ---- 输出 ----
@@ -377,8 +363,7 @@ class 日志聚合器:
 
     def _计算全部条目(self) -> list[日志条目]:
         全部: list[日志条目] = []
-        for 列表 in self._历史.values():
-            全部.extend(列表)
+        全部.extend(self._历史)
         全部.extend(self._实时)
         全部.extend(self._操作)
         全部.sort(key=lambda 项: 项.时间戳)
@@ -386,7 +371,7 @@ class 日志聚合器:
         去重: list[日志条目] = []
         已见 = set()
         for 项 in 全部:
-            键 = (项.机器人ID, round(float(项.时间戳), 6), 去掉实时前缀(项.内容))
+            键 = (项.来源, round(float(项.时间戳), 6), 去掉实时前缀(项.内容))
             if 键 in 已见:
                 continue
             已见.add(键)
@@ -402,24 +387,22 @@ class 日志聚合器:
             return [项 for 项 in 条目 if 推断级别(项.内容, 项.级别) != 级别正常]
         return [项 for 项 in 条目 if 是否重点(项.内容, 项.级别)]
 
-    def 渲染(self, 模式: str = "重点", 机器人ID: str | None = None) -> 渲染结果:
-        键 = (self._输入签名(), 模式, 机器人ID)
-        缓存 = self._渲染缓存.get((模式, 机器人ID))
+    def 渲染(self, 模式: str = "重点") -> 渲染结果:
+        键 = (self._输入签名(), 模式)
+        缓存 = self._渲染缓存.get(模式)
         if 缓存 is not None and 缓存[0] == 键:
             return 缓存[1]
-        结果 = self._计算渲染(模式, 机器人ID)
-        self._渲染缓存[(模式, 机器人ID)] = (键, 结果)
+        结果 = self._计算渲染(模式)
+        self._渲染缓存[模式] = (键, 结果)
         return 结果
 
-    def _计算渲染(self, 模式: str = "重点", 机器人ID: str | None = None) -> 渲染结果:
+    def _计算渲染(self, 模式: str = "重点") -> 渲染结果:
         全部 = self.全部条目()
-        if 机器人ID:
-            全部 = [项 for 项 in 全部 if 项.机器人ID in (机器人ID, "系统")]
         过滤 = self.筛选(全部, 模式)
         合并 = 合并连续重复(过滤)
         if 模式 == "重点":
             合并 = [
-                渲染条目(项.时间戳, 项.机器人ID, 重点精简(项.内容), 项.级别, 项.重复次数)
+                渲染条目(项.时间戳, 项.来源, 重点精简(项.内容), 项.级别, 项.重复次数)
                 for 项 in 合并
             ]
         上限 = 260 if 模式 == "全部" else 180
@@ -431,15 +414,15 @@ class 日志聚合器:
         for 项 in reversed(self.全部条目()):
             if 项.时间戳 <= 晚于:
                 return None
-            if 项.机器人ID != "系统" and 推断级别(项.内容, 项.级别) != 级别正常:
+            if 项.来源 != "系统" and 推断级别(项.内容, 项.级别) != 级别正常:
                 return 项
         return None
 
-    def 当前阶段(self, 机器人ID: str, 最长秒: float = 300) -> str | None:
-        """机器人最近一条关键状态；超过时限视为过期。"""
-        最新 = self.最新阶段.get(机器人ID)
+    def 当前阶段(self, 最长秒: float = 300) -> str | None:
+        """最近一条关键状态；超过时限视为过期。"""
+        最新 = self.最新阶段
         if 最新 is None:
-            for 项 in reversed(self._历史.get(机器人ID, [])):
+            for 项 in reversed(self._历史):
                 if 是否重点(项.内容, 项.级别):
                     最新 = (项.时间戳, 项.内容[:150])
                     break
@@ -447,12 +430,12 @@ class 日志聚合器:
             return 最新[1]
         return None
 
-    def 当前任务名称(self, 机器人ID: str) -> str | None:
+    def 当前任务名称(self) -> str | None:
         """引擎“开始任务：X”之后、“完成任务/任务未完成/停止”之前返回 X；否则 None。"""
-        边界 = self._任务边界.get(str(机器人ID))
+        边界 = self._任务边界
         return 边界[2] if 边界 else None
 
-    def 当前任务键(self, 机器人ID: str, 最长秒: float = 900, 最多条数: int = 400) -> str | None:
+    def 当前任务键(self, 最长秒: float = 900, 最多条数: int = 400) -> str | None:
         """正在执行的任务键。
 
         以引擎的任务边界日志为准：“开始任务：X”到“完成任务：X/任务未完成/停止”
@@ -460,14 +443,14 @@ class 日志聚合器:
         打鱼间隙的“部落竞赛：…”都不会再把高亮带偏。没有任何边界日志（旧日志/
         测试）时才退回按关键词推断。
         """
-        边界 = self._任务边界.get(str(机器人ID))
+        边界 = self._任务边界
         if 边界 is not None:
             return 边界[1] if 边界[2] else None
         截止 = time.time() - 最长秒
         for 序号, 项 in enumerate(reversed(self.全部条目())):
             if 序号 >= 最多条数 or 项.时间戳 < 截止:
                 return None
-            if 项.机器人ID != 机器人ID:
+            if 项.来源 != "运行":
                 continue
             键 = 推断任务键(项.内容)
             if 键:

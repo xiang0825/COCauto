@@ -25,7 +25,6 @@ def _框(文本, x, y):
 class _假上下文:
     def __init__(self, 帧序列, 操作栏OCR序列):
         self.数据库 = None
-        self.机器人标志 = "t"
         self.消息 = []
         self.点击记录 = []
         self.安全按钮记录 = []
@@ -67,7 +66,7 @@ class 资源车测试(unittest.TestCase):
         清除设备尺寸()
 
     def test_主页样本找到收集标签且车体点不在HUD(self):
-        任务 = 收集矿车任务(SimpleNamespace(数据库=None, 机器人标志="t", 置脚本状态=print))
+        任务 = 收集矿车任务(SimpleNamespace(数据库=None, 置脚本状态=print))
         标签 = 任务.查找收集标签(_读("loot_cart_home_20261211.jpg"))
         self.assertEqual(len(标签), 1)
         x, y = 标签[0]
@@ -75,11 +74,11 @@ class 资源车测试(unittest.TestCase):
         self.assertEqual(任务.车体点击点(x, y), (x, y + 28))
 
     def test_选中样本底部收集按钮不算地图标签(self):
-        任务 = 收集矿车任务(SimpleNamespace(数据库=None, 机器人标志="t", 置脚本状态=print))
+        任务 = 收集矿车任务(SimpleNamespace(数据库=None, 置脚本状态=print))
         self.assertEqual(任务.查找收集标签(_读("loot_cart_selected_20261211.jpg")), [])
 
     def test_其它页面无误报(self):
-        任务 = 收集矿车任务(SimpleNamespace(数据库=None, 机器人标志="t", 置脚本状态=print))
+        任务 = 收集矿车任务(SimpleNamespace(数据库=None, 置脚本状态=print))
         for 名称 in (
             "battle_mode_menu_grey_ranked_20261211.jpg",
             "snack_box_open_20261211.jpg",

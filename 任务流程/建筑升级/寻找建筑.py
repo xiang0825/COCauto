@@ -491,7 +491,6 @@ class 寻找建筑(夜世界基础任务):
             if not isinstance(识别项, (list, tuple)) or len(识别项) < 2:
                 continue
             文本 = str(识别项[1])
-            规范文本 = self._规范英雄文本(文本)
             目标 = next(
                 (
                     名称 for 名称 in 英雄列表

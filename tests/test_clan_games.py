@@ -28,7 +28,7 @@ from 任务流程.活动.部落竞赛 import (
     选择任务,
     部落竞赛任务,
 )
-from 数据库.任务数据库 import 机器人设置, 规范化任务计划顺序
+from 数据库.任务数据库 import 玩家设置, 规范化任务计划顺序
 
 配置 = 加载配置()
 核心白名单 = ["掠夺金币", "掠夺圣水", "掠夺黑油", "摧毁资源建筑"]
@@ -164,10 +164,10 @@ class 假数据库:
     def __init__(self):
         self.状态 = {}
 
-    def 获取最新完整状态(self, 标志):
+    def 获取最新完整状态(self):
         return SimpleNamespace(状态数据=dict(self.状态))
 
-    def 更新状态(self, 标志, 类型, 数据):
+    def 更新状态(self, 类型, 数据):
         self.状态[类型] = 数据
 
 
@@ -211,7 +211,6 @@ def 构造任务(游戏, 设置=None, 数据库=None, 配置覆盖=None, 官方�
         return 游戏.点击(x, y)
 
     上下文 = SimpleNamespace(
-        机器人标志="robot_test",
         数据库=数据库 or 假数据库(),
         设置=设置,
         # 正常卡片是彩色；接了任务后其余卡片变灰。
@@ -934,10 +933,10 @@ class 辅助函数测试(unittest.TestCase):
             ["wall", "event", "main_star_bonus", "main_resource"],
         )
         self.assertEqual(规范化任务计划顺序(["night_resource"])[0], "night_resource")
-        self.assertEqual(机器人设置().任务计划顺序[:3], ["event", "main_star_bonus", "main_resource"])
-        self.assertFalse(机器人设置().是否部落竞赛接任务)
-        self.assertEqual(机器人设置().部落竞赛个人积分上限, 0)
-        self.assertEqual(机器人设置(部落竞赛任务白名单=["掠夺黑油", "瞎写"]).部落竞赛任务白名单, ["掠夺黑油"])
+        self.assertEqual(玩家设置().任务计划顺序[:3], ["event", "main_star_bonus", "main_resource"])
+        self.assertFalse(玩家设置().是否部落竞赛接任务)
+        self.assertEqual(玩家设置().部落竞赛个人积分上限, 0)
+        self.assertEqual(玩家设置(部落竞赛任务白名单=["掠夺黑油", "瞎写"]).部落竞赛任务白名单, ["掠夺黑油"])
 
     def test_资源优先读EXE同级目录(self):
         with tempfile.TemporaryDirectory() as 临时:
@@ -1221,11 +1220,11 @@ class 新白名单选择测试(unittest.TestCase):
 
     def test_设置默认全选且旧默认四项自动升级(self):
         from 数据库.任务数据库 import 部落竞赛白名单选项
-        self.assertEqual(机器人设置().部落竞赛任务白名单, list(部落竞赛白名单选项))
+        self.assertEqual(玩家设置().部落竞赛任务白名单, list(部落竞赛白名单选项))
         旧 = ["掠夺金币", "掠夺圣水", "掠夺黑油", "摧毁资源建筑"]
-        self.assertEqual(机器人设置(部落竞赛任务白名单=旧).部落竞赛任务白名单, list(部落竞赛白名单选项))
+        self.assertEqual(玩家设置(部落竞赛任务白名单=旧).部落竞赛任务白名单, list(部落竞赛白名单选项))
         # 用户自己选的其它组合保持不变；拆墙已不是可选项，残留项被过滤
-        self.assertEqual(机器人设置(部落竞赛任务白名单=["掠夺黑油", "拆墙"]).部落竞赛任务白名单, ["掠夺黑油"])
+        self.assertEqual(玩家设置(部落竞赛任务白名单=["掠夺黑油", "拆墙"]).部落竞赛任务白名单, ["掠夺黑油"])
 
     def test_配置白名单与设置选项一一对应(self):
         from 数据库.任务数据库 import 部落竞赛白名单选项
@@ -1247,7 +1246,7 @@ class 墙类任务拉黑测试(unittest.TestCase):
 
         self.assertNotIn("拆墙", 部落竞赛默认白名单)
         self.assertNotIn("拆墙", 部落竞赛白名单选项)
-        self.assertNotIn("拆墙", 机器人设置().部落竞赛任务白名单)
+        self.assertNotIn("拆墙", 玩家设置().部落竞赛任务白名单)
         self.assertFalse(hasattr(库模块, "部落竞赛补拆墙迁移键"))
         with tempfile.TemporaryDirectory() as 目录:
             路径 = os.path.join(目录, "任务系统.db")
@@ -1255,8 +1254,8 @@ class 墙类任务拉黑测试(unittest.TestCase):
             with 库._获取连接() as conn:
                 conn.execute("DELETE FROM 系统配置")
                 conn.commit()
-            库.保存机器人设置("robot_1", 机器人设置(部落竞赛任务白名单=list(self.线上旧白名单)))
-            白名单 = 任务数据库(路径).获取机器人设置("robot_1").部落竞赛任务白名单
+            库.保存设置(玩家设置(部落竞赛任务白名单=list(self.线上旧白名单)))
+            白名单 = 任务数据库(路径).获取设置().部落竞赛任务白名单
             self.assertNotIn("拆墙", 白名单)
 
     def test_墙类文本识别且不误伤其他任务(self):
@@ -1328,18 +1327,18 @@ class 墙类任务拉黑测试(unittest.TestCase):
     def test_指定兵种迁移只补原本启用多人胜利的旧白名单(self):
         from 数据库.任务数据库 import 任务数据库
 
-        with tempfile.TemporaryDirectory() as 目录:
-            路径 = os.path.join(目录, "任务系统.db")
-            库 = 任务数据库(路径)
-            with 库._获取连接() as conn:
-                conn.execute("DELETE FROM 系统配置")
-                conn.commit()
-            库.保存机器人设置("robot_1", 机器人设置(部落竞赛任务白名单=list(self.线上旧白名单)))
-            库.保存机器人设置("robot_2", 机器人设置(部落竞赛任务白名单=["掠夺黑油"]))
-            白名单 = 任务数据库(路径).获取机器人设置("robot_1").部落竞赛任务白名单
-            self.assertIn("指定兵种", 白名单)
-            自定义 = 任务数据库(路径).获取机器人设置("robot_2").部落竞赛任务白名单
-            self.assertNotIn("指定兵种", 自定义)
+        def 迁移后白名单(原白名单):
+            with tempfile.TemporaryDirectory() as 目录:
+                路径 = os.path.join(目录, "任务系统.db")
+                库 = 任务数据库(路径)
+                with 库._获取连接() as conn:
+                    conn.execute("DELETE FROM 系统配置")
+                    conn.commit()
+                库.保存设置(玩家设置(部落竞赛任务白名单=list(原白名单)))
+                return 任务数据库(路径).获取设置().部落竞赛任务白名单
+
+        self.assertIn("指定兵种", 迁移后白名单(self.线上旧白名单))
+        self.assertNotIn("指定兵种", 迁移后白名单(["掠夺黑油"]))
 
 
 class 指定兵种任务白名单测试(unittest.TestCase):
@@ -1362,7 +1361,7 @@ class 指定兵种任务白名单测试(unittest.TestCase):
         self.assertIsNone(识别任务类型("摧毁5座防空炮，至少需使用气球兵x2", 配置, "", {"气球兵"}))
 
     def test_捐兵和夜世界仍被排除且默认加入指定兵种白名单(self):
-        白名单 = 机器人设置().部落竞赛任务白名单
+        白名单 = 玩家设置().部落竞赛任务白名单
         self.assertIn("指定兵种", 白名单)
         self.assertIn("指定兵种", 配置["白名单"])
         self.assertIsNone(识别任务类型(文本_捐兵, 配置, "", {"苍蝇"}))

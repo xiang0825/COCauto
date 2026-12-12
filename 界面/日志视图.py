@@ -9,7 +9,7 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QTextBrowser
 
 from 应用.日志模型 import 渲染结果, 展示文本, 展示级别
-from 界面.主题 import 是暗色, 配色, 级别颜色
+from 界面.主题 import 是暗色, 等宽字体名, 配色, 级别颜色
 
 # 胶囊类别：(关键词, 类别)，按顺序匹配；错误/警告级别一律归为“异常”。
 _类别关键词 = (
@@ -150,14 +150,14 @@ class 日志视图(QTextBrowser):
         行 = (
             "<tr>"
             f'<td style="color:{色.弱文字}; padding:3px 10px 3px 0; white-space:nowrap;'
-            f' vertical-align:top; font-family:Consolas, monospace;">{项.时间文本}</td>'
+            f' vertical-align:top; font-family:{等宽字体名}, monospace;">{项.时间文本}</td>'
             f"{胶囊格}"
             f'<td style="color:{颜色}; padding:3px 0;">{正文}</td>'
             "</tr>"
         )
         # 整表 HTML 里 td 的 color / font-family / vertical-align 会落到文字格式上，
         # 增量片段用 span 带上同样的属性，保证两条路径的文档格式逐项一致。
-        单元格 = [f'<span style="color:{色.弱文字}; vertical-align:top; font-family:Consolas, monospace;">'
+        单元格 = [f'<span style="color:{色.弱文字}; vertical-align:top; font-family:{等宽字体名}, monospace;">'
                 f'{项.时间文本}</span>']
         if 胶囊片段 is not None:
             单元格.append(f'<span style="vertical-align:top;">{胶囊片段}</span>')

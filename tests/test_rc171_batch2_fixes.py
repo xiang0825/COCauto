@@ -21,14 +21,13 @@ class T5满仓待机断线安全重载测试(unittest.TestCase):
         from 线程.自动化机器人 import 自动化机器人
 
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "robot_1"
         机器人.停止事件 = threading.Event()
         机器人.停止原因 = ""
         机器人.继续事件 = threading.Event()
         机器人.继续事件.set()
         机器人.记录日志 = Mock()
         机器人.数据库 = SimpleNamespace(
-            获取机器人设置=Mock(return_value=SimpleNamespace(战利品优先级="均衡", 黑油储存上限=500_000))
+            获取设置=Mock(return_value=SimpleNamespace(战利品优先级="均衡", 黑油储存上限=500_000))
         )
         return 机器人
 
@@ -167,7 +166,6 @@ class T7主世界下兵与登录等待心跳保活测试(unittest.TestCase):
 
         # 真卡死不续心跳时监控仍能发现超时
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "robot_1"
         机器人.停止事件 = threading.Event()
         机器人.继续事件 = threading.Event()
         机器人.继续事件.set()
@@ -240,13 +238,12 @@ class T8满仓黑油OCR增强与待机抖动容忍测试(unittest.TestCase):
         from 线程.自动化机器人 import 自动化机器人
 
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "robot_1"
         机器人.停止事件 = threading.Event()
         机器人.停止原因 = ""
         机器人.继续事件 = threading.Event()
         机器人.继续事件.set()
         机器人.数据库 = SimpleNamespace(
-            获取机器人设置=Mock(return_value=SimpleNamespace(战利品优先级="均衡", 黑油储存上限=500_000))
+            获取设置=Mock(return_value=SimpleNamespace(战利品优先级="均衡", 黑油储存上限=500_000))
         )
 
         主页 = SimpleNamespace(页面="主世界主页", 世界="主世界", 可信度=0.88)
@@ -331,9 +328,8 @@ class B2停止事件即时中断等待测试(unittest.TestCase):
         停止事件.set()
         上下文 = SimpleNamespace(
             停止事件=停止事件,
-            机器人标志="robot_1",
             数据库=SimpleNamespace(
-                获取机器人设置=Mock(return_value=SimpleNamespace(是否快速刷资源=False))
+                获取设置=Mock(return_value=SimpleNamespace(是否快速刷资源=False))
             ),
             置脚本状态=Mock(),
             脚本延时=Mock(),
@@ -476,8 +472,8 @@ class M3数据库夜世界去重与WAL测试(unittest.TestCase):
             路径 = os.path.join(临时目录, "test_m3.db")
             库 = 任务数据库(路径)
             for i in range(5):
-                库.更新状态("robot_1", "夜世界战斗学习", {"场次": i})
-                库.更新状态("robot_1", "夜世界战斗胜率", {"胜率": i * 10})
+                库.更新状态("夜世界战斗学习", {"场次": i})
+                库.更新状态("夜世界战斗胜率", {"胜率": i * 10})
 
             with sqlite3.connect(路径) as conn:
                 学习数 = conn.execute(
@@ -495,7 +491,7 @@ class M3数据库夜世界去重与WAL测试(unittest.TestCase):
             # 验证资源历史上限维护（仅保留最近 N 条，不删库文件）
             with patch.dict(历史状态最大保留条数, {"家乡资源": 3}):
                 for i in range(6):
-                    库.更新状态("robot_1", "家乡资源", {"金币": i * 1000})
+                    库.更新状态("家乡资源", {"金币": i * 1000})
             with sqlite3.connect(路径) as conn:
                 资源条数 = conn.execute(
                     "SELECT COUNT(*) FROM 运行时状态 WHERE 状态类型 = '家乡资源'"
@@ -537,7 +533,7 @@ class M4截图上限停写与日志多份备份测试(unittest.TestCase):
             库路径 = 目录 / "任务系统.db"
             库 = 任务数据库(str(库路径))
             for 会话 in range(1, 5):
-                库.记录日志("robot_1", f"会话{会话}", 0)
+                库.记录日志(f"会话{会话}", 0)
                 导出并清空任务日志(库路径)
 
             备份列表 = sorted(p.name for p in 目录.glob("上次日志*.jsonl"))

@@ -391,7 +391,7 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
         if not callable(获取状态):
             return {}
         try:
-            数据 = getattr(获取状态(self.上下文.机器人标志), "状态数据", None)
+            数据 = getattr(获取状态(), "状态数据", None)
             记忆 = 数据.get(self.拒绝分组记忆状态键) if isinstance(数据, dict) else None
             条目 = 记忆.get("条目") if isinstance(记忆, dict) else None
             if not isinstance(条目, dict):
@@ -432,7 +432,7 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
                 return float(值.get("时间", 0.0)) if isinstance(值, dict) else float(值)
             记忆 = dict(sorted(记忆.items(), key=_取时间戳)[-self.拒绝分组记忆上限:])
         try:
-            更新状态(self.上下文.机器人标志, self.拒绝分组记忆状态键, {"条目": 记忆})
+            更新状态(self.拒绝分组记忆状态键, {"条目": 记忆})
             self._刚记住拒绝分组 = True
             前缀 = 原因说明 or "被安全识别拒绝的夜世界城墙分组"
             self.上下文.置脚本状态(f"已记住{前缀}『{键}』，{时长文案}内扫描时跳过")
@@ -1083,7 +1083,7 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
         if not callable(获取状态):
             return None
         try:
-            状态 = 获取状态(self.上下文.机器人标志)
+            状态 = 获取状态()
             数据 = getattr(状态, "状态数据", None) or {}
             资源 = 数据.get("夜世界资源") if isinstance(数据, dict) else None
             if not isinstance(资源, dict) or 资源.get("识别成功") is False:
@@ -1230,11 +1230,10 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
 
         数据库 = getattr(self.上下文, "数据库", None)
         if self.已升级块数 > 0 and 数据库 is not None:
-            清除满墙记忆(数据库, self.上下文.机器人标志, 状态键="夜世界满墙记忆")
+            清除满墙记忆(数据库, 状态键="夜世界满墙记忆")
         elif self.未找到城墙 and 数据库 is not None:
             写入满墙记忆(
                 数据库,
-                self.上下文.机器人标志,
                 状态键="夜世界满墙记忆",
                 原因="夜世界建造菜单中未找到可升级城墙（可能已全部满级）",
                 大厅等级=self.大厅等级,

@@ -232,7 +232,6 @@ class 刷墙识别测试(unittest.TestCase):
         上下文 = SimpleNamespace(
             页面恢复失败=False,
             停止事件=threading.Event(),
-            机器人标志="robot_1",
             置脚本状态=Mock(),
             数据库=Mock(),
         )
@@ -491,7 +490,6 @@ class 刷墙识别测试(unittest.TestCase):
     def test_缺少家乡资源状态时返回未知而不是零(self):
         状态 = SimpleNamespace(状态数据={})
         上下文 = SimpleNamespace(
-            机器人标志="robot_1",
             数据库=SimpleNamespace(获取最新完整状态=Mock(return_value=状态)),
         )
 
@@ -500,7 +498,6 @@ class 刷墙识别测试(unittest.TestCase):
     def test_资源未知时执行升级不点击任何入口(self):
         状态 = SimpleNamespace(状态数据={})
         上下文 = SimpleNamespace(
-            机器人标志="robot_1",
             数据库=SimpleNamespace(获取最新完整状态=Mock(return_value=状态)),
             点击=Mock(),
             脚本延时=Mock(),
@@ -527,7 +524,6 @@ class 刷墙识别测试(unittest.TestCase):
             状态数据={"家乡资源": {"金币": 1_000_000, "圣水": 2_000_000}}
         )
         上下文 = SimpleNamespace(
-            机器人标志="robot_1",
             数据库=SimpleNamespace(获取最新完整状态=Mock(return_value=状态)),
             键盘=Mock(),
             点击=Mock(),
@@ -590,7 +586,6 @@ class 刷墙识别测试(unittest.TestCase):
             状态数据={"家乡资源": {"金币": 10_000_000, "圣水": 10_000_000}}
         )
         上下文 = SimpleNamespace(
-            机器人标志="robot_1",
             数据库=SimpleNamespace(获取最新完整状态=Mock(return_value=状态)),
             点击=Mock(),
             脚本延时=Mock(),
@@ -637,14 +632,12 @@ class 刷墙识别测试(unittest.TestCase):
         数据库 = Mock()
         上下文 = SimpleNamespace(
             数据库=数据库,
-            机器人标志="robot_1",
             置脚本状态=Mock(),
         )
 
         self.任务.记录城墙升级提交(上下文, 327, 151, 16)
 
         数据库.更新状态.assert_called_once_with(
-            "robot_1",
             "城墙升级记录",
             {
                 "坐标": [327, 151],

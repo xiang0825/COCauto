@@ -28,7 +28,7 @@ class _屏幕:
 
 
 class _数据库:
-    def 获取机器人设置(self, _机器人标志):
+    def 获取设置(self):
         return type("设置", (), {"是否试战统计胜率": False})()
 
 
@@ -591,7 +591,7 @@ class 回营状态机测试(unittest.TestCase):
             是否快速刷资源 = True
 
         class 数据库:
-            def 获取机器人设置(self, _机器人标志):
+            def 获取设置(self):
                 return 设置()
 
         任务 = 等待战斗结束并回营任务.__new__(等待战斗结束并回营任务)
@@ -625,7 +625,7 @@ class 回营状态机测试(unittest.TestCase):
             是否快速刷资源 = True
 
         class 数据库:
-            def 获取机器人设置(self, _机器人标志):
+            def 获取设置(self):
                 return 设置()
 
         任务 = 等待战斗结束并回营任务.__new__(等待战斗结束并回营任务)
@@ -662,7 +662,7 @@ class 回营状态机测试(unittest.TestCase):
             是否快速刷资源 = True
 
         class 数据库:
-            def 获取机器人设置(self, _机器人标志):
+            def 获取设置(self):
                 return 设置()
 
         任务 = 等待战斗结束并回营任务.__new__(等待战斗结束并回营任务)
@@ -860,7 +860,6 @@ class 回营状态机测试(unittest.TestCase):
         数据库.获取最新完整状态.return_value = SimpleNamespace(状态数据={})
         上下文 = SimpleNamespace(
             数据库=数据库,
-            机器人标志="测试机器人",
             置脚本状态=unittest.mock.Mock(),
             本场实时摧毁率=87,
             本场最高实时摧毁率=87,
@@ -876,7 +875,7 @@ class 回营状态机测试(unittest.TestCase):
             )
         )
 
-        统计 = 数据库.更新状态.call_args.args[2]
+        统计 = 数据库.更新状态.call_args.args[1]
         self.assertEqual(统计["最近结果"], "胜利")
         self.assertEqual(统计["最近星数"], 3)
         self.assertEqual(统计["最近摧毁率"], 100)
@@ -909,7 +908,6 @@ class 回营状态机测试(unittest.TestCase):
         })
         上下文 = SimpleNamespace(
             数据库=数据库,
-            机器人标志="测试机器人",
             置脚本状态=unittest.mock.Mock(),
             本场实时摧毁率=53,
             本场最高实时摧毁率=53,
@@ -925,8 +923,8 @@ class 回营状态机测试(unittest.TestCase):
         ))
 
         数据库.更新状态.assert_called_once()
-        self.assertEqual(数据库.更新状态.call_args.args[1], "夜世界战斗胜率")
-        更新统计 = 数据库.更新状态.call_args.args[2]
+        self.assertEqual(数据库.更新状态.call_args.args[0], "夜世界战斗胜率")
+        更新统计 = 数据库.更新状态.call_args.args[1]
         self.assertEqual(更新统计["完成场次"], 3)
         self.assertEqual(更新统计["胜场"], 2)
         self.assertEqual(主世界统计["完成场次"], 7)
@@ -951,7 +949,6 @@ class 回营状态机测试(unittest.TestCase):
         数据库.获取最新完整状态.return_value = SimpleNamespace(状态数据={})
         上下文 = SimpleNamespace(
             数据库=数据库,
-            机器人标志="测试机器人",
             置脚本状态=unittest.mock.Mock(),
             本场实时摧毁率=99,
             本场最高实时摧毁率=99,
@@ -962,7 +959,7 @@ class 回营状态机测试(unittest.TestCase):
         self.assertFalse(
             任务.记录战斗结果(上下文, np.zeros((600, 800, 3), dtype=np.uint8))
         )
-        统计 = 数据库.更新状态.call_args.args[2]
+        统计 = 数据库.更新状态.call_args.args[1]
         self.assertIsNone(统计["最近星数"])
         self.assertEqual(统计["最近摧毁率"], 99)
         self.assertFalse(
@@ -1058,7 +1055,6 @@ class 回营状态机测试(unittest.TestCase):
         数据库.获取最新完整状态.return_value = SimpleNamespace(状态数据={})
         上下文 = SimpleNamespace(
             数据库=数据库,
-            机器人标志="测试机器人",
             置脚本状态=unittest.mock.Mock(),
             本场实时摧毁率=53,
             本场最高实时摧毁率=53,
@@ -1070,7 +1066,7 @@ class 回营状态机测试(unittest.TestCase):
             任务.记录战斗结果(上下文, np.zeros((600, 800, 3), dtype=np.uint8))
         )
 
-        战斗胜率 = 数据库.更新状态.call_args.args[2]
+        战斗胜率 = 数据库.更新状态.call_args.args[1]
         self.assertEqual(战斗胜率["最近诊断"], "双方向低表现，下一场集中资源")
         状态文本 = "\n".join(call.args[0] for call in 上下文.置脚本状态.call_args_list)
         self.assertIn("双方向低表现，下一场集中资源", 状态文本)
@@ -1090,7 +1086,6 @@ class 回营状态机测试(unittest.TestCase):
         数据库.获取最新完整状态.return_value = SimpleNamespace(状态数据={})
         上下文 = SimpleNamespace(
             数据库=数据库,
-            机器人标志="测试机器人",
             置脚本状态=unittest.mock.Mock(),
             本场实时摧毁率=0,
             本场最高实时摧毁率=0,
@@ -1102,7 +1097,7 @@ class 回营状态机测试(unittest.TestCase):
             任务.记录战斗结果(上下文, np.zeros((600, 800, 3), dtype=np.uint8))
         )
 
-        统计 = 数据库.更新状态.call_args.args[2]
+        统计 = 数据库.更新状态.call_args.args[1]
         self.assertEqual(统计["最近结果"], "胜利")
         self.assertEqual(统计["最近星数"], 1)
         self.assertEqual(统计["胜场"], 1)
@@ -1138,7 +1133,6 @@ class 回营状态机测试(unittest.TestCase):
         数据库.获取最新完整状态.return_value = SimpleNamespace(状态数据={})
         上下文 = SimpleNamespace(
             数据库=数据库,
-            机器人标志="测试机器人",
             置脚本状态=unittest.mock.Mock(),
             脚本延时=unittest.mock.Mock(),
             op=SimpleNamespace(
@@ -1159,7 +1153,7 @@ class 回营状态机测试(unittest.TestCase):
         )
         self.assertEqual(任务.识别结算帧.call_count, 2)
         上下文.脚本延时.assert_called_once_with(800)
-        统计 = 数据库.更新状态.call_args.args[2]
+        统计 = 数据库.更新状态.call_args.args[1]
         self.assertEqual(统计["最近星数"], 3)
         self.assertEqual(统计["最近摧毁率"], 100)
 
@@ -1253,7 +1247,7 @@ class 回营状态机测试(unittest.TestCase):
             def __init__(自身):
                 自身.保存状态 = None
 
-            def 获取最新完整状态(自身, _机器人标志):
+            def 获取最新完整状态(自身):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [{
@@ -1266,13 +1260,12 @@ class 回营状态机测试(unittest.TestCase):
                     }
                 })
 
-            def 更新状态(自身, _机器人标志, _名称, 数据):
+            def 更新状态(自身, _名称, 数据):
                 自身.保存状态 = 数据
 
         数据库实例 = 数据库()
         上下文 = SimpleNamespace(
             数据库=数据库实例,
-            机器人标志="测试机器人",
             当前兵栏清单=[
                 {"类别": "兵种", "数量": 8},
                 {"类别": "兵种", "数量": 22},
@@ -1316,7 +1309,7 @@ class 回营状态机测试(unittest.TestCase):
             def __init__(自身):
                 自身.保存状态 = None
 
-            def 获取最新完整状态(自身, _机器人标志):
+            def 获取最新完整状态(自身):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -1326,13 +1319,12 @@ class 回营状态机测试(unittest.TestCase):
                     }
                 })
 
-            def 更新状态(自身, _机器人标志, _名称, 数据):
+            def 更新状态(自身, _名称, 数据):
                 自身.保存状态 = 数据
 
         数据库实例 = 数据库()
         上下文 = SimpleNamespace(
             数据库=数据库实例,
-            机器人标志="测试机器人",
             本场进攻策略="资源全覆盖+分散探索",
             本场进攻方向=["左上", "右下", "左下", "右上"],
             本场进攻目标数量=18,
@@ -1366,18 +1358,17 @@ class 回营状态机测试(unittest.TestCase):
             def __init__(自身):
                 自身.保存状态 = None
 
-            def 获取最新完整状态(自身, _机器人标志):
+            def 获取最新完整状态(自身):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {"近期": [], "下一场建议": "分散探索"}
                 })
 
-            def 更新状态(自身, _机器人标志, _名称, 数据):
+            def 更新状态(自身, _名称, 数据):
                 自身.保存状态 = 数据
 
         数据库实例 = 数据库()
         上下文 = SimpleNamespace(
             数据库=数据库实例,
-            机器人标志="测试机器人",
             本场进攻策略="稳健三星/集中主力左下",
             本场进攻方向=["左下"],
             本场进攻目标数量=2,
@@ -1434,16 +1425,15 @@ class 回营状态机测试(unittest.TestCase):
             def __init__(自身):
                 自身.保存状态 = None
 
-            def 获取最新完整状态(自身, _机器人标志):
+            def 获取最新完整状态(自身):
                 return SimpleNamespace(状态数据={"战斗学习": {"近期": 历史}})
 
-            def 更新状态(自身, _机器人标志, _名称, 数据):
+            def 更新状态(自身, _名称, 数据):
                 自身.保存状态 = 数据
 
         数据库实例 = 数据库()
         上下文 = SimpleNamespace(
             数据库=数据库实例,
-            机器人标志="测试机器人",
             本场进攻策略="稳健三星/集中主力左上",
             本场进攻方向=["左上"],
             本场进攻目标数量=2,
@@ -1476,7 +1466,7 @@ class 回营状态机测试(unittest.TestCase):
             def __init__(自身):
                 自身.保存状态 = None
 
-            def 获取最新完整状态(自身, _机器人标志):
+            def 获取最新完整状态(自身):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -1486,13 +1476,12 @@ class 回营状态机测试(unittest.TestCase):
                     }
                 })
 
-            def 更新状态(自身, _机器人标志, _名称, 数据):
+            def 更新状态(自身, _名称, 数据):
                 自身.保存状态 = 数据
 
         数据库实例 = 数据库()
         上下文 = SimpleNamespace(
             数据库=数据库实例,
-            机器人标志="测试机器人",
             本场进攻策略="稳健三星/自适应分散探索",
             本场进攻方向=["右上", "右下"],
             本场进攻目标数量=4,
@@ -1530,7 +1519,7 @@ class 回营状态机测试(unittest.TestCase):
             def __init__(自身):
                 自身.保存状态 = None
 
-            def 获取最新完整状态(自身, _机器人标志):
+            def 获取最新完整状态(自身):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -1540,13 +1529,12 @@ class 回营状态机测试(unittest.TestCase):
                     }
                 })
 
-            def 更新状态(自身, _机器人标志, _名称, 数据):
+            def 更新状态(自身, _名称, 数据):
                 自身.保存状态 = 数据
 
         数据库实例 = 数据库()
         上下文 = SimpleNamespace(
             数据库=数据库实例,
-            机器人标志="测试机器人",
             本场进攻策略="稳健三星/集中左上",
             本场进攻方向=["左上"],
             本场进攻目标数量=4,
@@ -1584,7 +1572,7 @@ class 回营状态机测试(unittest.TestCase):
             def __init__(自身):
                 自身.保存状态 = None
 
-            def 获取最新完整状态(自身, _机器人标志):
+            def 获取最新完整状态(自身):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -1594,13 +1582,12 @@ class 回营状态机测试(unittest.TestCase):
                     }
                 })
 
-            def 更新状态(自身, _机器人标志, _名称, 数据):
+            def 更新状态(自身, _名称, 数据):
                 自身.保存状态 = 数据
 
         数据库实例 = 数据库()
         上下文 = SimpleNamespace(
             数据库=数据库实例,
-            机器人标志="测试机器人",
             本场进攻策略="稳健三星/集中左下",
             本场进攻方向=["左下"],
             本场进攻目标数量=4,
@@ -1636,7 +1623,7 @@ class 回营状态机测试(unittest.TestCase):
             def __init__(自身):
                 自身.保存状态 = None
 
-            def 获取最新完整状态(自身, _机器人标志):
+            def 获取最新完整状态(自身):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -1646,13 +1633,12 @@ class 回营状态机测试(unittest.TestCase):
                     }
                 })
 
-            def 更新状态(自身, _机器人标志, _名称, 数据):
+            def 更新状态(自身, _名称, 数据):
                 自身.保存状态 = 数据
 
         数据库实例 = 数据库()
         上下文 = SimpleNamespace(
             数据库=数据库实例,
-            机器人标志="测试机器人",
             本场进攻策略="稳健三星/集中左下",
             本场进攻方向=["左下"],
             本场进攻目标数量=4,
@@ -1687,7 +1673,7 @@ class 回营状态机测试(unittest.TestCase):
             def __init__(自身):
                 自身.保存状态 = None
 
-            def 获取最新完整状态(自身, _机器人标志):
+            def 获取最新完整状态(自身):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -1697,13 +1683,12 @@ class 回营状态机测试(unittest.TestCase):
                     }
                 })
 
-            def 更新状态(自身, _机器人标志, _名称, 数据):
+            def 更新状态(自身, _名称, 数据):
                 自身.保存状态 = 数据
 
         数据库实例 = 数据库()
         上下文 = SimpleNamespace(
             数据库=数据库实例,
-            机器人标志="测试机器人",
             本场进攻策略="稳健三星/集中左上",
             本场进攻方向=["左上"],
             本场进攻目标数量=4,
@@ -1738,7 +1723,7 @@ class 回营状态机测试(unittest.TestCase):
             def __init__(自身):
                 自身.保存状态 = None
 
-            def 获取最新完整状态(自身, _机器人标志):
+            def 获取最新完整状态(自身):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -1748,13 +1733,12 @@ class 回营状态机测试(unittest.TestCase):
                     }
                 })
 
-            def 更新状态(自身, _机器人标志, _名称, 数据):
+            def 更新状态(自身, _名称, 数据):
                 自身.保存状态 = 数据
 
         数据库实例 = 数据库()
         上下文 = SimpleNamespace(
             数据库=数据库实例,
-            机器人标志="测试机器人",
             本场进攻策略="稳健三星/自适应分散探索",
             本场进攻方向=["右上", "左下"],
             本场进攻目标数量=4,
@@ -1787,7 +1771,7 @@ class 回营状态机测试(unittest.TestCase):
             def __init__(自身):
                 自身.保存状态 = None
 
-            def 获取最新完整状态(自身, _机器人标志):
+            def 获取最新完整状态(自身):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -1819,13 +1803,12 @@ class 回营状态机测试(unittest.TestCase):
                     }
                 })
 
-            def 更新状态(自身, _机器人标志, _名称, 数据):
+            def 更新状态(自身, _名称, 数据):
                 自身.保存状态 = 数据
 
         数据库实例 = 数据库()
         上下文 = SimpleNamespace(
             数据库=数据库实例,
-            机器人标志="测试机器人",
             本场进攻策略="稳健三星/自适应分散探索",
             本场进攻方向=["右上", "左下"],
             本场进攻目标数量=4,
@@ -1860,7 +1843,7 @@ class 回营状态机测试(unittest.TestCase):
             def __init__(自身):
                 自身.保存状态 = None
 
-            def 获取最新完整状态(自身, _机器人标志):
+            def 获取最新完整状态(自身):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -1870,13 +1853,12 @@ class 回营状态机测试(unittest.TestCase):
                     }
                 })
 
-            def 更新状态(自身, _机器人标志, _名称, 数据):
+            def 更新状态(自身, _名称, 数据):
                自身.保存状态 = 数据
 
         数据库实例 = 数据库()
         上下文 = SimpleNamespace(
             数据库=数据库实例,
-            机器人标志="测试机器人",
             本场进攻策略="稳健三星/集中左下",
             本场进攻方向=["左下"],
             本场进攻目标数量=4,
@@ -1904,7 +1886,7 @@ class 回营状态机测试(unittest.TestCase):
             def __init__(自身):
                 自身.保存状态 = None
 
-            def 获取最新完整状态(自身, _机器人标志):
+            def 获取最新完整状态(自身):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -1914,13 +1896,12 @@ class 回营状态机测试(unittest.TestCase):
                     }
                 })
 
-            def 更新状态(自身, _机器人标志, _名称, 数据):
+            def 更新状态(自身, _名称, 数据):
                 自身.保存状态 = 数据
 
         数据库实例 = 数据库()
         上下文 = SimpleNamespace(
             数据库=数据库实例,
-            机器人标志="测试机器人",
             本场进攻策略="资源全覆盖+分散探索",
             本场进攻方向=["左上", "右上"],
             本场进攻目标数量=18,
@@ -1948,7 +1929,7 @@ class 回营状态机测试(unittest.TestCase):
             def __init__(自身):
                 自身.保存状态 = None
 
-            def 获取最新完整状态(自身, _机器人标志):
+            def 获取最新完整状态(自身):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [
@@ -1958,13 +1939,12 @@ class 回营状态机测试(unittest.TestCase):
                     }
                 })
 
-            def 更新状态(自身, _机器人标志, _名称, 数据):
+            def 更新状态(自身, _名称, 数据):
                 自身.保存状态 = 数据
 
         数据库实例 = 数据库()
         上下文 = SimpleNamespace(
             数据库=数据库实例,
-            机器人标志="测试机器人",
             本场进攻策略="稳健三星/自适应分散探索",
             本场进攻方向=["左上", "右上", "左下", "右下"],
             本场进攻目标数量=4,
@@ -2254,7 +2234,6 @@ class 回营状态机测试(unittest.TestCase):
         任务.等待主界面就绪 = unittest.mock.Mock(return_value=True)
         上下文 = _上下文()
         上下文.数据库 = 数据库
-        上下文.机器人标志 = "测试机器人"
         上下文.本场实时摧毁率 = 44
         上下文.本场最高实时摧毁率 = 44
         上下文.本场目标战利品 = {}
@@ -2278,7 +2257,7 @@ class 回营状态机测试(unittest.TestCase):
         self.assertTrue(回营成功)
         上下文.点击已确认安全按钮.assert_called_once_with(436, 553)
         self.assertTrue(any("单项残留战斗信号" in 项 for 项 in 上下文.状态))
-        统计 = 数据库.更新状态.call_args.args[2]
+        统计 = 数据库.更新状态.call_args.args[1]
         self.assertEqual(统计["最近结果"], "失败")
         self.assertEqual(统计["最近星数"], 0)
         self.assertEqual(统计["最近摧毁率"], 44)

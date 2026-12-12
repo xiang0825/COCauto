@@ -11,7 +11,7 @@ import numpy as np
 from 任务流程.日常 import 日常公共
 from 任务流程.日常 import 都城捐金币 as 都城模块
 from 任务流程.日常.都城捐金币 import 都城捐金币任务
-from 数据库.任务数据库 import 任务计划定义映射, 机器人设置
+from 数据库.任务数据库 import 任务计划定义映射, 玩家设置
 
 根目录 = pathlib.Path(__file__).resolve().parents[1]
 
@@ -24,17 +24,17 @@ class 假数据库:
     def __init__(self):
         self.状态 = {}
 
-    def 获取最新完整状态(self, 标志):
+    def 获取最新完整状态(self):
         return SimpleNamespace(状态数据=dict(self.状态))
 
-    def 更新状态(self, 标志, 类型, 数据):
+    def 更新状态(self, 类型, 数据):
         self.状态[类型] = 数据
 
 
 def 上下文(图=None, **设置项):
     图 = 图 if 图 is not None else np.zeros((600, 800, 3), np.uint8)
     return SimpleNamespace(
-        机器人标志="t", 数据库=假数据库(), 设置=机器人设置(**设置项),
+        数据库=假数据库(), 设置=玩家设置(**设置项),
         置脚本状态=Mock(), 脚本延时=Mock(), 请求任务计划等待=Mock(),
         点击=Mock(return_value=True), 页面恢复失败=False,
         停止事件=SimpleNamespace(is_set=lambda: False),
@@ -78,7 +78,7 @@ class 都城前置测试(unittest.TestCase):
         self.assertTrue(any("都城金币图标模板" in str(c.args[0]) for c in ctx.置脚本状态.call_args_list))
 
     def test_默认关闭且已注册(self):
-        self.assertFalse(机器人设置().是否捐都城金币)
+        self.assertFalse(玩家设置().是否捐都城金币)
         self.assertIn("capital_donate", 任务计划定义映射)
 
 
@@ -177,7 +177,7 @@ class 都城流程测试(unittest.TestCase):
         self.assertTrue(任务.执行())
         self.assertEqual(self._点(ctx), [(100, 450), (400, 300), (400, 520)])
         self.assertFalse(ctx.页面恢复失败)
-        self.assertEqual(日常公共.读取任务记录(ctx.数据库, "t", "capital_donate"), {})
+        self.assertEqual(日常公共.读取任务记录(ctx.数据库, "capital_donate"), {})
 
     def test_OCR不可用时确认按钮拒绝点击(self):
         任务, ctx = self._任务()

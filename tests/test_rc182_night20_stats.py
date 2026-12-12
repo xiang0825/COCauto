@@ -34,7 +34,6 @@ class 夜世界20统计口径测试(unittest.TestCase):
         任务.生成战斗诊断 = Mock(return_value="测试诊断")
         上下文 = SimpleNamespace(
             数据库=self.库,
-            机器人标志=self.机器人,
             置脚本状态=Mock(),
             本场实时摧毁率=摧毁率 or 0,
             本场最高实时摧毁率=摧毁率 or 0,
@@ -60,7 +59,7 @@ class 夜世界20统计口径测试(unittest.TestCase):
                 任务.记录战斗结果(上下文, 帧, 结算页已复核=True, 战斗世界="夜世界")
             )
 
-        最新 = self.库.获取最新完整状态(self.机器人).状态数据["夜世界战斗胜率"]
+        最新 = self.库.获取最新完整状态().状态数据["夜世界战斗胜率"]
         self.assertEqual(最新["完成场次"], 7)
         self.assertEqual(最新["统计口径"], "夜世界2.0星数摧毁率")
         self.assertIsNone(最新["胜率"])
@@ -80,14 +79,14 @@ class 夜世界20统计口径测试(unittest.TestCase):
         self.assertEqual(最新["三星期望达成率"], 57.1)
 
         # 今日统计与战报服务同步聚合
-        今日夜 = 今日统计.读取今日夜世界(self.库, self.机器人)
+        今日夜 = 今日统计.读取今日夜世界(self.库)
         self.assertEqual(今日夜.场次, 7)
         self.assertEqual(今日夜.平均星数, 3.0)
         self.assertEqual(今日夜.三星期望达成率, 57.1)
         self.assertEqual(今日夜.星数分布["6"], 1)
         self.assertEqual(今日夜.摧毁率分布["200%"], 1)
 
-        夜战报 = 战报服务(self.库).获取夜世界战绩(self.机器人)
+        夜战报 = 战报服务(self.库).获取夜世界战绩()
         self.assertEqual(夜战报.完成场次, 7)
         self.assertEqual(夜战报.平均星数, 3.0)
         self.assertEqual(夜战报.三星期望达成率, 57.1)
@@ -107,7 +106,7 @@ class 夜世界20统计口径测试(unittest.TestCase):
         self.assertNotIn("当前胜率：100", 汇总日志)
         self.assertNotIn("100.0%", 汇总日志)
 
-        最新 = self.库.获取最新完整状态(self.机器人).状态数据["夜世界战斗胜率"]
+        最新 = self.库.获取最新完整状态().状态数据["夜世界战斗胜率"]
         self.assertIsNone(最新["胜率"])
         self.assertEqual(最新["三星期望达成率"], 0.0)
         self.assertEqual(最新["星数分布"]["1"], 1)
@@ -122,12 +121,12 @@ class 夜世界20统计口径测试(unittest.TestCase):
             日志 = "\n".join(str(c.args[0]) for c in 上下文.置脚本状态.call_args_list)
             self.assertIn("当前胜率：", 日志)
 
-        主统计 = self.库.获取最新完整状态(self.机器人).状态数据["战斗胜率"]
+        主统计 = self.库.获取最新完整状态().状态数据["战斗胜率"]
         self.assertEqual(主统计["完成场次"], 2)
         self.assertEqual(主统计["胜场"], 1)
         self.assertEqual(主统计["负场"], 1)
         self.assertEqual(主统计["胜率"], 50.0)
-        今日 = 今日统计.读取今日(self.库, self.机器人)
+        今日 = 今日统计.读取今日(self.库)
         self.assertEqual(今日.场次, 2)
         self.assertEqual(今日.胜, 1)
         self.assertEqual(今日.负, 1)
@@ -151,7 +150,6 @@ class 夜世界20统计口径测试(unittest.TestCase):
         任务.生成战斗诊断 = Mock(return_value="夜世界200%真实回放")
         上下文 = SimpleNamespace(
             数据库=self.库,
-            机器人标志=self.机器人,
             置脚本状态=Mock(),
             本场实时摧毁率=40,
             本场最高实时摧毁率=40,
@@ -163,7 +161,7 @@ class 夜世界20统计口径测试(unittest.TestCase):
             任务.记录战斗结果(上下文, 原图, 结算页已复核=True, 战斗世界="夜世界")
         )
 
-        最新 = self.库.获取最新完整状态(self.机器人).状态数据["夜世界战斗胜率"]
+        最新 = self.库.获取最新完整状态().状态数据["夜世界战斗胜率"]
         self.assertEqual(最新["最近摧毁率"], 200)
         self.assertEqual(最新["最近星数"], 6)
         self.assertEqual(最新["星数分布"]["6"], 1)
@@ -182,10 +180,10 @@ class 夜世界20统计口径测试(unittest.TestCase):
             self.assertTrue(
                 t.记录战斗结果(c, 测试帧, 结算页已复核=True, 战斗世界="夜世界")
             )
-            状态 = self.库.获取最新完整状态(self.机器人).状态数据["夜世界战斗胜率"]
+            状态 = self.库.获取最新完整状态().状态数据["夜世界战斗胜率"]
             self.assertEqual(状态["最近星数"], 期望星数)
 
-        最终 = self.库.获取最新完整状态(self.机器人).状态数据["夜世界战斗胜率"]
+        最终 = self.库.获取最新完整状态().状态数据["夜世界战斗胜率"]
         self.assertEqual(最终["星数分布"]["6"], 1)
         self.assertEqual(最终["星数分布"]["5"], 1)
         self.assertEqual(最终["星数分布"]["4"], 1)
@@ -232,13 +230,12 @@ class 夜世界20统计口径测试(unittest.TestCase):
             self.assertTrue(
                 任务.记录战斗结果(上下文, 测试帧, 结算页已复核=True, 战斗世界="夜世界")
             )
-            最新 = self.库.获取最新完整状态(self.机器人).状态数据["夜世界战斗胜率"]
+            最新 = self.库.获取最新完整状态().状态数据["夜世界战斗胜率"]
             self.assertEqual(最新["最近星数"], 期望星数)
 
     def test_旧库夜世界战斗胜率迁移后首场均值不爆表(self):
         # 预置旧版夜世界战斗胜率（有累计星数/累计摧毁率/识别场次，但无分布字段与新口径）
         self.库.更新状态(
-            self.机器人,
             "夜世界战斗胜率",
             {
                 "完成场次": 10,
@@ -255,7 +252,7 @@ class 夜世界20统计口径测试(unittest.TestCase):
             任务.记录战斗结果(上下文, 帧, 结算页已复核=True, 战斗世界="夜世界")
         )
 
-        最新 = self.库.获取最新完整状态(self.机器人).状态数据["夜世界战斗胜率"]
+        最新 = self.库.获取最新完整状态().状态数据["夜世界战斗胜率"]
         self.assertEqual(最新["统计口径"], "夜世界2.0星数摧毁率")
         self.assertTrue(0.0 <= 最新["平均星数"] <= 6.0, 最新["平均星数"])
         self.assertTrue(0.0 <= 最新["平均摧毁率"] <= 200.0, 最新["平均摧毁率"])
@@ -285,7 +282,7 @@ class 夜世界本场进入第二段证据测试(unittest.TestCase):
             任务, 上下文 = self._构造任务与上下文(0, 120, "未知")
             上下文._夜世界本场已进入第二场 = 已进入第二场
             self.assertTrue(任务.记录战斗结果(上下文, 帧, 结算页已复核=True, 战斗世界="夜世界"))
-            最新 = self.库.获取最新完整状态(self.机器人).状态数据["夜世界战斗胜率"]
+            最新 = self.库.获取最新完整状态().状态数据["夜世界战斗胜率"]
             self.assertEqual(最新["最近星数"], 期望星数, 已进入第二场)
 
     def test_下兵第一段重置第二段标志(self):

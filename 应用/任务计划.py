@@ -16,7 +16,7 @@ from 数据库.任务数据库 import (
     任务计划定义列表,
     任务计划定义映射,
     任务计划是否启用,
-    机器人设置,
+    玩家设置,
     规范化任务计划顺序,
 )
 
@@ -125,7 +125,7 @@ class 参数页:
 
 
 def _字段选项(字段名: str) -> tuple[str, ...]:
-    元数据 = 机器人设置.__dataclass_fields__[字段名].metadata
+    元数据 = 玩家设置.__dataclass_fields__[字段名].metadata
     return tuple(str(项) for 项 in 元数据.get("选项", []))
 
 

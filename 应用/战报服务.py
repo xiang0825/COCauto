@@ -19,7 +19,6 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterable
 
-from 应用.控制器 import 默认实例ID, 选择主实例ID
 from 数据库 import 今日统计
 from 数据库.任务数据库 import 任务数据库
 
@@ -247,7 +246,6 @@ def 聚合夜世界战绩(
 
 @dataclass(frozen=True)
 class 每日战报结果:
-    机器人ID: str
     生成时间: float
     今日: 每日汇总
     昨日: 每日汇总
@@ -256,7 +254,6 @@ class 每日战报结果:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "机器人ID": self.机器人ID,
             "生成时间": self.生成时间,
             "今日": self.今日.to_dict(),
             "昨日": self.昨日.to_dict(),
@@ -295,24 +292,8 @@ class 战报服务:
             return 获取连接()
         return None
 
-    def _解析机器人ID(self, 机器人ID: str | None) -> str:
-        if 机器人ID is not None and str(机器人ID).strip():
-            return str(机器人ID).strip()
-        if isinstance(self._数据库, 任务数据库):
-            try:
-                return 选择主实例ID(self._数据库)
-            except Exception:
-                return 默认实例ID
-        if isinstance(self._数据库, (str, Path)) and Path(self._数据库).is_file():
-            try:
-                return 选择主实例ID(任务数据库(str(self._数据库)))
-            except Exception:
-                return 默认实例ID
-        return 默认实例ID
-
     def _读取原始数据(
         self,
-        机器人ID: str,
         起始时间: float,
         截止时间: float,
     ) -> tuple[list[tuple[float, str]], list[tuple[float, str, str]], list[tuple[float, str]]]:
@@ -329,9 +310,9 @@ class 战报服务:
                 日志行 = conn.execute(
                     """SELECT 记录时间, 日志内容
                        FROM 任务日志
-                       WHERE 机器人标志 = ? AND 记录时间 >= ? AND 记录时间 < ?
+                       WHERE 记录时间 >= ? AND 记录时间 < ?
                        ORDER BY 记录时间 ASC, 记录ID ASC""",
-                    (机器人ID, 起始时间, 截止时间),
+                    (起始时间, 截止时间),
                 ).fetchall()
             except sqlite3.Error:
                 日志行 = []
@@ -339,11 +320,10 @@ class 战报服务:
                 状态行 = conn.execute(
                     """SELECT 记录时间, 状态类型, 状态值
                        FROM 运行时状态
-                       WHERE 机器人标志 = ?
-                         AND 状态类型 IN ('战斗资源分析', '战斗记录', '战斗结果')
+                       WHERE 状态类型 IN ('战斗资源分析', '战斗记录', '战斗结果')
                          AND 记录时间 >= ? AND 记录时间 < ?
                        ORDER BY 记录时间 ASC, 记录ID ASC""",
-                    (机器人ID, 起始时间 - 60.0, 截止时间),
+                    (起始时间 - 60.0, 截止时间),
                 ).fetchall()
             except sqlite3.Error:
                 状态行 = []
@@ -353,7 +333,7 @@ class 战报服务:
 
                 已有 = {(float(时间), str(内容)) for 时间, 内容 in 日志行}
                 归档 = [
-                    项 for 项 in 读取归档行(conn, 机器人ID, 起始时间, 截止时间)
+                    项 for 项 in 读取归档行(conn, 起始时间, 截止时间)
                     if 项 not in 已有
                 ]
                 if 归档:
@@ -367,10 +347,9 @@ class 战报服务:
                 学习行 = conn.execute(
                     """SELECT 记录时间, 状态值
                        FROM 运行时状态
-                       WHERE 机器人标志 = ? AND 状态类型 = '战斗学习'
+                       WHERE 状态类型 = '战斗学习'
                        ORDER BY 记录ID DESC
-                       LIMIT 5""",
-                    (机器人ID,),
+                       LIMIT 5"""
                 ).fetchall()
             except sqlite3.Error:
                 学习行 = []
@@ -686,14 +665,12 @@ class 战报服务:
 
     def 获取夜世界战绩(
         self,
-        机器人ID: str | None = None,
         *,
         起始时间: float | None = None,
         截止时间: float | None = None,
         当前时间: float | None = None,
     ) -> 夜世界战绩汇总:
         """只读聚合夜世界 2.0 战绩（优先窗口日志/学习记录，缺省回退运行时状态/今日统计）。"""
-        目标机器人 = self._解析机器人ID(机器人ID)
         conn_or_cm = self._只读连接()
         if conn_or_cm is None:
             return 夜世界战绩汇总()
@@ -738,9 +715,9 @@ class 战报服务:
                     行列表 = conn.execute(
                         """SELECT 记录时间, 日志内容
                            FROM 任务日志
-                           WHERE 机器人标志 = ? AND 记录时间 >= ? AND 记录时间 < ?
+                           WHERE 记录时间 >= ? AND 记录时间 < ?
                            ORDER BY 记录时间 ASC, 记录ID ASC""",
-                        (目标机器人, float(起始时间), float(截止时间)),
+                        (float(起始时间), float(截止时间)),
                     ).fetchall()
                 except sqlite3.Error:
                     行列表 = []
@@ -755,9 +732,8 @@ class 战报服务:
                 try:
                     学习行 = conn.execute(
                         """SELECT 状态值 FROM 运行时状态
-                           WHERE 机器人标志 = ? AND 状态类型 = '夜世界战斗学习'
-                           ORDER BY 记录ID DESC LIMIT 1""",
-                        (目标机器人,),
+                           WHERE 状态类型 = '夜世界战斗学习'
+                           ORDER BY 记录ID DESC LIMIT 1"""
                     ).fetchone()
                 except sqlite3.Error:
                     学习行 = None
@@ -782,9 +758,9 @@ class 战报服务:
             try:
                 行 = conn.execute(
                     """SELECT 状态值 FROM 运行时状态
-                       WHERE 机器人标志 = ? AND 状态类型 = ?
+                       WHERE 状态类型 = ?
                        ORDER BY 记录ID DESC LIMIT 1""",
-                    (目标机器人, 今日统计.状态类型),
+                    (今日统计.状态类型,),
                 ).fetchone()
             except sqlite3.Error:
                 行 = None
@@ -820,9 +796,8 @@ class 战报服务:
             try:
                 状态行 = conn.execute(
                     """SELECT 状态值 FROM 运行时状态
-                       WHERE 机器人标志 = ? AND 状态类型 = '夜世界战斗胜率'
-                       ORDER BY 记录ID DESC LIMIT 1""",
-                    (目标机器人,),
+                       WHERE 状态类型 = '夜世界战斗胜率'
+                       ORDER BY 记录ID DESC LIMIT 1"""
                 ).fetchone()
             except sqlite3.Error:
                 状态行 = None
@@ -842,12 +817,10 @@ class 战报服务:
 
     def 生成战报(
         self,
-        机器人ID: str | None = None,
         *,
         当前时间: float | None = None,
     ) -> 每日战报结果:
         现在 = float(当前时间 if 当前时间 is not None else time.time())
-        目标机器人 = self._解析机器人ID(机器人ID)
 
         当前日期对象 = datetime.fromtimestamp(现在)
         今日零点对象 = datetime(当前日期对象.year, 当前日期对象.month, 当前日期对象.day)
@@ -858,7 +831,7 @@ class 战报服务:
         今日零点 = 今日零点对象.timestamp()
         明日零点 = 明日零点对象.timestamp()
 
-        日志行, 状态行, 学习行 = self._读取原始数据(目标机器人, 昨日零点, 明日零点)
+        日志行, 状态行, 学习行 = self._读取原始数据(昨日零点, 明日零点)
         日志战斗, 日志收益, 搜敌轮次 = self._解析日志(日志行)
         状态战斗, 状态收益 = self._解析状态(状态行, 学习行, 昨日零点, 明日零点)
         全部战斗, 全部收益 = self._合并战斗与收益(
@@ -882,14 +855,12 @@ class 战报服务:
             搜敌轮次,
         )
         夜世界汇总 = self.获取夜世界战绩(
-            目标机器人,
             起始时间=今日零点,
             截止时间=明日零点,
             当前时间=现在,
         )
 
         return 每日战报结果(
-            机器人ID=目标机器人,
             生成时间=现在,
             今日=今日汇总,
             昨日=昨日汇总,
@@ -899,17 +870,15 @@ class 战报服务:
 
     def 导出字典(
         self,
-        机器人ID: str | None = None,
         *,
         当前时间: float | None = None,
     ) -> dict[str, Any]:
-        return self.生成战报(机器人ID, 当前时间=当前时间).to_dict()
+        return self.生成战报(当前时间=当前时间).to_dict()
 
 
 def 生成每日战报(
     数据库: 任务数据库 | str | Path | None,
-    机器人ID: str | None = None,
     *,
     当前时间: float | None = None,
 ) -> 每日战报结果:
-    return 战报服务(数据库).生成战报(机器人ID, 当前时间=当前时间)
+    return 战报服务(数据库).生成战报(当前时间=当前时间)

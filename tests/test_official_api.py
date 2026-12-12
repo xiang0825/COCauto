@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from 数据库.任务数据库 import 机器人设置, 任务数据库
+from 数据库.任务数据库 import 玩家设置, 任务数据库
 from 应用 import 任务计划 as 计划
 from 服务 import 官方API
 from 线程.自动化机器人 import 自动化机器人
@@ -51,7 +51,7 @@ class 账号摘要测试(unittest.TestCase):
         self.assertEqual(self.摘要.未满级("战宠"), ["凤凰"])
 
     def test_映射名称都在设置选项里(self):
-        元数据 = 机器人设置.__dataclass_fields__
+        元数据 = 玩家设置.__dataclass_fields__
         研究选项 = set(元数据["欲升级的兵种或法术"].metadata["选项"])
         战宠选项 = set(元数据["欲升级的战宠"].metadata["选项"])
         英雄选项 = set(元数据["欲升级的英雄或建筑"].metadata["默认选项"])
@@ -81,9 +81,8 @@ class 账号摘要测试(unittest.TestCase):
 class 升级跳过测试(unittest.TestCase):
     def _机器人(self, **设置项):
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "测试"
-        设置 = 机器人设置(官方API令牌="t", 玩家标签="#ABC", **设置项)
-        机器人.数据库 = SimpleNamespace(获取机器人设置=Mock(return_value=设置))
+        设置 = 玩家设置(官方API令牌="t", 玩家标签="#ABC", **设置项)
+        机器人.数据库 = SimpleNamespace(获取设置=Mock(return_value=设置))
         上下文 = SimpleNamespace(
             置脚本状态=Mock(), 数据库=SimpleNamespace(更新状态=Mock()),
             请求任务计划等待=Mock(),
@@ -126,8 +125,7 @@ class 升级跳过测试(unittest.TestCase):
 
     def test_未配置时不访问网络(self):
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "测试"
-        机器人.数据库 = SimpleNamespace(获取机器人设置=Mock(return_value=机器人设置(欲升级的兵种或法术="野蛮人")))
+        机器人.数据库 = SimpleNamespace(获取设置=Mock(return_value=玩家设置(欲升级的兵种或法术="野蛮人")))
         with patch.object(官方API, "获取玩家") as 获取:
             self.assertFalse(机器人._官方数据显示已满级("research", SimpleNamespace(置脚本状态=Mock())))
         获取.assert_not_called()
@@ -148,7 +146,7 @@ class 升级跳过测试(unittest.TestCase):
 
 class 设置与界面测试(unittest.TestCase):
     def test_参数页校验同步间隔(self):
-        设置 = 机器人设置()
+        设置 = 玩家设置()
         计划.应用参数(设置, "official_api", {
             "官方API令牌": " abc ", "玩家标签": "#ABC", "官方数据同步间隔分钟": "60",
         })
@@ -158,8 +156,8 @@ class 设置与界面测试(unittest.TestCase):
         self.assertIn("official_api", 计划.全局配置键)
 
     def test_旧配置缺少新字段也能加载(self):
-        规范化 = 任务数据库._规范化机器人设置JSON({"开启刷墙": True})
-        设置 = 机器人设置(**规范化)
+        规范化 = 任务数据库._规范化玩家设置JSON({"开启刷墙": True})
+        设置 = 玩家设置(**规范化)
         self.assertEqual(设置.官方API令牌, "")
         self.assertEqual(设置.官方数据同步间隔分钟, 30)
 

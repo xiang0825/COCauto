@@ -788,7 +788,7 @@ class 部落竞赛任务(基础任务):
     # ---------------------------------------------------------------- 冷却
     def _读状态(self) -> dict:
         try:
-            状态 = self.数据库.获取最新完整状态(self.机器人标志).状态数据
+            状态 = self.数据库.获取最新完整状态().状态数据
             记录 = 状态.get(状态键)
             return dict(记录) if isinstance(记录, dict) else {}
         except Exception:
@@ -796,7 +796,7 @@ class 部落竞赛任务(基础任务):
 
     def _写状态(self, 记录: dict) -> None:
         try:
-            self.数据库.更新状态(self.机器人标志, 状态键, 记录)
+            self.数据库.更新状态(状态键, 记录)
         except Exception as 异常:
             self._日志(f"保存检查记录失败：{异常}")
 

@@ -7,7 +7,7 @@
   用户确认后才带；
 - ``运行时状态.json``：只导出排查需要的状态类型（资源、工人、升级失败记录、
   部落竞赛检查记录等），官方账号数据等其余类型只列名称；
-- ``配置.json``：机器人设置（去掉账号、令牌、Webhook、设备序列号等字段）；
+- ``配置.json``：玩家设置（去掉账号、令牌、Webhook、设备序列号等字段）；
 - ``版本.txt``、``系统信息.txt``。
 
 所有写进 zip 的文本统一脱敏：已知的玩家名/标签、部落名/标签、设备序列号、
@@ -175,7 +175,6 @@ def 默认输出目录(根目录: Optional[Path] = None) -> Path:
 
 def _提取前后日志窗口(
     数据库,
-    设置表: dict,
     数据库目录: Optional[Path],
     中心时间: float,
     窗口秒: float = 120.0,
@@ -185,15 +184,14 @@ def _提取前后日志窗口(
     截止 = 中心时间 + max(1.0, float(窗口秒))
     条目: list[tuple[float, str]] = []
 
-    for 标志 in 设置表:
-        try:
-            for 日志 in 数据库.查询日志历史(标志, 最大条数=最近日志条数):
-                ts = float(getattr(日志, "记录时间", 0.0) or 0.0)
-                if 起始 <= ts <= 截止:
-                    时间串 = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts))
-                    条目.append((ts, f"{时间串} [DB/{标志}] {getattr(日志, '日志内容', '')}"))
-        except Exception:
-            continue
+    try:
+        for 日志 in 数据库.查询日志历史(最大条数=最近日志条数):
+            ts = float(getattr(日志, "记录时间", 0.0) or 0.0)
+            if 起始 <= ts <= 截止:
+                时间串 = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts))
+                条目.append((ts, f"{时间串} [DB] {getattr(日志, '日志内容', '')}"))
+    except Exception:
+        pass
 
     if 数据库目录 is not None and 数据库目录.is_dir():
         bak = 数据库目录 / "上次日志.bak.jsonl"
@@ -217,9 +215,8 @@ def _提取前后日志窗口(
                         continue
                     if 起始 <= ts_f <= 截止:
                         时间串 = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts_f))
-                        标志 = obj.get("机器人标志") or obj.get("robot") or "bak"
-                        内容 = obj.get("日志内容") or obj.get("message") or obj.get("msg") or ""
-                        条目.append((ts_f, f"{时间串} [BAK/{标志}] {内容}"))
+                        内容 = obj.get("日志内容") or obj.get("内容") or obj.get("message") or obj.get("msg") or ""
+                        条目.append((ts_f, f"{时间串} [BAK] {内容}"))
             except OSError:
                 pass
 
@@ -247,20 +244,18 @@ def 导出问题包(
     数据库目录 = 数据库路径.parent if str(数据库路径) else None
 
     try:
-        设置表 = {标志: _转字典(设置) for 标志, 设置 in 数据库.查询所有机器人设置().items()}
+        设置 = _转字典(数据库.获取设置())
         设置异常 = ""
     except Exception as 异常:
-        设置表 = {}
+        设置 = {}
         设置异常 = str(异常)
-    状态表: dict[str, dict] = {}
-    for 标志 in 设置表:
-        try:
-            状态 = 数据库.获取最新完整状态(标志).状态数据
-            状态表[标志] = 状态 if isinstance(状态, dict) else {}
-        except Exception as 异常:
-            状态表[标志] = {"_读取失败": str(异常)}
-    # 已知身份值来自全部设置和全部状态（含不导出的官方账号数据），用于抹掉日志里的残留。
-    脱敏 = 脱敏器(收集身份值(设置表, 状态表) | 本机身份值())
+    try:
+        状态 = 数据库.获取最新完整状态().状态数据
+        状态 = 状态 if isinstance(状态, dict) else {}
+    except Exception as 异常:
+        状态 = {"_读取失败": str(异常)}
+    # 已知身份值来自设置和全部状态（含不导出的官方账号数据），用于抹掉日志里的残留。
+    脱敏 = 脱敏器(收集身份值(设置, 状态) | 本机身份值())
 
     try:
         _写入问题包(
@@ -268,9 +263,9 @@ def 导出问题包(
             数据库,
             根,
             现在,
-            设置表,
+            设置,
             设置异常,
-            状态表,
+            状态,
             数据库目录,
             脱敏,
             包含截图,
@@ -293,9 +288,9 @@ def _写入问题包(
     数据库,
     根: Path,
     现在: float,
-    设置表: dict,
+    设置: dict,
     设置异常: str,
-    状态表: dict,
+    状态: dict,
     数据库目录: Optional[Path],
     脱敏: 脱敏器,
     包含截图: bool,
@@ -318,47 +313,43 @@ def _写入问题包(
             f"系统：{platform.system()} {platform.release()} {platform.version()}",
             f"Python：{sys.version.split()[0]}",
             f"打包版：{bool(getattr(sys, 'frozen', False))}",
-            f"机器人：{'、'.join(设置表) or '无'}",
         ]) + "\n")
 
-        配置 = {标志: 脱敏.数据(设置) for 标志, 设置 in 设置表.items()}
+        配置 = 脱敏.数据(设置) if isinstance(设置, dict) else {}
         if 设置异常:
             配置["_读取失败"] = 设置异常
         写文本(包, "配置.json", json.dumps(配置, ensure_ascii=False, indent=2, default=str))
 
-        状态导出: dict[str, Any] = {}
         日志行: list[str] = []
-        db日志片段: dict[str, list[dict[str, Any]]] = {}
-        for 标志, 状态 in 状态表.items():
-            保留 = {类型: 值 for 类型, 值 in 状态.items() if 类型 in 导出状态类型 or 类型 == "_读取失败"}
-            省略 = sorted(类型 for 类型 in 状态 if 类型 not in 保留)
-            状态导出[标志] = {**脱敏.数据(保留), "_未导出的状态类型": 省略}
-            try:
-                历史 = list(reversed(数据库.查询日志历史(标志, 最大条数=最近日志条数)))
-                for 日志 in 历史:
-                    时间 = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(日志.记录时间)))
-                    日志行.append(f"{时间} [{标志}] {日志.日志内容}")
-                db日志片段[标志] = [
-                    {
-                        "记录时间": float(getattr(日志, "记录时间", 0.0) or 0.0),
-                        "日志内容": 脱敏.文本(str(getattr(日志, "日志内容", "") or "")),
-                    }
-                    for 日志 in 历史[-200:]
-                ]
-            except Exception as 异常:
-                日志行.append(f"[{标志}] 读取日志失败：{异常}")
-                db日志片段[标志] = []
+        保留 = {类型: 值 for 类型, 值 in 状态.items() if 类型 in 导出状态类型 or 类型 == "_读取失败"}
+        省略 = sorted(类型 for 类型 in 状态 if 类型 not in 保留)
+        状态导出: dict[str, Any] = {**脱敏.数据(保留), "_未导出的状态类型": 省略}
+        try:
+            历史 = list(reversed(数据库.查询日志历史(最大条数=最近日志条数)))
+            for 日志 in 历史:
+                时间 = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(日志.记录时间)))
+                日志行.append(f"{时间} {日志.日志内容}")
+            db日志片段: list[dict[str, Any]] = [
+                {
+                    "记录时间": float(getattr(日志, "记录时间", 0.0) or 0.0),
+                    "日志内容": 脱敏.文本(str(getattr(日志, "日志内容", "") or "")),
+                }
+                for 日志 in 历史[-200:]
+            ]
+        except Exception as 异常:
+            日志行.append(f"读取日志失败：{异常}")
+            db日志片段 = []
         写文本(包, "运行时状态.json", json.dumps(状态导出, ensure_ascii=False, indent=2, default=str))
         写文本(包, "日志/最近日志.txt", "\n".join(日志行) + "\n")
 
-        窗口日志 = _提取前后日志窗口(数据库, 设置表, 数据库目录, 现在, 窗口秒=日志窗口秒)
+        窗口日志 = _提取前后日志窗口(数据库, 数据库目录, 现在, 窗口秒=日志窗口秒)
         写文本(
             包,
             "日志/前后2分钟日志.txt",
             ("\n".join(窗口日志) + "\n") if 窗口日志 else "（前后 2 分钟内无日志记录）\n",
         )
         db片段 = {
-            "机器人设置": 配置,
+            "玩家设置": 配置,
             "运行时状态": 状态导出,
             "任务日志最近片段": db日志片段,
         }

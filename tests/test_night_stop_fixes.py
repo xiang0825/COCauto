@@ -168,7 +168,6 @@ class 夜世界结算推毁率与安全待命修复测试(unittest.TestCase):
         数据库.获取最新完整状态.return_value = SimpleNamespace(状态数据={})
         上下文 = SimpleNamespace(
             数据库=数据库,
-            机器人标志="robot_test",
             置脚本状态=Mock(),
             脚本延时=Mock(),
             本场实时摧毁率=0,
@@ -181,7 +180,7 @@ class 夜世界结算推毁率与安全待命修复测试(unittest.TestCase):
         self.assertTrue(
             任务.记录战斗结果(上下文, 黑图, 结算页已复核=True, 战斗世界="夜世界")
         )
-        统计 = 数据库.更新状态.call_args.args[2]
+        统计 = 数据库.更新状态.call_args.args[1]
         self.assertEqual(统计["最近结果"], "失败")
         self.assertEqual(统计["最近星数"], 0)
         self.assertEqual(统计["最近摧毁率"], 0)
@@ -194,7 +193,6 @@ class 夜世界结算推毁率与安全待命修复测试(unittest.TestCase):
         上下文 = SimpleNamespace(
             _战斗中=True,
             数据库=Mock(),
-            机器人标志="robot_test",
             op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=object())),
             _获取点击页面识别器=Mock(return_value=识别器),
             点击已确认安全按钮=安全点击,
@@ -275,7 +273,6 @@ class 长循环心跳续期与真卡死检测测试(unittest.TestCase):
     def _创建真实机器人与上下文(self, 初始时间=1000.0):
         虚拟时间 = [float(初始时间)]
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "robot_night"
         机器人.停止事件 = threading.Event()
         机器人.继续事件 = threading.Event()
         机器人.继续事件.set()
@@ -289,7 +286,6 @@ class 长循环心跳续期与真卡死检测测试(unittest.TestCase):
         机器人.记录日志 = Mock()
 
         上下文 = 任务上下文.__new__(任务上下文)
-        上下文.机器人标志 = 机器人.机器人标志
         上下文.停止事件 = 机器人.停止事件
         上下文.继续事件 = 机器人.继续事件
         上下文.置脚本状态 = Mock()

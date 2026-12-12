@@ -207,7 +207,6 @@ class 测试4_夜世界单边满仓选墙顺延与空圣水车高置信关闭(un
         任务.大厅等级 = 10
         任务.优先货币 = None
         任务.上下文 = SimpleNamespace(
-            机器人标志="test_rc187",
             数据库=None,
             刷墙安全中止=False,
             置脚本状态=Mock(side_effect=lambda 消息, *a, **k: 日志.append(消息)),

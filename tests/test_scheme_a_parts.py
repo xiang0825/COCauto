@@ -22,14 +22,13 @@ class 当前任务推断测试(unittest.TestCase):
         import queue
 
         队列 = queue.Queue()
-        聚合 = 日志聚合器(队列, 读取历史=lambda *_: [], 获取机器人列表=lambda: ["r"])
+        聚合 = 日志聚合器(队列, 读取历史=lambda *_: [])
         现在 = time.time()
-        队列.put({"内容": "按任务计划执行：wall", "机器人ID": "r", "记录时间": 现在 - 5})
-        队列.put({"内容": "收集资源完成", "机器人ID": "r", "记录时间": 现在 - 1})
+        队列.put({"内容": "按任务计划执行：wall", "记录时间": 现在 - 5})
+        队列.put({"内容": "收集资源完成", "记录时间": 现在 - 1})
         聚合.消费实时队列()
-        self.assertEqual(聚合.当前任务键("r"), "wall")
-        self.assertIsNone(聚合.当前任务键("r", 最长秒=0.5))
-        self.assertIsNone(聚合.当前任务键("其他"))
+        self.assertEqual(聚合.当前任务键(), "wall")
+        self.assertIsNone(聚合.当前任务键(最长秒=0.5))
 
 
 class 日志胶囊分类测试(unittest.TestCase):

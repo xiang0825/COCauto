@@ -3,8 +3,21 @@ from __future__ import annotations
 
 import hashlib
 import os
+import sys
 import tempfile
 from dataclasses import dataclass
+
+# Mac 没有微软雅黑，放第一位会让 Qt 每次启动都做一次字体回退（约 80ms 并打警告）。
+if sys.platform == "darwin":
+    界面字体族 = '"PingFang SC"'
+    等宽字体族 = '"Menlo", "PingFang SC"'
+    主字体名 = "PingFang SC"
+    等宽字体名 = "Menlo"
+else:
+    界面字体族 = '"Microsoft YaHei UI", "PingFang SC", "Segoe UI", sans-serif'
+    等宽字体族 = '"Cascadia Mono", "Consolas", "Microsoft YaHei UI", monospace'
+    主字体名 = "Microsoft YaHei UI"
+    等宽字体名 = "Consolas"
 
 
 @dataclass(frozen=True)
@@ -125,6 +138,9 @@ def 下一个配色(色: 配色) -> 配色:
 
 
 def 生成样式表(色: 配色) -> str:
+    from 界面.高级主题 import 设置开关配色
+
+    设置开关配色(色)
     if 色.名称 == 默认主题名:
         from 界面.高级主题 import 生成高级暗黑样式表
 
@@ -133,7 +149,7 @@ def 生成样式表(色: 配色) -> str:
     下拉 = _下拉图标(色.次要文字)
     return f"""
 * {{
-    font-family: "Microsoft YaHei UI", "PingFang SC", "Segoe UI", sans-serif;
+    font-family: {界面字体族};
     font-size: 13px;
     color: {色.文字};
 }}
@@ -198,6 +214,7 @@ QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QTimeEdit, QPlainTextEdit {{
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus,
 QTimeEdit:focus, QPlainTextEdit:focus {{ border-color: {色.强调}; }}
 QComboBox::drop-down {{ border: none; width: 24px; }}
+QComboBox:disabled, QLineEdit:disabled {{ color: {色.弱文字}; }}
 QComboBox::down-arrow {{ image: url({下拉}); width: 12px; height: 12px; }}
 QToolButton::menu-indicator {{ image: none; width: 0; }}
 QComboBox QAbstractItemView {{
@@ -263,7 +280,7 @@ QWidget#数据条 {{ background: {色.侧栏}; border-bottom: 1px solid {色.分
 QLabel#数据名 {{ color: {色.弱文字}; font-size: 11px; }}
 QLabel#数据值, QLabel#数据值金, QLabel#数据值水 {{
     font-size: 18px; font-weight: 700;
-    font-family: "Cascadia Mono", "Consolas", "Microsoft YaHei UI", monospace;
+    font-family: {等宽字体族};
 }}
 QLabel#数据值金 {{ color: {色.警告}; }}
 QLabel#数据值水 {{ color: {"#C4B5FD" if 暗 else "#9b3fb0"}; }}

@@ -249,7 +249,6 @@ class 安全待命结算与断线恢复测试(unittest.TestCase):
             _待命恢复世界="夜世界",
             _战斗中=True,
             数据库=None,
-            机器人标志="robot_test",
             获取模板识别器=Mock(),
             识别点击画面=Mock(side_effect=[
                 _页面("战斗结算", None, 0.94),
@@ -293,7 +292,7 @@ class 安全待命结算与断线恢复测试(unittest.TestCase):
         机器人 = self._创建机器人()
         上下文 = SimpleNamespace(
             置脚本状态=Mock(), 脚本延时=Mock(), _战斗中=True,
-            数据库=None, 机器人标志="robot_test", 获取模板识别器=Mock(),
+            数据库=None, 获取模板识别器=Mock(),
         )
         记录 = {}
 

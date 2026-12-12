@@ -13,7 +13,7 @@ class _设置:
 
 
 class _数据库:
-    def 获取机器人设置(self, _机器人标志):
+    def 获取设置(self):
         return _设置()
 
 
@@ -151,7 +151,7 @@ class 进攻目标选择测试(unittest.TestCase):
 
     def test_高可达目标重复失败后进攻收敛到一个主力方向(self):
         class 学习数据库(_数据库):
-            def 获取最新完整状态(自身, _标志):
+            def 获取最新完整状态(自身):
                 return SimpleNamespace(状态数据={
                     "战斗学习": {
                         "近期": [

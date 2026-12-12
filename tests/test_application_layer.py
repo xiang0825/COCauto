@@ -13,7 +13,7 @@ from 核心.异常 import (
 from 应用 import 任务计划 as 计划
 from 应用.控制器 import 应用控制器
 from 应用.日志模型 import 日志条目, 日志聚合器, 合并连续重复, 推断级别, 是否重点
-from 数据库.任务数据库 import 任务数据库, 机器人设置
+from 数据库.任务数据库 import 任务数据库, 玩家设置
 
 
 class 异常体系测试(unittest.TestCase):
@@ -49,18 +49,18 @@ class 心跳缓存测试(unittest.TestCase):
         路径 = os.path.join(目录, "t.db")
         写 = 任务数据库(路径)
         读 = 任务数据库(路径)
-        self.assertIsNone(读.读取最后日志("r1"))
-        写.记录日志("r1", "第一条", 100.0)
-        写.记录日志("r1", "第二条", 200.0)
+        self.assertIsNone(读.读取最后日志())
+        写.记录日志("第一条", 100.0)
+        写.记录日志("第二条", 200.0)
         with mock.patch.object(读, "_获取连接", side_effect=AssertionError("不应查询数据库")):
-            日志 = 读.读取最后日志("r1")
+            日志 = 读.读取最后日志()
         self.assertEqual((日志.日志内容, 日志.下次超时), ("第二条", 200.0))
 
     def test_不同数据库文件互不影响(self):
         甲 = 任务数据库(os.path.join(tempfile.mkdtemp(), "a.db"))
         乙 = 任务数据库(os.path.join(tempfile.mkdtemp(), "b.db"))
-        甲.记录日志("r1", "甲", 1.0)
-        self.assertIsNone(乙.读取最后日志("r1"))
+        甲.记录日志("甲", 1.0)
+        self.assertIsNone(乙.读取最后日志())
 
 
 class 日志模型测试(unittest.TestCase):
@@ -101,9 +101,9 @@ class 日志模型测试(unittest.TestCase):
     def test_聚合器合并实时与历史并去重(self):
         队列 = queue.Queue()
         历史 = [SimpleNamespace(记录时间=100.0, 日志内容="进攻完成")]
-        聚合器 = 日志聚合器(队列, 读取历史=lambda _标志, _起始: 历史, 获取机器人列表=lambda: ["r1"])
-        队列.put({"内容": "[10:00:00] 进攻完成", "机器人ID": "r1", "记录时间": 100.0})
-        队列.put({"内容": "资源不足，跳过", "机器人ID": "r1", "级别": "警告", "记录时间": 101.0})
+        聚合器 = 日志聚合器(队列, 读取历史=lambda _起始: 历史)
+        队列.put({"内容": "[10:00:00] 进攻完成", "记录时间": 100.0})
+        队列.put({"内容": "资源不足，跳过", "级别": "警告", "记录时间": 101.0})
         self.assertTrue(聚合器.消费实时队列())
         self.assertTrue(聚合器.同步历史())
         结果 = 聚合器.渲染("全部")
@@ -119,20 +119,19 @@ class 日志模型测试(unittest.TestCase):
         聚合器.记录操作("新操作")
         self.assertEqual([项.内容 for 项 in 聚合器.渲染("全部").条目], ["[操作] 新操作"])
 
-    def test_按机器人筛选保留系统消息(self):
+    def test_运行日志与界面操作区分来源(self):
         队列 = queue.Queue()
         聚合器 = 日志聚合器(队列)
-        for 标志 in ("r1", "r2"):
-            队列.put({"内容": f"{标志} 启动", "机器人ID": 标志, "记录时间": time.time()})
+        队列.put({"内容": "启动", "记录时间": time.time()})
         聚合器.消费实时队列()
         聚合器.记录操作("保存设置")
-        内容 = [项.机器人ID for 项 in 聚合器.渲染("全部", "r1").条目]
-        self.assertEqual(sorted(内容), ["r1", "系统"])
+        来源 = [项.来源 for 项 in 聚合器.渲染("全部").条目]
+        self.assertEqual(sorted(来源), ["系统", "运行"])
 
     def test_实时队列每次有上限(self):
         队列 = queue.Queue()
         for 序号 in range(50):
-            队列.put({"内容": str(序号), "机器人ID": "r1"})
+            队列.put({"内容": str(序号)})
         聚合器 = 日志聚合器(队列)
         聚合器.消费实时队列(上限=10)
         self.assertEqual(队列.qsize(), 40)
@@ -169,7 +168,7 @@ class 任务计划模型测试(unittest.TestCase):
         self.assertEqual(字段.解析("弓箭塔、加农炮,迫击炮\n法师塔；"), ["弓箭塔", "加农炮", "迫击炮", "法师塔"])
 
     def test_应用参数全部校验通过才写入(self):
-        设置 = 机器人设置()
+        设置 = 玩家设置()
         原值 = 设置.欲进攻的最小资源
         with self.assertRaises(ValueError):
             计划.应用参数(设置, "main_resource", {
@@ -179,13 +178,13 @@ class 任务计划模型测试(unittest.TestCase):
         计划.应用参数(设置, "main_resource", {"欲进攻的最小资源": "999"})
         self.assertEqual(设置.欲进攻的最小资源, 999)
 
-    def test_每个参数字段都存在于机器人设置(self):
-        已知 = set(机器人设置.__dataclass_fields__)
+    def test_每个参数字段都存在于玩家设置(self):
+        已知 = set(玩家设置.__dataclass_fields__)
         for 字段 in 计划.所有参数字段():
             self.assertIn(字段.字段, 已知)
 
     def test_关闭目标类任务会清空目标且移动顺序(self):
-        设置 = 机器人设置()
+        设置 = 玩家设置()
         设置.欲升级的英雄或建筑 = ["弓箭塔"]
         计划.设置任务开关(设置, "hero", False)
         self.assertEqual(设置.欲升级的英雄或建筑, [])
@@ -199,43 +198,27 @@ class 任务计划模型测试(unittest.TestCase):
 class 控制器测试(unittest.TestCase):
     def setUp(self):
         self.数据库 = 任务数据库(os.path.join(tempfile.mkdtemp(), "t.db"))
-        self.池 = {}
-
-        def 创建机器人(机器人标志, 初始设置=None):
-            self.池[机器人标志] = SimpleNamespace(
-                机器人标志=机器人标志, 当前状态="已停止", 停止原因="未启动",
+        def 创建机器人(初始设置=None):
+            self.监控中心.机器人 = SimpleNamespace(
+                当前状态="已停止", 停止原因="未启动",
                 停止=mock.Mock(), 暂停=mock.Mock(), 继续=mock.Mock(),
             )
+            return self.监控中心.机器人
 
         self.监控中心 = SimpleNamespace(
-            机器人池=self.池, 数据库=self.数据库, 创建机器人=创建机器人,
+            机器人=None, 数据库=self.数据库, 创建机器人=创建机器人,
             启动机器人=mock.Mock(), 关闭=mock.Mock(),
         )
         self.控制器 = 应用控制器(self.监控中心)
 
-    def test_没有配置时创建唯一默认实例(self):
-        self.assertEqual(self.控制器.准备(), "robot_1")
-        self.assertEqual(list(self.池), ["robot_1"])
-        self.assertEqual(list(self.数据库.查询所有机器人设置()), ["robot_1"])
-
-    def test_旧版多份配置时选最近运行过的那份且不删除其它(self):
-        from 应用.控制器 import 选择主实例ID
-
-        for 标志 in ("robot_1", "小号", "主号"):
-            self.数据库.保存机器人设置(标志, 机器人设置())
-        self.assertEqual(选择主实例ID(self.数据库), "robot_1")
-        self.数据库.记录日志("小号", "旧日志", 0)
-        self.数据库.记录日志("主号", "新日志", 0)
-        self.assertEqual(self.控制器.准备(), "主号")
-        self.assertEqual(list(self.池), ["主号"])
-        self.assertEqual(len(self.数据库.查询所有机器人设置()), 3)
-
-    def test_没有日志时按名称选择(self):
-        from 应用.控制器 import 选择主实例ID
-
-        for 标志 in ("b", "a"):
-            self.数据库.保存机器人设置(标志, 机器人设置())
-        self.assertEqual(选择主实例ID(self.数据库), "a")
+    def test_没有配置时写入默认设置并创建唯一引擎(self):
+        self.assertFalse(self.数据库.已有设置())
+        self.控制器.准备()
+        self.assertIsNotNone(self.监控中心.机器人)
+        self.assertTrue(self.数据库.已有设置())
+        引擎 = self.监控中心.机器人
+        self.控制器.准备()
+        self.assertIs(self.监控中心.机器人, 引擎)
 
     def test_快照包含已选任务与设备状态(self):
         self.控制器.准备()
@@ -244,7 +227,7 @@ class 控制器测试(unittest.TestCase):
         设置.ADB设备序列号 = "emulator-5554"
         设置.ADB已确认模拟器 = True
         self.控制器.保存设置(设置)
-        self.数据库.记录日志("robot_1", "进攻完成", 0)
+        self.数据库.记录日志("进攻完成", 0)
         快照 = self.控制器.快照()
         self.assertIn("主世界刷资源", 快照.已选任务)
         self.assertEqual(快照.设备描述, "已确认 · emulator-5554")

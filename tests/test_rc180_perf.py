@@ -67,7 +67,7 @@ class P0性能计数器测试(unittest.TestCase):
 
         数据库 = mock.Mock()
         数据库.记录日志.return_value = time.time()
-        机器人 = 自动化机器人("bot", queue.Queue(), 数据库, None)
+        机器人 = 自动化机器人(queue.Queue(), 数据库, None)
         性能.记录("截图", 250)
         性能.全局计数器._上次输出时间 -= 10_000
         # 非任务线程：不输出
@@ -86,7 +86,7 @@ class P0性能计数器测试(unittest.TestCase):
         机器人.主线程.join(5)
         self.assertEqual(结果["次数"], 3)  # 普通日志 + 1 行 [性能统计]
         self.assertEqual(结果["再次"], 4)  # 间隔内不再输出
-        内容 = [调用.args[1] for 调用 in 数据库.记录日志.call_args_list]
+        内容 = [调用.args[0] for 调用 in 数据库.记录日志.call_args_list]
         self.assertTrue(any(文本.startswith("[性能统计]") and "截图" in 文本 for 文本 in 内容))
 
     def test_看板显示性能摘要且旧数据格式不变(self):
@@ -417,7 +417,7 @@ class P5日志聚合缓存测试(unittest.TestCase):
 
         队列 = queue.Queue()
         历史 = []
-        聚合 = 日志聚合器(队列, lambda 标志, 起点: [项 for 项 in 历史 if 项.记录时间 >= 起点], lambda: ["r"])
+        聚合 = 日志聚合器(队列, lambda 起点: [项 for 项 in 历史 if 项.记录时间 >= 起点])
         return 聚合, 队列, 历史
 
     def _无缓存渲染(self, 聚合, 模式):
@@ -427,7 +427,7 @@ class P5日志聚合缓存测试(unittest.TestCase):
         聚合, 队列, 历史 = self._聚合器()
         现在 = time.time()
         for i in range(50):
-            队列.put({"机器人ID": "r", "内容": f"[12:00:00] 搜敌 {i % 7}", "记录时间": 现在 + i})
+            队列.put({"内容": f"[12:00:00] 搜敌 {i % 7}", "记录时间": 现在 + i})
         聚合.消费实时队列()
         历史.append(SimpleNamespace(记录时间=现在 + 100, 日志内容="开始任务：进攻"))
         聚合.同步历史()
@@ -621,14 +621,14 @@ class P8SQLite长连接测试(unittest.TestCase):
 
         库 = 任务数据库(self.路径)
         for i in range(20):
-            库.记录日志("bot", f"日志{i}", time.time() + 60)
+            库.记录日志(f"日志{i}", time.time() + 60)
         库.保存系统配置("a", "1")
-        库.更新状态("bot", "过夜运行看板", {"待命次数": 2})
+        库.更新状态("过夜运行看板", {"待命次数": 2})
         with sqlite3.connect(self.路径) as 独立:
-            行 = 独立.execute("SELECT 日志内容 FROM 任务日志 WHERE 机器人标志='bot' ORDER BY 记录时间").fetchall()
+            行 = 独立.execute("SELECT 日志内容 FROM 任务日志 ORDER BY 记录时间").fetchall()
         self.assertEqual([r[0] for r in 行], [f"日志{i}" for i in range(20)])
         self.assertEqual(库.读取系统配置("a"), "1")
-        self.assertEqual(库.获取最新完整状态("bot").状态数据["过夜运行看板"], {"待命次数": 2})
+        self.assertEqual(库.获取最新完整状态().状态数据["过夜运行看板"], {"待命次数": 2})
 
     def test_文件被替换后自动重连(self):
         from 数据库.任务数据库 import 任务数据库

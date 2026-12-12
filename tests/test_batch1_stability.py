@@ -15,10 +15,10 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from 主入口 import 停止所有活跃机器人
+from 主入口 import 停止机器人
 from 核心.异常 import 主机内存保护暂停请求, 机器人停止请求
 from 核心.核心异常们 import 图像获取失败
-from 数据库.任务数据库 import 任务数据库, 机器人设置
+from 数据库.任务数据库 import 任务数据库, 玩家设置
 from 模块.ADB设备操作类 import ADB设备操作类, ADB错误
 from 任务流程.基础任务框架 import 任务上下文
 from 任务流程.建筑升级 import 建筑升级任务
@@ -42,7 +42,6 @@ class 内存保护可恢复与阈值配置测试(unittest.TestCase):
 
     def test_可恢复内存保护不置停止事件且停止事件优先于内存保护(self):
         上下文 = 任务上下文.__new__(任务上下文)
-        上下文.机器人标志 = "robot_1"
         上下文.停止事件 = threading.Event()
         上下文.继续事件 = threading.Event()
         上下文.继续事件.set()
@@ -67,19 +66,18 @@ class 内存保护可恢复与阈值配置测试(unittest.TestCase):
             上下文.脚本延时(50)
 
     def test_内存保护提交额度阈值可配置且兼容旧配置(self):
-        默认设置 = 机器人设置()
+        默认设置 = 玩家设置()
         self.assertEqual(默认设置.内存保护提交额度阈值MB, 1536)
 
         with tempfile.TemporaryDirectory() as 临时目录:
             数据库路径 = str(Path(临时目录) / "任务系统.db")
             数据库 = 任务数据库(数据库路径)
-            数据库.保存机器人设置("robot_legacy", 机器人设置())
+            数据库.保存设置(玩家设置())
             连接 = sqlite3.connect(数据库路径)
             try:
                 旧数据 = json.loads(
                     连接.execute(
-                        "SELECT 设置JSON FROM 机器人设置 WHERE 机器人标志=?",
-                        ("robot_legacy",),
+                        "SELECT 设置JSON FROM 机器人设置",
                     ).fetchone()[0]
                 )
                 for 新字段 in (
@@ -91,14 +89,14 @@ class 内存保护可恢复与阈值配置测试(unittest.TestCase):
                 ):
                     旧数据.pop(新字段, None)
                 连接.execute(
-                    "UPDATE 机器人设置 SET 设置JSON=? WHERE 机器人标志=?",
-                    (json.dumps(旧数据), "robot_legacy"),
+                    "UPDATE 机器人设置 SET 设置JSON=?",
+                    (json.dumps(旧数据),),
                 )
                 连接.commit()
             finally:
                 连接.close()
 
-            加载旧设置 = 数据库.获取机器人设置("robot_legacy")
+            加载旧设置 = 数据库.获取设置()
             self.assertEqual(加载旧设置.内存保护提交额度阈值MB, 1536)
             self.assertEqual(加载旧设置.最大搜索次数, 150)
             self.assertEqual(加载旧设置.最长搜索分钟, 15)
@@ -128,14 +126,13 @@ class 内存保护可恢复与阈值配置测试(unittest.TestCase):
 
     def test_任务流程触发内存保护后待命恢复并继续执行下一轮(self):
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "robot_mem"
         机器人.停止事件 = threading.Event()
         机器人.继续事件 = threading.Event()
         机器人.继续事件.set()
         机器人.停止原因 = ""
         机器人.记录日志 = Mock()
-        设置 = 机器人设置(任务计划顺序=["main_resource"], 是否刷主世界=True)
-        机器人.数据库 = SimpleNamespace(获取机器人设置=Mock(return_value=设置))
+        设置 = 玩家设置(任务计划顺序=["main_resource"], 是否刷主世界=True)
+        机器人.数据库 = SimpleNamespace(获取设置=Mock(return_value=设置))
 
         主页 = SimpleNamespace(页面="主世界主页", 世界="主世界", 可信度=0.85)
         预算状态 = iter([
@@ -146,7 +143,6 @@ class 内存保护可恢复与阈值配置测试(unittest.TestCase):
         ])
 
         上下文 = 任务上下文.__new__(任务上下文)
-        上下文.机器人标志 = "robot_mem"
         上下文.数据库 = 机器人.数据库
         上下文.消息队列 = queue.Queue()
         上下文.停止事件 = 机器人.停止事件
@@ -210,14 +206,13 @@ class 内存保护可恢复与阈值配置测试(unittest.TestCase):
 
     def test_内存保护待命期间人工停止可在两秒内立即退出线程(self):
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "robot_stop"
         机器人.停止事件 = threading.Event()
         机器人.继续事件 = threading.Event()
         机器人.继续事件.set()
         机器人.停止原因 = ""
         机器人.记录日志 = Mock()
-        设置 = 机器人设置(任务计划顺序=["main_resource"], 是否刷主世界=True)
-        机器人.数据库 = SimpleNamespace(获取机器人设置=Mock(return_value=设置))
+        设置 = 玩家设置(任务计划顺序=["main_resource"], 是否刷主世界=True)
+        机器人.数据库 = SimpleNamespace(获取设置=Mock(return_value=设置))
 
         已进入待命 = threading.Event()
 
@@ -226,7 +221,6 @@ class 内存保护可恢复与阈值配置测试(unittest.TestCase):
             return False, "主机内存保护已触发：可用提交额度800MB"
 
         上下文 = 任务上下文.__new__(任务上下文)
-        上下文.机器人标志 = "robot_stop"
         上下文.数据库 = 机器人.数据库
         上下文.消息队列 = queue.Queue()
         上下文.停止事件 = 机器人.停止事件
@@ -286,18 +280,16 @@ class 搜索敌人上限与熔断测试(unittest.TestCase):
             YOLO连续失败熔断次数=熔断次数,
         )
         上下文 = SimpleNamespace(
-            机器人标志="robot_search",
             设置=设置,
             停止事件=threading.Event(),
             页面恢复失败=False,
-            数据库=SimpleNamespace(获取机器人设置=Mock(return_value=设置)),
+            数据库=SimpleNamespace(获取设置=Mock(return_value=设置)),
             置脚本状态=Mock(),
             脚本延时=Mock(),
         )
         任务 = 搜索目标敌人任务.__new__(搜索目标敌人任务)
         任务.上下文 = 上下文
         任务.数据库 = 上下文.数据库
-        任务.机器人标志 = "robot_search"
         任务.模板识别 = Mock()
         return 任务, 上下文
 
@@ -373,7 +365,6 @@ class 搜索敌人上限与熔断测试(unittest.TestCase):
 class 未知页面待命告警与现场截图测试(unittest.TestCase):
     def test_待命超过三分钟触发一次告警并留图(self):
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "robot_standby"
         机器人.停止事件 = threading.Event()
         机器人.继续事件 = threading.Event()
         机器人.继续事件.set()
@@ -387,9 +378,8 @@ class 未知页面待命告警与现场截图测试(unittest.TestCase):
         未知页 = SimpleNamespace(页面="未知", 世界=None, 可信度=0.0)
 
         上下文 = 任务上下文.__new__(任务上下文)
-        上下文.机器人标志 = "robot_standby"
         上下文.数据库 = SimpleNamespace(
-            获取机器人设置=Mock(return_value=机器人设置(未知页面待命通知秒数=180))
+            获取设置=Mock(return_value=玩家设置(未知页面待命通知秒数=180))
         )
         上下文.消息队列 = 消息队列
         上下文._点击识别截图 = 图像
@@ -432,7 +422,6 @@ class 未知页面待命告警与现场截图测试(unittest.TestCase):
 
     def _截图上下文(self):
         上下文 = 任务上下文.__new__(任务上下文)
-        上下文.机器人标志 = "robot_cap"
         上下文.消息队列 = queue.Queue()
         上下文.置脚本状态 = Mock()
         上下文.记录警告 = Mock()
@@ -506,7 +495,6 @@ class 未知页面待命告警与现场截图测试(unittest.TestCase):
 class 待命期间再次触发内存保护测试(unittest.TestCase):
     def _机器人(self):
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "robot_again"
         机器人.停止事件 = threading.Event()
         机器人.继续事件 = threading.Event()
         机器人.继续事件.set()
@@ -600,7 +588,7 @@ class 建筑升级收尾复核测试(unittest.TestCase):
                     ]
                 )
                 上下文 = SimpleNamespace(
-                    设置=机器人设置(
+                    设置=玩家设置(
                         欲升级的英雄或建筑=["兵营"],
                         是否升级建议升级的建筑=False,
                         建筑升级检查间隔=0,
@@ -611,7 +599,6 @@ class 建筑升级收尾复核测试(unittest.TestCase):
                     脚本延时=Mock(),
                     置脚本状态=Mock(),
                     请求任务计划等待=Mock(),
-                    机器人标志="robot_build",
                 )
                 数据库 = Mock(
                     获取最新完整状态=Mock(return_value=SimpleNamespace(状态数据={})),
@@ -620,7 +607,6 @@ class 建筑升级收尾复核测试(unittest.TestCase):
                 任务 = 建筑升级任务.__new__(建筑升级任务)
                 任务.上下文 = 上下文
                 任务.数据库 = 数据库
-                任务.机器人标志 = "robot_build"
                 任务._清理残留研究目标页 = Mock(return_value=True)
 
                 with patch("任务流程.建筑升级.更新工人状态任务") as 工人状态, \
@@ -638,7 +624,6 @@ class 建筑升级收尾复核测试(unittest.TestCase):
 class 线程停止超时测试(unittest.TestCase):
     def test_停止方法调用带超时join且卡死线程不会无限阻塞(self):
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "robot_hang"
         机器人.停止事件 = threading.Event()
         机器人.继续事件 = threading.Event()
         机器人.继续事件.set()
@@ -666,7 +651,6 @@ class 线程停止超时测试(unittest.TestCase):
 
     def test_停止方法默认join超时为10秒(self):
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "robot_default_timeout"
         机器人.停止事件 = threading.Event()
         机器人.继续事件 = threading.Event()
         机器人.继续事件.set()
@@ -681,7 +665,7 @@ class 线程停止超时测试(unittest.TestCase):
 
         机器人.主线程.join.assert_called_once_with(timeout=10.0)
 
-    def test_主入口停止所有活跃机器人使用超时join(self):
+    def test_主入口停止机器人使用超时join(self):
         释放门 = threading.Event()
         try:
             卡死线程 = threading.Thread(target=lambda: 释放门.wait(timeout=5.0), daemon=True)
@@ -692,15 +676,15 @@ class 线程停止超时测试(unittest.TestCase):
             )
             假监控 = SimpleNamespace(
                 运行标志=True,
-                机器人池={"robot_1": 假机器人},
+                机器人=假机器人,
             )
 
             开始 = time.monotonic()
-            超时列表 = 停止所有活跃机器人(假监控, 超时秒=0.1)
+            已退出 = 停止机器人(假监控, 超时秒=0.1)
             耗时 = time.monotonic() - 开始
 
             self.assertFalse(假监控.运行标志)
-            self.assertEqual(超时列表, ["robot_1"])
+            self.assertFalse(已退出)
             self.assertLess(耗时, 1.0)
             假机器人.停止.assert_called_once_with("手动终止", 等待=False)
         finally:

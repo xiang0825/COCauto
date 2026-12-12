@@ -190,7 +190,6 @@ class 资源循环步骤保活测试(unittest.TestCase):
         from 线程.自动化机器人 import 自动化机器人
 
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "robot_1"
         机器人.停止事件 = threading.Event()
         机器人.继续事件 = threading.Event()
         机器人.继续事件.set()
@@ -232,23 +231,21 @@ class 资源循环步骤保活测试(unittest.TestCase):
 class 停止后模拟器关闭不误判异常退出测试(unittest.TestCase):
     def _运行(self, 预先停止原因: str | None):
         from 核心.核心异常们 import 图像获取失败
-        from 数据库.任务数据库 import 机器人设置
+        from 数据库.任务数据库 import 玩家设置
         from 任务流程.基础任务框架 import 任务上下文
         from 线程.自动化机器人 import 自动化机器人
 
         机器人 = 自动化机器人.__new__(自动化机器人)
-        机器人.机器人标志 = "robot_1"
         机器人.停止事件 = threading.Event()
         机器人.继续事件 = threading.Event()
         机器人.继续事件.set()
         机器人.停止原因 = ""
         机器人.记录日志 = Mock()
         机器人.保存异常现场 = Mock(return_value=True)
-        设置 = 机器人设置(任务计划顺序=["night_resource"], 是否刷夜世界=True)
-        机器人.数据库 = SimpleNamespace(获取机器人设置=Mock(return_value=设置))
+        设置 = 玩家设置(任务计划顺序=["night_resource"], 是否刷夜世界=True)
+        机器人.数据库 = SimpleNamespace(获取设置=Mock(return_value=设置))
 
         上下文 = 任务上下文.__new__(任务上下文)
-        上下文.机器人标志 = "robot_1"
         上下文.数据库 = 机器人.数据库
         上下文.消息队列 = queue.Queue()
         上下文.停止事件 = 机器人.停止事件

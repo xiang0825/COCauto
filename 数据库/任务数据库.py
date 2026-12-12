@@ -12,7 +12,6 @@ from typing import List, Dict, Any, Iterable, Optional
 
 @dataclass
 class 任务日志:
-    机器人标志: str
     日志内容: str
     记录时间: float
     下次超时: float
@@ -201,7 +200,7 @@ def 任务计划是否启用(设置, 任务键: str) -> bool:
 
 
 @dataclass
-class 机器人设置:
+class 玩家设置:
     ADB路径: str = field(
         default="",
         metadata={"显示名称": "ADB 路径", "描述": "模拟器自带 adb.exe 的路径；留空则自动查找", "UI类型": "hidden"}
@@ -1215,17 +1214,75 @@ class 机器人设置:
 
 @dataclass
 class 运行时状态:
-    机器人标志: str
     记录时间: float
     状态数据: Dict[str, Any]  # 使用中文键存储状态
 
 
+# 回滚到旧版本时，旧代码仍按“机器人标志 = 'robot_1'”读写，所以列保留并固定默认值。
+旧版兼容标志 = "robot_1"
+
+# 表名仍叫“机器人设置”：改表名会让回滚后的旧版本读不到设置。
+_单账号建表语句: Dict[str, str] = {
+    "运行时状态": f"""
+        CREATE TABLE IF NOT EXISTS {{表名}} (
+            记录ID INTEGER PRIMARY KEY AUTOINCREMENT,
+            机器人标志 TEXT NOT NULL DEFAULT '{旧版兼容标志}',
+            记录时间 REAL NOT NULL,
+            状态类型 TEXT NOT NULL,
+            状态值 TEXT NOT NULL
+        )""",
+    "任务日志": f"""
+        CREATE TABLE IF NOT EXISTS {{表名}} (
+            记录ID INTEGER PRIMARY KEY AUTOINCREMENT,
+            机器人标志 TEXT NOT NULL DEFAULT '{旧版兼容标志}',
+            日志内容 TEXT,
+            记录时间 REAL NOT NULL,
+            下次超时 REAL NOT NULL
+        )""",
+    "机器人设置": f"""
+        CREATE TABLE IF NOT EXISTS {{表名}} (
+            机器人标志 TEXT PRIMARY KEY DEFAULT '{旧版兼容标志}',
+            设置JSON TEXT
+        )""",
+}
+
+_单账号索引语句 = (
+    "CREATE INDEX IF NOT EXISTS idx_运行时状态_类型记录 ON 运行时状态 (状态类型, 记录ID DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_任务日志_时间 ON 任务日志 (记录时间 DESC)",
+)
+
+
+def _列有默认值(conn: sqlite3.Connection, 表名: str) -> bool:
+    for 行 in conn.execute(f"PRAGMA table_info({表名})"):
+        if 行[1] == "机器人标志":
+            return 行[4] is not None
+    return True
+
+
+def _挑选保留标志(conn: sqlite3.Connection) -> Optional[str]:
+    """旧库里有多份配置时选一份保留：最近有日志的优先，其次旧版兼容标志，再按名称。"""
+    最新 = conn.execute(
+        "SELECT 机器人标志 FROM 任务日志 ORDER BY 记录时间 DESC, 记录ID DESC LIMIT 1"
+    ).fetchone()
+    if 最新 is not None:
+        return str(最新[0])
+    有设置 = [str(行[0]) for 行 in conn.execute("SELECT 机器人标志 FROM 机器人设置 ORDER BY 机器人标志")]
+    if 有设置:
+        return 旧版兼容标志 if 旧版兼容标志 in 有设置 else 有设置[0]
+    状态 = [str(行[0]) for 行 in conn.execute(
+        "SELECT DISTINCT 机器人标志 FROM 运行时状态 ORDER BY 机器人标志"
+    )]
+    if 状态:
+        return 旧版兼容标志 if 旧版兼容标志 in 状态 else 状态[0]
+    return None
+
+
 class 任务数据库:
-    """集成化数据库管理"""
+    """集成化数据库管理（单账号）。"""
 
     @staticmethod
-    def _规范化机器人设置JSON(设置JSON: dict) -> dict:
-        """把历史/临时配置清洗成当前 ``机器人设置`` 可接受的字段。
+    def _规范化玩家设置JSON(设置JSON: dict) -> dict:
+        """把历史/临时配置清洗成当前 ``玩家设置`` 可接受的字段。
 
         旧版本曾使用 ``是否刷墙``，当前字段已经统一为 ``开启刷墙``。
         另外，UI 或维护脚本给 dataclass 实例动态挂载的临时属性不应被
@@ -1234,7 +1291,7 @@ class 任务数据库:
         """
         if not isinstance(设置JSON, dict):
             return {}
-        当前字段 = {项.name for 项 in fields(机器人设置)}
+        当前字段 = {项.name for 项 in fields(玩家设置)}
         规范化 = {键: 值 for 键, 值 in 设置JSON.items() if 键 in 当前字段}
         if "是否刷墙" in 设置JSON:
             规范化["开启刷墙"] = bool(设置JSON["是否刷墙"])
@@ -1413,47 +1470,18 @@ class 任务数据库:
                     pass
 
     def _初始化表结构(self):
-        """初始化所有数据库表"""
+        """初始化所有数据库表。
+
+        程序只控制一个游戏账号，代码里不再区分“机器人”。三张旧表仍保留
+        ``机器人标志`` 这一列（固定默认值 ``旧版兼容标志``），只为了回滚到旧版本
+        时旧代码还能按原来的 SQL 读写；新代码的 SQL 一律不提这一列。
+        """
         with self._获取连接() as conn:
-            # 状态记录表（支持任意状态类型）
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS 运行时状态 (
-                    记录ID INTEGER PRIMARY KEY AUTOINCREMENT,
-                    机器人标志 TEXT NOT NULL,
-                    记录时间 REAL NOT NULL,
-                    状态类型 TEXT NOT NULL,  -- 如：resources/builder/upgrade_queue
-                    状态值 TEXT NOT NULL    -- JSON格式存储
-                )""")
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_运行时状态_机器人类型记录 "
-                "ON 运行时状态 (机器人标志, 状态类型, 记录ID DESC)"
-            )
-
-
-            # 任务日志表
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS 任务日志 (
-                    记录ID INTEGER PRIMARY KEY AUTOINCREMENT,
-                    机器人标志 TEXT NOT NULL,
-                    日志内容 TEXT,
-                    记录时间 REAL NOT NULL,
-                    下次超时 REAL NOT NULL
-                )""")
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_任务日志_机器人记录 "
-                "ON 任务日志 (机器人标志, 记录ID DESC)"
-            )
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_任务日志_机器人时间 "
-                "ON 任务日志 (机器人标志, 记录时间 DESC)"
-            )
-
-            # 机器人设置表
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS 机器人设置 (
-                    机器人标志 TEXT PRIMARY KEY,
-                    设置JSON TEXT
-                )""")
+            for 表名, 建表 in _单账号建表语句.items():
+                conn.execute(建表.format(表名=表名))
+            self._迁移为单账号(conn)
+            for 索引 in _单账号索引语句:
+                conn.execute(索引)
 
             # 系统配置表（用于存储协议同意状态等全局配置）
             conn.execute("""
@@ -1462,6 +1490,60 @@ class 任务数据库:
                     配置值 TEXT,
                     更新时间 REAL
                 )""")
+            conn.commit()
+
+    def _迁移为单账号(self, conn: sqlite3.Connection) -> None:
+        """旧库的三张表按“机器人标志”区分多份配置；一次性改成单账号。
+
+        - 只保留一份配置及其日志/状态：最近一次有运行日志的那份；没有日志时优先
+          ``旧版兼容标志``，再按名称取第一份（与旧版界面的选用规则一致）。
+        - 重建表，让这一列有默认值，新代码插入时不用再填。
+        - 迁移前把整个数据库复制一份到同目录 ``任务系统.db.bak_单账号迁移``。
+        已迁移的库（列已有默认值）直接跳过。
+        """
+        if all(_列有默认值(conn, 表名) for 表名 in _单账号建表语句):
+            return
+        保留标志 = _挑选保留标志(conn)
+        conn.commit()
+        self._迁移前备份(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            for 表名, 建表 in _单账号建表语句.items():
+                if _列有默认值(conn, 表名):
+                    continue
+                列 = [行[1] for 行 in conn.execute(f"PRAGMA table_info({表名})")]
+                其它列 = [名 for 名 in 列 if 名 != "机器人标志"]
+                临时表 = f"{表名}_单账号迁移"
+                conn.execute(f"DROP TABLE IF EXISTS {临时表}")
+                conn.execute(建表.format(表名=临时表))
+                列文本 = ", ".join(其它列)
+                if 保留标志 is not None and 其它列:
+                    conn.execute(
+                        f"INSERT INTO {临时表} ({列文本}) SELECT {列文本} FROM {表名} "
+                        "WHERE 机器人标志 = ?",
+                        (保留标志,),
+                    )
+                conn.execute(f"DROP TABLE {表名}")
+                conn.execute(f"ALTER TABLE {临时表} RENAME TO {表名}")
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        with 任务数据库._最后日志锁:
+            任务数据库._最后日志缓存.pop(self._缓存键, None)
+
+    def _迁移前备份(self, conn: sqlite3.Connection) -> None:
+        路径 = str(self.文件路径)
+        if 路径 == ":memory:" or not os.path.isfile(路径):
+            return
+        备份路径 = 路径 + ".bak_单账号迁移"
+        if os.path.exists(备份路径):
+            return
+        目标 = sqlite3.connect(备份路径)
+        try:
+            conn.backup(目标)
+        finally:
+            目标.close()
 
     def _执行数据迁移(self):
         """执行数据库字段迁移，确保兼容性
@@ -1474,12 +1556,12 @@ class 任务数据库:
         }
 
         with self._获取连接() as conn:
-            结果列表 = conn.execute("SELECT 机器人标志, 设置JSON FROM 机器人设置").fetchall()
+            结果列表 = conn.execute("SELECT 设置JSON FROM 机器人设置 LIMIT 1").fetchall()
             已补指定兵种 = conn.execute(
                 "SELECT 1 FROM 系统配置 WHERE 配置键 = ?", (部落竞赛补指定兵种迁移键,)
             ).fetchone() is not None
 
-            for 机器人标志, 设置JSON in 结果列表:
+            for (设置JSON,) in 结果列表:
                 配置字典 = json.loads(设置JSON)
                 需要更新 = False
 
@@ -1514,10 +1596,7 @@ class 任务数据库:
 
                 # 如果有修改，保存回数据库
                 if 需要更新:
-                    conn.execute(
-                        "UPDATE 机器人设置 SET 设置JSON = ? WHERE 机器人标志 = ?",
-                        (json.dumps(配置字典), 机器人标志)
-                    )
+                    conn.execute("UPDATE 机器人设置 SET 设置JSON = ?", (json.dumps(配置字典),))
 
             if not 已补指定兵种:
                 conn.execute(
@@ -1526,15 +1605,15 @@ class 任务数据库:
                 )
             if 结果列表 or not 已补指定兵种:
                 conn.commit()
-    def 记录日志(self, 机器人标志: str, 日志内容: str, 下次超时: float):
+    def 记录日志(self, 日志内容: str, 下次超时: float):
         """原子化日志记录
         下次超时:为下次超时的时间戳
         """
         记录时间 = time.time()
         with self._获取连接() as conn:
-            游标 = conn.execute(
-                "INSERT INTO 任务日志 (机器人标志, 日志内容, 记录时间, 下次超时) VALUES (?, ?, ?, ?)",
-                (机器人标志, 日志内容, 记录时间, 下次超时)
+            conn.execute(
+                "INSERT INTO 任务日志 (日志内容, 记录时间, 下次超时) VALUES (?, ?, ?)",
+                (日志内容, 记录时间, 下次超时)
             )
 
             conn.commit()
@@ -1542,28 +1621,22 @@ class 任务数据库:
         # 内存，监控线程直接读缓存，不再每秒为每个机器人打开 SQLite。
         # 缓存按数据库文件共享，多个 任务数据库 实例写入同一文件也一致。
         with 任务数据库._最后日志锁:
-            任务数据库._最后日志缓存[(self._缓存键, 机器人标志)] = 任务日志(
-                机器人标志, 日志内容, 记录时间, 下次超时
-            )
+            任务数据库._最后日志缓存[self._缓存键] = 任务日志(日志内容, 记录时间, 下次超时)
         return 记录时间
 
-    def 读取最后日志(self, 机器人标志: str) -> 任务日志:
+    def 读取最后日志(self) -> 任务日志:
         """获取最后有效日志（优先读本进程内存缓存）"""
         with 任务数据库._最后日志锁:
-            缓存 = 任务数据库._最后日志缓存.get((self._缓存键, 机器人标志))
+            缓存 = 任务数据库._最后日志缓存.get(self._缓存键)
         if 缓存 is not None:
             return 缓存
         with self._获取连接() as conn:
-            结果 = conn.execute("""
-                SELECT 日志内容, 记录时间, 下次超时 
-                FROM 任务日志 
-                WHERE 机器人标志 = ?
-                ORDER BY 记录ID DESC 
-                LIMIT 1
-            """, (机器人标志,)).fetchone()
-        return 任务日志(机器人标志, *结果) if 结果 else None
+            结果 = conn.execute(
+                "SELECT 日志内容, 记录时间, 下次超时 FROM 任务日志 ORDER BY 记录ID DESC LIMIT 1"
+            ).fetchone()
+        return 任务日志(*结果) if 结果 else None
 
-    def 查询日志历史(self, 机器人标志: str, 起始时间: float = 0, 截止时间: float = None, 最大条数: int = 100) -> List[任务日志]:
+    def 查询日志历史(self, *, 起始时间: float = 0, 截止时间: float = None, 最大条数: int = 100) -> List[任务日志]:
         """查询用户的历史日志（可指定时间范围与返回数量）"""
         if 截止时间 is None:
             截止时间 = time.time()
@@ -1571,54 +1644,36 @@ class 任务数据库:
             结果列表 = conn.execute("""
                 SELECT 日志内容, 记录时间, 下次超时
                 FROM 任务日志
-                WHERE 机器人标志 = ? AND 记录时间 BETWEEN ? AND ?
+                WHERE 记录时间 BETWEEN ? AND ?
                 ORDER BY 记录时间 DESC
                 LIMIT ?
-            """, (机器人标志, 起始时间, 截止时间, 最大条数)).fetchall()
-        return [任务日志(机器人标志, *行) for 行 in 结果列表]
+            """, (起始时间, 截止时间, 最大条数)).fetchall()
+        return [任务日志(*行) for 行 in 结果列表]
 
     # ==== 设置管理 ====
-    def 保存机器人设置(self, 机器人标志: str, 设置: 机器人设置):
-        """保存用户配置"""
-        设置JSON = self._规范化机器人设置JSON(dict(getattr(设置, "__dict__", {})))
+    def 保存设置(self, 设置: 玩家设置):
+        """保存玩家设置（只有一份）。"""
+        设置JSON = self._规范化玩家设置JSON(dict(getattr(设置, "__dict__", {})))
         with self._获取连接() as conn:
-            conn.execute(
-                "INSERT INTO 机器人设置 VALUES (?, ?) ON CONFLICT DO UPDATE SET 设置JSON=excluded.设置JSON",
-                (机器人标志, json.dumps(设置JSON))
-            )
+            conn.execute("DELETE FROM 机器人设置")
+            conn.execute("INSERT INTO 机器人设置 (设置JSON) VALUES (?)", (json.dumps(设置JSON),))
             conn.commit()
 
-    def 获取机器人设置(self, 机器人标志: str) -> 机器人设置:
-        """加载用户配置"""
+    def 获取设置(self) -> 玩家设置:
+        """读取玩家设置；还没保存过时返回默认设置。"""
         with self._获取连接() as conn:
-            结果 = conn.execute(
-                "SELECT 设置JSON FROM 机器人设置 WHERE 机器人标志 = ?",
-                (机器人标志,)
-            ).fetchone()
+            结果 = conn.execute("SELECT 设置JSON FROM 机器人设置 LIMIT 1").fetchone()
         if not 结果:
-            return 机器人设置()
+            return 玩家设置()
         原始设置 = json.loads(结果[0])
-        return 机器人设置(**self._规范化机器人设置JSON(原始设置))
+        return 玩家设置(**self._规范化玩家设置JSON(原始设置))
 
-    def 查询所有机器人设置(self) -> Dict[str, 机器人设置]:
-        """获取数据库中所有机器人的设置"""
-        所有设置 = {}
+    def 已有设置(self) -> bool:
         with self._获取连接() as conn:
-            结果列表 = conn.execute("SELECT 机器人标志, 设置JSON FROM 机器人设置").fetchall()
-            for 机器人标志, 设置JSON in 结果列表:
-                所有设置[机器人标志] = 机器人设置(
-                    **self._规范化机器人设置JSON(json.loads(设置JSON))
-                )
-        return 所有设置
-
-    def 删除机器人设置(self, 机器人标志: str):
-        """删除指定机器人的设置"""
-        with self._获取连接() as conn:
-            conn.execute("DELETE FROM 机器人设置 WHERE 机器人标志 = ?", (机器人标志,))
-            conn.commit()
+            return conn.execute("SELECT 1 FROM 机器人设置 LIMIT 1").fetchone() is not None
 
     # ==== 状态操作 ====
-    def 更新状态(self, 机器人标志: str, 状态类型: str, 状态数据: Any):
+    def 更新状态(self, 状态类型: str, 状态数据: Any):
         """更新运行状态；滚动摘要复用最新行，其余状态保留逐条历史。"""
         状态值 = json.dumps(状态数据, ensure_ascii=False, separators=(",", ":"))
         记录时间 = time.time()
@@ -1626,9 +1681,9 @@ class 任务数据库:
             if 状态类型 in 仅保留最新快照的状态类型:
                 最新记录 = conn.execute(
                     """SELECT 记录ID FROM 运行时状态
-                       WHERE 机器人标志 = ? AND 状态类型 = ?
+                       WHERE 状态类型 = ?
                        ORDER BY 记录ID DESC LIMIT 1""",
-                    (机器人标志, 状态类型),
+                    (状态类型,),
                 ).fetchone()
                 if 最新记录:
                     conn.execute(
@@ -1639,88 +1694,64 @@ class 任务数据库:
                     )
                 else:
                     conn.execute(
-                        """INSERT INTO 运行时状态
-                           (机器人标志, 记录时间, 状态类型, 状态值)
-                           VALUES (?, ?, ?, ?)""",
-                        (机器人标志, 记录时间, 状态类型, 状态值),
+                        """INSERT INTO 运行时状态 (记录时间, 状态类型, 状态值)
+                           VALUES (?, ?, ?)""",
+                        (记录时间, 状态类型, 状态值),
                     )
             else:
                 conn.execute(
-                    """INSERT INTO 运行时状态
-                       (机器人标志, 记录时间, 状态类型, 状态值)
-                       VALUES (?, ?, ?, ?)""",
-                    (机器人标志, 记录时间, 状态类型, 状态值),
+                    """INSERT INTO 运行时状态 (记录时间, 状态类型, 状态值)
+                       VALUES (?, ?, ?)""",
+                    (记录时间, 状态类型, 状态值),
                 )
                 保留上限 = 历史状态最大保留条数.get(状态类型)
                 if 保留上限 and 保留上限 > 0:
                     conn.execute(
                         """DELETE FROM 运行时状态
-                           WHERE 机器人标志 = ? AND 状态类型 = ?
+                           WHERE 状态类型 = ?
                              AND 记录ID NOT IN (
                                  SELECT 记录ID FROM 运行时状态
-                                 WHERE 机器人标志 = ? AND 状态类型 = ?
+                                 WHERE 状态类型 = ?
                                  ORDER BY 记录ID DESC LIMIT ?
                              )""",
-                        (机器人标志, 状态类型, 机器人标志, 状态类型, int(保留上限)),
+                        (状态类型, 状态类型, int(保留上限)),
                     )
             conn.commit()
 
-    def 获取所有状态类型(self, 机器人标志: str = None) -> List[str]:
+    def 获取所有状态类型(self) -> List[str]:
         """从数据库动态获取所有出现过的状态类型"""
         with self._获取连接() as conn:
-            if 机器人标志:
-                # 获取指定机器人的状态类型
-                结果 = conn.execute("""
-                    SELECT DISTINCT 状态类型 
-                    FROM 运行时状态 
-                    WHERE 机器人标志 = ?
-                    ORDER BY 状态类型
-                """, (机器人标志,)).fetchall()
-            else:
-                # 获取所有状态类型
-                结果 = conn.execute("""
-                    SELECT DISTINCT 状态类型 
-                    FROM 运行时状态 
-                    ORDER BY 状态类型
-                """).fetchall()
-
+            结果 = conn.execute(
+                "SELECT DISTINCT 状态类型 FROM 运行时状态 ORDER BY 状态类型"
+            ).fetchall()
         return [行[0] for 行 in 结果] if 结果 else []
 
-    def 获取最新完整状态(self, 机器人标志: str) -> 运行时状态:
+    def 获取最新完整状态(self) -> 运行时状态:
         """合并所有类型的最新状态"""
         完整状态 = {}
-        # 动态获取该机器人有记录的状态类型
-        状态类型列表 = self.获取所有状态类型(机器人标志)
-        # 状态类型列表 = ['资源', '建筑工人', '升级队列', '部落战']  # 可扩展中文类型
-
+        状态类型列表 = self.获取所有状态类型()
         with self._获取连接() as conn:
             for 类型 in 状态类型列表:
                 结果 = conn.execute("""
-                    SELECT 状态值 
-                    FROM 运行时状态 
-                    WHERE 机器人标志 = ? AND 状态类型 = ?
-                    ORDER BY 记录ID DESC 
+                    SELECT 状态值
+                    FROM 运行时状态
+                    WHERE 状态类型 = ?
+                    ORDER BY 记录ID DESC
                     LIMIT 1
-                """, (机器人标志, 类型)).fetchone()
-
+                """, (类型,)).fetchone()
                 if 结果:
                     完整状态[类型] = json.loads(结果[0])
+        return 运行时状态(记录时间=time.time(), 状态数据=完整状态)
 
-        return 运行时状态(
-            机器人标志=机器人标志,
-            记录时间=time.time(),
-            状态数据=完整状态
-        )
-
-    def 获取近期家乡资源峰值(self, 机器人标志: str, 条数: int = 500) -> dict:
+    def 获取近期家乡资源峰值(self, *, 条数: int = 500) -> dict:
         """历史实测值是容量的下界；用于排除猜测容量造成的误停。"""
         峰值 = {"金币": 0, "圣水": 0, "黑油": 0}
         with self._获取连接() as conn:
             记录 = conn.execute(
                 """SELECT 状态值 FROM 运行时状态
-                WHERE 机器人标志 = ? AND 状态类型 = '家乡资源'
+                WHERE 状态类型 = '家乡资源'
                 ORDER BY 记录ID DESC LIMIT ?""",
-                (机器人标志, 条数),
+                (条数,),
             ).fetchall()
         for (状态值,) in 记录:
             try:
@@ -1733,7 +1764,7 @@ class 任务数据库:
                 continue
         return 峰值
 
-    def 获取近期夜世界资源峰值(self, 机器人标志: str, 条数: int = 500) -> dict:
+    def 获取近期夜世界资源峰值(self, *, 条数: int = 500) -> dict:
         """读取近期已确认的夜世界资源峰值，过滤超上限 OCR 误读。"""
         from 工具包.工具函数 import 夜世界单项资源合理上限
 
@@ -1741,9 +1772,9 @@ class 任务数据库:
         with self._获取连接() as conn:
             记录 = conn.execute(
                 """SELECT 状态值 FROM 运行时状态
-                WHERE 机器人标志 = ? AND 状态类型 = '夜世界资源'
+                WHERE 状态类型 = '夜世界资源'
                 ORDER BY 记录ID DESC LIMIT ?""",
-                (机器人标志, 条数),
+                (条数,),
             ).fetchall()
         for (状态值,) in 记录:
             try:
@@ -1803,26 +1834,25 @@ class 任务数据库:
             )
             conn.commit()
 
-    def 获取状态历史(self, 机器人标志: str,
+    def 获取状态历史(self, *,
                      状态类型: Optional[str] = None,
                      起始时间: float = 0,
                      截止时间: float = None,
                      最大条数: int = 500) -> List[Dict]:
         """通用历史查询"""
         截止时间 = 截止时间 or time.time()
-        查询参数 = [机器人标志, 起始时间, 截止时间, 最大条数]
+        查询参数 = [起始时间, 截止时间, 最大条数]
         类型条件 = ""
 
         if 状态类型:
             类型条件 = "AND 状态类型 = ?"
-            查询参数.insert(3, 状态类型)
+            查询参数.insert(2, 状态类型)
 
         with self._获取连接() as conn:
             records = conn.execute(f"""
                 SELECT 记录时间, 状态类型, 状态值
                 FROM 运行时状态
-                WHERE 机器人标志 = ?
-                  AND 记录时间 BETWEEN ? AND ?
+                WHERE 记录时间 BETWEEN ? AND ?
                   {类型条件}
                 ORDER BY 记录时间 DESC
                 LIMIT ?
@@ -1842,16 +1872,15 @@ class 任务数据库:
             文本 = 文本.split("·", 1)[0].strip()
         return 文本 or "unknown"
 
-    def 获取版本战斗统计(self, 机器人标志: str) -> Dict[str, Any]:
+    def 获取版本战斗统计(self) -> Dict[str, Any]:
         """读取按版本号聚合的战斗统计快照（场次、三星率、平均摧毁率）。"""
-        状态 = self.获取最新完整状态(机器人标志)
+        状态 = self.获取最新完整状态()
         数据 = getattr(状态, "状态数据", None)
         快照 = 数据.get("版本战斗统计") if isinstance(数据, dict) else None
         return dict(快照) if isinstance(快照, dict) else {}
 
     def 更新版本战斗统计(
         self,
-        机器人标志: str,
         *,
         版本号: Optional[str],
         世界: str = "主世界",
@@ -1862,7 +1891,7 @@ class 任务数据库:
         """按版本号累计场次、三星率与平均摧毁率，复用运行时状态单行快照避免膨胀。"""
         版本键 = self._规范化版本键(版本号)
         世界键 = "夜世界" if str(世界 or "").strip() in {"夜世界", "建筑大师", "Builder Base"} else "主世界"
-        总表 = self.获取版本战斗统计(机器人标志)
+        总表 = self.获取版本战斗统计()
         版本项 = dict(总表.get(版本键) or {}) if isinstance(总表.get(版本键), dict) else {}
 
         def _累加桶(桶: Any) -> Dict[str, Any]:
@@ -1899,5 +1928,5 @@ class 任务数据库:
             )[: max(1, int(最多保留版本数))]
             总表 = {k: 总表[k] for k in 排序键}
 
-        self.更新状态(机器人标志, "版本战斗统计", 总表)
+        self.更新状态("版本战斗统计", 总表)
         return 总表

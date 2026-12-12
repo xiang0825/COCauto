@@ -35,37 +35,39 @@ class 设备服务测试(unittest.TestCase):
         return 连接表单("adb.exe", True, 序列号, 已确认)
 
     def test_连接截图使用机器人配置的CoC包名解析MuMu显示层(self):
-        数据库 = SimpleNamespace(获取机器人设置=Mock(return_value=SimpleNamespace(
+        数据库 = SimpleNamespace(获取设置=Mock(return_value=SimpleNamespace(
             部落冲突包名="com.supercell.clashofclans.custom"
         )))
         设备 = Mock()
         with patch("应用.设备服务.ADB设备操作类", return_value=设备):
-            设备服务(数据库).测试截图("robot_1", self._表单())
+            设备服务(数据库).测试截图(self._表单())
         设备.设置目标包名.assert_called_once_with("com.supercell.clashofclans.custom")
         设备.确认在线.assert_called_once_with()
         设备.获取屏幕图像cv.assert_called_once()
 
-    def test_无机器人配置时使用国际服CoC包名(self):
+    def test_默认设置时使用国际服CoC包名(self):
+        from 数据库.任务数据库 import 玩家设置
+
         设备 = Mock()
         with patch("应用.设备服务.ADB设备操作类", return_value=设备):
-            设备服务(Mock()).测试截图(None, self._表单())
+            设备服务(SimpleNamespace(获取设置=玩家设置)).测试截图(self._表单())
         设备.设置目标包名.assert_called_once_with("com.supercell.clashofclans")
 
     def test_未确认模拟器时拒绝截图(self):
         with patch("应用.设备服务.ADB设备操作类") as 设备类:
             with self.assertRaises(ADB错误):
-                设备服务(Mock()).测试截图(None, self._表单(已确认=False))
+                设备服务(Mock()).测试截图(self._表单(已确认=False))
             with self.assertRaises(ADB错误):
-                设备服务(Mock()).测试截图(None, self._表单(序列号=""))
+                设备服务(Mock()).测试截图(self._表单(序列号=""))
         设备类.assert_not_called()
 
     def test_保存时只有选了设备才记为已确认(self):
         设置 = SimpleNamespace(ADB路径="", ADB自动检测路径=True, ADB设备序列号="", ADB已确认模拟器=False)
-        数据库 = SimpleNamespace(获取机器人设置=Mock(return_value=设置), 保存机器人设置=Mock())
-        设备服务(数据库).保存("robot_1", 连接表单("adb.exe", False, "", False))
+        数据库 = SimpleNamespace(获取设置=Mock(return_value=设置), 保存设置=Mock())
+        设备服务(数据库).保存(连接表单("adb.exe", False, "", False))
         self.assertFalse(设置.ADB已确认模拟器)
         with patch("应用.设备服务.ADB设备操作类.解析ADB路径", return_value="C:/adb.exe"):
-            路径 = 设备服务(数据库).保存("robot_1", 连接表单("adb.exe", False, "emulator-5554", True))
+            路径 = 设备服务(数据库).保存(连接表单("adb.exe", False, "emulator-5554", True))
         self.assertEqual(路径, "C:/adb.exe")
         self.assertTrue(设置.ADB已确认模拟器)
         self.assertEqual(设置.ADB设备序列号, "emulator-5554")
