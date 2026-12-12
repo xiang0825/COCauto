@@ -216,6 +216,15 @@ class 应用控制器:
         return "正在识别，约 1 分钟，期间不要点模拟器"
 
     @property
+    def 自动试打法(self) -> bool:
+        return getattr(self._缓存设置(), "自动试打法", False) is True
+
+    def 设自动试打法(self, 开: bool) -> None:
+        设置 = self.数据库.获取设置()
+        设置.自动试打法 = bool(开)
+        self.保存设置(设置)
+
+    @property
     def 示范中(self) -> bool:
         return getattr(self._实例, "示范中", False) is True
 

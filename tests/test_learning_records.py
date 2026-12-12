@@ -191,7 +191,7 @@ def test_学习页显示成绩和按钮状态(tmp_path, monkeypatch):
     (tmp_path / "战斗档案.jsonl").write_text("".join(json.dumps(项, ensure_ascii=False) + "\n" for 项 in (
         {"星数": 1, "摧毁率": 60, "清外围": True}, {"星数": 2, "摧毁率": 80}, {"星数": 0, "摧毁率": 40},
     )), encoding="utf-8")
-    控制器 = SimpleNamespace(示范中=False, 记录示范=Mock(return_value="开始记录"), 停止=Mock())
+    控制器 = SimpleNamespace(示范中=False, 记录示范=Mock(return_value="开始记录"), 停止=Mock(), 自动试打法=True, 设自动试打法=Mock())
     页 = 学习页(控制器, tmp_path)
     页.刷新()
     assert "一共 3 场" in 页.概况.text() and "大本营没掉 1 场" in 页.概况.text()
@@ -217,3 +217,79 @@ def test_结算摧毁率和资源数字粘在一起也读得对():
     图 = cv2.imread(str(根 / "tests" / "fixtures" / "settle_pct_glued_rc204.jpg"))
     _, 文本, 结果, 毁 = 任务.识别结算帧(图)
     assert (结果, 毁, 任务.识别星数(图, 文本)) == ("胜利", 90, 2)
+
+
+# ---------------------------------------------------------------- 打法库和选择器
+def test_打法库_随包的都合格_写错的不用(tmp_path):
+    from 模块.学习 import 打法库
+
+    库 = 打法库.读取()
+    assert list(库)[0] == 评估.现在的打法 and 库[评估.现在的打法]["参数"] == {"选边": "资源侧"}
+    assert 库["从大本营近侧打"]["参数"] == {"选边": "大本营近侧"}
+    for 名, 内容 in (("坏1", "{"), ("坏2", '{"名称":"x","启用":true,"参数":{"选边":"随便"}}'),
+                   ("坏3", '{"名称":"y","启用":true,"参数":{"脚本":"import os"}}'), ("关", '{"名称":"z","启用":false}'),
+                   ("改基准", '{"名称":"现在的打法","启用":true,"参数":{"选边":"大本营近侧"}}')):
+        (tmp_path / f"{名}.json").write_text(内容, encoding="utf-8")
+    assert 打法库.读取(str(tmp_path)) == {评估.现在的打法: {
+        "名称": 评估.现在的打法, "说明": "", "启用": True, "参数": {"选边": "资源侧"}}}
+
+
+def _场(打法, 星, 毁, 阵容="甲", 比=True):
+    return {"打法": 打法, "星数": 星, "摧毁率": 毁, "阵容": 阵容, "参加比较": 比}
+
+
+def test_选择器_先轮流_再多用好的_差的停用():
+    import random
+
+    from 模块.学习 import 选择器
+
+    基, 新 = 评估.现在的打法, "新打法"
+    记录 = [_场(基, 1, 60)] * 3 + [_场(新, 2, 70)] * 2 + [_场(新, 3, 100, "乙")] * 9 + [_场(新, 3, 100, 比=False)] * 9
+    assert 选择器.选打法([基, 新], 记录, "甲")[:2] == (新, 1.0)
+    随 = random.Random(1)
+    好 = [_场(基, 1, 60 + i % 9) for i in range(40)] + [_场(新, 2, 60 + i % 20) for i in range(40)]
+    次 = [选择器.选打法([基, 新], 好, "甲", 随) for _ in range(200)]
+    assert sum(名 == 新 for 名, _, _ in 次) > 170 and all(0.04 < 概 < 0.97 for _, 概, _ in 次)
+    差 = [_场(基, 2, 60 + i % 20) for i in range(22)] + [_场(新, 1, 60 + i % 9) for i in range(20)]
+    assert 选择器.选打法([基, 新], 差, "甲")[0] == 基 and "已停用" in 选择器.进度说明([基, 新], 差, "甲")
+    assert 选择器.停用的({基: [12] * 22, 新: [12] * 20}) == set()
+
+
+def _选边上下文(monkeypatch, tmp_path, 大本营, 选中, 开=True):
+    from 任务流程.主世界打鱼.进攻 import 进攻任务
+    from 任务流程.主世界打鱼.进攻坐标逻辑计算 import 坐标
+    from 模块.学习 import 选择器
+    from 模块.检测 import 大本营识别
+
+    monkeypatch.setenv("COC_BATTLE_ARCHIVE_DIR", str(tmp_path))
+    monkeypatch.setattr(大本营识别, "查找大本营", lambda *_a: 大本营)
+    monkeypatch.setattr(选择器, "选打法", Mock(return_value=(选中, 0.5, "测试")))
+    任务 = 进攻任务.__new__(进攻任务)
+    任务.模板识别 = SimpleNamespace(图片库路径=str(根 / "img"))
+    左上角 = {"中心坐标": 坐标(250, 200), "类别名称": "金矿", "靠近边缘": True, "置信度": 0.9}
+    上下文 = SimpleNamespace(设置=SimpleNamespace(自动试打法=开), _战斗开始兵栏画面=黑, 本场阵容签名="甲", 置脚本状态=Mock())
+    return 任务, 上下文, 左上角, 选择器
+
+
+def test_换到大本营近的一侧_没有资源目标就对着大本营(monkeypatch, tmp_path):
+    from 任务流程.主世界打鱼.进攻坐标逻辑计算 import 取进攻方向
+
+    任务, 上下文, 目标, _ = _选边上下文(monkeypatch, tmp_path, (520, 360, 0.9), "从大本营近侧打")
+    结果 = 任务._按打法换边(上下文, [目标], [目标], 3)
+    assert len(结果) == 2 and {取进攻方向(项["中心坐标"]) for 项 in 结果} == {"右下"}
+    assert 上下文.本场参加比较 and 上下文.本场原本方向 == "左上" and 上下文.本场打法概率 == 0.5
+    for 项 in 结果:
+        图 = cv2.imread(str(根 / "tests" / "fixtures" / "air_defense" / "143306.jpg"))
+        屏 = SimpleNamespace(op=SimpleNamespace(获取屏幕图像cv=lambda *_a, **_k: 图), 置脚本状态=Mock())
+        assert list(任务.生成可下兵候选点(屏, 项["中心坐标"])), "对着大本营的位置要能下兵"
+
+
+def test_不用换边的情况照原来打(monkeypatch, tmp_path):
+    for 大本营, 选中, 开, 参加 in ((None, "从大本营近侧打", True, False), ((300, 210, 0.9), "从大本营近侧打", True, False),
+                            ((520, 360, 0.9), 评估.现在的打法, True, True), ((520, 360, 0.9), "从大本营近侧打", False, False)):
+        任务, 上下文, 目标, _ = _选边上下文(monkeypatch, tmp_path, 大本营, 选中, 开)
+        assert 任务._按打法换边(上下文, [目标], [目标], 3) == [目标]
+        assert 上下文.本场参加比较 is 参加
+    任务, 上下文, 目标, 选择器 = _选边上下文(monkeypatch, tmp_path, (520, 360, 0.9), "x")
+    monkeypatch.setattr(选择器, "选打法", Mock(side_effect=RuntimeError("坏了")))
+    assert 任务._按打法换边(上下文, [目标], [目标], 3) == [目标] and 上下文.本场参加比较 is False

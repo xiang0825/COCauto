@@ -1039,6 +1039,15 @@ class 玩家设置:
         }
     )
 
+    自动试打法: bool = field(
+        default=False,
+        metadata={
+            "显示名称": "自动试打法",
+            "描述": "打鱼时轮流试几种打法，记录排位能拿几杯，以后多用好的；开关在「工具 → 学习」",
+            "UI类型": "hidden",
+        }
+    )
+
     清外围模式: str = field(
         default="不清",
         metadata={

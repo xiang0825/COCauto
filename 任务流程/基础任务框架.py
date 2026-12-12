@@ -628,6 +628,16 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         self.置脚本状态(
             f"战斗奖励三选一：{说明} → 选择第{选中.序号 + 1}张（{奖励.卡片说明(选中)}）"
         )
+        # 标题已经读到，就不是“待确认的候选”了。2026-12-13 03:06 实机：弹出到选完用了
+        # 4.3 秒，超过候选的 3 秒上限，被当成异常停手，三个王的技能都没放。
+        try:
+            确认 = getattr(self._获取点击页面识别器(), "确认奖励页", None)
+            if callable(确认):
+                确认()
+        except Exception:
+            pass
+        self._奖励候选输入挂起开始时间 = None
+        self._奖励候选输入挂起日志 = False
         if not self.点击已确认安全按钮(*选中.点击坐标, 延时=300):
             return False
         战斗时间线 = getattr(self, "_战斗时间线", None)
@@ -644,7 +654,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             except Exception:
                 结果 = None
             页面 = getattr(结果, "页面", "") if 结果 is not None else ""
-            if 页面 and 页面 != "战斗奖励选择":
+            if 页面 and 页面 not in {"战斗奖励选择", "战斗奖励候选超时", "战斗过渡"}:
                 self._战斗奖励弹窗已确认 = False
                 self._战斗奖励弹窗已记录 = False
                 self.置脚本状态(f"战斗奖励已选择，弹窗关闭（当前={页面}），继续战斗")

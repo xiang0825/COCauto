@@ -1,6 +1,7 @@
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import cv2
 
@@ -144,6 +145,47 @@ class 战斗奖励真实OCR测试(unittest.TestCase):
         self.assertEqual([卡.类型 for 卡 in 卡片], ["材料", "圣水", "兵种"])
         self.assertEqual((卡片[0].已有, 卡片[0].上限), (100, 1000))
         self.assertEqual(奖励.选择奖励卡片(卡片).序号, 0)
+
+
+
+@unittest.skipUnless(样本.exists(), "缺少奖励页样本")
+class 选奖励太慢不停手测试(unittest.TestCase):
+    """2026-12-13 03:06 实机：弹出到选完 4.3 秒，超过候选 3 秒上限，被当成异常停手，王技能没放。"""
+
+    def test_读到标题后重新计时_弹窗还在也不算超时(self):
+        import threading
+
+        from 任务流程.基础任务框架 import 任务上下文
+        from 模块.检测 import 页面识别器 as 识别模块
+        from 模块.检测.模板匹配器 import 模板匹配引擎
+
+        钟 = [100.0]
+        图 = cv2.resize(cv2.imread(str(样本)), (800, 600))
+        识别器 = 识别模块.页面识别器(模板匹配引擎(图片库路径="img"))
+        左, 上 = 奖励.OCR区域[:2]
+        偏移OCR = [[[[x - 左, y - 上] for x, y in 项[0]], 项[1], 项[2]] for 项 in 样本OCR]
+        上下文 = 任务上下文.__new__(任务上下文)
+        上下文.停止事件, 上下文.页面恢复失败 = threading.Event(), False
+        日志, 页面们 = [], []
+        上下文.置脚本状态 = lambda 文本, *a, **k: 日志.append(文本)
+        上下文.脚本延时 = lambda 毫秒=0, *a, **k: 钟.__setitem__(0, 钟[0] + 毫秒 / 1000)
+        上下文._获取点击页面识别器 = lambda: 识别器
+        上下文.局部OCR = lambda 区域: 偏移OCR
+        上下文.点击已确认安全按钮 = lambda *a, **k: True
+
+        def 识别画面(*_a, **_k):
+            # 弹窗的关闭动画还要两张画面才结束。
+            结果 = 识别器.识别(图.copy(), 战斗中=True) if len(页面们) < 2 else SimpleNamespace(页面="战斗中")
+            页面们.append(结果.页面)
+            return 结果
+
+        上下文.识别点击画面 = 识别画面
+        with mock.patch.object(识别模块, "_奖励候选单调时间", lambda: 钟[0]):
+            self.assertIn(识别器.识别(图.copy(), 战斗中=True).页面, {"战斗过渡", "战斗奖励选择"})
+            钟[0] += 2.6      # 读三张卡片很慢
+            self.assertTrue(上下文.尝试选择战斗奖励())
+        self.assertEqual(页面们, ["战斗奖励选择", "战斗奖励选择", "战斗中"])
+        self.assertFalse(上下文.停止事件.is_set())
 
 
 if __name__ == "__main__":

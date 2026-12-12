@@ -10,7 +10,7 @@ import time
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QHBoxLayout, QHeaderView, QListWidget, QListWidgetItem, QPushButton,
+    QCheckBox, QComboBox, QDialog, QHBoxLayout, QHeaderView, QListWidget, QListWidgetItem, QPushButton,
     QScrollArea, QFrame, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -356,6 +356,13 @@ class 学习页(QWidget):
         self.示范按钮.clicked.connect(self._切换示范)
         self.示范按钮.setVisible(控制器 is not None)
         外层.addLayout(横排(标签("学习", "卡片标题"), None, self.示范按钮))
+        self.试打法 = QCheckBox("自动试打法：打鱼时轮流试几种打法，好的以后多用，差的自动停用")
+        self.试打法.setToolTip("只影响空军主力从哪一侧进攻，不改军队、不花宝石。关掉就一直用现在的打法")
+        self.试打法.toggled.connect(self._切换试打法)
+        self.试打法.setVisible(控制器 is not None)
+        外层.addWidget(self.试打法)
+        self.进度 = 标签("", "次要", 换行=True)
+        外层.addWidget(self.进度)
         self.概况 = 标签("", 换行=True)
         外层.addWidget(self.概况)
         self.表 = QTableWidget(0, len(self.列))
@@ -388,15 +395,23 @@ class 学习页(QWidget):
             self.提示.setText(self._控制器.记录示范())
         self._刷新按钮()
 
+    def _切换试打法(self, 开: bool):
+        self._控制器.设自动试打法(开)
+        self.刷新()
+
     def _刷新按钮(self):
         在记 = self._控制器 is not None and self._控制器.示范中
         self.示范按钮.setText("停止记录" if 在记 else "记录我手动打")
 
     def 刷新(self):
         from 任务流程.主世界打鱼 import 战斗档案
-        from 模块.学习 import 示范, 评估
+        from 模块.学习 import 打法库, 示范, 选择器, 评估
 
         self._刷新按钮()
+        开 = self._控制器 is not None and self._控制器.自动试打法 is True
+        self.试打法.blockSignals(True)
+        self.试打法.setChecked(开)
+        self.试打法.blockSignals(False)
         目录 = self._目录 or 战斗档案.档案目录()
         打的 = 战斗档案.读取(目录) if 目录 else []
         手动 = 示范.读取全部(目录 / 示范.目录名) if 目录 else []
@@ -412,6 +427,9 @@ class 学习页(QWidget):
                 f"丢星：过了一半但大本营没掉 {丢.get('大本营没掉', 0)} 场；"
                 f"0 星 {丢.get('大本营没掉，也不到一半', 0)} 场；大本营掉了但不到一半 {丢.get('不到一半', 0)} 场",
             )))
+        最近阵容 = next((项["阵容"] for 项 in reversed(打的) if 项.get("阵容")), "")
+        self.进度.setVisible(开)
+        self.进度.setText(选择器.进度说明(打法库.读取(), 打的, 最近阵容))
         行们 = [(名, 成绩, [项 for 项 in 打的 if 评估.打法名(项) == 名]) for 名, 成绩 in 评估.按打法汇总(打的)]
         if 手动:
             行们.append(("你手动打的", 评估.汇总(手动), 手动))
@@ -422,7 +440,7 @@ class 学习页(QWidget):
             for 列, 值 in enumerate(值们):
                 self.表.setItem(行, 列, QTableWidgetItem(str(值)))
         if not self.提示.text():
-            self.提示.setText("现在只有一种打法，还没开始自动换打法。杯数按排位的算法换算，不是真的排位杯。")
+            self.提示.setText("杯数按排位的算法换算，不是真的排位杯。两种打法刚好选同一侧的场次不拿来比较。")
 
 
 class 小工具窗口(QDialog):
