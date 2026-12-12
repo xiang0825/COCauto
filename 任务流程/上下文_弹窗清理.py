@@ -8,6 +8,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from 核心.核心异常们 import 图像获取失败
 from 任务流程.上下文_公共 import cv2, np, 是安全主页结果
 from 工具包.商店安全词 import (
     _规范文本 as _规范商店危险文本,
@@ -1885,8 +1886,35 @@ class 弹窗清理Mixin:
         self.置脚本状态("更换部队弹窗未能确认收起，停止继续点击", 级别="警告")
         return False
 
-    def 关闭升级详情弹窗(self, 屏幕图像=None) -> bool:
+    def 关闭误开的窗口(self, 说明: str = "") -> bool:
+        """恢复用：误开了商人、帮手小屋这类带右上角红 X 的大窗口时，只点 X 关掉。
+
+        两张新画面都在同一位置看到中央标题栏和红 X 才点；英雄详情仍留给英雄任务。
+        """
+        if bool(getattr(self, "_战斗中", False)):
+            return False
+        上一点 = None
+        for 序号 in range(2):
+            if 序号:
+                self.脚本延时(350)
+            try:
+                画面 = self.op.获取屏幕图像cv(0, 0, 800, 600, 强制刷新=True)
+            except 图像获取失败:
+                return False
+            点 = self._检测升级详情弹窗关闭点(画面)
+            if 点 is None or (
+                上一点 is not None and max(abs(点[0] - 上一点[0]), abs(点[1] - 上一点[1])) > 6
+            ):
+                return False
+            上一点 = 点
+        self.置脚本状态(f"{说明 or '恢复'}：两张画面都看到带红 X 的窗口，只点 X 关闭，不点其它按钮")
+        return self.关闭升级详情弹窗(画面, 仅凭版式=True)
+
+    def 关闭升级详情弹窗(self, 屏幕图像=None, 仅凭版式: bool = False) -> bool:
         """安全关闭升级详情弹窗；绝不点击宝石或立即完成。
+
+        ``仅凭版式``：没有升级标题也可以关，只给 ``关闭误开的窗口`` 用。普通点击护栏
+        不放宽，否则会关掉任务自己打开的窗口。
 
         返回 True 只表示已经点过关闭按钮并重新确认主世界主页。没有
         检测到该弹窗时返回 False 且不改变页面状态；检测到但关闭后无法
@@ -1944,7 +1972,11 @@ class 弹窗清理Mixin:
                 return False
             if (
                 getattr(页面结果, "页面", "") == "升级详情弹窗"
-                and getattr(页面结果, "世界", "") in {"未知", "主世界"}
+                # 识别器对弹窗返回的世界是 None，以前这里永远不成立（rc202 停在商人页 13 分钟）。
+                and (
+                    getattr(页面结果, "世界", "") in {"未知", "主世界"}
+                    or (仅凭版式 and not getattr(页面结果, "世界", None))
+                )
                 and float(getattr(页面结果, "可信度", 0.0) or 0.0) >= 0.90
             ):
                 self.置脚本状态(

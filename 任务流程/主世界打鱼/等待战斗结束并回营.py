@@ -1872,6 +1872,28 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
                     "结算结果矛盾：0% 摧毁率却识别到战斗之星；保留画面等待人工确认"
                 )
                 return False
+            进度 = getattr(上下文, "_本场主世界进度", None)
+            if (
+                not 是否夜世界
+                and 进度 is not None
+                and 进度.已发起匹配
+                and not getattr(上下文, "_本场已确认投放数量", 0)
+                and (
+                    not 进度.已尝试下兵
+                    or (摧毁率 == 0 and 星数 in (0, None))
+                )
+            ):
+                # 未确认结构的结果只能等原回营任务补拍，不能据此放行点击。
+                if not 结算页已复核 and (
+                    结果 not in {"胜利", "失败"} or 星数 is None or 摧毁率 is None
+                ):
+                    return False
+                进度.排除统计 = True
+                上下文.置脚本状态(
+                    f"本场结算无确认下兵，摧毁率{摧毁率 if 摧毁率 is not None else '待识别'}%；"
+                    "保留回营记录，本场不计入胜率、战报和阵容学习"
+                )
+                return True
             目标战利品 = getattr(上下文, "本场目标战利品", {}) or {}
             目标战利品.setdefault(
                 "资源易窃取评分",

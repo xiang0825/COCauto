@@ -7,6 +7,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from 核心.核心异常们 import 图像获取失败
 from 工具包.工具函数 import OCR区域近似不变
 
 from 任务流程.基础任务框架 import 任务上下文, 基础任务
@@ -334,6 +335,15 @@ class 搜索目标敌人任务(基础任务):
 
                 上下文.脚本延时(500)
 
+        except 图像获取失败 as 异常:
+            进度 = getattr(self.上下文, "_本场主世界进度", None)
+            if (
+                进度 is None
+                or not 进度.可复核截图中断(self.上下文)
+                or 任务上下文.是否内存异常(异常)
+            ):
+                self.异常处理(异常)
+            return False
         except Exception as e:
             self.异常处理(e)
             return False

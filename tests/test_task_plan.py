@@ -391,6 +391,50 @@ class 任务计划测试(unittest.TestCase):
         self.assertEqual(更新资源.return_value.执行.call_count, 1)
         self.assertFalse(上下文.页面恢复失败)
 
+    def test_搜敌自然回营不算首战或收益并安全让出调度(self):
+        机器人 = 自动化机器人.__new__(自动化机器人)
+        机器人.停止事件 = threading.Event()
+        状态 = SimpleNamespace(
+            状态数据={"家乡资源": {"金币": 1000000, "圣水": 1000000, "黑油": 10000}}
+        )
+        上下文 = SimpleNamespace(
+            页面恢复失败=False,
+            数据库=SimpleNamespace(
+                获取最新完整状态=Mock(return_value=状态),
+                获取近期家乡资源峰值=Mock(return_value={}),
+                更新状态=Mock(),
+            ),
+            置脚本状态=Mock(),
+            脚本延时=Mock(),
+            识别点击画面=Mock(),
+        )
+        机器人._进入并确认主世界 = Mock(return_value=True)
+        机器人._断线时恢复游戏连接 = Mock(return_value=True)
+        机器人._主世界收集资源 = Mock(return_value=True)
+        机器人._清理残留英雄升级详情 = Mock(return_value=True)
+        机器人._打鱼间隙检查部落竞赛 = Mock(return_value=True)
+        机器人._战后连续确认主世界主页 = Mock(return_value=True)
+        机器人._存在已到检查点的外层任务 = Mock(return_value="night_star")
+        机器人._记录阵容收益 = Mock()
+
+        def 搜敌自然回营():
+            上下文._搜索阶段自然回营 = True
+            return True
+
+        with patch("线程.自动化机器人.更新家乡资源状态任务") as 更新资源, \
+                patch("线程.自动化机器人.主世界打鱼任务") as 打鱼, \
+                patch("线程.自动化机器人.是否目标资源打满", return_value=False):
+            更新资源.return_value.执行.return_value = True
+            打鱼.return_value.执行.side_effect = 搜敌自然回营
+            self.assertTrue(机器人._执行主世界刷资源计划(上下文, Mock()))
+
+        机器人._战后连续确认主世界主页.assert_called_once_with(上下文)
+        self.assertTrue(上下文._内层让出外层调度)
+        self.assertFalse(getattr(上下文, "_本次已打过一场", False))
+        self.assertEqual(更新资源.return_value.执行.call_count, 1)
+        上下文.数据库.更新状态.assert_not_called()
+        机器人._记录阵容收益.assert_not_called()
+
     def test_主世界资源连续无法确认会安全退避(self):
         """资源 OCR 持续失败时必须退出当前轮并交给任务计划冷却。"""
         机器人 = 自动化机器人.__new__(自动化机器人)

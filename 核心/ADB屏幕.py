@@ -28,6 +28,7 @@ class ADB屏幕:
         self._原始截图缓存时间 = 0.0
         self._参考帧缓存 = None
         self._帧序号 = 0
+        self.截图中断 = False
         self._日志回调 = 日志回调
         self._已告警分辨率: set[tuple[int, int]] = set()
         # 一张逻辑画面足以覆盖同一批点击护栏检测。限制为每秒
@@ -144,7 +145,13 @@ class ADB屏幕:
                 # 直接读取完整截图，以返回图像的真实宽高为准；不要依赖
                 # wm size，因为不同模拟器/旋转显示可能报告另一套逻辑尺寸。
                 截图开始 = time.perf_counter()
-                原图 = self.设备.获取屏幕图像cv(0, 0, 2000, 2000)
+                try:
+                    原图 = self.设备.获取屏幕图像cv(0, 0, 2000, 2000)
+                except ADB错误:
+                    self.截图中断 = True
+                    self._原始截图缓存时间 = 0.0
+                    raise
+                self.截图中断 = False
                 _性能.记录("截图", (time.perf_counter() - 截图开始) * 1000.0)
                 # rc180 P3：新帧到达，整屏参考帧缓存随之失效。
                 self._参考帧缓存 = None

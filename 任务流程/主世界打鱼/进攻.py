@@ -7,6 +7,7 @@ from typing import Tuple
 import cv2
 import numpy as np
 
+from 核心.核心异常们 import 图像获取失败
 from 任务流程.基础任务框架 import 基础任务, 任务上下文
 from 模块 import 性能计数器 as _性能
 from 任务流程.主世界打鱼.战斗学习规则 import (
@@ -398,6 +399,7 @@ class 进攻任务(英雄技能Mixin, 法术Mixin, 兵栏配兵Mixin, 战斗结�
         """主执行流程：检测目标 -> 下兵 -> 下法术"""
         try:
             上下文 = self.上下文
+            进度 = getattr(上下文, "_本场主世界进度", None)
             # 同一线程会连续打多场战斗，每场必须重新建立“已进入战斗”状态。
             上下文._战斗中 = False
             上下文._已确认进入战斗 = False
@@ -492,6 +494,8 @@ class 进攻任务(英雄技能Mixin, 法术Mixin, 兵栏配兵Mixin, 战斗结�
                 上下文._已确认进入战斗 = False
                 上下文._战斗中 = False
                 上下文.页面恢复失败 = True
+                if 进度 is not None and 进度.可复核截图中断(上下文):
+                    return False
                 上下文.置脚本状态(
                     "战斗画面未就绪：资源目标或可部署兵种识别为空；"
                     "不下兵、不等待回营、不发送ESC/返回键，保留当前游戏画面并安全停止"
@@ -516,6 +520,8 @@ class 进攻任务(英雄技能Mixin, 法术Mixin, 兵栏配兵Mixin, 战斗结�
                 上下文._已确认进入战斗 = False
                 上下文._战斗中 = False
                 上下文.页面恢复失败 = True
+                if 进度 is not None and 进度.可复核截图中断(上下文):
+                    return False
                 上下文.置脚本状态(
                     "下兵前未确认战斗画面；已停止输入并保留当前页面"
                 )
@@ -588,13 +594,20 @@ class 进攻任务(英雄技能Mixin, 法术Mixin, 兵栏配兵Mixin, 战斗结�
             self.等待并释放延后英雄技能(上下文)
 
             上下文._战斗中 = False
-            return True
+            return not (进度 is not None and 进度.可复核截图中断(上下文))
         except Exception as 异常:
             # 先保留战斗状态供统一异常处理判断，防止异常处理器把
             # 仍在战斗中的页面切走或重新拉起其他应用。战斗中出现
             # 未知错误时停止后续点击，交由用户确认画面后再手动继续。
             战斗中异常 = bool(getattr(上下文, "_战斗中", False))
             上下文._战斗中 = False
+            if (
+                isinstance(异常, 图像获取失败)
+                and not 任务上下文.是否内存异常(异常)
+                and 进度 is not None
+                and 进度.可复核截图中断(上下文)
+            ):
+                return False
             if 战斗中异常:
                 上下文.页面恢复失败 = True
                 self.异常处理(异常, 是否重启游戏=False, 是否重启机器人=False)
@@ -899,6 +912,10 @@ class 进攻任务(英雄技能Mixin, 法术Mixin, 兵栏配兵Mixin, 战斗结�
                 拒绝缓存.add(拒绝键)
                 全局拒绝缓存.add(全局拒绝键)
                 continue
+            进度 = getattr(上下文, "_本场主世界进度", None)
+            if 进度 is not None and 兵栏项.get("类别") != "药水":
+                # 点击失败也可能已经送达游戏；发生截图中断时禁止整场重放。
+                进度.已尝试下兵 = True
             点击结果 = 上下文.点击(
                 下兵点[0],
                 下兵点[1],
