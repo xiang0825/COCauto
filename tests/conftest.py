@@ -12,6 +12,29 @@ os.environ.setdefault("COCAUTO_ADB_SOCKET", "0")
 import pytest
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _隔离CoreML编译缓存(tmp_path_factory):
+    """CoreML 测试仍使用真实后端，但不把编译结果写进用户数据目录。"""
+    from 模块.检测.YOLO检测器 import 线程安全YOLO检测器
+
+    根目录 = tmp_path_factory.mktemp("coreml-cache")
+    原方法 = vars(线程安全YOLO检测器)["_CoreML缓存目录"]
+
+    def 临时缓存目录(摘要):
+        名称 = str(摘要)
+        if not 名称 or any(字符 not in "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_" for 字符 in 名称):
+            return None
+        目录 = 根目录 / 名称
+        目录.mkdir(parents=True, exist_ok=True)
+        return str(目录)
+
+    线程安全YOLO检测器._CoreML缓存目录 = staticmethod(临时缓存目录)
+    try:
+        yield
+    finally:
+        线程安全YOLO检测器._CoreML缓存目录 = 原方法
+
+
 @pytest.fixture(autouse=True)
 def _隔离进程级截图测速缓存():
     """rc182 #4：截图测速结果按设备+包名在进程内复用；测试之间必须互不串用。"""
