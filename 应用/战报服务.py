@@ -251,10 +251,12 @@ class 每日战报结果:
     昨日: 每日汇总
     今日分小时: tuple[小时效率项, ...]
     夜世界: 夜世界战绩汇总 | None = None
+    昨晚体检: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "生成时间": self.生成时间,
+            "昨晚体检": self.昨晚体检,
             "今日": self.今日.to_dict(),
             "昨日": self.昨日.to_dict(),
             "今日分小时": [项.to_dict() for 项 in self.今日分小时],
@@ -860,12 +862,18 @@ class 战报服务:
             当前时间=现在,
         )
 
+        from 应用.挂机体检 import 摘要, 读取体检
+
+        昨晚开始 = (今日零点对象 - timedelta(hours=4)).timestamp()
+        昨晚结束 = min(现在, (今日零点对象 + timedelta(hours=10)).timestamp())
+        体检 = 读取体检(self._数据库, 昨晚开始, 昨晚结束)
         return 每日战报结果(
             生成时间=现在,
             今日=今日汇总,
             昨日=昨日汇总,
             今日分小时=今日分小时,
             夜世界=夜世界汇总,
+            昨晚体检=摘要(体检) if 体检["场次"] or 体检["停机"] else "昨晚没有可用的战斗记录",
         )
 
     def 导出字典(

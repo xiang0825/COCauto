@@ -256,6 +256,8 @@ class 战报窗口(QDialog):
             self._网格.addLayout(框, 行, 列)
             self.单元[键] = (值, 差)
         布局.addLayout(self._网格)
+        self.昨晚体检 = 标签("", "次要", 换行=True)
+        布局.addWidget(self.昨晚体检)
         布局.addWidget(标签("每小时效率（柱：场次，线：金币收益）", "次要"))
         self.曲线 = 小时曲线()
         布局.addWidget(self.曲线, 1)
@@ -270,6 +272,7 @@ class 战报窗口(QDialog):
     def 显示(self, 结果):
         self.结果 = 结果
         今, 昨 = 结果.今日, 结果.昨日
+        self.昨晚体检.setText("昨晚体检（20:00 到 10:00）  " + 结果.昨晚体检)
         self.副标题.setText(f"{今.日期} · 对比昨日 {昨.日期}")
         for 键, _名称, 格式, 越大越好 in self.指标:
             今值, 昨值 = getattr(今, 键), getattr(昨, 键)
