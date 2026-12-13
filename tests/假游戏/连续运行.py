@@ -96,6 +96,7 @@ def 连续回放(目录, 场数, 种子, *, 进度=None, 截图扰动=False, 混
     缓存统计 = {}
     try:
         with patch.dict(os.environ, 环境), patch("time.monotonic", side_effect=钟.现在), \
+                patch("模块.检测.页面识别器._奖励候选单调时间", side_effect=钟.现在), \
                 patch("time.time", side_effect=lambda: 1700000000 + 钟.现在()), ExitStack() as 栈:
             if 缓存相同画面:
                 缓存统计["页面"] = 栈.enter_context(缓存单帧识别())

@@ -1,5 +1,6 @@
 """假战场的输入反馈由图像和真实识别流程共同验证。"""
 import queue
+import random
 import threading
 from unittest.mock import Mock, patch
 
@@ -92,6 +93,7 @@ def test_真实入口下兵结算和回营写入一条档案(tmp_path, monkeypat
     进攻 = 进攻任务(上下文)
     回营 = 等待战斗结束并回营任务(上下文)
     with patch("time.monotonic", side_effect=钟.现在), \
+            patch("模块.检测.页面识别器._奖励候选单调时间", side_effect=钟.现在), \
             patch("time.time", side_effect=lambda: 1700000000 + 钟.现在()):
         assert 登录._确认首次启动稳定(上下文._获取点击页面识别器())
         assert 入口.执行() and 设备.当前画面 == "搜索"
@@ -112,13 +114,22 @@ def test_真实下兵中插入奖励后能选卡继续(tmp_path, monkeypatch):
     钟, 设备, 上下文 = _上下文(tmp_path, monkeypatch)
     设备.安排战斗奖励(第几次部署=5)
     任务 = 进攻任务(上下文)
-    with patch("time.monotonic", side_effect=钟.现在), \
-            patch("time.time", side_effect=lambda: 1700000000 + 钟.现在()):
-        成功 = 任务.执行()
+    随机状态 = random.getstate()
+    random.seed(20261213)
+    try:
+        with patch("time.monotonic", side_effect=钟.现在), \
+                patch("模块.检测.页面识别器._奖励候选单调时间", side_effect=钟.现在), \
+                patch("time.time", side_effect=lambda: 1700000000 + 钟.现在()):
+            成功 = 任务.执行()
+    finally:
+        random.setstate(随机状态)
     if not 成功 and 设备.操作记录:
         最后 = 设备.操作记录[-1]
         if 最后["画面"] == "战中奖励" and 最后["动作"] == "拒绝触控":
             pytest.xfail("闪电投放后奖励页出现，下一次普通输入仍落在奖励页；进攻_法术.py 归 Claude")
+    if not 成功:
+        print("回放末尾操作", 设备.操作记录[-12:])
+        print("回放末尾状态", [str(项.args[0]) for 项 in 上下文.置脚本状态.call_args_list[-15:]])
     assert 成功, (上下文.处理异常.call_args, 设备.操作记录[-8:], 上下文.置脚本状态.call_args_list[-8:])
     assert 设备.奖励已选择 == 1 and not 上下文.停止事件.is_set()
     assert not [项 for 项 in 设备.操作记录 if 项["动作"] == "拒绝触控"]
