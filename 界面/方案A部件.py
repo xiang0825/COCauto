@@ -448,17 +448,27 @@ class 预设窗口(QDialog):
 
     def _填充列表(self, 列表, 当前: str | None):
         self.列表.blockSignals(True)
-        self.列表.clear()
-        for 方案 in 列表:
-            项 = QListWidgetItem(("★ " if 方案.内置 else "") + 方案.名称)
-            项.setData(Qt.UserRole, 方案.名称)
-            项.setToolTip(方案.说明)
-            self.列表.addItem(项)
-            if 方案.名称 == 当前:
-                self.列表.setCurrentItem(项)
-        if self.列表.currentItem() is None and self.列表.count():
-            self.列表.setCurrentRow(0)
-        self.列表.blockSignals(False)
+        try:
+            while self.列表.count() < len(列表):
+                self.列表.addItem(QListWidgetItem())
+            选中行 = 0 if 列表 else -1
+            for 行 in range(self.列表.count()):
+                项 = self.列表.item(行)
+                if 行 < len(列表):
+                    方案 = 列表[行]
+                    项.setText(("★ " if 方案.内置 else "") + 方案.名称)
+                    项.setData(Qt.UserRole, 方案.名称)
+                    项.setToolTip(方案.说明)
+                    项.setHidden(False)
+                    if 方案.名称 == 当前:
+                        选中行 = 行
+                else:
+                    项.setHidden(True)
+                    项.setData(Qt.UserRole, None)
+                    项.setToolTip("")
+            self.列表.setCurrentRow(选中行)
+        finally:
+            self.列表.blockSignals(False)
         self._预览()
 
     @property
@@ -473,6 +483,8 @@ class 预设窗口(QDialog):
         self._可应用 = False
         if not 名称:
             self.差异表.setRowCount(0)
+            self.说明.setText("")
+            self.摘要.setText("")
         else:
             self.摘要.setText("正在比较…")
 

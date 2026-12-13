@@ -24,8 +24,11 @@ from typing import Any, Iterable
 卡片中心X = (242, 401, 561)
 卡片半宽 = 64
 卡片点击Y = 290
-标题区域 = (250, 80, 550, 135)
-OCR区域 = (150, 80, 650, 490)
+# 打完三星才弹出的奖励页，上面多了星星和「胜利」，标题和卡片都往下移：
+# 标题 y≈168、数量 350、名称 400、「您有」487（战斗中弹出的是 106、327、378、461）。
+标题最低Y = 190
+标题区域 = (250, 80, 550, 标题最低Y)
+OCR区域 = (150, 80, 650, 505)
 
 _材料副标题 = ("活动货币", "活动材料", "EVENT")
 _暗黑重油词 = ("暗黑重油", "黑油", "暗黑", "DARK")
@@ -82,7 +85,7 @@ def 标题确认(OCR结果: Iterable[Any], 偏移: tuple[int, int] = (0, 0)) -> 
         x, y, 文本 = 解析
         y += 偏移[1]
         t = _规范(文本)
-        if y > 160:
+        if y > 标题最低Y:
             continue
         if ("选择" in t and "奖励" in t) or "CHOOSEAREWARD" in t or "CHOOSEONE" in t:
             return True
@@ -109,7 +112,7 @@ def 解析奖励卡片(
         x, y, 文本 = 解析
         x += 偏移[0]
         y += 偏移[1]
-        if not (290 <= y <= 480):
+        if not (290 <= y <= 500):
             continue
         列 = min(卡片列表, key=lambda 卡: abs(卡.中心X - x))
         if abs(列.中心X - x) > 卡片半宽 + 6:
@@ -131,7 +134,7 @@ def 解析奖励卡片(
             if 列.数量 is None and y < 355:
                 列.数量 = 数量
             continue
-        if 350 <= y <= 400 and not 列.名称:
+        if 350 <= y <= 412 and not 列.名称:
             列.名称 = str(文本).strip()
 
     结果 = []

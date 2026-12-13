@@ -118,6 +118,7 @@ class 法术Mixin:
                 后图像 is not None and self.是否为灰色图片(后图像)
             ):
                 已用 += 1
+                战斗时间线.记(上下文, "记投放", "法术_" + str(项.get("名称") or "").removesuffix(".bmp").removeprefix("法术_"))
         上下文.置脚本状态(f"跟随/控制法术已施放 {已用}/{len(计划)} 个")
         return 已用
 
@@ -202,32 +203,54 @@ class 法术Mixin:
     def _防空模板目录(self):
         return getattr(getattr(self, "模板识别", None), "图片库路径", None)
 
+    def _本场防空候选(self, 上下文: 任务上下文) -> list:
+        """开战画面里的防空火箭 [(x, y, 分数)]；每场只认一次，选打法和放闪电共用。"""
+        已认 = getattr(上下文, "_本场防空候选", None)
+        if isinstance(已认, list):
+            return 已认
+        目录 = self._防空模板目录()
+        战前 = getattr(上下文, "_战斗开始兵栏画面", None)
+        if 目录 is None or not isinstance(战前, np.ndarray):
+            return []
+        from 模块.检测.防空识别 import 查找防空火箭
+
+        找到 = list(查找防空火箭(
+            战前, Path(目录) / "防空火箭", [(点.x, 点.y) for 点 in self.地图边界顶点]
+        ))
+        上下文._本场防空候选 = 找到
+        return 找到
+
     def _准备防空目标(self, 上下文: 任务上下文, 方向: str) -> list:
-        """开战画面里找防空火箭，从进攻方向最近的一座排起；每场只找一次。"""
+        """开战画面里找防空火箭，默认从进攻方向最近的一座排起；每场只找一次。
+
+        自主学习选了「闪电先打去大本营路上的防空」时，改按离「入口→大本营」这条线排。
+        """
         目标 = getattr(上下文, "_本场防空目标", None)
         if isinstance(目标, list):
             return 目标
         目标 = []
-        目录 = self._防空模板目录()
-        战前 = getattr(上下文, "_战斗开始兵栏画面", None)
-        if 目录 is not None and isinstance(战前, np.ndarray):
-            try:
-                from 模块.检测.防空识别 import 查找防空火箭
+        按路线 = False
+        try:
+            from 模块.学习 import 防空顺序
 
-                找到 = 查找防空火箭(
-                    战前, Path(目录) / "防空火箭", [(点.x, 点.y) for 点 in self.地图边界顶点]
-                )
-                一, 二 = self.地图边界边.get(方向) or self.地图边界边["左上"]
-                中x, 中y = (一.x + 二.x) / 2, (一.y + 二.y) / 2
-                找到.sort(key=lambda 项: (项[0] - 中x) ** 2 + (项[1] - 中y) ** 2)
-                目标 = [{"点": (x, y), "已放": 0, "已核对": -1} for x, y, _ in 找到]
-            except Exception as 异常:
-                上下文.置脚本状态(f"防空识别失败，闪电用原来的落点：{异常}")
+            找到 = self._本场防空候选(上下文)
+            一, 二 = self.地图边界边.get(方向) or self.地图边界边["左上"]
+            入口 = getattr(上下文, "本场进攻入口", None)
+            大本营 = getattr(上下文, "本场大本营", None)
+            按路线 = (getattr(上下文, "本场闪电顺序", "") == 防空顺序.去大本营路上
+                     and 入口 is not None and 大本营 is not None)
+            找到 = 防空顺序.排序(
+                找到, 防空顺序.去大本营路上 if 按路线 else 防空顺序.进攻侧最近, ((一.x, 一.y), (二.x, 二.y)),
+                入口, 大本营)
+            目标 = [{"点": (x, y), "已放": 0, "已核对": -1} for x, y, _ in 找到]
+        except Exception as 异常:
+            上下文.置脚本状态(f"防空识别失败，闪电用原来的落点：{异常}")
         上下文._本场防空目标 = 目标
         上下文._本场防空已处理 = []
         if 目标:
             上下文.置脚本状态(
-                f"识别到{len(目标)}座防空火箭，闪电从{方向}最近的开始打："
+                f"识别到{len(目标)}座防空火箭，闪电"
+                + ("先打雷龙去大本营路上的：" if 按路线 else f"从{方向}最近的开始打：")
                 + "；".join(f"{项['点'][0]},{项['点'][1]}" for 项 in 目标)
             )
         return 目标
@@ -451,6 +474,7 @@ class 法术Mixin:
                 self._保存闪电诊断图(上下文, 投放后图像, 已使用)
                 break
             已使用 += 剩余 - 新剩余
+            战斗时间线.记(上下文, "记投放", "法术_闪电")
             if 防空 is not None:
                 防空["已放"] += 剩余 - 新剩余
             落空次数 = 0

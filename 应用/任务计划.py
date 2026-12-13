@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import math
 from typing import Any, Iterable, Mapping
 
@@ -373,12 +373,13 @@ def _字段(*名称: str) -> tuple[参数字段, ...]:
     "main_resource": 参数页(
         "主世界刷资源", 任务计划定义映射["main_resource"].说明,
         _字段("欲进攻的最小资源", "战利品优先级", "是否自动配置军队", "阵容预设",
-              "是否快速刷资源", "资源打满后动作"),
+              "资源打满后动作")
+        + (replace(_字段("满仓自动顺手刷墙")[0], 标签="满仓时顺手刷墙"),),
         任务参数表["resource_policy"].提示[1:],
     ),
     "night_resource": 参数页(
         "夜世界刷资源", 任务计划定义映射["night_resource"].说明,
-        _字段("欲进攻的最小资源", "战利品优先级"),
+        _字段("欲进攻的最小资源", "战利品优先级", "夜世界满仓自动刷墙"),
         ("最低目标资源和战利品优先级与主世界共用。",),
     ),
     "wall": 任务参数表["wall"],
@@ -428,6 +429,7 @@ def _字段(*名称: str) -> tuple[参数字段, ...]:
               "黑水优先放宽后最低黑油", "黑水优先放宽候选数上限", "搜索目标递减间隔次数",
               "搜索目标每次降幅比例", "搜索目标最低下限", "启用搜索门槛自适应", "启用搜索门槛自动抬升",
               "启用外围打光提前撤退",
+              "是否快速刷资源",
               "满仓自动顺手刷墙", "夜世界满仓自动刷墙", "夜世界满仓防空跑",
               "刷墙资源阈值比例", "单次顺手刷墙上限", "夜世界刷墙停止阈值比例"),
         任务参数表["main_resource"].提示 + 任务参数表["resource_policy"].提示[2:],

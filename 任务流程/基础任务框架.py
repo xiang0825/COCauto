@@ -2329,6 +2329,8 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             页面 = str(getattr(结果, "页面", "") or "")
             依据 = tuple(getattr(结果, "依据", ()) or ())
             if 页面 == "战斗奖励候选超时":
+                if self._超时前再试选奖励():
+                    return self.识别点击画面(强制=True)
                 self._奖励候选超时安全停止(
                     "连续新帧仍未确认安全战斗或搜敌页面"
                 )
@@ -2762,6 +2764,8 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         )
 
         if 页面 == "战斗奖励候选超时":
+            if self._超时前再试选奖励():
+                return True
             return self._奖励候选超时安全停止(
                 "页面识别器确认候选超过挂起时限仍未有明确安全页面"
             )
@@ -2787,6 +2791,8 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                 当前时间 = time.monotonic()
             已挂起秒 = max(0.0, 当前时间 - float(开始时间))
             if 已挂起秒 >= 挂起上限秒:
+                if self._超时前再试选奖励():
+                    return True
                 return self._奖励候选超时安全停止(
                     f"连续未知/过渡页面已挂起{已挂起秒:.1f}秒，超过{挂起上限秒:.1f}秒上限"
                 )
@@ -2801,6 +2807,26 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             self._奖励候选输入挂起开始时间 = None
             self._奖励候选输入挂起日志 = False
         return False
+
+    def _超时前再试选奖励(self) -> bool:
+        """停机前最后用文字确认一次：读到「选择一项奖励」就选好继续，读不到才停。
+
+        2026-12-13 09:16 打出三星后，奖励页一直在画面上，只因横幅时认得时认不得就停机，
+        空等 10 分钟，那场三星也没记下来。
+        """
+        if getattr(self, "_正在超时前选奖励", False):
+            return False
+        self._正在超时前选奖励 = True
+        try:
+            if not self.尝试选择战斗奖励():
+                return False
+        except Exception:
+            return False
+        finally:
+            self._正在超时前选奖励 = False
+        self._奖励候选输入挂起开始时间 = None
+        self._奖励候选输入挂起日志 = False
+        return True
 
     def _奖励候选超时安全停止(self, 原因: str) -> bool:
         self._奖励候选输入挂起开始时间 = None

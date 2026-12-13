@@ -217,8 +217,7 @@ class 设备连接页(页面基类):
 
     # ================================================================ 一键检测
     def 一键检测(self):
-        self.结果列表.clear()
-        self.使用按钮.setEnabled(False)
+        self._填充检测结果([])
         self._检测日志行: list[str] = []
         数据库 = self.控制器.数据库
 
@@ -236,17 +235,36 @@ class 设备连接页(页面基类):
     def _检测完成(self, 结果):
         self._检测adb = 结果.adb路径
         self.检测日志.setText("\n".join(结果.日志[-6:]))
-        for 条目 in 结果.条目:
-            项 = QListWidgetItem(条目.显示文本)
-            项.setData(_条目角色, 条目)
-            项.setToolTip(f"{条目.说明}\n{条目.设备.显示文本}")
-            self.结果列表.addItem(项)
-            if 条目.推荐:
-                self.结果列表.setCurrentItem(项)
+        self._填充检测结果(结果.条目)
         推荐 = 结果.推荐
         if 推荐 is not None:
             self._保存检测(推荐)
             self.上下文.记录操作(f"一键连接：{推荐.显示文本}")
+
+    def _填充检测结果(self, 条目列表):
+        self.结果列表.blockSignals(True)
+        try:
+            while self.结果列表.count() < len(条目列表):
+                self.结果列表.addItem(QListWidgetItem())
+            选中行 = -1
+            for 行 in range(self.结果列表.count()):
+                项 = self.结果列表.item(行)
+                if 行 < len(条目列表):
+                    条目 = 条目列表[行]
+                    项.setText(条目.显示文本)
+                    项.setData(_条目角色, 条目)
+                    项.setToolTip(f"{条目.说明}\n{条目.设备.显示文本}")
+                    项.setHidden(False)
+                    if 条目.推荐:
+                        选中行 = 行
+                else:
+                    项.setHidden(True)
+                    项.setData(_条目角色, None)
+                    项.setToolTip("")
+            self.结果列表.setCurrentRow(选中行)
+        finally:
+            self.结果列表.blockSignals(False)
+        self._结果选择变化()
 
     def _结果选择变化(self):
         self.使用按钮.setEnabled(self.结果列表.currentItem() is not None)

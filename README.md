@@ -68,11 +68,16 @@
 <td width="50%" valign="top">🏆 <b>部落竞赛</b><br>只接打鱼能顺手完成的任务</td>
 <td width="50%" valign="top">🛡️ <b>整晚稳定</b><br>断线重连、卡住自动恢复；看不懂的画面宁可不点</td>
 </tr>
+<tr>
+<td width="50%" valign="top">📊 <b>自主学习</b><br>记录战绩并比较进攻方向，自动试打法默认关闭，不改军队、不花宝石</td>
+<td width="50%" valign="top">📝 <b>手动示范</b><br>自己进攻时只记录画面和成绩，供学习页查看</td>
+</tr>
 </table>
 
 <div align="center">
 <img src="docs/图片/今日活动.png" width="49%" alt="今日活动">
 <img src="docs/图片/玩家数据.png" width="49%" alt="玩家数据">
+<img src="docs/图片/学习.png" width="80%" alt="学习页，截图为示例数据">
 </div>
 
 ### 绝不会做的事

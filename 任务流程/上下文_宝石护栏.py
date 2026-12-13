@@ -12,6 +12,7 @@ from 任务流程.上下文_公共 import cv2, np, 是安全主页结果
 from 工具包.商店安全词 import (
     _规范文本 as _规范商店危险文本,
     匹配商店付费危险词,
+    识别宝石购买页面,
     是否右侧常驻商店HUD项,
 )
 
@@ -618,6 +619,19 @@ class 宝石护栏Mixin:
         except Exception:
             return False, ""
 
+        有效项 = [
+            项 for 项 in (结果 or [])
+            if isinstance(项, (list, tuple)) and len(项) >= 2
+            and not 是否右侧常驻商店HUD项(项)
+        ]
+        购买页面 = 识别宝石购买页面([项[1] for 项 in 有效项])
+        if 购买页面:
+            判定结果 = (True, f"宝石购买页面:{购买页面}")
+            self._无宝石商店OCR上次时间 = 现在
+            self._无宝石商店OCR上次指纹 = 指纹
+            self._无宝石商店OCR上次结果 = 判定结果
+            return 判定结果
+
         关键词_规范 = tuple(
             dict.fromkeys(
                 _规范商店危险文本(词)
@@ -627,11 +641,7 @@ class 宝石护栏Mixin:
         )
         词边界集 = getattr(self, "_商店词边界英文词", frozenset({"free", "offer", "pass", "ore"}))
         判定结果: tuple[bool, str] = (False, "")
-        for 项 in 结果 or []:
-            if not isinstance(项, (list, tuple)) or len(项) < 2:
-                continue
-            if 是否右侧常驻商店HUD项(项):
-                continue
+        for 项 in 有效项:
             原始 = str(项[1] or "")
             if not 原始.strip():
                 continue

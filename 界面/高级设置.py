@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import sys
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QFrame, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
     QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
@@ -29,6 +29,7 @@ from 界面.组件 import 后台执行, 提示信息, 提示错误, 标签, 横�
     "night_resource": "adv_search",
     "event": "adv_event",
 }
+共享刷墙字段 = ("满仓自动顺手刷墙", "夜世界满仓自动刷墙")
 页顺序 = (连接页键, "adv_daily", "adv_search", "adv_combat", "adv_event", "adv_evidence", "adv_official", "adv_general")
 
 
@@ -43,6 +44,7 @@ class _参数页(QWidget):
         self._计时.setInterval(600)
         self._计时.timeout.connect(self.保存)
         self._载入中 = False
+        self._已载入刷墙值 = {}
 
         外层 = QVBoxLayout(self)
         外层.setContentsMargins(0, 0, 0, 0)
@@ -75,8 +77,24 @@ class _参数页(QWidget):
         try:
             if self._计划.设置 is not None:
                 self.表单.显示(self.页, self._计划.设置)
+                self._已载入刷墙值 = {
+                    名: self.表单.编辑器[名].isChecked()
+                    for 名 in 共享刷墙字段 if 名 in self.表单.编辑器
+                }
         finally:
             self._载入中 = False
+
+    def 同步刷墙设置(self):
+        """只更新本页尚未修改的共享开关，保留高级设置中的待保存输入。"""
+        for 名, 原值 in self._已载入刷墙值.items():
+            开关 = self.表单.编辑器[名]
+            if 开关.isChecked() != 原值:
+                continue
+            新值 = bool(getattr(self._计划.设置, 名))
+            with QSignalBlocker(开关):
+                开关.setChecked(新值)
+            self._已载入刷墙值[名] = 新值
+        self.表单.刷新修改标记()
 
     def _安排保存(self):
         if self._载入中:
@@ -92,6 +110,11 @@ class _参数页(QWidget):
         self._计时.stop()
         值 = self.表单.表单值()
         错误 = self._计划.保存外部修改(lambda 设置: 计划.应用参数(设置, self.键, 值))
+        if not 错误:
+            self._已载入刷墙值 = {
+                名: self.表单.编辑器[名].isChecked()
+                for 名 in 共享刷墙字段 if 名 in self.表单.编辑器
+            }
         self.状态.setText(f"未保存：{错误}" if 错误 else "✓ 已自动保存")
         return 错误 is None
 
@@ -188,6 +211,10 @@ class 高级设置窗口(QDialog):
         self.导航.currentRowChanged.connect(self.栈.setCurrentIndex)
         self.导航.setCurrentRow(0)
         self._载入中 = False
+        self._计划.设置保存回调 = self.同步主界面刷墙设置
+
+    def 同步主界面刷墙设置(self):
+        self.页面["adv_search"].同步刷墙设置()
 
     # ------------------------------------------------------------ 生命周期
     def 载入(self):

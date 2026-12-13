@@ -44,6 +44,7 @@ class 任务计划组件:
         self._当前页键 = "main"
         self._载入中 = False
         self._运行任务键 = None
+        self.设置保存回调 = None
         self.子开关: dict[str, QWidget] = {}
         self.子表单: dict[str, 参数表单] = {}
         self._子标题: dict[str, QWidget] = {}
@@ -144,24 +145,30 @@ class 任务计划组件:
         return not any(子任务已勾选(self._设置, 子) for 子 in 组.子任务)
 
     def _重建任务列表(self):
+        """原地更新，不清空重建：有辅助功能软件在读窗口时，Qt 删列表项会让整个程序崩溃
+        （2026-12-13 00:28、03:48 两次，都在 QListWidget.clear）。组的数量是固定的。"""
         当前键 = self._当前页键
         停用 = set(getattr(self._设置, "已停用任务组", None) or ())
+        组键们 = 任务组顺序(getattr(self._设置, "任务计划顺序", None) or ())
         self.任务列表.blockSignals(True)
-        self.任务列表.clear()
-        for 组键 in 任务组顺序(getattr(self._设置, "任务计划顺序", None) or ()):
-            组 = 任务组定义映射[组键]
-            名称 = self._组显示名(组键)
-            项 = QListWidgetItem(名称)
-            项.setData(_键角色, 组键)
-            项.setData(_名称角色, 名称)
-            项.setFlags(项.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsDragEnabled)
-            项.setCheckState(Qt.Unchecked if 组键 in 停用 else Qt.Checked)
-            项.setToolTip(f"{组.名称}：{组.说明}\n子任务：" + "、".join(子任务短名[子] for 子 in 组.子任务))
-            self.任务列表.addItem(项)
+        while self.任务列表.count() < len(组键们):
+            self.任务列表.addItem(QListWidgetItem())
+        for 行, 组键 in enumerate(组键们):
+            self._填任务项(行, 组键, 组键 not in 停用)
             if 组键 == 当前键:
-                self.任务列表.setCurrentItem(项)
+                self.任务列表.setCurrentRow(行)
         self.任务列表.blockSignals(False)
         self._刷新运行标记()
+
+    def _填任务项(self, 行: int, 组键: str, 勾选: bool):
+        组, 名称 = 任务组定义映射[组键], self._组显示名(组键)
+        项 = self.任务列表.item(行)
+        项.setText(名称)
+        项.setData(_键角色, 组键)
+        项.setData(_名称角色, 名称)
+        项.setFlags(项.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsDragEnabled)
+        项.setCheckState(Qt.Checked if 勾选 else Qt.Unchecked)
+        项.setToolTip(f"{组.名称}：{组.说明}\n子任务：" + "、".join(子任务短名[子] for 子 in 组.子任务))
 
     def _刷新组名称(self):
         self.任务列表.blockSignals(True)
@@ -270,10 +277,14 @@ class 任务计划组件:
         if 行 < 0 or not 0 <= 新行 < self.任务列表.count():
             return
         self.任务列表.blockSignals(True)
-        项 = self.任务列表.takeItem(行)
-        self.任务列表.insertItem(新行, 项)
+        # 交换两行的内容，不拿掉再插回去（原因见 _重建任务列表）。
+        甲, 乙 = ((self.任务列表.item(序).data(_键角色), self.任务列表.item(序).checkState() == Qt.Checked)
+                for 序 in (行, 新行))
+        self._填任务项(行, *乙)
+        self._填任务项(新行, *甲)
         self.任务列表.setCurrentRow(新行)
         self.任务列表.blockSignals(False)
+        self._刷新运行标记()
         self._安排保存("顺序已调整")
 
     def _更多参数(self):
@@ -390,6 +401,8 @@ class 任务计划组件:
         self.状态.setText("✓ 已自动保存")
         self.上下文.记录操作("任务设置已保存")
         self._同步启用状态()
+        if callable(self.设置保存回调):
+            self.设置保存回调()
         return True
 
     def 保存外部修改(self, 修改) -> str | None:

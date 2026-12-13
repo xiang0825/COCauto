@@ -17,7 +17,7 @@ _繁简表 = str.maketrans({
     "儲": "储", "鑽": "钻", "優": "优", "賣": "卖", "價": "价",
     "補": "补", "牆": "墙", "圍": "围", "製": "制", "聲": "声",
     "獎": "奖", "兌": "兑", "換": "换", "礦": "矿", "領": "领",
-    "黃": "黄", "實": "实",
+    "黃": "黄", "實": "实", "夠": "够", "獲": "获",
 })
 
 # 全仓库统一的商店/付费/礼包/通行证/兑换危险词源（中繁英）。
@@ -90,6 +90,26 @@ def 匹配真钱价格(文本, *, 严格: bool = False) -> str | None:
     原始 = str(文本 or "").strip()
     命中 = _真钱价格正则.search(原始) or (_疑似价格正则.search(原始) if 严格 else None)
     return 命中.group(0) if 命中 else None
+
+
+def 识别宝石购买页面(文字片段) -> str | None:
+    """从同一张截图的 OCR 文本识别宝石不足提示或宝石购买页。"""
+    片段 = [str(文 or "").strip() for 文 in 文字片段 if str(文 or "").strip()]
+    合并 = _规范文本(" ".join(片段))
+    有宝石 = "宝石" in 合并 or "钻石" in 合并 or "gem" in 合并
+    不足 = any(词 in 合并 for 词 in (
+        "不足", "不够", "没有足够", "需要更多", "notenough", "insufficient", "needmore",
+    ))
+    if 有宝石 and 不足:
+        return "宝石不足"
+    if any(词 in 合并 for 词 in (
+        "宝石商店", "购买宝石", "购买更多宝石", "获取更多宝石",
+        "钻石商店", "购买钻石", "gemshop", "buygems", "getmoregems",
+    )):
+        return "宝石商店"
+    if 有宝石 and sum(bool(匹配真钱价格(文, 严格=True)) for 文 in 片段) >= 2:
+        return "宝石商店"
+    return None
 
 
 def 匹配商店付费危险词(文本) -> str | None:

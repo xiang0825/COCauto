@@ -1,8 +1,8 @@
-"""每次打开都是干净的日志（类似 MAA）。
+"""会话日志导出与保留。
 
-- 启动时（以及干净退出时）把 ``任务日志`` 表整体导出成 ``上次日志.bak.jsonl``
-  （只保留上一份，覆盖旧备份），然后清空 ``任务日志``。表本来就是空的
-  （上次已在退出时清空）时什么都不做，上一份备份原样保留。
+- 最新三份会话继续使用 ``上次日志.bak.jsonl``、``.bak2.jsonl``、
+  ``.bak3.jsonl``，更早的会话存入日志归档目录。
+- 备份按文件时间保留最近 14 天，所有会话备份总大小最多 200 MiB。
 - 只动 ``任务日志``：``运行时状态``（资源/战斗学习快照）、``玩家设置``、
   ``系统配置`` 一律不碰。
 - 首次清空后做一次 VACUUM 把 200MB 级的历史日志空间还给磁盘；完成后在
@@ -18,14 +18,22 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
+import re
+import shutil
 import sqlite3
 import time
+import uuid
 from pathlib import Path
 
 备份文件名 = "上次日志.bak.jsonl"
 备份保留份数 = 3
+备份保留天数 = 14
+备份总大小上限 = 200 * 1024 * 1024
+备份归档目录名 = "日志归档"
 VACUUM标记键 = "日志清空后VACUUM完成"
+_日志 = logging.getLogger(__name__)
 
 
 def _历史备份路径(备份路径: Path, 序号: int) -> Path:
@@ -40,15 +48,80 @@ def _历史备份路径(备份路径: Path, 序号: int) -> Path:
 
 
 def _轮转历史备份(备份路径: Path, 保留份数: int = 备份保留份数) -> None:
-    """将已有备份顺次移至 .bak2 / .bak3，保留最近多份会话日志。"""
+    """保留最旧一份后，将已有备份顺次移至 .bak2 / .bak3。"""
     上限 = max(1, int(保留份数))
     if 上限 <= 1 or not 备份路径.is_file():
         return
+    最旧 = _历史备份路径(备份路径, 上限)
+    if 最旧.is_file():
+        归档目录 = 备份路径.parent / 备份归档目录名
+        归档目录.mkdir(parents=True, exist_ok=True)
+        归档 = 归档目录 / f"{备份路径.name}.{uuid.uuid4().hex}.jsonl"
+        临时 = 归档.with_suffix(".tmp")
+        try:
+            shutil.copy2(最旧, 临时)
+            with open(临时, "r+b") as 文件:
+                os.fsync(文件.fileno())
+            os.replace(临时, 归档)
+        finally:
+            临时.unlink(missing_ok=True)
     for 序号 in range(上限 - 1, 0, -1):
         源 = _历史备份路径(备份路径, 序号)
         目标 = _历史备份路径(备份路径, 序号 + 1)
         if 源.is_file():
             os.replace(源, 目标)
+
+
+def 列出备份日志(备份路径) -> list[Path]:
+    """列出新旧名称的会话备份，按备份时间从新到旧排列。"""
+    备份路径 = Path(备份路径)
+    名称 = 备份路径.name
+    if ".bak." in 名称:
+        前缀, 后缀 = 名称.split(".bak.", 1)
+        格式 = re.compile(rf"^{re.escape(前缀)}\.bak\d*\.{re.escape(后缀)}$")
+        候选 = [文件 for 文件 in 备份路径.parent.glob(f"{前缀}.bak*.{后缀}") if 格式.match(文件.name)]
+    else:
+        候选 = [备份路径, *备份路径.parent.glob(f"{名称}.bak[0-9]*")]
+    归档目录 = 备份路径.parent / 备份归档目录名
+    候选.extend(归档目录.glob(f"{名称}.*.jsonl"))
+    存在的文件 = [文件 for 文件 in 候选 if 文件.is_file()]
+    return sorted(存在的文件, key=lambda 文件: 文件.stat().st_mtime_ns, reverse=True)
+
+
+def _保留完整尾部(路径: Path, 限制: int) -> None:
+    """原子保留文件末尾不超过限制的完整行。"""
+    临时 = 路径.with_name(路径.name + ".retention.tmp")
+    文件状态 = 路径.stat()
+    try:
+        with open(路径, "rb") as 源, open(临时, "wb") as 目标:
+            起点 = max(0, 文件状态.st_size - 限制)
+            if 起点:
+                源.seek(起点 - 1)
+                行首 = 源.read(1) == b"\n"
+                if not 行首:
+                    源.readline()
+            shutil.copyfileobj(源, 目标, length=64 * 1024)
+            目标.flush()
+            os.fsync(目标.fileno())
+        os.utime(临时, ns=(文件状态.st_atime_ns, 文件状态.st_mtime_ns))
+        os.replace(临时, 路径)
+    finally:
+        临时.unlink(missing_ok=True)
+
+
+def 整理备份日志(备份路径, 现在: float | None = None) -> None:
+    """删除超过保留期的会话备份，再按总大小从旧到新裁剪。"""
+    截止 = (time.time() if 现在 is None else float(现在)) - 备份保留天数 * 86400
+    剩余 = max(0, int(备份总大小上限))
+    for 路径 in 列出备份日志(备份路径):
+        状态 = 路径.stat()
+        if 状态.st_mtime < 截止 or 剩余 == 0:
+            路径.unlink()
+        elif 状态.st_size <= 剩余:
+            剩余 -= 状态.st_size
+        else:
+            _保留完整尾部(路径, 剩余)
+            剩余 = 0
 
 
 def _连接(数据库路径) -> sqlite3.Connection:
@@ -69,11 +142,18 @@ def 导出并清空任务日志(数据库路径, 备份路径=None) -> int:
     备份路径 = Path(备份路径) if 备份路径 else 数据库路径.with_name(备份文件名)
     连接 = _连接(数据库路径)
     try:
+        # 同一数据库的启动/停止轮转可能并发，文件替换和清表必须串行。
+        连接.execute("BEGIN IMMEDIATE")
         try:
             最大ID = 连接.execute("SELECT MAX(记录ID) FROM 任务日志").fetchone()[0]
         except sqlite3.OperationalError:
             return 0  # 新库还没建表
         if 最大ID is None:
+            try:
+                整理备份日志(备份路径)
+            except OSError as 异常:
+                _日志.warning("整理历史日志失败：%s", 异常)
+            连接.commit()
             return 0
         临时路径 = 备份路径.with_name(备份路径.name + ".tmp")
         try:
@@ -98,6 +178,10 @@ def 导出并清空任务日志(数据库路径, 备份路径=None) -> int:
             raise
         # 只删已经导出的部分，导出期间新写入的行留到下次。
         连接.execute("DELETE FROM 任务日志 WHERE 记录ID <= ?", (最大ID,))
+        try:
+            整理备份日志(备份路径)
+        except OSError as 异常:
+            _日志.warning("整理历史日志失败：%s", 异常)
         连接.commit()
         return 条数
     finally:
@@ -171,31 +255,37 @@ def 读取最近日志(数据库路径, 最大条数: int = 100, 备份路径=No
     """
     数据库路径 = Path(数据库路径)
     备份路径 = Path(备份路径) if 备份路径 else 数据库路径.with_name(备份文件名)
-    表内: list[tuple[float, str]] = []
+    if 最大条数 <= 0:
+        return []
+    表内 = []
     if 数据库路径.is_file():
         try:
             连接 = _连接(数据库路径)
             try:
                 行列表 = 连接.execute(
-                    "SELECT 记录时间, 日志内容 FROM 任务日志 "
+                    "SELECT 记录ID, 记录时间, 日志内容 FROM 任务日志 "
                     "ORDER BY 记录ID DESC LIMIT ?",
                     (int(最大条数),),
                 ).fetchall()
             finally:
                 连接.close()
-            表内 = [(float(时间 or 0), str(内容)) for 时间, 内容 in reversed(行列表)]
+            表内 = [(int(ID), float(时间 or 0), str(内容)) for ID, 时间, 内容 in reversed(行列表)]
         except sqlite3.Error:
             表内 = []
-    缺少 = int(最大条数) - len(表内)
-    if 缺少 <= 0:
-        return 表内
-    try:
-        备份 = 读取备份日志(备份路径, 缺少)
-    except OSError:
-        备份 = []
-    最早 = 表内[0][0] if 表内 else float("inf")
-    补齐 = [(float(项.get("ts") or 0), str(项.get("内容", ""))) for 项 in 备份]
-    return [项 for 项 in 补齐 if 项[0] <= 最早] + 表内
+    if len(表内) >= int(最大条数):
+        return [(时间, 内容) for _, 时间, 内容 in 表内]
+    记录 = set(表内)
+    for 路径 in 列出备份日志(备份路径):
+        try:
+            for 项 in 读取备份日志(路径, 最大条数):
+                try:
+                    记录.add((int(项.get("id") or 0), float(项.get("ts") or 0), str(项.get("内容", ""))))
+                except (TypeError, ValueError):
+                    continue
+        except OSError:
+            continue
+    有序 = sorted(记录, key=lambda 项: (项[1], 项[0]))[-int(最大条数):]
+    return [(时间, 内容) for _, 时间, 内容 in 有序]
 
 
 def 需要压缩(数据库路径) -> bool:

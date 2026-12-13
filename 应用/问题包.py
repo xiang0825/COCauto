@@ -183,20 +183,26 @@ def _提取前后日志窗口(
     起始 = 中心时间 - max(1.0, float(窗口秒))
     截止 = 中心时间 + max(1.0, float(窗口秒))
     条目: list[tuple[float, str]] = []
+    已见: set[tuple[float, str]] = set()
 
     try:
         for 日志 in 数据库.查询日志历史(最大条数=最近日志条数):
             ts = float(getattr(日志, "记录时间", 0.0) or 0.0)
             if 起始 <= ts <= 截止:
                 时间串 = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts))
-                条目.append((ts, f"{时间串} [DB] {getattr(日志, '日志内容', '')}"))
+                内容 = str(getattr(日志, "日志内容", ""))
+                已见.add((ts, 内容))
+                条目.append((ts, f"{时间串} [DB] {内容}"))
     except Exception:
         pass
 
     if 数据库目录 is not None and 数据库目录.is_dir():
-        bak = 数据库目录 / "上次日志.bak.jsonl"
-        if bak.is_file():
+        from 数据库.日志轮转 import 备份文件名, 列出备份日志
+
+        for bak in 列出备份日志(数据库目录 / 备份文件名):
             try:
+                if bak.stat().st_mtime < 起始:
+                    break  # 从新到旧排，后面的更早，里面不会有这段时间的日志
                 原始 = _读取尾部(bak).decode("utf-8", errors="replace")
                 for 行 in 原始.splitlines():
                     行 = 行.strip()
@@ -215,8 +221,10 @@ def _提取前后日志窗口(
                         continue
                     if 起始 <= ts_f <= 截止:
                         时间串 = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts_f))
-                        内容 = obj.get("日志内容") or obj.get("内容") or obj.get("message") or obj.get("msg") or ""
-                        条目.append((ts_f, f"{时间串} [BAK] {内容}"))
+                        内容 = str(obj.get("日志内容") or obj.get("内容") or obj.get("message") or obj.get("msg") or "")
+                        if (ts_f, 内容) not in 已见:
+                            已见.add((ts_f, 内容))
+                            条目.append((ts_f, f"{时间串} [BAK] {内容}"))
             except OSError:
                 pass
 

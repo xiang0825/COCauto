@@ -80,15 +80,28 @@ class 兵种搭配页(QWidget):
             行.append(f"攻城器械：{阵容.攻城}")
         行.append("打法：" + " → ".join(阵容.步骤))
         self.推荐.setText("\n".join(行))
-        self.列表.clear()
-        for 项 in 知识库.已解锁(等级):
-            条目 = QListWidgetItem(f"{项.种类}　{项.名称}")
-            条目.setData(_名称角色, 项.名称)
-            self.列表.addItem(条目)
-        self.列表.setCurrentRow(0)
+        单位 = 知识库.已解锁(等级)
+        self.列表.blockSignals(True)
+        try:
+            while self.列表.count() < len(单位):
+                self.列表.addItem(QListWidgetItem())
+            for 行 in range(self.列表.count()):
+                条目 = self.列表.item(行)
+                if 行 < len(单位):
+                    项 = 单位[行]
+                    条目.setText(f"{项.种类}　{项.名称}")
+                    条目.setData(_名称角色, 项.名称)
+                    条目.setHidden(False)
+                else:
+                    条目.setHidden(True)
+                    条目.setData(_名称角色, None)
+            self.列表.setCurrentRow(0 if 单位 else -1)
+        finally:
+            self.列表.blockSignals(False)
+        self._显示用法(self.列表.currentItem())
 
     def _显示用法(self, 条目, *_):
-        if 条目 is None:
+        if 条目 is None or 条目.isHidden():
             self.说明.setText("")
             return
         名称 = 条目.data(_名称角色)

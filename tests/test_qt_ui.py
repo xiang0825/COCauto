@@ -73,6 +73,24 @@ class 主窗口测试(unittest.TestCase):
         self.实例 = self.监控中心.机器人
         self.运行页 = self.窗口.运行页
 
+    def test_重新载入和调顺序都不删列表项(self):
+        """Qt 在有辅助功能软件读窗口时，删列表项会让程序崩溃（2026-12-13 两次）。"""
+        from PySide6.QtCore import Qt
+
+        组件 = self.窗口.运行页.任务计划 if hasattr(self.窗口.运行页, "任务计划") else next(
+            值 for 值 in vars(self.窗口.运行页).values() if hasattr(值, "_重建任务列表"))
+        列表, 删了 = 组件.任务列表, []
+        列表.model().rowsRemoved.connect(lambda *_: 删了.append(1))
+        原 = [列表.item(行).text() for 行 in range(列表.count())]
+        self.窗口.载入()
+        self.assertEqual([列表.item(行).text() for 行 in range(列表.count())], 原)
+        列表.item(1).setCheckState(Qt.Unchecked)
+        列表.setCurrentRow(1)
+        组件._移动(-1)
+        self.assertEqual([列表.item(行).text() for 行 in range(2)], [原[1], 原[0]])
+        self.assertEqual([列表.item(行).checkState() for 行 in range(2)], [Qt.Unchecked, Qt.Checked])
+        self.assertEqual((列表.currentRow(), 删了), (0, []))
+
     def test_小工具独立窗口_不影响主任务列表和大号设置(self):
         from PySide6.QtWidgets import QAbstractButton, QPushButton
 

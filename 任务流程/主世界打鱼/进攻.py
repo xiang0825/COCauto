@@ -2,6 +2,7 @@ import math
 import random
 import re
 import time
+from pathlib import Path
 from typing import Tuple
 
 import cv2
@@ -430,6 +431,8 @@ class 进攻任务(英雄技能Mixin, 法术Mixin, 兵栏配兵Mixin, 战斗结�
             上下文._本场延后英雄技能 = False
             上下文._待放英雄技能 = {}
             上下文._本场防空目标 = None
+            上下文._本场防空候选 = None
+            上下文.本场闪电顺序, 上下文.本场大本营, 上下文.本场进攻入口 = "", None, None
             # 每场战斗重新记录目标选择证据，避免连续战斗沿用上一场数据。
             上下文.本场进攻目标数量 = 0
             上下文.本场边缘目标数量 = 0
@@ -2360,6 +2363,8 @@ class 进攻任务(英雄技能Mixin, 法术Mixin, 兵栏配兵Mixin, 战斗结�
             return False
         if 是否输出日志:
             上下文.置脚本状态(f"在坐标 {下法术坐标[0]},{下法术坐标[1]} 下法术")
+        # 战斗档案的「投放」以前只有兵和王，看不出闪电什么时候放的。
+        战斗时间线.记(上下文, "记投放", "法术_" + Path(str(法术路径)).stem.removeprefix("法术_"))
         return True
 
     @staticmethod
