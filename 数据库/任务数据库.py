@@ -1251,6 +1251,11 @@ class 玩家设置(_设置快照):
         }
     )
 
+    快速衔接: bool = field(
+        default=False,
+        metadata={"显示名称": "快速衔接", "描述": "主世界连打时合并视距检查，每十场收集一次资源", "UI类型": "checkbox"},
+    )
+
     战后稳定暂停秒: int = field(
         default=3,
         metadata={

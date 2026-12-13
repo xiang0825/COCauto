@@ -1532,6 +1532,11 @@ class 检测游戏登录状态任务(基础任务):
             )
             return self.执行(首次登录=False)
         上下文.置脚本状态(f"战后轻量复核：新帧仍为主世界主页（置信度={可信度:.2f}），跳过完整弹窗扫描")
+        # 普通进攻入口在每日领取之后会再检查当前视距，选墙未取消时仍需先复位。
+        if (getattr(getattr(上下文, "设置", None), "快速衔接", False) is True
+                and callable(getattr(上下文, "确保主页最远视距", None))
+                and not getattr(上下文, "_城墙选中未取消", False)):
+            return True
         结果 = self._执行主页视距步骤(屏幕图像, 识图引擎)
         if 结果 is True:
             from 任务流程.建造菜单公共 import 清除城墙选中标记

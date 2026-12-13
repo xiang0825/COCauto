@@ -457,6 +457,11 @@ class 打开进攻页面任务(基础任务):
                 return None
             if 序号 == 0:
                 上下文.脚本延时(250)
+        # 两次强制识别已通过，在第二次实际采集的同一帧上定位，防止再截图时页面发生变化。
+        if (getattr(getattr(上下文, "设置", None), "快速衔接", False) is True
+                and getattr(上下文, "_最近点击页面结果", None) is 页面
+                and isinstance(getattr(上下文, "_点击识别截图", None), np.ndarray)):
+            return 页面识别器.定位主世界战斗模式普通按钮(上下文._点击识别截图)
         try:
             图像 = 上下文.op.获取屏幕图像cv(0, 0, 800, 600, 强制刷新=True)
         except TypeError:
