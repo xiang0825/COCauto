@@ -1,4 +1,4 @@
-"""非人工停止后的自动重启：人工优先、冷却 10 分钟、连续 3 次失败放弃。"""
+"""非人工停止后的自动重启：人工优先、分级冷却、连续失败放弃。"""
 import threading
 import unittest
 from types import SimpleNamespace
@@ -31,12 +31,12 @@ class 策略测试(unittest.TestCase):
         self.时钟.t = 700
         self.assertEqual(self.策略.判定(线程, "无心跳", True), "ignore")
 
-    def test_冷却十分钟后才复核且复核期间不重复(self):
+    def test_首次冷却一分钟后复核且复核期间不重复(self):
         线程 = object()
         self.assertEqual(self.策略.判定(线程, "未处理异常：x", False), "wait")
-        self.时钟.t = 599
+        self.时钟.t = 59
         self.assertEqual(self.策略.判定(线程, "未处理异常：x", False), "wait")
-        self.时钟.t = 600
+        self.时钟.t = 60
         self.assertEqual(self.策略.判定(线程, "未处理异常：x", False), "check")
         self.assertEqual(self.策略.判定(线程, "未处理异常：x", False), "ignore")
 
@@ -116,7 +116,9 @@ class 策略测试(unittest.TestCase):
             动作 = self.策略.判定(线程[次], "无心跳", False)
             self.assertEqual(self.策略.连续失败(), 次)
             if 次 < 3:
-                self.assertEqual(动作, "check")
+                self.assertEqual(动作, "wait")
+                self.时钟.t += 300  # 30 分钟窗口内同一原因的第二次，等待 5 分钟。
+                self.assertEqual(self.策略.判定(线程[次], "无心跳", False), "check")
                 self.策略.复核结果(已重启=True)
             else:
                 self.assertEqual(动作, "give_up")

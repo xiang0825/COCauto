@@ -342,6 +342,10 @@ class 自动化机器人:
             自动检测=getattr(设置, "ADB自动检测路径", True),
             允许实体设备=允许实体设备,
         )
+        自动复核 = getattr(self, "_自动启动复核", None)
+        启动校验 = 自动复核 or getattr(self, "_手动启动校验", None)
+        if callable(启动校验) and not 启动校验():
+            return False
         self.数据库.记录日志(
             "开始识别玩家数据" if 只识别 else "开始记录你手动打的战斗，程序不会点任何东西" if 只看 else "开始运行任务计划",
             time.time() + 60,
@@ -350,13 +354,19 @@ class 自动化机器人:
             raise RuntimeError("启动已被人工取消")
         self._最近心跳续期 = None
         if self.停止事件.is_set():
-            self.停止原因 = ""
             self._待识别 = False
             self._只识别, self._只看 = 只识别, 只看
             # 在启动线程前就进入运行态。否则 F1 后初始化期间会短暂显示
             # “暂停中”，且此时按 F2 的暂停可能被上下文初始化重新 set 覆盖。
-            self.继续事件.set()
+            if not callable(自动复核):
+                self.继续事件.set()
             self.停止事件.clear()
+            if callable(启动校验) and not 启动校验():
+                self.停止事件.set()
+                if getattr(self, "_人工暂停请求", False):
+                    self.继续事件.clear()
+                return False
+            self.停止原因 = ""
             #线程执行完毕后不可重复 start，因此在检测到停止事件后需新建线程实例，用于重新启动任务流程。，所以创建线程操作放在启动里面
             self.主线程 = threading.Thread(
                 target=self._任务流程,
@@ -428,6 +438,8 @@ class 自动化机器人:
     def 暂停(self):
         """标记暂停状态"""
         _安全控制台打印("已暂停")
+        self._人工中止自动恢复 = True
+        self._人工暂停请求 = True
         self.继续事件.clear()
         self._暂停代数 = getattr(self, "_暂停代数", 0) + 1
 
@@ -435,11 +447,20 @@ class 自动化机器人:
         """清除暂停状态"""
         _安全控制台打印("已继续")
         曾暂停 = not self.继续事件.is_set()
+        if not self.停止事件.is_set():
+            self._人工中止自动恢复 = False
+            self._人工暂停请求 = False
         if 曾暂停 and not self.停止事件.is_set():
             # 暂停时没有任务日志；先延长数据库心跳窗口，再让监控线程
             # 继续判定，避免 F1 刚恢复就被旧日志的截止时间误停。
             self.记录日志("机器人已从暂停状态继续，等待下一条任务心跳", 120)
         self.继续事件.set()
+
+    def 标记人工停止(self):
+        """立即标记人工取消；等待线程退出的工作可随后在后台执行。"""
+        self._人工中止自动恢复 = True
+        self._人工暂停请求 = False
+        self.停止事件.set()
 
     def 停止(self, 停止原因="", 等待=True, 超时: float = 10.0):
         """标记终止状态
@@ -461,7 +482,19 @@ class 自动化机器人:
             self._停止_已加锁(停止原因, 等待, 超时)
 
     def _停止_已加锁(self, 停止原因="", 等待=True, 超时: float = 10.0):
-        if self.停止事件.is_set() and self.停止原因:
+        原原因 = str(getattr(self, "停止原因", "") or "")
+        if self.停止事件.is_set() and 原原因:
+            新原因 = str(停止原因 or "").strip()
+            if 新原因 in {"控制台关闭", "手动终止", "界面停止按钮"}:
+                继续事件 = getattr(self, "继续事件", None)
+                if 继续事件 is not None:
+                    继续事件.set()
+            if 新原因 in {"控制台关闭", "手动终止", "界面停止按钮"} and 原原因 not in self.人工停止原因:
+                self.停止原因 = 新原因
+                try:
+                    self.记录日志(f"收到人工停止请求：{新原因}；取消故障自动重启", 300, "警告")
+                except Exception:
+                    pass
             return
         self.停止原因 = (停止原因 or "外部停止").strip()
         self._待识别 = False
@@ -6262,6 +6295,9 @@ class 自动化机器人:
                     类别 = f"{安全世界}主页"
                 elif 页面 == "断线弹窗":
                     类别 = "断线弹窗"
+                elif 页面 == "未知" and any("主页按钮被遮罩压暗" in str(项) for 项 in (getattr(结果, "依据", ()) or ())):
+                    类别 = "主页遮罩"
+                    说明 += "；主页按钮被遮罩压暗"
                 else:
                     return False, 说明
                 if 首帧类别 and 类别 != 首帧类别:

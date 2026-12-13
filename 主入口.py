@@ -39,8 +39,12 @@ class 自动重启策略:
     """
 
     冷却秒 = 600.0
-    # 无心跳多半是电脑一时太忙：第一次只等 1 分钟就去只读复核，没确认到安全
-    # 页面不计失败，之后仍按 10 分钟一次。
+    首次冷却秒 = 60.0
+    第二次冷却秒 = 300.0
+    同因统计窗口秒 = 1800.0
+    自动重启限额窗口秒 = 3600.0
+    每小时最多自动重启 = 6
+    # 保留无心跳首次只读复核未通过时不计失败的既有行为。
     无心跳首次冷却秒 = 60.0
     # 自动重启后稳定运行满这么久才清零失败计数；必须大于冷却秒，
     # 否则“每 10 分钟停一次”会被当成稳定而无限重启。
@@ -52,6 +56,8 @@ class 自动重启策略:
         self._时钟 = 时钟
         self._状态: dict | None = None
         self._锁 = threading.RLock()
+        self._同因停机历史: list[tuple[float, str]] = []
+        self._自动重启历史: list[float] = []
 
     def _取(self) -> dict:
         if self._状态 is None:
@@ -59,6 +65,7 @@ class 自动重启策略:
                 "停止线程": None, "停止时间": 0.0, "上次重启": None,
                 "上次尝试": None, "连续失败": 0, "已放弃": False, "复核中": False,
                 "快速复核": False, "已快速复核": False,
+                "本次冷却秒": self.首次冷却秒, "暂停中止": False, "放弃原因": "",
             }
         return self._状态
 
@@ -70,10 +77,19 @@ class 自动重启策略:
         # 内存保护：重启只会再次压垮主机，必须人工处理。
         return "内存" not in 原因
 
+    @staticmethod
+    def _同因类别(原因: str) -> str:
+        文本 = str(原因 or "").strip()
+        for 前缀 in ("图像获取失败", "初始化失败"):
+            if 文本.startswith(前缀 + "：") or 文本.startswith(前缀 + ":"):
+                return 前缀
+        return 文本
+
     def 记录人工操作(self) -> None:
         """人工开始/停止后清零：人工永远优先，失败计数从头算。"""
         with self._锁:
             self._状态 = None
+            self._同因停机历史.clear()
 
     def 判定(self, 线程标识, 原因: str, 已暂停: bool) -> str:
         """返回 'ignore' | 'wait' | 'give_up' | 'check'。
@@ -86,34 +102,57 @@ class 自动重启策略:
     def _判定(self, 线程标识, 原因: str, 已暂停: bool) -> str:
         状态 = self._取()
         现在 = self._时钟()
+        if not self.原因可自动重启(原因):
+            if 原因 not in ("", "未启动"):
+                self.记录人工操作()
+            return "ignore"
         if 状态["停止线程"] != 线程标识:
             # 新的一次停止。重启后不到稳定清零时间又停了，算这次重启失败。
             状态["停止线程"] = 线程标识
             状态["原因"] = 原因
             状态["停止时间"] = 现在
             状态["已快速复核"] = False
+            状态["上次尝试"] = None
+            状态["暂停中止"] = False
+            self._同因停机历史 = [
+                (时刻, 旧原因) for 时刻, 旧原因 in self._同因停机历史
+                if 0 <= 现在 - 时刻 < self.同因统计窗口秒
+            ]
+            同因 = self._同因类别(原因)
+            同因次数 = 1 + sum(旧原因 == 同因 for _, 旧原因 in self._同因停机历史)
+            self._同因停机历史.append((现在, 同因))
+            状态["本次冷却秒"] = (
+                self.首次冷却秒 if 同因次数 == 1 else
+                self.第二次冷却秒 if 同因次数 == 2 else self.冷却秒
+            )
             if 状态["上次重启"] is not None and 现在 - 状态["上次重启"] < self.稳定清零秒:
                 状态["连续失败"] += 1
             elif 状态["上次重启"] is not None:
                 状态["连续失败"] = 0
             状态["上次重启"] = None
-        if not self.原因可自动重启(原因):
-            if 原因 not in ("", "未启动"):
-                self.记录人工操作()
+        if 已暂停:
+            状态["暂停中止"] = True
             return "ignore"
-        if 已暂停 or 状态["复核中"]:
+        if 状态.get("暂停中止", False) or 状态["复核中"]:
             return "ignore"
         if 状态["已放弃"]:
             return "ignore"
+        self._自动重启历史 = [时刻 for 时刻 in self._自动重启历史 if 0 <= 现在 - 时刻 < self.自动重启限额窗口秒]
+        if len(self._自动重启历史) >= self.每小时最多自动重启:
+            状态["已放弃"] = True
+            状态["放弃原因"] = "每小时限额"
+            return "give_up"
         if 状态["连续失败"] >= self.最大连续失败:
             状态["已放弃"] = True
+            状态["放弃原因"] = "连续失败"
             return "give_up"
         起点 = 状态["上次尝试"] if 状态["上次尝试"] is not None else 状态["停止时间"]
         快速复核 = (
             原因 == "无心跳" and 状态["连续失败"] == 0 and not 状态["已快速复核"]
             and 现在 - 状态["停止时间"] >= self.无心跳首次冷却秒
         )
-        if not 快速复核 and 现在 - 起点 < self.冷却秒:
+        等待秒 = self.冷却秒 if 状态["上次尝试"] is not None else 状态.get("本次冷却秒", self.首次冷却秒)
+        if 现在 - 起点 < 等待秒:
             return "wait"
         状态["快速复核"] = 快速复核
         状态["已快速复核"] = True
@@ -125,6 +164,8 @@ class 自动重启策略:
         """复核线程结束时调用。人工介入不计失败，只解除“复核中”。"""
         with self._锁:
             状态 = self._状态
+            if 已重启:
+                self._自动重启历史.append(self._时钟())
             if 状态 is None:
                 # 复核期间人工操作已清空状态：这次复核作废，不重建、不计数。
                 return
@@ -152,6 +193,10 @@ class 自动重启策略:
         with self._锁:
             状态 = self._状态
             return int(状态["连续失败"]) if 状态 else 0
+
+    def 放弃原因(self) -> str:
+        with self._锁:
+            return str(self._状态.get("放弃原因", "")) if self._状态 else ""
 
 
 # ==== 监控中心 ====
@@ -277,14 +322,18 @@ class 机器人监控中心:
             self.自动重启.记录人工操作()
             return
         继续事件 = getattr(机器人, "继续事件", None)
-        已暂停 = 继续事件 is not None and not 继续事件.is_set()
+        已暂停 = (继续事件 is not None and not 继续事件.is_set()) or bool(
+            getattr(机器人, "_人工中止自动恢复", False)
+        )
         原因 = str(getattr(机器人, "停止原因", "") or "")
         动作 = self.自动重启.判定(id(主线程), 原因, 已暂停)
         if 动作 == "give_up":
-            文本 = (
-                f"非人工停止后自动重启已连续失败 {self.自动重启.最大连续失败} 次，"
-                f"不再自动重启；最后停止原因：{原因}"
-            )
+            if self.自动重启.放弃原因() == "每小时限额":
+                文本 = (f"过去一小时已自动重启 {self.自动重启.每小时最多自动重启} 次，"
+                      f"不再自动重启；最后停止原因：{原因}")
+            else:
+                文本 = (f"非人工停止后自动重启已连续失败 {self.自动重启.最大连续失败} 次，"
+                      f"不再自动重启；最后停止原因：{原因}")
             self._记录机器人日志(机器人, 文本)
         elif 动作 == "check":
             threading.Thread(
@@ -303,6 +352,7 @@ class 机器人监控中心:
                 getattr(机器人, "主线程", None) is not 原线程
                 or str(getattr(机器人, "停止原因", "") or "") != 原因
                 or (继续事件 is not None and not 继续事件.is_set())
+                or bool(getattr(机器人, "_人工中止自动恢复", False))
                 or not self.运行标志
             )
             if 人工介入:
