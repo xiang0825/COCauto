@@ -1352,8 +1352,12 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             self.置脚本状态("当前连接不支持安全的游戏内拉远视距，跳过缩放")
             return False
 
+        连续 = getattr(设备, "连续捏合参数", None) is not None
         获取截图 = getattr(getattr(self, "op", None), "获取屏幕图像cv", None)
         if not 视觉验证 or not callable(获取截图):
+            if 连续:
+                self.置脚本状态("连续捏合需要截图和视觉验证，已跳过缩放")
+                return False
             return bool(操作(次数=次数))
 
         def 取新帧():
@@ -1368,6 +1372,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         最后原因 = "未知"
         第几次 = 0
         加试过 = False
+        上次缩放后 = None
         while 第几次 < 总尝试:
             第几次 += 1
             保活 = getattr(self, "保活心跳", None)
@@ -1376,11 +1381,15 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                     保活(f"拉远视距：第{第几次}/{总尝试}次双指缩放")
                 except Exception:
                     pass
-            缩放前 = 取新帧()
+            缩放前 = 上次缩放后 if 上次缩放后 is not None else 取新帧()
+            上次缩放后 = None
+            if 连续 and (缩放前 is None or not self._允许连续缩放()):
+                return False
             if 缩放前 is not None and self._当前帧已达最远视距(缩放前):
-                self._记录已确认最远视距(设备, 缩放前)
-                self.置脚本状态("游戏内真实双指拉远视距已确认生效（当前已达最远视距）")
-                return True
+                if not 连续 or not self.外围地形过多(self.评估最远视距外围地形(缩放前)[1]):
+                    self._记录已确认最远视距(设备, 缩放前)
+                    self.置脚本状态("游戏内真实双指拉远视距已确认生效（当前已达最远视距）")
+                    return True
             if 第几次 == 1 and 缩放前 is not None:
                 可复用, 缓存相关 = self._可复用已确认最远视距(设备, 缩放前)
                 if 可复用:
@@ -1388,7 +1397,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                         f"游戏内拉远视距：45秒内已确认最远视距且画面未变(相关={缓存相关:.2f})，跳过重复缩放"
                     )
                     return True
-            本轮次数 = max(1, min(3, int(次数)))
+            本轮次数 = 1 if 连续 else max(1, min(3, int(次数)))
             执行结果 = bool(操作(次数=本轮次数))
             if callable(保活):
                 try:
@@ -1401,12 +1410,30 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             延时 = getattr(self, "脚本延时", None)
             if callable(延时):
                 try:
-                    延时(600)
+                    延时(400 if 连续 else 600)
                 except Exception:
                     pass
             缩放后 = 取新帧()
             if 缩放后 is None:
                 最后原因 = "缩放后截帧失败"
+                continue
+            if 连续:
+                上次缩放后 = 缩放后
+                if not self._允许连续缩放():
+                    return False
+                地形命中, 详情 = self.评估最远视距外围地形(缩放后)
+                if self.外围地形过多(详情):
+                    if 第几次 > 1 and 地形命中 and self.评估拉远前后画面无变化(缩放前, 缩放后)[0]:
+                        return self._复位偏移镜头(详情)
+                    if 第几次 >= 总尝试 and not 加试过:
+                        总尝试 += 1
+                        加试过 = True
+                    最后原因 = "外围地形占比过高，继续复核"
+                    continue
+                if 地形命中:
+                    self._记录已确认最远视距(设备, 缩放后)
+                    return True
+                最后原因 = 详情
                 continue
             if self._当前帧已达最远视距(缩放后):
                 self._记录已确认最远视距(设备, 缩放后)
@@ -1465,6 +1492,25 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         self.置脚本状态(
             f"游戏内双指拉远视距未生效（尝试{总尝试}次后仍未确认视野缩小：{最后原因}）"
         )
+        return False
+
+    def _允许连续缩放(self) -> bool:
+        停止 = getattr(self, "停止事件", None)
+        继续 = getattr(self, "继续事件", None)
+        return not (
+            (停止 is not None and 停止.is_set())
+            or (继续 is not None and not 继续.is_set())
+            or getattr(self, "_宝石保护已触发", False)
+            or getattr(self, "_内存保护已触发", False)
+            or getattr(self, "_战斗中", False)
+            or self.页面恢复失败
+        )
+
+    def _复位偏移镜头(self, 详情: str) -> bool:
+        """缺少实机标定的安全起点和方向时，不猜测拖动坐标。"""
+        记录 = getattr(self, "置脚本状态", None)
+        if callable(记录):
+            记录(f"镜头可能偏到角落，尚无可靠的回中标定，停止连续缩放：{详情}")
         return False
 
     # rc182：进攻前视距自检。CoC 的进攻侦察视角沿用主页缩放，主页被拉近时

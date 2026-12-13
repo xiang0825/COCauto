@@ -842,7 +842,8 @@ class ADB设备操作类:
         """
         return ["shell", "sh -c " + shlex.quote(str(脚本))]
 
-    def 执行(self, 参数: Iterable[str], *, timeout: float = 10, binary: bool = False):
+    def 执行(self, 参数: Iterable[str], *, timeout: float = 10, binary: bool = False,
+           允许重试: bool = True):
         参数 = list(参数)
         是输入 = 参数[:1] == ["shell"] and any(
             "input " in str(x) or x == "input" or "sendevent " in str(x) for x in 参数[1:]
@@ -860,7 +861,7 @@ class ADB设备操作类:
                     "不会继续创建 adb 进程，避免电脑和模拟器被拖垮。"
                 )
 
-            for 尝试次数 in range(2):
+            for 尝试次数 in range(2 if 允许重试 else 1):
                 # transport 失败后，第一次重试先重新确认原来选择的
                 # 设备仍在线；不能只 reconnect 后继续使用失效 serial。
                 if 尝试次数 > 0 and not self._目标已验证:
@@ -888,7 +889,7 @@ class ADB设备操作类:
                     # 一次；第二次失败立即熔断，避免长时间运行时不断创建
                     # adb.exe、reconnect 和 screencap 进程，把整台电脑拖死。
                     self._记录传输失败()
-                    if 尝试次数 == 0:
+                    if 允许重试 and 尝试次数 == 0:
                         self._尝试恢复ADB连接()
                         continue
                     raise ADB错误(f"ADB 命令超时：{' '.join(命令[1:])}") from 异常
@@ -915,7 +916,7 @@ class ADB设备操作类:
                 else:
                     错误文本 = str(stderr).strip()
                 if (
-                    尝试次数 == 0
+                    允许重试 and 尝试次数 == 0
                     and self._是ADB传输错误(错误文本)
                 ):
                     self._记录传输失败()
@@ -4296,7 +4297,7 @@ class ADB设备操作类:
                 结果.append(匹配.group(1))
         return 结果
 
-    def 游戏内拉远视距(self, 次数: int = 5, 间隔毫秒: int = 180) -> bool:
+    def 游戏内拉远视距(self, 次数: int = 5, 间隔毫秒: int = 180, *, 连续参数=None) -> bool:
         """向已确认在前台的 CoC 发送真实双指捏合以拉远视距。
 
         CoC 的缩放是多点触控手势，MuMu 的 ``input keyevent F5`` 虽然返回
@@ -4306,6 +4307,10 @@ class ADB设备操作类:
         """
         self._验证目标()
         次数 = max(1, min(3, int(次数)))
+        if 连续参数 is None:
+            连续参数 = getattr(self, "连续捏合参数", None)
+        if 连续参数 is not None and (self._是MuMu连接() or not self._是Mac版BlueStacks连接()):
+            raise ValueError("连续二进制捏合目前仅支持 Mac 版 BlueStacks")
 
         if self._是MuMu连接():
             self._验证输入前台()
@@ -4339,6 +4344,14 @@ class ADB设备操作类:
             事件设备, 原始宽度, 原始高度 = 触摸设备
             当前基数 = int(getattr(self, "_BlueStacks捏合追踪序号", 1600) or 1600)
             for 序号 in range(次数):
+                if 连续参数 is not None:
+                    from 模块.连续捏合 import 执行捏合
+
+                    self._BlueStacks捏合追踪序号 = 1600 + ((当前基数 - 1600 + 2) % 50000)
+                    if not 执行捏合(self, 触摸设备, 连续参数, 当前基数, 序号):
+                        return False
+                    当前基数 = self._BlueStacks捏合追踪序号
+                    continue
                 self._验证输入前台()
                 脚本 = self._生成通用双指缩放脚本(
                     事件设备,
