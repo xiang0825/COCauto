@@ -116,11 +116,21 @@ def main() -> int:
         单实例 = 单实例服务(窗口.唤醒)
         阶段(90, "载入任务设置…")
         窗口.载入()
+        try:
+            from 工具包.运行路径 import 当前账号标识
+
+            账号 = 当前账号标识()
+            if 账号:
+                窗口.setWindowTitle(f"{窗口.windowTitle()} · 隔离托管[{账号}]")
+        except Exception:
+            pass
         阶段(100, "准备就绪")
         # 至少展示 0.8 秒让动画走完，最多不额外等待超过 1.3 秒。
         已过 = (time.monotonic() - 开始时间) * 1000
         余下 = int(max(0, min(高级启动画面.推荐最小展示毫秒 - 已过, 高级启动画面.推荐最大展示毫秒)))
         QTimer.singleShot(余下, lambda: 启动提示.淡出并显示主窗(窗口))
+        if "--自动开始" in sys.argv:
+            QTimer.singleShot(余下 + 500, 控制器.开始或继续)
         退出码 = 应用.exec()
         单实例.关闭()
         return 退出码

@@ -374,13 +374,14 @@ def main(argv: list[str] | None = None) -> int:
     解析器.add_argument("--初始化", action="store_true", help="初始化隔离数据库并写入账号识别方案")
     解析器.add_argument("--自检", action="store_true", help="执行 24h 离线自检（不触碰模拟器）")
     解析器.add_argument("--日报", action="store_true", help="输出过去 24h 托管日报（G1）")
-    解析器.add_argument("--运行", action="store_true", help="启动 24h 无人值守运行")
+    解析器.add_argument("--运行", action="store_true", help="启动无界面 24h 无人值守运行")
+    解析器.add_argument("--界面", action="store_true", help="打开桌面程序界面并自动开始隔离托管")
     参数 = 解析器.parse_args(argv)
 
     路径表 = 构建隔离路径(参数.账号, 参数.数据目录)
     应用隔离环境(路径表, adb端口=参数.adb端口)
 
-    if not any((参数.初始化, 参数.自检, 参数.日报, 参数.运行)):
+    if not any((参数.初始化, 参数.自检, 参数.日报, 参数.运行, 参数.界面)):
         参数.自检 = True
 
     退出码 = 0
@@ -416,6 +417,15 @@ def main(argv: list[str] | None = None) -> int:
     if 参数.日报:
         _, 文本 = 生成账号日报(路径表, 当前宝石=参数.宝石)
         print("\n" + 文本)
+
+    if 参数.界面:
+        if 退出码 != 0:
+            print("[24h托管] 自检未通过，拒绝启动界面", flush=True)
+            return 退出码
+        import UI入口
+
+        sys.argv = [str(项目根 / "UI入口.py"), "--自动开始"]
+        return UI入口.main()
 
     if 参数.运行:
         if 退出码 != 0:
