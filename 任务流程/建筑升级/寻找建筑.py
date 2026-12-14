@@ -64,21 +64,29 @@ class 寻找建筑(夜世界基础任务):
     建造面板OCR区域 = 新版建造面板OCR区域
     英雄列表OCR区域 = 新版建造面板OCR区域
     英雄名称别名 = {
-        "野蛮人之王": ("野蛮人之王", "野蠻人之王"),
-        "弓箭女皇": ("弓箭女皇", "弓箭女皇"),
-        "亡灵王子": ("亡灵王子", "亡靈王子"),
+        "野蛮人之王": ("野蛮人之王", "野蠻人之王", "野面人之王", "野离人之王", "野畜人之王"),
+        "弓箭女皇": ("弓箭女皇", "写航女皇"),
+        "亡灵王子": ("亡灵王子", "亡靈王子", "亡昊王子"),
         "飞盾战神": ("飞盾战神", "飛盾戰神"),
         "大守护者": ("大守护者", "大守護者"),
         "飞龙公爵": ("飞龙公爵", "飛龍公爵"),
     }
     英雄OCR关键词 = {
-        # 国际服当前 RapidOCR 实测会把“野蠻人之王”漏识别为“野人之王”。
+        # 国际服当前 RapidOCR 实测会把“野蠻人之王”漏识别为“野人之王/野面人之王”。
         "野蛮人之王": ("野", "人", "王"),
-        "弓箭女皇": ("弓", "箭", "女", "皇"),
-        "亡灵王子": ("亡", "灵", "王", "子"),
+        "弓箭女皇": ("女", "皇"),
+        "亡灵王子": ("王", "子"),
         "飞盾战神": ("飞", "盾", "战", "神"),
         "大守护者": ("大", "守", "护", "者"),
         "飞龙公爵": ("飞", "龙", "公", "爵"),
+    }
+    # 800×600 低清缩放下右侧抽屉常见 RapidOCR 误读别名（仅精确映射明确不会撞名的建筑）
+    建筑名称别名 = {
+        "战宠小屋": ("战宠小屋", "战宠小园", "战宠小豆", "战宠小"),
+        "英雄殿堂": ("英雄殿堂", "英镇财堂"),
+        "法术工厂": ("法术工厂", "陆术工厂"),
+        "暗黑法术工厂": ("暗黑法术工厂", "暗黑法木工厂"),
+        "擎天巨柱": ("擎天巨柱", "举天巨柱", "掌天巨柱"),
     }
     英雄名称集合 = frozenset(英雄名称别名)
 
@@ -218,7 +226,7 @@ class 寻找建筑(夜世界基础任务):
 
                 if not self.打开建筑页面(划到底部=False):
                     return False
-                ocr结果 = self.执行OCR识别(锚定(self.建造面板OCR区域))
+                ocr结果 = self._识别建造面板OCR(锚定(self.建造面板OCR区域))
 
                 # MuMu 当前繁体中文建筑名（如“頭號殺手”“攻城載車”）
                 # 的 OCR 置信度约 0.75~0.79，标题和金额反而更高。
@@ -364,28 +372,82 @@ class 寻找建筑(夜世界基础任务):
         关键词 = cls.英雄OCR关键词.get(目标, ())
         return bool(关键词) and all(字符 in 规范文本 for 字符 in 关键词)
 
+    def _识别建造面板OCR(self, 区域: tuple[int, int, int, int]):
+        """优先从原始高分截图裁剪右侧建造面板做 OCR，避免 800×600 缩图丢字；测试或无原图时回退普通 OCR。"""
+        op = getattr(self.上下文, "op", None)
+        原图 = getattr(op, "_原始截图缓存", None)
+        # 若调用方/单测显式覆写了实例的 执行OCR识别，则直接走覆写入口保持行为完全一致
+        if "执行OCR识别" in getattr(self, "__dict__", {}):
+            return self.执行OCR识别(区域)
+        if 原图 is None or not hasattr(原图, "shape") or len(原图.shape) < 2:
+            return self.执行OCR识别(区域)
+        try:
+            # 先触发一次刷新保证 _原始截图缓存 是当前最新帧
+            self.上下文.op.获取屏幕图像cv(0, 0, 800, 600, 强制刷新=True)
+            原图 = getattr(op, "_原始截图缓存", None)
+            if 原图 is None or not hasattr(原图, "shape"):
+                return self.执行OCR识别(区域)
+            原高, 原宽 = int(原图.shape[0]), int(原图.shape[1])
+            if 原宽 <= 820 and 原高 <= 620:
+                return self.执行OCR识别(区域)
+            左, 上, 右, 下 = [int(v) for v in 区域]
+            比例x = 原宽 / 800.0
+            比例y = 原高 / 600.0
+            rx1 = max(0, min(原宽 - 1, round(左 * 比例x)))
+            ry1 = max(0, min(原高 - 1, round(上 * 比例y)))
+            rx2 = max(rx1 + 1, min(原宽, round(右 * 比例x)))
+            ry2 = max(ry1 + 1, min(原高, round(下 * 比例y)))
+            裁剪 = 原图[ry1:ry2, rx1:rx2]
+            if 裁剪.size == 0:
+                return self.执行OCR识别(区域)
+            引擎 = self.上下文.获取OCR引擎()
+            结果, _ = 引擎(裁剪)
+            if not 结果:
+                return []
+            缩放回x = (右 - 左) / float(rx2 - rx1)
+            缩放回y = (下 - 上) / float(ry2 - ry1)
+            映射结果 = []
+            for 项 in 结果:
+                if not isinstance(项, (list, tuple)) or len(项) < 2:
+                    continue
+                新框 = [[float(点[0]) * 缩放回x, float(点[1]) * 缩放回y] for 点 in 项[0]]
+                映射结果.append((新框, 项[1], *(项[2:])))
+            return 映射结果
+        except Exception:
+            return self.执行OCR识别(区域)
+
     def _寻找指定英雄(self, 英雄列表: list[str]) -> bool:
-        """从英雄殿堂列表定位目标英雄，不把地图当成可滚动面板。"""
+        """从新版“建筑和英雄”列表定位目标英雄，不把地图当成可滚动面板。"""
         self.上下文.置脚本状态(
             f"开始寻找英雄: {', '.join(英雄列表)}"
         )
-        # 调度器在进入建筑/英雄任务前已经确认主世界主页。英雄殿堂会
-        # 记住上次的滚动位置，不能用“面板 OCR 是否命中”决定是否点击：
-        # 深层列表没有标题时会被误判为未打开，重复点击反而会把面板关掉。
-        if self.上下文.点击(*self.英雄入口参考坐标, 延时=1000) is False:
-            self.上下文.页面恢复失败 = True
-            self.上下文.置脚本状态("英雄入口点击被安全层拒绝，停止英雄升级扫描")
-            return False
-        self.上下文.脚本延时(350)
+        # 调度器在进入建筑/英雄任务前已经确认主世界主页。若面板未打开才点入口，
+        # 避免重复点击开关把已打开的“建筑和英雄”抽屉关掉。
+        当前页 = str(
+            getattr(getattr(self.上下文, "_最近点击页面结果", None), "页面", "") or ""
+        )
+        if 当前页 != "建造菜单展开":
+            if self.上下文.点击(*self.英雄入口参考坐标, 延时=1000) is False:
+                self.上下文.页面恢复失败 = True
+                self.上下文.置脚本状态("英雄入口点击被安全层拒绝，停止英雄升级扫描")
+                return False
+            self.上下文.脚本延时(350)
         try:
             英雄殿堂已打开 = self._英雄殿堂已打开()
         except Exception as 异常:
             英雄殿堂已打开 = False
             self.上下文.置脚本状态(f"英雄殿堂打开状态识别失败：{异常}")
         if not 英雄殿堂已打开:
-            # 新版“建造”入口是菜单开关。未识别到英雄面板时再次点同一
-            # 入口会把菜单关掉（旧顶栏英雄图标时期的重试逻辑不再适用）；
-            # 不重试、不拖动地图，等待后续新版 Build 标签页适配。
+            # 若点击护栏明确识别当前为“建造菜单展开”但 OCR 漏字，先安全关闭抽屉
+            # 防止把建造菜单留在画面上卡进安全待命；无法确认页面时仍按红线置恢复失败。
+            更新页 = str(
+                getattr(getattr(self.上下文, "_最近点击页面结果", None), "页面", "") or ""
+            )
+            if 更新页 == "建造菜单展开":
+                self.关闭建筑页面()
+                self.安全跳过 = True
+                self.上下文.置脚本状态("建造菜单已打开但未识别英雄文本，已安全收起并跳过")
+                return False
             self.上下文.置脚本状态(
                 "建造菜单已打开但未确认英雄列表；禁止重复点击开关或在主世界拖动"
             )
@@ -395,11 +457,18 @@ class 寻找建筑(夜世界基础任务):
             )
             return False
         self.建筑列表 = 英雄列表
-        for 轮次 in range(10):
+        上轮文本: tuple[str, ...] = ()
+        连续无变化 = 0
+        for 轮次 in range(8):
             self.上下文.脚本延时(700)
-            ocr结果 = self.执行OCR识别(锚定(self.英雄列表OCR区域))
+            ocr结果 = self._识别建造面板OCR(锚定(self.英雄列表OCR区域))
             可见名称 = []
-            for 项 in ocr结果:
+            当前文本 = tuple(
+                self._规范候选名称(str(项[1]))
+                for 项 in (ocr结果 or ())
+                if isinstance(项, (list, tuple)) and len(项) > 1 and any('\u4e00' <= c <= '\u9fff' for c in str(项[1]))
+            )
+            for 项 in ocr结果 or ():
                 if isinstance(项, (list, tuple)) and len(项) > 1:
                     文本 = str(项[1])
                     if any(
@@ -413,16 +482,18 @@ class 寻找建筑(夜世界基础任务):
             if self._尝试选中指定英雄(ocr结果, 英雄列表):
                 self.上下文.脚本延时(1000)
                 return True
-            if 轮次 == 0:
-                # 国际服会记住上次英雄列表滚动位置，但大多数情况下目标
-                # 已经在首次画面中。先做一次 OCR 再回顶部，避免 MuMu 的
-                # 多次 display 专属滑动和前台护栏把任务卡在“识别中”。
-                if self._重置英雄殿堂滚动位置() is False:
-                    return False
-                continue
-            self._滑动英雄殿堂()
+            if 当前文本 and 当前文本 == 上轮文本:
+                连续无变化 += 1
+                if 连续无变化 >= 2:
+                    break
+            else:
+                连续无变化 = 0
+            上轮文本 = 当前文本
+            if self._滑动英雄殿堂() is False:
+                break
 
         self._关闭英雄殿堂()
+        self.安全跳过 = True
         self.上下文.置脚本状态(
             f"未找到可升级英雄: {', '.join(英雄列表)}"
         )
@@ -481,20 +552,27 @@ class 寻找建筑(夜世界基础任务):
         return True
 
     def _英雄殿堂已打开(self) -> bool:
-        """仅用英雄殿堂标题/英雄卡片确认页面，避免主世界误判。"""
+        """确认“建筑和英雄”或英雄殿堂列表已打开（兼容新版右侧抽屉 OCR 误读）。"""
+        当前页 = str(
+            getattr(getattr(self.上下文, "_最近点击页面结果", None), "页面", "") or ""
+        )
         try:
-            ocr结果 = self.执行OCR识别(锚定(self.英雄列表OCR区域))
+            ocr结果 = self._识别建造面板OCR(锚定(self.英雄列表OCR区域))
         except Exception:
-            return False
+            return 当前页 == "建造菜单展开"
         文本 = "".join(
-            str(项[1]) for 项 in ocr结果
+            str(项[1]) for 项 in ocr结果 or ()
             if isinstance(项, (list, tuple)) and len(项) > 1
         )
         规范文本 = self._规范英雄文本(文本)
-        if "英雄殿堂" in 规范文本:
+        if any(词 in 规范文本 for 词 in (
+            "英雄殿堂", "建议升级", "其他升级", "建筑和英雄", "建造和英雄", "建明和英", "建纳和英",
+        )):
+            return True
+        if 当前页 == "建造菜单展开" and 规范文本:
             return True
         可见英雄 = any(
-            名称 in 规范文本 for 名称 in self.英雄名称集合
+            self._英雄文本匹配(名称, 规范文本) for 名称 in self.英雄名称集合
         )
         return 可见英雄 and any(锚点 in 规范文本 for 锚点 in (
             "升级中", "可使用", "建筑和英雄", "建造和英雄", "建筑升级", "建造升级"
@@ -544,30 +622,15 @@ class 寻找建筑(夜世界基础任务):
         return 左上x, 左上y, 右下x, 右下y
 
     def _滑动英雄殿堂(self):
-        """只在英雄弹窗内部做短距离滑动，不触碰主世界地图。"""
-        鼠标 = self.上下文.鼠标
-        保活 = getattr(self.上下文, "保活心跳", None)
-        鼠标.移动到(700, 420)
-        鼠标.左键按下()
-        for 步 in range(40):
-            if callable(保活):
-                保活(f"滑动英雄殿堂({步 + 1}/40)")
-            鼠标.移动相对位置(0, -7)
-            self.上下文.脚本延时(5)
-        鼠标.左键抬起()
-        self.上下文.脚本延时(900)
+        """在新版右侧“建筑和英雄”抽屉内向下滚动列表（走安全单次滑动，不被建造菜单护栏拦截）。"""
+        if self._执行新版建造面板滑动((700, 440), (700, 140)) is False:
+            return False
+        self.上下文.脚本延时(700)
+        return True
 
     def _关闭英雄殿堂(self):
-        # 新版右侧面板覆盖建造入口及其旧坐标；在外侧海面安全收起，
-        # 不能再追加一次落入建筑卡片区域的“清浮层”点击。
-        if self.上下文.点击(
-            *锚定(建造面板外侧安全点), 延时=700, 是否精确点击=True
-        ) is False:
-            self.上下文.页面恢复失败 = True
-            self.上下文.置脚本状态("英雄列表外侧安全收起点击被拒绝，停止后续操作")
-            return False
-        self.上下文.脚本延时(350)
-        return True
+        """统一走关闭建筑页面（建造菜单展开态点右上角关闭X，否则点外侧安全点）。"""
+        return self.关闭建筑页面()
 
 
 
@@ -592,7 +655,9 @@ class 寻找建筑(夜世界基础任务):
             f"开始寻找建筑: {', '.join(self.建筑列表)}",
             扫描监控超时秒,
         )
-        if not self.打开建筑页面():
+        # 新版“建筑和英雄”抽屉打开默认就在顶部（建议升级 + 其他升级），
+        # 从顶部开始逐屏向下扫描，避免先滑一次又反向滑回顶部死循环 120 秒。
+        if not self.打开建筑页面(划到底部=False):
             return False
         self.开始时间 = time.time()
         上次心跳时间 = time.monotonic()
@@ -640,12 +705,14 @@ class 寻找建筑(夜世界基础任务):
                     "建筑扫描延时结束时收到停止请求，禁止继续读取当前页面"
                 )
                 return False
-            ocr结果 = self.执行OCR识别(锚定(self.建造面板OCR区域))
+            ocr结果 = self._识别建造面板OCR(锚定(self.建造面板OCR区域))
 
+            # 用去数字的中文文本做翻页到底判断，避免倒计时/数值 OCR 轻微抖动导致无法退出
             当前OCR文本 = tuple(
-                str(项[1] or "").replace(" ", "").replace("\n", "")
+                self._规范候选名称(str(项[1] or ""))
                 for 项 in ocr结果 or []
                 if isinstance(项, (list, tuple)) and len(项) > 1
+                and any('\u4e00' <= c <= '\u9fff' for c in str(项[1] or ""))
             )
 
             建筑列表 = []
@@ -802,7 +869,7 @@ class 寻找建筑(夜世界基础任务):
             词 in 文本
             for 词 in ("可使用", "可用", "其他升级", "其他升級", "建造升级", "建造升級")
         )
-        新版标题 = any(词 in 文本 for 词 in ("建筑和英雄", "建造和英雄", "建築和英雄"))
+        新版标题 = any(词 in 文本 for 词 in ("建筑和英雄", "建造和英雄", "建築和英雄", "建明和英", "建纳和英"))
         if (any(建议区标题) and 列表锚点) or (新版标题 and 列表锚点):
             return True
         # 只有在同时出现“升级中”和面板里的“可使用”时才接受
@@ -858,10 +925,10 @@ class 寻找建筑(夜世界基础任务):
         return True
 
     def 滑动屏幕(self, 随机半径: int):
-        """只在新版右侧建筑/英雄面板内滑动，继续查找被遮住的项目。"""
+        """在新版右侧建筑/英雄面板内向下滚动列表（手指上滑 440→140），继续查找下方建筑。"""
         偏移 = max(-5, min(5, int(随机半径 or 0)))
-        起点 = (700 + 偏移, 140 + 偏移)
-        终点 = (700 + 偏移, 440 + 偏移)
+        起点 = (700 + 偏移, 440 + 偏移)
+        终点 = (700 + 偏移, 140 + 偏移)
         if not self._执行新版建造面板滑动(起点, 终点):
             return False
         self.上下文.脚本延时(random.randint(1000, 1500))
@@ -938,24 +1005,35 @@ class 寻找建筑(夜世界基础任务):
         finally:
             鼠标.左键抬起()
 
-    @staticmethod
-    def _提取升级倒计时文本(文本: str) -> str:
-        """识别建造面板中“正在升级中”条目的倒计时（如 2天、4天12、天12时、12小时、30分钟）。"""
-        串 = re.sub(r"\s+", "", str(文本 or ""))
-        if not 串:
-            return ""
-        匹配 = re.search(
-            r"(?:\d+(?:天|日|小时|小時|时|時|分钟|分鐘)\d*|天\d+[时時]?|\d+d\d*h?|\d+h\d*m?)",
-            串,
-            re.IGNORECASE,
-        )
-        return 匹配.group(0) if 匹配 else ""
+    def _行背景为绿色升级进度条(self, x1: int, y1: int, x2: int, y2: int) -> bool:
+        """检测新版“建筑和英雄”顶部正在升级项目的亮绿色进度条（与下方棕色可升级卡片区分）。"""
+        op = getattr(self.上下文, "op", None)
+        取图 = getattr(op, "获取屏幕图像cv", None)
+        if not callable(取图):
+            return False
+        try:
+            左 = max(585, int(x1) - 10)
+            右 = min(795, max(int(x2) + 40, 左 + 80))
+            上 = max(38, int(y1) - 4)
+            下 = min(525, int(y2) + 6)
+            if 右 <= 左 or 下 <= 上:
+                return False
+            图 = 取图(左, 上, 右, 下)
+            if 图 is None or not hasattr(图, "shape") or 图.size == 0:
+                return False
+            hsv = cv2.cvtColor(图, cv2.COLOR_BGR2HSV)
+            绿掩码 = (
+                (hsv[:, :, 0] >= 35)
+                & (hsv[:, :, 0] <= 85)
+                & (hsv[:, :, 1] >= 90)
+                & (hsv[:, :, 2] >= 100)
+            )
+            return float(np.mean(绿掩码)) >= 0.22
+        except Exception:
+            return False
 
     def _判定候选是否已在升级中(self, ocr结果, 候选框, 候选文本: str) -> str:
-        """若候选项位于“升级中”分区或同行带倒计时，返回原因文本，避免误点正在升级中的建筑。"""
-        自身倒计时 = self._提取升级倒计时文本(候选文本)
-        if 自身倒计时:
-            return f"条目含倒计时 {自身倒计时}"
+        """只过滤顶部绿色“升级中”进度条条目；下方“建议升级/其他升级”棕色卡片的建造时长(如 2天/3天6小时)是正常可升级项，绝不误跳。"""
         try:
             cx1, cy1, cx2, cy2 = self.解析坐标(候选框)
         except Exception:
@@ -971,25 +1049,35 @@ class 寻找建筑(夜世界基础任务):
             if not 文本:
                 continue
             try:
-                ix1, iy1, ix2, iy2 = self.解析坐标(项[0])
+                _, iy1, _, iy2 = self.解析坐标(项[0])
             except Exception:
                 continue
             中心y = (iy1 + iy2) / 2.0
             规范 = self._规范候选名称(文本)
             if 规范 in {"升级中", "正在升级", "升级列表"}:
                 升级中y = 中心y if 升级中y is None else min(升级中y, 中心y)
-            elif any(标 in 规范 for 标 in ("建议升级", "其他升级", "可使用", "可用")):
+            elif any(标 in 规范 for 标 in ("建议升级", "建设升级", "其他升级", "可使用", "可用")):
                 if 升级中y is None or 中心y > 升级中y:
                     可用区y = 中心y if 可用区y is None else min(可用区y, 中心y)
-            # 同一水平行（±22px）出现倒计时，说明该建筑正在占用工人升级
-            if abs(中心y - 候选中心y) <= 22 and ix1 >= cx1 - 15:
-                行倒计时 = self._提取升级倒计时文本(文本)
-                if 行倒计时:
-                    return f"同行倒计时 {行倒计时}"
 
+        # 新版右侧抽屉顶部“建议升级/其他升级”之上的位置就是正在升级中的绿色进度条
+        if 可用区y is not None and 候选中心y < 可用区y - 4:
+            return "位于“建议升级”之上的升级中区域"
         if 升级中y is not None and 可用区y is not None and 升级中y < 候选中心y < 可用区y:
             return "位于“升级中”分区"
+        if self._行背景为绿色升级进度条(cx1, cy1, cx2, cy2):
+            return "绿色升级进度条"
         return ""
+
+    @classmethod
+    def _建筑候选命中(cls, 规范目标名: str, 原目标名: str, OCR规范名: str) -> bool:
+        if 规范目标名 in OCR规范名:
+            return True
+        for 别名 in cls.建筑名称别名.get(原目标名, ()):
+            规范别名 = cls._规范候选名称(别名)
+            if 规范别名 and 规范别名 in OCR规范名:
+                return True
+        return False
 
     # ---------------------- OCR处理 ----------------------
     def 尝试选中指定建筑(self, ocr结果) -> bool:
@@ -1015,7 +1103,7 @@ class 寻找建筑(夜世界基础任务):
             命中目标 = next(
                 (
                     名称 for 名称, 规范名称 in 规范目标
-                    if 规范名称 in OCR名称
+                    if self._建筑候选命中(规范名称, 名称, OCR名称)
                 ),
                 None,
             )

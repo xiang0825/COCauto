@@ -209,8 +209,8 @@ class 主窗口(QMainWindow):
         self.托管按钮 = QPushButton("未托管(大号)")
         self.托管按钮.setObjectName("托管芯片")
         self.托管按钮.setCursor(Qt.PointingHandCursor)
-        self.托管按钮.setToolTip("查看或切换 24 小时账号托管模式")
-        self.托管按钮.clicked.connect(lambda: self.打开高级设置("adv_hosting"))
+        self.托管按钮.setToolTip("查看或切换 24 小时账号托管任务")
+        self.托管按钮.clicked.connect(self._定位账号托管任务)
         布局.addWidget(self.托管按钮, 0, Qt.AlignVCenter)
         self._上次托管徽章状态 = None
         self.主按钮 = QPushButton("开始")
@@ -402,6 +402,13 @@ class 主窗口(QMainWindow):
             return
         self.打开高级设置("connection" if 名称 == "模拟器连接" else 名称)
 
+    def _定位账号托管任务(self):
+        """点击顶栏托管徽章直接选中主界面任务列表中的「账号托管」项。"""
+        计划控件 = getattr(getattr(self, "运行页", None), "计划", None)
+        if 计划控件 is not None and 计划控件.选择任务("hosting"):
+            return
+        self.打开高级设置("adv_hosting")
+
     def 打开高级设置(self, 页键: str | None = None):
         from 界面.高级设置 import 高级设置窗口
 
@@ -588,7 +595,9 @@ class 主窗口(QMainWindow):
             except Exception:
                 设置 = None
         模式 = getattr(设置, "账号模式", "大号") if 设置 is not None else "大号"
-        托管开 = 模式 == "新手号"
+        from 数据库.任务数据库 import 任务计划是否启用
+
+        托管开 = (模式 == "新手号") or (设置 is not None and 任务计划是否启用(设置, "account_hosting"))
         运行中 = 运行状态 == 状态运行中
         键 = (托管开, 运行中)
         if 键 == self._上次托管徽章状态:

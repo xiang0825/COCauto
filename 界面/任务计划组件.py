@@ -253,6 +253,21 @@ class 任务计划组件:
     def _任务勾选变化(self, 项: QListWidgetItem):
         if self._载入中:
             return
+        组键 = 项.data(_键角色)
+        勾选 = 项.checkState() == Qt.Checked
+        # 单子任务组“账号托管”：左侧勾选直接一键开启/关闭托管，无需再去右侧二次点开关
+        if 组键 == "hosting" and self._设置 is not None:
+            计划.设置任务开关(self._设置, "account_hosting", 勾选)
+            开关 = self.子开关.get("account_hosting")
+            if 开关 is not None and 开关.isChecked() != 勾选:
+                self._载入中 = True
+                try:
+                    开关.setChecked(勾选)
+                    表单 = self.子表单.get("account_hosting")
+                    if 表单 is not None:
+                        表单.setVisible(勾选 and 表单.页 is not None and bool(表单.页.字段))
+                finally:
+                    self._载入中 = False
         self._安排保存("任务开关已修改")
 
     def _右键菜单(self, 位置):
@@ -374,6 +389,11 @@ class 任务计划组件:
         if 组顺序:
             设置.任务计划顺序 = 按组展开顺序(组顺序)
         设置.已停用任务组 = 停用
+        if "hosting" in 停用:
+            设置.是否开启账号托管 = False
+            设置.账号模式 = "大号"
+        elif bool(getattr(设置, "是否开启账号托管", False)):
+            设置.账号模式 = "新手号"
 
     def 保存(self) -> bool:
         self.保存计时.stop()

@@ -1677,7 +1677,7 @@ class 自动化机器人:
 
     _主世界任务键集合 = frozenset({
         "event", "main_resource", "wall", "building", "hero", "pet", "research",
-        "keep_busy", "capital_donate", "capital_raid",
+        "account_hosting", "keep_busy", "capital_donate", "capital_raid",
     })
     夜世界单轮最大连续进攻场次 = 15
     夜世界单轮最大持续秒 = 45 * 60.0
@@ -2629,12 +2629,18 @@ class 自动化机器人:
         防止以后新增任务时把条件分支继续堆进主循环。
         """
         if 任务键 in {
-            "event", "main_resource", "wall", "building", "hero", "pet", "research",
+            "account_hosting", "event", "main_resource", "wall", "building", "hero", "pet", "research",
             "keep_busy", "capital_donate", "capital_raid",
         }:
             上下文._待命恢复世界 = "主世界"
 
-        if 任务键 == "event":
+        if 任务键 == "account_hosting":
+            上下文.置脚本状态("按任务计划执行：24小时账号托管（清障→收菜与日常→工人升级→研究所计时）")
+            结果 = self._执行托管前置内政(
+                上下文, 检测登录, int(getattr(上下文, "_当前任务轮次", 1) or 1)
+            )
+            return bool(结果), False
+        elif 任务键 == "event":
             结果 = self._执行部落竞赛计划(上下文)
         elif 任务键 == "main_resource":
             结果 = self._执行主世界刷资源计划(上下文, 检测登录)
@@ -5053,7 +5059,8 @@ class 自动化机器人:
                     上下文._任务计划等待原因 = "常规轮询"
 
                     # 24h 托管模式每轮先按顺序执行：清理障碍物 → 收金矿/免费日常 → 工人升级 → 研究所升级与计时
-                    if 托管模式本轮 and not self.停止事件.is_set():
+                    # 若任务计划中已包含 account_hosting 任务项，则由任务计划按用户排序直接执行，避免同轮重复跑两次。
+                    if 托管模式本轮 and "account_hosting" not in 任务顺序 and not self.停止事件.is_set():
                         前置结果 = self._执行托管前置内政(上下文, 检测登录, 任务轮次)
                         if not 前置结果 and not self.停止事件.is_set():
                             上下文.页面恢复失败 = True

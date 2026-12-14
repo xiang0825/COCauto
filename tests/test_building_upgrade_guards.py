@@ -223,7 +223,7 @@ class 建筑升级边界测试(unittest.TestCase):
 
         任务.滑动屏幕(0)
 
-        鼠标.移动到.assert_called_once_with(700, 140)
+        鼠标.移动到.assert_called_once_with(700, 440)
 
     def test_MuMu建筑面板滑动使用单次设备级手势(self):
         设备 = SimpleNamespace(滑动=Mock(return_value=True))
@@ -250,7 +250,7 @@ class 建筑升级边界测试(unittest.TestCase):
 
         任务.滑动屏幕(0)
 
-        设备.滑动.assert_called_once_with((700, 140), (700, 440), 时长毫秒=900)
+        设备.滑动.assert_called_once_with((700, 440), (700, 140), 时长毫秒=900)
 
     def test_升级中标题不让建筑列表首轮扫描提前退出(self):
         任务 = 寻找建筑.__new__(寻找建筑)

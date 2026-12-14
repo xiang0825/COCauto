@@ -697,6 +697,7 @@ class 任务计划测试(unittest.TestCase):
         机器人._执行夜世界星星计划 = Mock(return_value=True)
         机器人._执行主世界星级奖励计划 = Mock(return_value=True)
         机器人._执行主世界面板日常计划 = Mock(return_value=True)
+        机器人._执行托管前置内政 = Mock(return_value=True)
         上下文 = SimpleNamespace(
             _资源计划已打满=False,
             置脚本状态=Mock(),
@@ -749,6 +750,7 @@ class 任务计划测试(unittest.TestCase):
 
     def test_注册表每个任务都有可导入的实际执行入口(self):
         入口 = {
+            "account_hosting": ("任务流程.日常.保持不闲", "保持不闲任务"),
             "event": ("任务流程.活动.部落竞赛", "部落竞赛任务"),
             "main_resource": ("任务流程.主世界打鱼", "主世界打鱼任务"),
             "night_resource": ("任务流程.夜世界.夜世界打鱼", "夜世界打鱼任务"),
