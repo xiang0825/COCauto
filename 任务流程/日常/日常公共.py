@@ -147,6 +147,10 @@ def 冷却剩余秒(记录: dict, 现在: float | None = None) -> float:
 # 只清 下次检查时间 与旧的托管任务退避，完整保留每日统计/探索学习/升级记录。
 默认重开刷新冷却键: tuple[str, ...] = (
     "clear_obstacles",
+    "night_clear_obstacles",
+    "night_develop_upgrade",
+    "night_lab_research",
+    "night_clock_tower",
     "keep_busy",
     "treasury",
     "season_pass_free",

@@ -596,6 +596,151 @@ class Uma风格ADB强化测试(unittest.TestCase):
             self.assertEqual(环境["TMPDIR"], "/tmp")
             self.assertEqual(环境["ANDROID_ADB_SERVER_PORT"], str(ADB设备操作类.ADB服务器端口))
 
+    def test_夜世界发育任务可实例化且建筑大师升级与星空实验室研究均可安全提交(self):
+        import threading
+        from 数据库.任务数据库 import 任务数据库
+        from 任务流程.夜世界.夜世界发育 import 夜世界发育任务, 解析建造菜单优先目标
+        from 模块 import 账号模式
+
+        with tempfile.TemporaryDirectory() as 临时目录:
+            库 = 任务数据库(str(Path(临时目录) / "night_dev.db"))
+            点击记录: list[tuple[int, int]] = []
+            日志: list[str] = []
+
+            # 1) 验证“建议升级”之上的正在升级中条目会被跳过，且兜底可选安全建筑
+            菜单ocr = [
+                ([[610, 60], [720, 60], [720, 82], [610, 82]], "宝石矿井"),
+                ([[610, 105], [700, 105], [700, 125], [610, 125]], "建议升级"),
+                ([[610, 150], [700, 150], [700, 175], [610, 175]], "城墙 x 18"),
+                ([[610, 210], [720, 210], [720, 235], [610, 235]], "熔岩火炮"),
+            ]
+            # 宝石矿井在建议升级上方（升级中）不应被选中，兜底应命中 熔岩火炮
+            命中 = 解析建造菜单优先目标(菜单ocr, ["宝石矿井"], 允许兜底=True)
+            self.assertIsNotNone(命中)
+            self.assertEqual(命中[0], "熔岩火炮")
+
+            # 2) 验证直接实例化不会再抛抽象类 TypeError，且建筑大师 + 星空实验室都走绿色直接确认弹窗提交
+            确认图 = np.zeros((600, 800, 3), dtype=np.uint8)
+            # 亮绿按钮 (BGR 40, 215, 65 -> H≈63, S≈207, V≈215) 放在 (495..625, 480..555)
+            确认图[480:555, 495:625] = (40, 215, 65)
+            # 蓝色建筑之锤按钮 (BGR 220, 110, 30 -> H≈108) 放在 (230..360, 480..555)
+            确认图[480:555, 230:360] = (220, 110, 30)
+
+            确认ocr = [
+                ([[280, 30], [520, 30], [520, 65], [280, 65]], "将飞龙宝宝升至12级？"),
+                ([[265, 492], [325, 492], [325, 514], [265, 514]], "建筑之锤"),
+                ([[535, 492], [585, 492], [585, 514], [535, 514]], "确认"),
+                ([[525, 520], [595, 520], [595, 542], [525, 542]], "1500000"),
+            ]
+            弹窗步数 = {"n": 0}
+
+            def 假执行OCR(区域):
+                if 区域 == (0, 0, 800, 600):
+                    弹窗步数["n"] += 1
+                    # 奇数次识别到确认弹窗，偶数次确认已关闭
+                    return 确认ocr if 弹窗步数["n"] % 2 == 1 else []
+                return [([[720, 550], [770, 550], [770, 580], [720, 580]], "1/1")]
+
+            上下文 = SimpleNamespace(
+                数据库=库,
+                账号模式=账号模式.新手号,
+                停止事件=threading.Event(),
+                op=SimpleNamespace(获取屏幕图像cv=lambda *_a, **_kw: 确认图),
+                置脚本状态=lambda 文, *_a, **_kw: 日志.append(str(文)),
+                脚本延时=lambda *_a, **_kw: None,
+                点击=lambda x, y, *_a, **_kw: (点击记录.append((int(x), int(y))), True)[1],
+                点击已确认安全按钮=lambda x, y, *_a, **_kw: (点击记录.append((int(x), int(y))), True)[1],
+                识别点击画面=lambda **_kw: SimpleNamespace(页面="夜世界主页", 世界="夜世界", 依据="夜世界主页"),
+            )
+            任务 = 夜世界发育任务(上下文)
+            任务.执行OCR识别 = 假执行OCR
+            任务._公共_关闭建造菜单 = Mock(return_value=True)
+            任务._公共_快速滑动建造菜单 = Mock()
+
+            # 2a) 星空实验室研究：打开「军队升级」标签并点击绿确认提交 飞龙宝宝
+            军队ocr = [
+                ([[610, 100], [700, 100], [700, 120], [610, 120]], "建议升级"),
+                ([[610, 160], [720, 160], [720, 185], [610, 185]], "飞龙宝宝"),
+            ]
+            任务._公共_打开建造菜单并切换标签 = Mock(return_value=(True, 军队ocr))
+            with patch("任务流程.夜世界.夜世界发育._截图", return_value=确认图):
+                self.assertTrue(任务.执行夜世界研究(强制=True))
+            # 确认点了绿色确认按钮 (560, 523)，绝未点左侧蓝色建筑之锤 (295, 503)
+            self.assertTrue(any(520 <= x <= 600 and 500 <= y <= 545 for x, y in 点击记录))
+            self.assertFalse(any(230 <= x <= 360 and 480 <= y <= 555 for x, y in 点击记录))
+
+            # 2b) 星空实验室 0/1 忙碌时安全关闭不点击
+            点击记录.clear()
+            任务._查询星空实验室状态 = Mock(return_value=(0, 1))
+            self.assertFalse(任务.执行夜世界研究(强制=True))
+            self.assertEqual(点击记录, [])
+
+            # 2c) 建筑大师 1/2 空闲时升级建筑
+            任务._查询建筑大师状态 = Mock(side_effect=[(1, 2), (0, 2)])
+            任务._公共_打开建造菜单并切换标签 = Mock(return_value=(True, 菜单ocr))
+            with patch("任务流程.夜世界.夜世界发育._截图", return_value=确认图):
+                self.assertTrue(任务.执行夜世界升级(强制=True))
+            self.assertTrue(any(520 <= x <= 600 and 500 <= y <= 545 for x, y in 点击记录))
+
+    def test_清理障碍物草地不误报宝石_首个弹窗跳过继续且支持夜世界清理(self):
+        import threading
+        from 数据库.任务数据库 import 任务数据库
+        from 任务流程.日常 import 日常公共, 清理障碍物
+
+        # 1) 主世界亮绿草地 (BGR 75, 185, 115 -> H≈43) 绝不误触发宝石绿拦截
+        草地图 = np.full((600, 800, 3), (75, 185, 115), dtype=np.uint8)
+        self.assertFalse(清理障碍物._按钮区含宝石绿(草地图, (400, 505)))
+        # 超级部队强化小屋 (301, 164) 与铸造工坊 (385, 80) 已在主世界排除区内
+        self.assertTrue(清理障碍物._在排除区内(301, 164))
+        self.assertTrue(清理障碍物._在排除区内(385, 80))
+        # 夜世界新增障碍物白名单与保护黑名单
+        self.assertTrue(清理障碍物.判断障碍物名称("高草")[0])
+        self.assertTrue(清理障碍物.判断障碍物名称("小树林")[0])
+        self.assertFalse(清理障碍物.判断障碍物名称("古老的野蛮人雕像")[0])
+        self.assertFalse(清理障碍物.判断障碍物名称("巨石")[0])
+
+        with tempfile.TemporaryDirectory() as 临时目录:
+            库 = 任务数据库(str(Path(临时目录) / "obs_rc219.db"))
+            点击记录: list[tuple[int, int]] = []
+            上下文 = SimpleNamespace(
+                数据库=库,
+                停止事件=threading.Event(),
+                点击已确认安全按钮=lambda x, y, *_a, **_kw: 点击记录.append((int(x), int(y))),
+                脚本延时=lambda *_a, **_kw: None,
+                置脚本状态=lambda *_a, **_kw: None,
+                查找外围地形空白点=lambda _图: (700, 260),
+            )
+            # 2) 主世界第 1 个候选点触发弹窗，关回主页后继续清理第 2 个候选点（灌木丛）
+            主页状态序列 = iter([True, False, True, True, True])
+            with patch("任务流程.日常.清理障碍物._截图", return_value=草地图), \
+                 patch("任务流程.日常.清理障碍物._是主世界主页", side_effect=lambda *_a, **_kw: next(主页状态序列)), \
+                 patch("任务流程.日常.清理障碍物.关到主页", return_value=True) as 关主页, \
+                 patch("任务流程.日常.清理障碍物.查找障碍物候选点", return_value=[(450, 140), (602, 411)]), \
+                 patch("任务流程.日常.清理障碍物._读文字", return_value=[("灌木丛", (400, 410)), ("移除", (412, 508)), ("500", (412, 482))]):
+                self.assertTrue(清理障碍物.清理障碍物(上下文))
+            关主页.assert_called_once()
+            self.assertIn((602, 411), 点击记录)
+            self.assertIn((412, 508), 点击记录)
+            self.assertEqual(日常公共.今日记录(库, 清理障碍物.任务键)["已清理"], 1)
+
+            # 3) 夜世界清理：清理高草成功，且所有夜世界冷却键随重开自动刷新
+            点击记录.clear()
+            with patch("任务流程.日常.清理障碍物._截图", return_value=草地图), \
+                 patch("任务流程.日常.清理障碍物._是夜世界主页", return_value=True), \
+                 patch("任务流程.日常.清理障碍物._检查夜世界建筑大师空闲", return_value=True), \
+                 patch("任务流程.日常.清理障碍物.查找夜世界障碍物候选点", return_value=[(600, 210)]), \
+                 patch("任务流程.日常.清理障碍物._读文字", return_value=[("高草", (400, 410)), ("移除", (415, 508)), ("1000", (415, 482))]):
+                self.assertTrue(清理障碍物.清理夜世界障碍物(上下文))
+            self.assertIn((600, 210), 点击记录)
+            self.assertIn((415, 508), 点击记录)
+            self.assertEqual(日常公共.今日记录(库, 清理障碍物.夜世界任务键)["已清理"], 1)
+
+            未来 = time.time() + 3600
+            for 键 in ("night_clear_obstacles", "night_develop_upgrade", "night_lab_research", "night_clock_tower"):
+                日常公共.写入任务记录(库, 键, {"下次检查时间": 未来})
+            已刷新 = set(日常公共.刷新会话冷却(库))
+            self.assertTrue({"night_clear_obstacles", "night_develop_upgrade", "night_lab_research", "night_clock_tower"}.issubset(已刷新))
+
 
 if __name__ == "__main__":
     unittest.main()
