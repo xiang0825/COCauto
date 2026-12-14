@@ -2151,6 +2151,27 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
                     f"当前胜率：{统计['胜率'] if 统计['胜率'] is not None else '待识别'}%；"
                     f"英雄技能：{统计['最近英雄技能状态'] or '无英雄'}；{诊断}"
                 )
+            if getattr(getattr(上下文, "设置", None), "是否自适应调整配兵", False) and 星数 is not None and 摧毁率 is not None:
+                try:
+                    from 模块.学习 import 配兵探索
+
+                    当前阵容名 = (
+                        getattr(上下文, "_夜世界当前配兵阵容", "")
+                        if 是否夜世界
+                        else (getattr(上下文, "_主世界当前配兵阵容", "") or getattr(上下文.设置, "阵容预设", ""))
+                    )
+                    if 当前阵容名 and 当前阵容名 != "自定义勾选":
+                        探索态 = 配兵探索.读取探索状态(上下文.数据库)
+                        配兵探索.记录阵容战果(
+                            探索态,
+                            规范世界,
+                            str(当前阵容名),
+                            星数=int(星数),
+                            摧毁率=float(摧毁率),
+                        )
+                        配兵探索.保存探索状态(上下文.数据库, 探索态)
+                except Exception:
+                    pass
             return bool(
                 结果 in {"胜利", "失败"}
                 and 星数 is not None

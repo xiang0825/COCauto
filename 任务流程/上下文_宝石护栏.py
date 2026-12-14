@@ -18,6 +18,135 @@ from 工具包.商店安全词 import (
 
 
 class 宝石护栏Mixin:
+    def _画面含付费或充值风险(self, 屏幕图像) -> str | None:
+        """用 OCR 检查当前画面是否含充值、真钱价格或宝石不足购买提示。"""
+        if 屏幕图像 is None:
+            return None
+        获取OCR = getattr(self, "获取OCR引擎", None)
+        if not callable(获取OCR):
+            return None
+        try:
+            返回 = 获取OCR()(屏幕图像)
+            结果 = 返回[0] if isinstance(返回, tuple) else 返回
+            文本们 = [
+                str(项[1]) for 项 in (结果 or [])
+                if isinstance(项, (list, tuple)) and len(项) > 1
+            ]
+        except Exception:
+            return None
+        宝石购买 = 识别宝石购买页面(文本们)
+        if 宝石购买:
+            return f"宝石购买/充值页（{宝石购买}）"
+        for 文 in 文本们:
+            命中 = 匹配商店付费危险词(文)
+            if 命中 and not 是否右侧常驻商店HUD项(文):
+                return f"付费危险词（{命中}）"
+        return None
+
+    def 点击工人操作按钮(self, x: int, y: int, *, 用途: str, 延时: int = 150) -> bool:
+        """受账号模式保护的工人/英雄升级按钮点击：大号模式一律拒绝。"""
+        from 模块 import 账号模式 as _账号模式
+
+        模式 = getattr(self, "账号模式", _账号模式.大号)
+        if not _账号模式.可以派工人(模式):
+            self.置脚本状态(f"大号模式禁止执行工人操作（{用途}），已拒绝点击")
+            return False
+        if "王" in 用途 or "英雄" in 用途:
+            if not _账号模式.可以升王(模式):
+                self.置脚本状态(f"大号模式禁止升级英雄（{用途}），已拒绝点击")
+                return False
+        op = getattr(self, "op", None)
+        截图 = op.获取屏幕图像cv(0, 0, 800, 600) if op is not None and callable(getattr(op, "获取屏幕图像cv", None)) else None
+        风险 = self._画面含付费或充值风险(截图)
+        if 风险:
+            self.置脚本状态(f"工人操作前检测到{风险}，拒绝点击（{用途}）")
+            return False
+        return bool(self.点击已确认安全按钮(x, y, 延时=延时))
+
+    def 点击宝石许可按钮(
+        self,
+        x: int,
+        y: int,
+        *,
+        用途: str,
+        预期花费: int,
+        读宝石余额,
+        延时: int = 150,
+    ) -> bool:
+        """A4 宝石使用许可护栏：仅新手号白名单用途可用，点前点后强制核对宝石余额。
+
+        - 大号模式、非白名单用途、非正整数花费：一律拒绝；
+        - 任何充值/真钱/宝石不足去购买页面：一律拒绝；
+        - 点前余额不足或读不到：一律拒绝；
+        - 点后核对扣费，若扣费超过预期或无法核对，立刻置页面恢复失败。
+        """
+        from 模块 import 账号模式 as _账号模式
+
+        模式 = getattr(self, "账号模式", _账号模式.大号)
+        if not _账号模式.可以花宝石(模式, 用途):
+            self.置脚本状态(f"账号模式={模式} 不允许宝石用途【{用途}】，已拒绝点击")
+            return False
+        if isinstance(预期花费, bool) or not isinstance(预期花费, int) or 预期花费 <= 0:
+            self.置脚本状态(f"宝石许可预期花费无效（{预期花费}），已拒绝点击")
+            return False
+        if not callable(读宝石余额):
+            self.置脚本状态("缺少宝石余额读取函数，拒绝执行宝石许可点击")
+            return False
+        op = getattr(self, "op", None)
+        截图 = op.获取屏幕图像cv(0, 0, 800, 600) if op is not None and callable(getattr(op, "获取屏幕图像cv", None)) else None
+        风险 = self._画面含付费或充值风险(截图)
+        if 风险:
+            self.置脚本状态(f"宝石许可点击前检测到{风险}，绝不花真钱，已拒绝点击")
+            return False
+        try:
+            点前余额 = 读宝石余额()
+        except Exception as 异常:
+            self.置脚本状态(f"读取点前宝石余额失败（{异常}），已拒绝点击")
+            return False
+        if isinstance(点前余额, bool) or not isinstance(点前余额, int) or 点前余额 < 预期花费:
+            self.置脚本状态(
+                f"宝石余额不足或不可读（当前={点前余额}，需要={预期花费}），拒绝点击【{用途}】"
+            )
+            return False
+
+        成功 = bool(self.点击已确认安全按钮(x, y, 延时=延时))
+        if not 成功:
+            return False
+        try:
+            点后余额 = 读宝石余额()
+        except Exception:
+            点后余额 = None
+        实际花费 = (
+            点前余额 - 点后余额
+            if isinstance(点后余额, int) and not isinstance(点后余额, bool)
+            else None
+        )
+        一致 = 实际花费 == 预期花费
+        记录列表 = getattr(self, "宝石花费记录", None)
+        if not isinstance(记录列表, list):
+            记录列表 = []
+            self.宝石花费记录 = 记录列表
+        记录列表.append({
+            "时间": time.time(),
+            "模式": 模式,
+            "用途": 用途,
+            "预期花费": 预期花费,
+            "点前余额": 点前余额,
+            "点后余额": 点后余额,
+            "实际花费": 实际花费,
+            "核对一致": 一致,
+        })
+        if 实际花费 is None or 实际花费 > 预期花费 or 实际花费 < 0:
+            self.页面恢复失败 = True
+            self.置脚本状态(
+                f"宝石花费核对异常（用途={用途}，预期={预期花费}，点前={点前余额}，点后={点后余额}），已停止后续操作"
+            )
+            return False
+        self.置脚本状态(
+            f"新手号宝石许可操作完成（{用途}）：余额 {点前余额}→{点后余额}（花费 {实际花费}/{预期花费}）"
+        )
+        return True
+
     def 检查宝石商店危险页面(self, 强制: bool = False) -> bool:
         """识别宝石/商店弹窗，ESC 退出后恢复任务，不允许点宝石。
 

@@ -803,6 +803,81 @@ class 检测游戏登录状态任务(基础任务):
             清除城墙选中标记(self.上下文, "登录/重连检测成功")
         return 结果
 
+    @staticmethod
+    def 识别每日登录奖励弹窗(OCR项们) -> tuple[bool, tuple[int, int] | None]:
+        """识别新手/回归号 7 天「每日奖励！/ 每天登录收集奖励！」弹窗与安全「领取」按钮。"""
+        from 工具包.商店安全词 import 匹配真钱价格
+
+        if not OCR项们:
+            return False, None
+        安全项: list[tuple[str, tuple[int, int]]] = []
+        for 项 in OCR项们:
+            if not isinstance(项, (list, tuple)) or len(项) < 2:
+                continue
+            框, 文 = 项[0], str(项[1] or "").strip()
+            if not 文:
+                continue
+            if isinstance(框, (list, tuple)) and len(框) >= 4 and isinstance(框[0], (list, tuple)):
+                cx = int(sum(float(p[0]) for p in 框) / len(框))
+                cy = int(sum(float(p[1]) for p in 框) / len(框))
+            elif isinstance(框, (list, tuple)) and len(框) == 2:
+                cx, cy = int(框[0]), int(框[1])
+            else:
+                continue
+            # 排除背景右侧常驻“商店”按钮文字，只检查中央弹窗区
+            if 100 <= cx <= 700 and 50 <= cy <= 530:
+                安全项.append((文, (cx, cy)))
+
+        全文本 = " ".join(文 for 文, _ in 安全项)
+        低文本 = 全文本.lower()
+        if any(危 in 低文本 for 危 in ("购买", "購買", "充值", "特惠", "礼包", "黃金令牌", "黄金令牌", "宝石", "寶石", "buy", "gem")):
+            return False, None
+        if 匹配真钱价格(全文本):
+            return False, None
+
+        有标题 = any(词 in 低文本 for 词 in ("每日奖励", "每日獎勵", "daily reward"))
+        有日历特征 = any(
+            词 in 低文本 for 词 in ("每天登录收集奖励", "每天登入", "第2天", "第3天", "第4天", "第5天", "第6天", "第7天")
+        )
+        if not (有标题 and 有日历特征):
+            return False, None
+
+        领取点 = next(
+            (
+                点 for 文, 点 in 安全项
+                if 文.strip().lower() in {"领取", "領取", "claim"}
+                and 150 <= 点[0] <= 660 and 140 <= 点[1] <= 490
+            ),
+            None,
+        )
+        return True, 领取点
+
+    def _处理每日登录奖励弹窗(self, 上下文, 屏幕图像) -> str:
+        """安全领取或关闭 7 天每日登录奖励弹窗，防止回归/新手号在回营后被卡入待命。"""
+        try:
+            获取OCR = getattr(上下文, "获取OCR引擎", None)
+            if not callable(获取OCR):
+                return "未命中"
+            返回 = 获取OCR()(屏幕图像)
+            结果 = 返回[0] if isinstance(返回, tuple) else 返回
+            命中, 领取点 = self.识别每日登录奖励弹窗(结果)
+            if not 命中:
+                return "未命中"
+            if 领取点 is not None:
+                上下文.置脚本状态(f"检测到 7 天每日登录奖励弹窗，安全点击领取：{领取点[0]},{领取点[1]}")
+                上下文.点击已确认安全按钮(领取点[0], 领取点[1], 延时=900)
+                return "已处理"
+            from 任务流程.日常.每日领取 import 找红叉
+
+            红叉 = 找红叉(屏幕图像)
+            if 红叉 is not None:
+                上下文.置脚本状态(f"检测到每日登录奖励弹窗（无待领项），安全关闭：{红叉[0]},{红叉[1]}")
+                上下文.点击已确认安全按钮(红叉[0], 红叉[1], 延时=900)
+                return "已处理"
+            return "未命中"
+        except Exception:
+            return "未命中"
+
     def _执行登录检测(self, 首次登录:bool=True, *, 仅恢复连接: bool = False) -> bool:
         """等待游戏进入时返回"""
         上下文 = self.上下文
@@ -999,6 +1074,11 @@ class 检测游戏登录状态任务(基础任务):
                     if 奖励结果 == "已处理":
                         开始检测时间 = time.monotonic()
                         检测轮次 = 0
+                    continue
+                日奖结果 = self._处理每日登录奖励弹窗(上下文, 屏幕图像)
+                if 日奖结果 == "已处理":
+                    开始检测时间 = time.monotonic()
+                    检测轮次 = 0
                     continue
             if 当前页面.页面 == "多按钮弹窗":
                 清理评分 = getattr(上下文, "清理官方评分弹窗", None)

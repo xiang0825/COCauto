@@ -47,21 +47,34 @@ def 比它差的把握(甲: list[int], 乙: list[int]) -> float:
     return 0.5 * (1 + math.erf((均乙 - 均甲) / math.sqrt(2 * (误甲 ** 2 + 误乙 ** 2))))
 
 
-def 停用的(杯数: dict[str, list[int]]) -> set[str]:
-    基准 = 杯数.get(现在的打法) or []
+def _解析基准名(候选们, 基准名: str | None) -> str:
+    if 基准名:
+        return 基准名
+    if isinstance(候选们, dict):
+        标了的 = [名 for 名, 项 in 候选们.items() if isinstance(项, dict) and 项.get("基准") is True]
+        if len(标了的) == 1:
+            return 标了的[0]
+    return 现在的打法
+
+
+def 停用的(杯数: dict[str, list[int]], 基准名: str = 现在的打法) -> set[str]:
+    基准 = 杯数.get(基准名) or []
     if len(基准) < 最少判断场数:
         return set()
     return {名 for 名, 杯们 in 杯数.items()
-            if 名 != 现在的打法 and len(杯们) >= 最少判断场数 and 比它差的把握(杯们, 基准) >= 停用把握}
+            if 名 != 基准名 and len(杯们) >= 最少判断场数 and 比它差的把握(杯们, 基准) >= 停用把握}
 
 
-def 选打法(候选们, 记录们, 阵容: str = "", 随机=random) -> tuple[str, float, str]:
+def 选打法(
+    候选们, 记录们, 阵容: str = "", 随机=random, 基准名: str | None = None
+) -> tuple[str, float, str]:
     """返回 (打法, 选中概率, 说明)。"""
+    基准 = _解析基准名(候选们, 基准名)
     杯数 = 各打法杯数(候选们, 记录们, 阵容)
-    停 = 停用的(杯数)
+    停 = 停用的(杯数, 基准)
     能用 = [名 for 名 in 杯数 if 名 not in 停]
     if len(能用) < 2:
-        名 = 能用[0] if 能用 else 现在的打法
+        名 = 能用[0] if 能用 else (基准 if 基准 in 杯数 else 现在的打法)
         return 名, 1.0, "只剩这一种可用"
     最少 = min(len(杯数[名]) for 名 in 能用)
     if 最少 < 先打场数:
@@ -77,10 +90,11 @@ def 选打法(候选们, 记录们, 阵容: str = "", 随机=random) -> tuple[st
     return 选中, 概率[选中], "好的多用：" + "、".join(f"{名} 平均 {参数[名][0]:.1f} 杯" for 名 in 能用)
 
 
-def 进度说明(候选们, 记录们, 阵容: str = "") -> str:
+def 进度说明(候选们, 记录们, 阵容: str = "", 基准名: str | None = None) -> str:
     """给学习页看的一句话。"""
+    基准 = _解析基准名(候选们, 基准名)
     杯数 = 各打法杯数(候选们, 记录们, 阵容)
-    停 = 停用的(杯数)
+    停 = 停用的(杯数, 基准)
     段 = [f"{名} {len(杯们)} 场" + (f"（平均 {sum(杯们) / len(杯们):.1f} 杯）" if 杯们 else "") + ("，已停用" if 名 in 停 else "")
          for 名, 杯们 in 杯数.items()]
     能用 = [杯们 for 名, 杯们 in 杯数.items() if 名 not in 停]

@@ -165,12 +165,13 @@ def _触发容量上限去重提示(目录: Path, 当前字节: int, 上限MB: f
 
 
 def 程序目录() -> Path:
-    """打包版在 Windows 为 EXE 所在目录、macOS .app 为用户数据目录；源码运行为仓库根目录。"""
-    if getattr(sys, "frozen", False):
-        if sys.platform == "darwin":
-            from 工具包.运行路径 import 获取macOS数据根目录
+    """优先使用显式隔离数据根目录；打包版在 Windows 为 EXE 目录、macOS .app 为用户数据目录；源码运行为仓库根目录。"""
+    from 工具包.运行路径 import 可写数据根目录
 
-            return 获取macOS数据根目录(创建=True)
+    显式根 = 可写数据根目录(创建=True)
+    if 显式根 is not None:
+        return 显式根
+    if getattr(sys, "frozen", False):
         return Path(os.path.abspath(sys.executable)).parent
     return Path(__file__).resolve().parent.parent
 
