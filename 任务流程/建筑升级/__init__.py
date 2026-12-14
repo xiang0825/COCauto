@@ -19,9 +19,47 @@ class 建筑升级任务(夜世界基础任务):
         # 不改写用户在 building/hero 里的配置；None 表示沿用设置。
         self._指定建筑覆盖 = None if 指定建筑覆盖 is None else list(指定建筑覆盖)
         self._启用建议覆盖 = 启用建议覆盖
+        self.本轮已升级建筑: list[str] = []
+        self.本轮资源不足建筑: list[str] = []
+        self.本轮跳过建筑: list[dict[str, str]] = []
+        self.最新工人状态: dict[str, int] = {}
+
+    def _写入建筑执行摘要(self, 状态: str, 原因: str) -> None:
+        try:
+            self.上下文._最近建筑升级结果 = {
+                "状态": 状态,
+                "原因": 原因,
+                "工人状态": dict(self.最新工人状态),
+                "已升级": list(self.本轮已升级建筑),
+                "资源不足": list(self.本轮资源不足建筑),
+                "跳过明细": list(self.本轮跳过建筑),
+            }
+        except Exception:
+            pass
+
+    def _刷新最新工人快照(self) -> None:
+        try:
+            状态数据 = self.数据库.获取最新完整状态().状态数据
+            工人 = 状态数据.get("工人状态") if isinstance(状态数据, dict) else None
+            if isinstance(工人, dict) and "空闲工人" in 工人 and "工人总数" in 工人:
+                self.最新工人状态 = {
+                    "空闲": int(工人["空闲工人"]),
+                    "总数": int(工人["工人总数"]),
+                }
+        except Exception:
+            pass
 
     def 执行(self) -> bool:
         try:
+            # 部分测试通过 __new__ 构造实例而不调用 __init__，这里懒初始化统计字段。
+            if not hasattr(self, "本轮已升级建筑"):
+                self.本轮已升级建筑 = []
+            if not hasattr(self, "本轮资源不足建筑"):
+                self.本轮资源不足建筑 = []
+            if not hasattr(self, "本轮跳过建筑"):
+                self.本轮跳过建筑 = []
+            if not hasattr(self, "最新工人状态"):
+                self.最新工人状态 = {}
             # building/hero 共用同一实现；一轮计划只执行一次并统一处理两类目标。
             if not getattr(self, "_仅建议升级阶段", False):
                 if self._本轮任务已执行():
@@ -107,8 +145,17 @@ class 建筑升级任务(夜世界基础任务):
                     return False
 
                 self.空闲工人 = 工人任务.是否有空闲工人()
+                self._刷新最新工人快照()
                 if not self.空闲工人:
                     self.上下文.置脚本状态("无空闲工人，建筑升级结束")
+                    self._写入建筑执行摘要(
+                        "成功" if self.本轮已升级建筑 else "进行中等待",
+                        (
+                            f"本轮已升级 {'、'.join(self.本轮已升级建筑)}，现已无空闲工人"
+                            if self.本轮已升级建筑
+                            else f"无空闲工人（{self.最新工人状态.get('空闲', 0)}/{self.最新工人状态.get('总数', '?')}）"
+                        ),
+                    )
                     self._请求建筑任务退避("无空闲工人")
                     return True
 
@@ -136,6 +183,10 @@ class 建筑升级任务(夜世界基础任务):
                             # 建议列表无可安全提交目标时，必须沿用建筑
                             # 任务的退避机制；否则调度器会把正常跳过当作
                             # 5 秒常规轮询，反复打开同一列表并 OCR。
+                            self._写入建筑执行摘要(
+                                "成功" if self.本轮已升级建筑 else ("资源不足" if self.本轮资源不足建筑 else "跳过"),
+                                "建议列表无可安全提交目标（可能资源不足或均在升级）",
+                            )
                             self._请求建筑任务退避("建议列表无可安全提交目标")
                         else:
                             建议阶段结果 = self._切换到建议升级阶段(
@@ -143,8 +194,13 @@ class 建筑升级任务(夜世界基础任务):
                             )
                             if 建议阶段结果 is not None:
                                 return 建议阶段结果
+                            self._写入建筑执行摘要(
+                                "成功" if self.本轮已升级建筑 else ("资源不足" if self.本轮资源不足建筑 else "跳过"),
+                                "固定建筑目标本轮不可见或资源不足",
+                            )
                             self._请求建筑任务退避("固定目标本轮不可见")
                         return True
+                    self._写入建筑执行摘要("失败", "寻找建筑任务执行失败")
                     self.记录失败("寻找建筑任务执行失败")
                     return False
 
@@ -169,8 +225,13 @@ class 建筑升级任务(夜世界基础任务):
                 成功 = 升级任务.执行()
                 if not 成功:
                     if getattr(升级任务, "安全跳过", False):
+                        跳过原因 = str(getattr(升级任务, "跳过原因", "") or "资源不足或不可安全提交")
+                        self.本轮跳过建筑.append({"目标": str(self.当前建筑), "原因": 跳过原因})
+                        if "资源不足" in 跳过原因:
+                            if self.当前建筑 not in self.本轮资源不足建筑:
+                                self.本轮资源不足建筑.append(str(self.当前建筑))
                         self.上下文.置脚本状态(
-                            f"{self.当前建筑}当前不可安全提交升级，已跳过，不阻断后续任务"
+                            f"{self.当前建筑}当前不可安全提交升级（{跳过原因}），已跳过，不阻断后续任务"
                         )
                         本轮已提交建筑.add(self.当前建筑)
                         if 查找模式 == 建筑查找模式.指定建筑:
@@ -187,6 +248,18 @@ class 建筑升级任务(夜世界基础任务):
                                 self.上下文.置脚本状态(
                                     "本轮固定建筑/英雄均已处理，结束建筑升级任务"
                                 )
+                                self._写入建筑执行摘要(
+                                    "成功" if self.本轮已升级建筑 else ("资源不足" if self.本轮资源不足建筑 else "跳过"),
+                                    (
+                                        f"已升级 {'、'.join(self.本轮已升级建筑)}"
+                                        if self.本轮已升级建筑
+                                        else (
+                                            f"资源不足待攒资源：{'、'.join(self.本轮资源不足建筑)}"
+                                            if self.本轮资源不足建筑
+                                            else "固定目标暂不可安全提交"
+                                        )
+                                    ),
+                                )
                                 self._请求建筑任务退避("固定目标暂不可安全提交")
                                 return True
                         elif (
@@ -200,19 +273,34 @@ class 建筑升级任务(夜世界基础任务):
                             self.上下文.置脚本状态(
                                 "本轮建议候选均已安全处理，结束扫描并等待下次检查"
                             )
+                            self._写入建筑执行摘要(
+                                "成功" if self.本轮已升级建筑 else ("资源不足" if self.本轮资源不足建筑 else "跳过"),
+                                (
+                                    f"已升级 {'、'.join(self.本轮已升级建筑)}"
+                                    if self.本轮已升级建筑
+                                    else (
+                                        f"资源不足待攒资源：{'、'.join(self.本轮资源不足建筑)}"
+                                        if self.本轮资源不足建筑
+                                        else "建议列表候选均已安全处理"
+                                    )
+                                ),
+                            )
                             self._请求建筑任务退避("建议列表候选均已安全处理")
                             return True
                         continue
+                    self._写入建筑执行摘要("失败", f"升级建筑 {self.当前建筑} 失败")
                     self.记录失败(f"升级建筑 {self.当前建筑} 失败")
                     return False
 
                 self.上下文._最近存在合法消耗 = True
+                self.本轮已升级建筑.append(str(self.当前建筑))
                 self.上下文.置脚本状态(f"已完成建筑升级: {self.当前建筑}")
                 本轮已提交建筑.add(self.当前建筑)
                 # 无论固定目标列表是否已经处理完，都必须先关闭升级详情
                 # 并连续确认回到主世界；不能在列表为空时提前 return，
                 # 否则下一项任务可能把“立即完成/宝石”面板当作主页继续点。
                 if not self._升级提交后确认主世界():
+                    self._写入建筑执行摘要("失败", "升级提交后未确认回到主世界")
                     self.记录失败("升级提交后未确认回到主世界，阻止下一轮点击")
                     return False
                 if 查找模式 == 建筑查找模式.指定建筑:
@@ -227,6 +315,10 @@ class 建筑升级任务(夜世界基础任务):
                         if 建议阶段结果 is not None:
                             return 建议阶段结果
                         self.上下文.置脚本状态("本轮固定建筑/英雄均已提交，结束建筑升级任务")
+                        self._写入建筑执行摘要(
+                            "成功",
+                            f"本轮已提交升级：{'、'.join(self.本轮已升级建筑)}",
+                        )
                         self._请求建筑任务退避("固定升级目标已处理")
                         return True
 

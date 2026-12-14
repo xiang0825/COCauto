@@ -30,6 +30,12 @@ class 完成兵种或法术升级任务(基础任务):
             return False
 
         ocr结果 = self.执行OCR识别((0, 0, 800, 600))
+        try:
+            from 模块.托管巡检日志 import 解析剩余时长秒
+
+            self.上下文._最近研究提交耗时秒 = 解析剩余时长秒(ocr结果)
+        except Exception:
+            self.上下文._最近研究提交耗时秒 = None
         确认坐标 = 定位安全升级按钮(
             ocr结果,
             按钮区域=self.安全按钮区域,

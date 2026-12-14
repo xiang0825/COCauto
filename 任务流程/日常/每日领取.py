@@ -31,7 +31,11 @@ from 工具包.商店安全词 import 匹配真钱价格
 def 找入口(图像, 名称: str) -> tuple[int, int] | None:
     """在主页里找入口图标；返回可点的位置。"""
     文件 = 图片库 / "主页入口" / f"{名称}.png"
+    if not 文件.exists():
+        return None
     模板 = cv2.imdecode(np.fromfile(str(文件), np.uint8), cv2.IMREAD_COLOR)
+    if 模板 is None or 图像 is None:
+        return None
     _, 分, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(图像[:540], 模板, cv2.TM_CCOEFF_NORMED))
     if 分 < 入口阈值[名称]:
         return None
@@ -62,15 +66,44 @@ def _读(上下文):
     return 图像, _读文字(上下文, 图像, 全屏)
 
 
+def _找部落聊天收起按钮(图像) -> tuple[int, int] | None:
+    """检测左侧贴边展开的部落聊天抽屉的橙色收起拉手（约 x=308..348, y=225..305）。
+
+    必须同时满足：贴左屏边缘 x=0..65 为深灰抽屉背景 + 无右上角红叉（避免把居中弹窗的橙色标签误认成聊天拉手）。
+    """
+    if 图像 is None or not hasattr(图像, "shape") or 图像.ndim != 3:
+        return None
+    h, w = 图像.shape[:2]
+    if h < 400 or w < 400:
+        return None
+    if 找红叉(图像) is not None:
+        return None
+    # 聊天抽屉紧贴左屏边缘（x=5..65）；居中弹窗（如商人每周精选）左侧露出草地/森林，不会命中
+    贴边hsv = cv2.cvtColor(图像[100:420, 5:65], cv2.COLOR_BGR2HSV)
+    贴边暗灰比 = float(((贴边hsv[:, :, 1] <= 45) & (贴边hsv[:, :, 2] >= 35) & (贴边hsv[:, :, 2] <= 125)).mean())
+    if 贴边暗灰比 < 0.65:
+        return None
+    左hsv = cv2.cvtColor(图像[100:420, 20:280], cv2.COLOR_BGR2HSV)
+    暗灰比 = float(((左hsv[:, :, 1] <= 45) & (左hsv[:, :, 2] >= 35) & (左hsv[:, :, 2] <= 125)).mean())
+    if 暗灰比 < 0.45:
+        return None
+    拉手区 = 图像[220:315, 305:355]
+    拉hsv = cv2.cvtColor(拉手区, cv2.COLOR_BGR2HSV)
+    橙 = (拉hsv[:, :, 0] >= 10) & (拉hsv[:, :, 0] <= 26) & (拉hsv[:, :, 1] >= 150) & (拉hsv[:, :, 2] >= 170)
+    if float(橙.mean()) < 0.25:
+        return None
+    return (327, 265)
+
+
 def 关到主页(上下文, 最多: int = 3) -> bool:
-    """只点右上角的红色 X，一层层关掉。"""
+    """优先点取消/右上角红叉，再兜底左侧贴边聊天收起拉手，一层层关掉。"""
     for _ in range(最多):
         图像 = _截图(上下文)
         if _是主世界主页(上下文, 图像):
             return True
         # “确定/取消”小窗口没有红叉，而且会把下面窗口的红叉压暗：先点取消。
         取消 = 找按钮(_读文字(上下文, 图像, (230, 340, 400, 450)), "取消", (230, 340, 400, 450))
-        位置 = 取消 or 找红叉(图像)
+        位置 = 取消 or 找红叉(图像) or _找部落聊天收起按钮(图像)
         if 位置 is None:
             上下文.脚本延时(800)
             continue
@@ -406,46 +439,112 @@ def _领战令免费奖励(上下文) -> bool:
 
 
 # ---------------------------------------------------------------- 总入口
-def 顺手做一遍(上下文, 现有资源: dict | None = None, 资源峰值: dict | None = None) -> int:
-    """进攻前调用：到时间、开关打开的逐项做；返回做成几项。任何失败都不抛出。"""
+def 顺手做一遍(
+    上下文,
+    现有资源: dict | None = None,
+    资源峰值: dict | None = None,
+    *,
+    跳过键集合: set[str] | frozenset[str] | None = None,
+    记录巡检: bool = False,
+) -> int:
+    """进攻前或托管前置内政调用：到时间、开关打开的逐项做；返回做成几项。任何失败都不抛出。"""
     设置 = getattr(上下文, "设置", None)
+    跳过集 = frozenset(跳过键集合 or ())
     上限 = {**{键: 值 for 键, 值 in (资源峰值 or {}).items() if 键 in ("金币", "圣水")},
             "黑油": getattr(设置, "黑油储存上限", 0)}
     项目 = (
-        ("是否自动铸造活动", "craft_event", "铸造活动", lambda: 铸造活动(上下文)),
-        ("是否自动领商人免费货品", "trader_free", "商人", lambda: 商人免费货品(上下文)),
-        ("是否自动收宝库", "treasury", "宝库", lambda: 收宝库(上下文, 现有资源 or {}, 上限)),
-        ("是否自动请求增援", "clan_request", "请求增援", lambda: 请求增援(上下文)),
         ("是否自动清理障碍物", "clear_obstacles", "清理障碍物", lambda: _清普通障碍物(上下文)),
+        ("是否自动收宝库", "treasury", "宝库", lambda: 收宝库(上下文, 现有资源 or {}, 上限)),
+        ("是否自动领战令免费奖励", "season_pass_free", "战令免费奖励", lambda: _领战令免费奖励(上下文)),
         ("是否自动领成就宝石", "achievements_claim", "成就领宝石", lambda: _领成就宝石(上下文)),
         ("是否自动指派免费帮手", "helper_assign", "帮手指派", lambda: _派免费帮手(上下文)),
+        ("是否自动铸造活动", "craft_event", "铸造活动", lambda: 铸造活动(上下文)),
+        ("是否自动领商人免费货品", "trader_free", "商人", lambda: 商人免费货品(上下文)),
         ("是否自动升级英雄装备", "equipment_upgrade", "装备升级", lambda: _升英雄装备(上下文)),
-        ("是否自动领战令免费奖励", "season_pass_free", "战令免费奖励", lambda: _领战令免费奖励(上下文)),
+        ("是否自动请求增援", "clan_request", "请求增援", lambda: 请求增援(上下文)),
         ("是否每天读活动列表", "events_page", "今日活动", lambda: _看活动列表(上下文)),
     )
+    巡检 = None
+    if 记录巡检:
+        try:
+            from 模块 import 托管巡检日志 as 巡检
+        except Exception:
+            巡检 = None
     做成 = 0
     for 开关, 键, 名称, 动作 in 项目:
+        if 键 in 跳过集:
+            continue
         停止 = getattr(上下文, "停止事件", None)
         if 停止 is not None and 停止.is_set():
             break
         try:
-            if getattr(设置, 开关, False) is not True or _冷却中(上下文, 键):
+            if getattr(设置, 开关, False) is not True:
+                if 巡检 is not None:
+                    巡检.记录巡检事件(
+                        上下文, 阶段="日常福利", 任务键=键, 任务名=名称,
+                        状态="跳过(开关关闭)", 原因=f"设置项 {开关} 未开启",
+                    )
                 continue
-            if not _是主世界主页(上下文, _截图(上下文)):
+            if _冷却中(上下文, 键):
+                if 巡检 is not None:
+                    剩余 = 日常公共.冷却剩余秒(日常公共.读取任务记录(上下文.数据库, 键))
+                    巡检.记录巡检事件(
+                        上下文, 阶段="日常福利", 任务键=键, 任务名=名称,
+                        状态="跳过(冷却中)", 原因=f"冷却剩余约 {max(1, int(剩余 // 60))} 分钟",
+                    )
+                continue
+            当前图 = _截图(上下文)
+            if not _是主世界主页(上下文, 当前图):
+                if 巡检 is not None:
+                    巡检.记录巡检事件(
+                        上下文, 阶段="日常福利", 任务键=键, 任务名=名称,
+                        状态="未运行", 原因="当前画面未确认主世界主页，中止后续免费日常",
+                        需要截图=True, 屏幕图像=当前图,
+                    )
                 break
+            保活 = getattr(上下文, "保活心跳", None)
+            if callable(保活):
+                try:
+                    保活(f"免费日常：{名称}")
+                except Exception:
+                    pass
+            if 记录巡检:
+                上下文.置脚本状态(f"免费日常：检查 {名称}")
             if 动作():
                 做成 += 1
+                if 巡检 is not None:
+                    巡检.记录巡检事件(
+                        上下文, 阶段="日常福利", 任务键=键, 任务名=名称,
+                        状态="成功", 原因="本轮检查/领取完成",
+                    )
             else:
                 _记(上下文, 键, 失败间隔秒)
+                if 巡检 is not None:
+                    巡检.记录巡检事件(
+                        上下文, 阶段="日常福利", 任务键=键, 任务名=名称,
+                        状态="未命中或失败", 原因="入口未找到、页面未确认或条件不满足（已记 2h 冷却）",
+                        需要截图=True,
+                    )
         except Exception as 异常:
             上下文.置脚本状态(f"{名称}出错，跳过并继续：{异常}")
             try:
                 _记(上下文, 键, 失败间隔秒)
             except Exception:
                 pass
+            if 巡检 is not None:
+                巡检.记录巡检事件(
+                    上下文, 阶段="日常福利", 任务键=键, 任务名=名称,
+                    状态="异常", 原因=str(异常), 需要截图=True,
+                )
         try:
             if not 关到主页(上下文):
                 上下文.置脚本状态(f"{名称}之后没能回到主页，其余小事这轮不做")
+                if 巡检 is not None:
+                    巡检.记录巡检事件(
+                        上下文, 阶段="日常福利", 任务键=键, 任务名=名称,
+                        状态="异常", 原因=f"{名称}执行后未能关回主世界主页，中止后续小事",
+                        需要截图=True,
+                    )
                 break
         except Exception:
             break

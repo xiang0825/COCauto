@@ -53,8 +53,22 @@ class 打开要升级的兵种或法术任务(基础任务):
         """执行打开兵种或法术的主流程"""
         try:
             ocr结果 = self.执行OCR识别(self.OCR识别区域)
-            print(ocr结果)
             if "升级中" in ocr结果.__str__() or "级中" in ocr结果.__str__():
+                剩余秒 = None
+                try:
+                    from 模块.托管巡检日志 import 解析剩余时长秒
+
+                    剩余秒 = 解析剩余时长秒(ocr结果)
+                except Exception:
+                    剩余秒 = None
+                try:
+                    self.上下文._最近实验室忙碌信息 = {
+                        "忙碌": True,
+                        "剩余秒": 剩余秒,
+                        "来源": "研究面板",
+                    }
+                except Exception:
+                    pass
                 self.上下文.置脚本状态("升级：有兵种或法术升级中")
                 self.失败原因 = "实验室忙"
                 self.关闭研究面板()

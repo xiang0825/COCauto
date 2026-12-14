@@ -116,8 +116,8 @@ class 战斗过渡单帧抖动修复测试(unittest.TestCase):
 
         self.assertTrue(任务.执行下兵操作())
         self.assertFalse(任务._战斗结算已确认)
-        # 5 个槽位 * (1 次选槽 + 12 次下兵) + 1 次重试被拒的 (45, 250) = 66 次点击
-        self.assertEqual(上下文.点击.call_count, 66)
+        # 每个槽位 * (1 次选槽 + 12 次下兵) + 1 次重试被拒的 (45, 250)
+        self.assertEqual(上下文.点击.call_count, len(下兵.兵种槽位) * 13 + 1)
         self.assertTrue(any(
             "短暂战斗过渡抖动" in 调用.args[0]
             for 调用 in 上下文.置脚本状态.call_args_list

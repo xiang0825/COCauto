@@ -140,7 +140,7 @@ def test_清理障碍物跳过圣诞树清理灌木丛并遵守每日5个上限(
     图 = _空白画布()
     with patch("任务流程.日常.清理障碍物._截图", return_value=图), \
          patch("任务流程.日常.清理障碍物._是主世界主页", return_value=True), \
-         patch("任务流程.日常.清理障碍物.查找障碍物候选点", return_value=[(150, 280), (620, 260)]), \
+         patch("任务流程.日常.清理障碍物.查找障碍物候选点", return_value=[(580, 380), (620, 260)]), \
          patch("任务流程.日常.清理障碍物._读文字", side_effect=lambda *_a, **_kw: next(ocr序列)):
         assert 清理障碍物.清理障碍物(上下文) is True
 

@@ -21,10 +21,35 @@ from 工具包.商店安全词 import 匹配真钱价格
 成就列表区域 = (110, 120, 710, 560)
 领取按钮最小x = 500
 滑动起点, 滑动终点 = (250, 470), (250, 210)
-最多滑动次数 = 5
+最多滑动次数 = 3
 单轮最多领取 = 5
 成功间隔秒 = 6 * 3600
 空检间隔秒 = 6 * 3600
+
+
+def _快速上滑(上下文) -> bool:
+    """优先使用单次 ADB swipe 快速翻页，避免多步微拖动耗时过长触发心跳超时。"""
+    设备 = getattr(getattr(上下文, "鼠标", None), "_设备", None) or getattr(上下文, "设备", None)
+    滑动 = getattr(设备, "滑动", None)
+    if callable(滑动):
+        滑动(滑动起点, 滑动终点, 450)
+        return True
+    执行 = getattr(设备, "执行", None)
+    转坐标 = getattr(设备, "参考坐标转设备坐标", None)
+    if callable(执行) and callable(转坐标):
+        try:
+            x1, y1 = 转坐标(*滑动起点)
+            x2, y2 = 转坐标(*滑动终点)
+            输入参数 = list(getattr(设备, "_输入显示参数", lambda: [])())
+            执行(["shell", "input", *输入参数, "swipe", str(x1), str(y1), str(x2), str(y2), "350"], timeout=6)
+            return True
+        except Exception:
+            pass
+    屏幕滑动 = getattr(上下文, "滑动屏幕", None)
+    if callable(屏幕滑动):
+        屏幕滑动(滑动起点, 滑动终点)
+        return True
+    return False
 
 _允许领取文案 = frozenset({"领取奖励", "領取獎勵", "claim reward", "claim"})
 _禁点危险词 = ("退出", "离开", "離開", "删除", "刪除", "设置", "設置", "购买", "購買", "充值", "令牌", "复制", "複製")
@@ -95,6 +120,13 @@ def 领取成就宝石(上下文) -> bool:
             停止 = getattr(上下文, "停止事件", None)
             if 停止 is not None and 停止.is_set():
                 break
+            保活 = getattr(上下文, "保活心跳", None)
+            if callable(保活):
+                try:
+                    保活(f"成就领宝石：第{步 + 1}页")
+                except Exception:
+                    pass
+            上下文.置脚本状态(f"成就领宝石：检查第 {步 + 1}/{最多滑动次数 + 1} 页成就")
             图 = _截图(上下文)
             全字 = _读文字(上下文, 图, (80, 20, 725, 565))
             if not 确认简介成就页(全字):
@@ -112,12 +144,9 @@ def 领取成就宝石(上下文) -> bool:
                 按钮们 = 查找可领成就按钮(全字)
             if 领了 >= 单轮最多领取 or 步 >= 最多滑动次数:
                 break
-            设备 = getattr(getattr(上下文, "鼠标", None), "_设备", None) or getattr(上下文, "设备", None)
-            滑动 = getattr(设备, "滑动", None)
-            if not callable(滑动):
+            if not _快速上滑(上下文):
                 break
-            滑动(滑动起点, 滑动终点, 800)
-            上下文.脚本延时(900)
+            上下文.脚本延时(700)
     finally:
         关到主页(上下文, 最多=3)
 

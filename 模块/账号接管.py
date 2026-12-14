@@ -577,34 +577,36 @@ def 生成执行配置(计划: dict) -> dict:
     资源满优先夜世界 = 缺第六工人 or bool((计划.get("工人") or {}).get("空闲", 0) == 0)
 
     if 允许工人:
+        # 托管顺序：上号先清障/收菜/查工人升级/查研究所升级（由前置内政与 keep_busy 保障），
+        # 再执行活动、星级奖励与主/夜世界刷资源，循环反复不闲着。
         推荐顺序 = (
             [
+                "keep_busy",
                 "event",
                 "main_star_bonus",
                 "night_star_bonus",
                 "night_resource",
-                "keep_busy",
-                "hero",
-                "pet",
-                "research",
                 "main_resource",
                 "wall",
+                "pet",
+                "hero",
+                "research",
                 "building",
                 "capital_donate",
                 "capital_raid",
             ]
             if 资源满优先夜世界
             else [
+                "keep_busy",
                 "event",
                 "main_star_bonus",
                 "main_resource",
-                "keep_busy",
-                "hero",
-                "pet",
-                "research",
                 "night_star_bonus",
                 "night_resource",
                 "wall",
+                "pet",
+                "hero",
+                "research",
                 "building",
                 "capital_donate",
                 "capital_raid",

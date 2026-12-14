@@ -1367,7 +1367,7 @@ class 任务计划测试(unittest.TestCase):
         任务.上下文 = 上下文
 
         self.assertTrue(任务.执行下兵操作())
-        self.assertEqual(上下文.点击.call_count, 65)
+        self.assertEqual(上下文.点击.call_count, len(下兵.兵种槽位) * 13)
         self.assertTrue(any(
             "有限批次下兵" in 调用.args[0]
             for 调用 in 上下文.置脚本状态.call_args_list
