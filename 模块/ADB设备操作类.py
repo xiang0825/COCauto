@@ -459,9 +459,31 @@ class ADB设备操作类:
 
     @classmethod
     def _ADB子进程环境(cls) -> dict[str, str]:
-        """为每个 ADB 子进程指定 CoC 专用 server，绝不修改宿主进程环境。"""
+        """为每个 ADB 子进程指定 CoC 专用 server 并修正失效 TMPDIR，绝不修改宿主进程环境。
+
+        macOS/Linux 上 adb 守护进程会在 ``$TMPDIR/adb.<uid>.log`` 写启动日志；
+        若父进程继承了已被清理的临时会话目录（如 ``/tmp/oacp-*/run-*``），adb
+        会直接 abort 并报 ``cannot open .../adb.501.log: No such file or directory``。
+        """
         环境 = os.environ.copy()
         环境["ANDROID_ADB_SERVER_PORT"] = str(cls.ADB服务器端口)
+        if os.name != "nt":
+            临时目录 = str(环境.get("TMPDIR") or "").strip()
+            if (
+                not 临时目录
+                or "/oacp-" in 临时目录
+                or not os.path.isdir(临时目录)
+                or not os.access(临时目录, os.W_OK)
+            ):
+                环境["TMPDIR"] = "/tmp"
+        else:
+            for 键 in ("TEMP", "TMP"):
+                值 = str(环境.get(键) or "").strip()
+                if 值 and not os.path.isdir(值):
+                    try:
+                        os.makedirs(值, exist_ok=True)
+                    except OSError:
+                        环境.pop(键, None)
         return 环境
 
     @staticmethod

@@ -361,6 +361,20 @@ class Uma风格ADB强化测试(unittest.TestCase):
         self.assertEqual(摘要["ADB重连次数"], 1)
         self.assertEqual(摘要["屏幕尺寸"], (1920, 1080))
 
+    def test_ADB子进程环境自动修复失效或短命TMPDIR(self):
+        from 模块.ADB设备操作类 import ADB设备操作类
+
+        if os.name == "nt":
+            return
+        with patch.dict(
+            os.environ,
+            {"TMPDIR": "/tmp/oacp-501/f7869cf6/run-EIz1Oi"},
+            clear=False,
+        ):
+            环境 = ADB设备操作类._ADB子进程环境()
+            self.assertEqual(环境["TMPDIR"], "/tmp")
+            self.assertEqual(环境["ANDROID_ADB_SERVER_PORT"], str(ADB设备操作类.ADB服务器端口))
+
 
 if __name__ == "__main__":
     unittest.main()

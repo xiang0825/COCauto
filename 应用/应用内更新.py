@@ -547,7 +547,7 @@ if ! (rm -rf "$APP" && ditto "$STAGE" "$APP"); then
     exit 1
 fi
 
-open -n "$APP"
+TMPDIR=/tmp open -n "$APP"
 """
     脚本路径.write_text(内容, encoding="utf-8")
     try:

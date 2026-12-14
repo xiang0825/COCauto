@@ -54,7 +54,27 @@ def _整理上次日志(启动提示, 应用) -> None:
         traceback.print_exc()
 
 
+def _修正临时目录环境变量() -> None:
+    """防止从临时子进程拉起 App 时继承已销毁的 TMPDIR，导致 hd-adb/tempfile 启动崩溃。"""
+    if os.name == "nt":
+        return
+    临时目录 = str(os.environ.get("TMPDIR") or "").strip()
+    if (
+        not 临时目录
+        or "/oacp-" in 临时目录
+        or not os.path.isdir(临时目录)
+        or not os.access(临时目录, os.W_OK)
+    ):
+        os.environ["TMPDIR"] = "/tmp"
+        try:
+            import tempfile
+            tempfile.tempdir = None
+        except Exception:
+            pass
+
+
 def main() -> int:
+    _修正临时目录环境变量()
     if "--自检" in sys.argv:
         from 工具包.自检 import 运行自检
         from 工具包.运行路径 import 解析数据子路径
