@@ -448,7 +448,10 @@ class 建筑升级任务(夜世界基础任务):
             return False
 
         连续确认 = 0
-        for _ in range(2):
+        已尝试关菜单 = False
+        剩余复核 = 2
+        while 剩余复核 > 0:
+            剩余复核 -= 1
             try:
                 try:
                     结果 = 识别(强制=True)
@@ -457,8 +460,29 @@ class 建筑升级任务(夜世界基础任务):
             except Exception as 异常:
                 self.上下文.置脚本状态(f"升级收尾主页复核失败：{异常}")
                 return False
+            页 = str(getattr(结果, "页面", "") or "")
+            依据 = str(getattr(结果, "依据", "") or "")
+            if (页 == "建造菜单展开" or "建造菜单展开" in 依据) and not 已尝试关菜单:
+                # 提交建筑升级后底层常保留右侧“建造菜单展开”抽屉；自动点右上角红X收起再重新做 2 帧主页复核，
+                # 防止连续升级第 3/4 个建筑中途误判“未回到主世界”进入安全待命。
+                已尝试关菜单 = True
+                连续确认 = 0
+                剩余复核 = 2
+                self.上下文.置脚本状态("升级收尾检测到残留建造菜单，自动收起后继续复核主世界主页")
+                try:
+                    from 任务流程.建造菜单公共 import 建造菜单助手
+
+                    建造菜单助手(self)._公共_关闭建造菜单(
+                        self.上下文, ESC说明="升级收尾关闭残留建造菜单"
+                    )
+                except Exception:
+                    pass
+                延时 = getattr(self.上下文, "脚本延时", None)
+                if callable(延时):
+                    延时(350)
+                continue
             if (
-                getattr(结果, "页面", "") == "主世界主页"
+                页 == "主世界主页"
                 and getattr(结果, "世界", "") == "主世界"
                 and float(getattr(结果, "可信度", 0.0) or 0.0) >= 0.70
             ):

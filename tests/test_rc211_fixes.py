@@ -223,6 +223,34 @@ class 建造菜单与升级恢复测试(unittest.TestCase):
             self.assertTrue(机器人._执行账号托管任务(ctx, object(), 1))
         self.assertIn("main_resource", 执行过)
 
+    def test_升级收尾遇到残留建造菜单自动收起回到主页且外围树干环带放宽(self):
+        from 任务流程.建筑升级 import 建筑升级任务
+        from 任务流程.日常 import 清理障碍物
+
+        # 1) 连续升级收尾首帧若为“未知(建造菜单展开候选)”或“建造菜单展开”，自动关红X再连续确认主页
+        帧序列 = iter([
+            SimpleNamespace(页面="未知", 世界="未知", 可信度=0.0, 依据="建造菜单展开候选需两帧一致确认"),
+            SimpleNamespace(页面="主世界主页", 世界="主世界", 可信度=0.88, 依据="主世界资源栏"),
+            SimpleNamespace(页面="主世界主页", 世界="主世界", 可信度=0.88, 依据="主世界资源栏"),
+        ])
+        ctx = SimpleNamespace(
+            数据库=None,
+            置脚本状态=Mock(),
+            脚本延时=Mock(),
+            页面恢复失败=False,
+            识别点击画面=Mock(side_effect=lambda **_kw: next(帧序列)),
+        )
+        任务 = 建筑升级任务.__new__(建筑升级任务)
+        任务.上下文 = ctx
+        with patch("任务流程.建造菜单公共.建造菜单助手._公共_关闭建造菜单", return_value=True) as 关菜单:
+            self.assertTrue(任务._升级提交后确认主世界())
+        关菜单.assert_called_once()
+
+        # 2) 右上角草地边界树干坐标 (540, 112) / (584, 151) 落在外环探测范围内
+        self.assertTrue(清理障碍物._在草地外环内(540, 112))
+        self.assertTrue(清理障碍物._在草地外环内(584, 151))
+        self.assertLessEqual(清理障碍物.无候选冷却秒, 1800)
+
     def test_关闭升级详情后露出建造菜单自动收起回到主页(self):
         from 任务流程.上下文_弹窗清理 import 弹窗清理Mixin
 
