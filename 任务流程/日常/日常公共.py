@@ -143,6 +143,67 @@ def 冷却剩余秒(记录: dict, 现在: float | None = None) -> float:
         return 0.0
 
 
+# 每次用户重开任务（点「开始」启动新一轮会话）时自动清零的例行冷却键：
+# 只清 下次检查时间 与旧的托管任务退避，完整保留每日统计/探索学习/升级记录。
+默认重开刷新冷却键: tuple[str, ...] = (
+    "clear_obstacles",
+    "keep_busy",
+    "treasury",
+    "season_pass_free",
+    "achievements_claim",
+    "helper_assign",
+    "craft_event",
+    "trader_free",
+    "equipment_upgrade",
+    "events_page",
+    "alchemist",
+    "clan_request",
+)
+
+
+def 刷新会话冷却(数据库, 任务键列表=None) -> list[str]:
+    """每次重开任务时清除历史遗留的下次检查冷却，确保本轮先实际运行一次后再重新进入冷却。"""
+    if 数据库 is None or not hasattr(数据库, "获取最新完整状态") or not hasattr(数据库, "更新状态"):
+        return []
+    try:
+        完整 = 数据库.获取最新完整状态()
+        数据 = getattr(完整, "状态数据", None) or {}
+        全部 = 数据.get(记录状态类型) if isinstance(数据, dict) else None
+        if not isinstance(全部, dict) or not 全部:
+            return []
+        新全部 = dict(全部)
+    except Exception:
+        return []
+
+    目标键 = tuple(默认重开刷新冷却键 if 任务键列表 is None else 任务键列表)
+    已刷新: list[str] = []
+    for 键 in 目标键:
+        原记录 = 新全部.get(键)
+        if not isinstance(原记录, dict):
+            continue
+        记录 = dict(原记录)
+        有改动 = False
+        if float(记录.get("下次检查时间", 0) or 0) > 0:
+            记录["下次检查时间"] = 0
+            有改动 = True
+        if 键 == "keep_busy" and isinstance(记录.get("托管自救"), dict):
+            自救 = dict(记录["托管自救"])
+            if 自救.get("任务失败"):
+                自救["任务失败"] = {}
+                记录["托管自救"] = 自救
+                有改动 = True
+        if 有改动:
+            新全部[键] = 记录
+            已刷新.append(键)
+
+    if 已刷新:
+        try:
+            数据库.更新状态(记录状态类型, 新全部)
+        except Exception:
+            return []
+    return 已刷新
+
+
 def 请求等待(上下文, 秒数: float, 原因: str) -> None:
     请求 = getattr(上下文, "请求任务计划等待", None)
     if callable(请求):

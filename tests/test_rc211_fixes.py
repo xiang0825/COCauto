@@ -251,6 +251,33 @@ class 建造菜单与升级恢复测试(unittest.TestCase):
         self.assertTrue(清理障碍物._在草地外环内(584, 151))
         self.assertLessEqual(清理障碍物.无候选冷却秒, 1800)
 
+    def test_每次重开任务自动刷新例行冷却且保留每日计数与探索数据(self):
+        from 数据库.任务数据库 import 任务数据库
+        from 任务流程.日常 import 日常公共
+
+        with tempfile.TemporaryDirectory() as 临时目录:
+            库 = 任务数据库(str(Path(临时目录) / "cooldown.db"))
+            未来 = time.time() + 7200
+            日常公共.写入任务记录(库, "clear_obstacles", {"日期": 日常公共.今天(), "已清理": 3, "下次检查时间": 未来})
+            日常公共.写入任务记录(库, "treasury", {"下次检查时间": 未来})
+            日常公共.写入任务记录(库, "keep_busy", {"下次检查时间": 未来, "托管自救": {"任务失败": {"keep_busy": {"冷却至": 未来}}}})
+            日常公共.写入任务记录(库, "adaptive_army_explorer", {"主世界": {"当前阵容": "闪电雷龙空军"}})
+
+            已刷新 = 日常公共.刷新会话冷却(库)
+            self.assertEqual(set(已刷新), {"clear_obstacles", "treasury", "keep_busy"})
+            # 冷却全部归零，但已清理计数和自主配兵探索记录完整保留
+            清障 = 日常公共.读取任务记录(库, "clear_obstacles")
+            self.assertEqual(日常公共.冷却剩余秒(清障), 0.0)
+            self.assertEqual(清障["已清理"], 3)
+            self.assertEqual(日常公共.冷却剩余秒(日常公共.读取任务记录(库, "treasury")), 0.0)
+            不闲 = 日常公共.读取任务记录(库, "keep_busy")
+            self.assertEqual(日常公共.冷却剩余秒(不闲), 0.0)
+            self.assertEqual(不闲["托管自救"]["任务失败"], {})
+            self.assertEqual(
+                日常公共.读取任务记录(库, "adaptive_army_explorer")["主世界"]["当前阵容"],
+                "闪电雷龙空军",
+            )
+
     def test_关闭升级详情后露出建造菜单自动收起回到主页(self):
         from 任务流程.上下文_弹窗清理 import 弹窗清理Mixin
 
