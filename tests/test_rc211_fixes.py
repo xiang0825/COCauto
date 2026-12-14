@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -169,6 +170,58 @@ class 建造菜单与升级恢复测试(unittest.TestCase):
             执行过,
             ["event", "main_star_bonus", "main_resource", "night_star_bonus", "night_resource"],
         )
+
+    def test_开启账号托管一键全开全部托管与自主学习开关且满仓主动发起学习试打(self):
+        from 数据库.任务数据库 import 玩家设置
+        from 应用.任务计划 import 设置任务开关, 启用账号托管全量默认开关
+        from 模块.学习 import 配兵探索
+        from 线程.自动化机器人 import 自动化机器人
+
+        # 1) 旧库遗留 2 块刷墙限制 / 90% 夜墙早停 / 关闭学习与星级，一旦开启账号托管立刻全部补齐
+        设置 = 玩家设置(
+            单次顺手刷墙上限=2,
+            夜世界刷墙停止阈值比例=90,
+            满仓自动顺手刷墙=False,
+            是否自适应调整配兵=False,
+            自动试打法=False,
+            是否部落竞赛接任务=False,
+            是否主世界星级奖励=False,
+            是否夜世界星星奖励=False,
+            资源打满后动作="退出",
+        )
+        设置任务开关(设置, "account_hosting", True)
+        self.assertTrue(设置.是否开启账号托管)
+        self.assertEqual(设置.账号模式, "新手号")
+        self.assertEqual(设置.资源打满后动作, "继续下一项")
+        self.assertEqual(设置.单次顺手刷墙上限, 0)
+        self.assertEqual(设置.夜世界刷墙停止阈值比例, 0)
+        self.assertTrue(设置.满仓自动顺手刷墙 and 设置.夜世界满仓自动刷墙 and 设置.开启刷墙)
+        self.assertTrue(设置.是否自适应调整配兵 and 设置.自动试打法 and 设置.是否试战统计胜率)
+        self.assertTrue(设置.是否部落竞赛接任务 and 设置.是否主世界星级奖励 and 设置.是否夜世界星星奖励)
+        self.assertTrue(设置.是否自动清理障碍物 and 设置.是否自动领战令免费奖励 and 设置.是否自动领成就宝石)
+
+        # 2) 满仓冷却时若配兵探索未完成，账号托管不干等，主动发起学习试打
+        机器人 = 自动化机器人.__new__(自动化机器人)
+        机器人.停止事件 = SimpleNamespace(is_set=lambda: False)
+        机器人.数据库 = SimpleNamespace(获取最新完整状态=Mock(return_value=None))
+        机器人._执行托管前置内政 = Mock(return_value=True)
+        执行过: list[str] = []
+        机器人._执行任务计划项 = Mock(side_effect=lambda 键, _c, _d: (执行过.append(键) or True, False))
+        未来 = time.monotonic() + 1200.0
+        ctx = SimpleNamespace(
+            置脚本状态=Mock(),
+            页面恢复失败=False,
+            _启用任务键集合={"account_hosting"},
+            _外层任务下次检查时间={"main_resource": 未来, "night_resource": 未来},
+            设置=设置,
+        )
+        with patch.object(
+            配兵探索,
+            "检查待学习探索",
+            return_value={"需要学习": True, "世界": "主世界", "任务键": "main_resource", "摘要": "主世界探索【闪电雷龙空军】0/6"},
+        ):
+            self.assertTrue(机器人._执行账号托管任务(ctx, object(), 1))
+        self.assertIn("main_resource", 执行过)
 
     def test_关闭升级详情后露出建造菜单自动收起回到主页(self):
         from 任务流程.上下文_弹窗清理 import 弹窗清理Mixin

@@ -255,19 +255,17 @@ class 任务计划组件:
             return
         组键 = 项.data(_键角色)
         勾选 = 项.checkState() == Qt.Checked
-        # 单子任务组“账号托管”：左侧勾选直接一键开启/关闭托管，无需再去右侧二次点开关
+        # 单子任务组“账号托管”：左侧勾选直接一键开启（自动全开全套托管与自主学习开关）/关闭托管
         if 组键 == "hosting" and self._设置 is not None:
             计划.设置任务开关(self._设置, "account_hosting", 勾选)
-            开关 = self.子开关.get("account_hosting")
-            if 开关 is not None and 开关.isChecked() != 勾选:
-                self._载入中 = True
-                try:
-                    开关.setChecked(勾选)
-                    表单 = self.子表单.get("account_hosting")
-                    if 表单 is not None:
-                        表单.setVisible(勾选 and 表单.页 is not None and bool(表单.页.字段))
-                finally:
-                    self._载入中 = False
+            self._载入中 = True
+            try:
+                if self._当前页键 == "hosting":
+                    self._显示参数页("hosting")
+                else:
+                    self._刷新组名称()
+            finally:
+                self._载入中 = False
         self._安排保存("任务开关已修改")
 
     def _右键菜单(self, 位置):
@@ -361,6 +359,16 @@ class 任务计划组件:
         self._刷新运行标记()
 
     def _子任务切换(self, 键: str, 开: bool):
+        if 键 == "account_hosting" and 开 and self._设置 is not None:
+            计划.启用账号托管全量默认开关(self._设置)
+            self._载入中 = True
+            try:
+                self._显示参数页("hosting")
+                self._刷新组名称()
+            finally:
+                self._载入中 = False
+            self._安排保存("已一键开启账号托管全部默认能力")
+            return
         表单 = self.子表单.get(键)
         if 表单 is not None:
             表单.setVisible(开 and 表单.页 is not None and bool(表单.页.字段))
