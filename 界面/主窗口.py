@@ -351,6 +351,15 @@ class 主窗口(QMainWindow):
         self._同步历史()
         self._每秒刷新()
         QTimer.singleShot(1500, lambda: self._检查更新(手动=False))
+        QTimer.singleShot(4000, self._清理过期更新缓存)
+
+    def _清理过期更新缓存(self):
+        try:
+            from 应用.应用内更新 import 清理过期更新缓存
+
+            清理过期更新缓存(self.版本号)
+        except Exception:
+            pass
 
     def 打开页面(self, 名称: str):
         """兼容旧调用：只有一个主页面；其余名称打开高级设置。"""
@@ -813,13 +822,131 @@ class 主窗口(QMainWindow):
             self._最新发布 = 发布 if 有可用更新(self.版本号, 发布) else None
             if self._最新发布 is not None:
                 self.设置按钮.setText(f"高级设置 · 新版本 {self._最新发布.版本}")
-                self.设置按钮.setToolTip("发现新版本，点击“高级设置”里的“检查更新”打开下载页")
+                self.设置按钮.setToolTip("发现新版本，点击“高级设置”里的“检查更新”下载并重启更新")
                 if 手动:
-                    self._打开更新页()
+                    self._弹出更新对话框()
             elif 手动:
                 提示信息(self, "检查更新", "当前已是最新版本。" if 发布 is not None else "暂时无法连接发布页，请稍后再试。")
 
-        后台执行(lambda: 获取最新发布(timeout=4), 完成, lambda _信息: 完成(None))
+        后台执行(lambda: 获取最新发布(timeout=6), 完成, lambda _信息: 完成(None))
+
+    def _弹出更新对话框(self):
+        发布 = self._最新发布
+        if 发布 is None:
+            return
+        from PySide6.QtWidgets import QMessageBox
+        from 应用.应用内更新 import 可应用内自更新
+
+        可自更新, 原因 = 可应用内自更新(发布)
+        说明文本 = (发布.说明 or "").strip()
+        if len(说明文本) > 500:
+            说明文本 = 说明文本[:500] + "…"
+        正文 = f"发现新版本：{发布.版本}（当前：{self.版本号}）"
+        if 发布.包大小字节 > 0:
+            正文 += f"\n完整包大小：约 {发布.包大小字节 / (1024 * 1024):.1f} MB"
+        if 说明文本:
+            正文 += f"\n\n更新内容：\n{说明文本}"
+        if not 可自更新 and 原因:
+            正文 += f"\n\n提示：{原因}"
+
+        框 = QMessageBox(self)
+        框.setWindowTitle("发现新版本")
+        框.setText(正文)
+        下载按钮 = 框.addButton("下载并重启更新", QMessageBox.AcceptRole) if 可自更新 else None
+        网页按钮 = 框.addButton("打开发布页", QMessageBox.ActionRole)
+        框.addButton("暂不更新", QMessageBox.RejectRole)
+        框.exec()
+        点击按钮 = 框.clickedButton()
+        if 下载按钮 is not None and 点击按钮 == 下载按钮:
+            self._开始应用内下载更新(发布)
+        elif 点击按钮 == 网页按钮:
+            self._打开更新页()
+
+    def _开始应用内下载更新(self, 发布):
+        import threading
+        from PySide6.QtCore import Qt, QTimer
+        from PySide6.QtWidgets import QApplication, QProgressDialog
+        from 应用.应用内更新 import 下载并准备更新, 启动后台替换并重启
+
+        取消事件 = threading.Event()
+        进度锁 = threading.Lock()
+        最新进度 = {"已下": 0, "总计": 0, "文本": "正在连接下载服务器…"}
+
+        进度框 = QProgressDialog("正在准备下载更新包…", "取消", 0, 100, self)
+        进度框.setWindowTitle(f"更新至 {发布.版本}")
+        进度框.setWindowModality(Qt.WindowModal)
+        进度框.setMinimumDuration(0)
+        进度框.setAutoClose(False)
+        进度框.setAutoReset(False)
+        进度框.canceled.connect(取消事件.set)
+        进度框.show()
+
+        def 记录进度(已下: int, 总计: int, 文本: str):
+            with 进度锁:
+                最新进度["已下"] = 已下
+                最新进度["总计"] = 总计
+                最新进度["文本"] = 文本
+
+        def 刷新进度框():
+            with 进度锁:
+                已下 = 最新进度["已下"]
+                总计 = 最新进度["总计"]
+                文本 = 最新进度["文本"]
+            if 总计 > 1024:
+                百分比 = max(0, min(99, int(已下 * 100 / 总计)))
+                进度框.setRange(0, 100)
+                进度框.setValue(百分比)
+                进度框.setLabelText(
+                    f"{文本}\n{已下 / (1024 * 1024):.1f} MB / {总计 / (1024 * 1024):.1f} MB（{百分比}%）"
+                )
+            else:
+                进度框.setRange(0, 0)
+                进度框.setLabelText(文本)
+
+        定时器 = QTimer(self)
+        定时器.setInterval(200)
+        定时器.timeout.connect(刷新进度框)
+        定时器.start()
+
+        def 结束清理():
+            定时器.stop()
+            进度框.close()
+
+        def 下载完成(载荷路径):
+            结束清理()
+            if not 确认(
+                self,
+                "准备就绪",
+                f"新版本 {发布.版本} 已下载并完成 SHA-256 与版本校验。\n"
+                "现在立即重启并自动替换程序（您的设置、数据库和日志会完整保留）？",
+            ):
+                return
+            try:
+                if getattr(self.控制器, "状态", "") in ("运行中", "暂停中"):
+                    self.控制器.停止()
+            except Exception:
+                pass
+            try:
+                启动后台替换并重启(载荷路径)
+            except Exception as 异常:
+                提示错误(self, "启动更新失败", f"无法启动后台更新助手：{异常}\n\n可前往发布页手动下载。")
+                return
+            app = QApplication.instance()
+            if app is not None:
+                app.quit()
+
+        def 下载失败(错误信息: str):
+            结束清理()
+            if 取消事件.is_set():
+                提示信息(self, "已取消下载", "已保留已下载片段，下次更新将自动断点续传。")
+            else:
+                提示错误(self, "更新失败", f"{错误信息}\n\n您也可以点击“打开发布页”手动下载。")
+
+        后台执行(
+            lambda: 下载并准备更新(发布, 进度回调=记录进度, 取消事件=取消事件),
+            下载完成,
+            下载失败,
+        )
 
     def _打开更新页(self):
         if self._最新发布 is not None:

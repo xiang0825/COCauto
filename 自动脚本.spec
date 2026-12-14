@@ -57,8 +57,9 @@ def 收集数据文件(目录, 扩展名=None):
 数据文件 += 收集数据文件("资源", 扩展名={".json", ".png", ".bmp", ".jar"})
 数据文件 += 收集数据文件(
     "模块",
-    扩展名={".yaml", ".yml", ".json", ".onnx", ".png", ".bmp", ".txt", ".dict"},
+    扩展名={".yaml", ".yml", ".json", ".onnx", ".png", ".jpg", ".bmp", ".txt", ".dict"},
 )
+数据文件 += collect_data_files("certifi")
 
 
 a = Analysis(
@@ -73,7 +74,10 @@ a = Analysis(
         + collect_submodules("服务")
         + collect_submodules("应用")
         + collect_submodules("界面")
-        + ["PySide6.QtSvg"]
+        + collect_submodules("工具包")
+        + collect_submodules("数据库")
+        + collect_submodules("线程")
+        + ["PySide6.QtSvg", "certifi"]
         # PyInstaller 会通过 pyi_rth_pkgres 导入 pkg_resources。
         # setuptools 71+ 将 vendor 模块移到 setuptools._vendor，PyInstaller
         # 自带钩子会收集它们；只显式保留入口，避免把 pkg_resources.tests
