@@ -160,38 +160,44 @@ def 启动Windows脚本自更新(
     当前可执行路径: str | Path | None = None,
     平台: str | None = None,
 ) -> Path:
-    """在主程序退出后自动运行官方 COCauto-Windows.cmd 完成更新并重启，全程无需手动打开 GitHub。"""
+    """在主程序退出后弹出可见更新窗口运行官方 COCauto-Windows.cmd，彻底杜绝隐形闪退。"""
     目标平台 = (平台 or sys.platform).lower()
     if 目标平台 != "win32":
         raise 更新错误(f"当前平台不支持 Windows 脚本自更新：{目标平台}")
     脚本 = 定位或下载Windows更新脚本(当前可执行路径=当前可执行路径)
     pid = int(当前进程PID or os.getpid())
-    引导脚本 = Path(tempfile.gettempdir()) / f"cocauto-win-launcher-{pid}.ps1"
-    引导内容 = f"""$TargetPid = {pid}
-for ($i = 0; $i -lt 120; $i++) {{
-    if (-not (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue)) {{ break }}
-    Start-Sleep -Milliseconds 500
-}}
-Start-Sleep -Milliseconds 500
-Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', '"{str(脚本)}"' -WorkingDirectory '{str(脚本.parent).replace("'", "''")}'
-"""
-    引导脚本.write_text(引导内容, encoding="utf-8-sig")
-    创建标志 = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
-    subprocess.Popen(
-        [
-            "powershell.exe",
-            "-NoLogo",
-            "-NoProfile",
-            "-ExecutionPolicy", "Bypass",
-            "-WindowStyle", "Hidden",
-            "-File", str(引导脚本),
-        ],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        creationflags=创建标志,
+    可执行 = Path(当前可执行路径 or sys.executable).resolve()
+    安装目录 = 可执行.parent if 可执行.name.lower() == "部落冲突.exe" else None
+    引导批处理 = 更新暂存根目录(创建=True) / f"cocauto-win-update-{pid}.cmd"
+    安装目录行 = f'set "COC_INSTALL_DIR={str(安装目录)}"\r\n' if 安装目录 is not None else ""
+    引导内容 = (
+        "@echo off\r\n"
+        "chcp 65001 >nul\r\n"
+        "title COCauto 自动更新\r\n"
+        "echo [COCauto] 正在等待主程序退出...\r\n"
+        f'powershell.exe -NoLogo -NoProfile -Command "for($i=0;$i -lt 120;$i++){{if(-not(Get-Process -Id {pid} -ErrorAction SilentlyContinue)){{break}};Start-Sleep -Milliseconds 500}}"\r\n'
+        "timeout /t 1 /nobreak >nul\r\n"
+        f"{安装目录行}"
+        'set "COC_AUTO_UPDATE=1"\r\n'
+        f'echo [COCauto] 正在启动官方更新脚本：{str(脚本)}\r\n'
+        f'call "{str(脚本)}"\r\n'
+        "if errorlevel 1 (\r\n"
+        "    echo.\r\n"
+        "    echo [COCauto] 自动更新未完成，请截图上述错误信息。\r\n"
+        "    pause\r\n"
+        ")\r\n"
     )
-    return 引导脚本
+    引导批处理.write_text(引导内容, encoding="utf-8")
+    # 绝不混用 CREATE_NO_WINDOW | DETACHED_PROCESS（Win32 明确互斥导致隐形失败）；
+    # 使用 CREATE_NEW_CONSOLE 弹出独立可见更新窗口，用户能实时看到下载/打包/重启进度。
+    创建标志 = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+    subprocess.Popen(
+        ["cmd.exe", "/c", str(引导批处理)],
+        cwd=str(脚本.parent),
+        creationflags=创建标志,
+        close_fds=True,
+    )
+    return 引导批处理
 
 
 def 断点下载文件(
@@ -460,14 +466,19 @@ def 生成Windows替换脚本(
     主程序PID: int,
     脚本路径: Path,
 ) -> Path:
-    """生成退出后自动替换 Windows 程序（保留数据库/数据集/托管巡检）并重启的 PowerShell 脚本。"""
+    """生成退出后自动替换 Windows 程序（保留数据库/数据集/托管巡检、记录完整日志）并重启的 PowerShell 脚本。"""
     内容 = f"""$ErrorActionPreference = 'Stop'
 $TargetPid = {int(主程序PID)}
 $InstallDir = '{str(安装目录).replace("'", "''")}'
 $StageDir = '{str(载荷目录).replace("'", "''")}'
 $ExeName = '部落冲突.exe'
 $BackupDir = Join-Path $InstallDir '旧版'
+$LogDir = Join-Path $InstallDir 'updates'
+if (-not (Test-Path -LiteralPath $LogDir)) {{ New-Item -ItemType Directory -Path $LogDir -Force | Out-Null }}
+$LogFile = Join-Path $LogDir 'last-update.log'
+function Log([string]$Msg) {{ Add-Content -LiteralPath $LogFile -Value ("[" + (Get-Date -Format 'HH:mm:ss') + "] " + $Msg) -Encoding UTF8 }}
 
+Log "Start Windows atomic update (PID=$TargetPid)"
 for ($i = 0; $i -lt 120; $i++) {{
     if (-not (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue)) {{ break }}
     Start-Sleep -Milliseconds 500
@@ -489,7 +500,9 @@ try {{
     foreach ($Name in @($ExeName, '_internal')) {{
         Move-Item -LiteralPath (Join-Path $StageDir $Name) -Destination (Join-Path $InstallDir $Name) -Force
     }}
+    Log "Replace succeeded, launching new exe"
 }} catch {{
+    Log ("Replace failed, rolling back: " + $_)
     foreach ($Name in $Moved) {{
         $Cur = Join-Path $InstallDir $Name
         if (Test-Path -LiteralPath $Cur) {{ Remove-Item -LiteralPath $Cur -Recurse -Force -ErrorAction SilentlyContinue }}
@@ -510,16 +523,23 @@ def 生成Mac替换脚本(
     主程序PID: int,
     备份根目录: Path,
     脚本路径: Path,
+    日志文件: Path | None = None,
 ) -> Path:
-    """生成退出后备份旧版 .app、用 ditto 原子替换并重新启动的 Shell 脚本。"""
+    """生成退出后备份旧版 .app、用 ditto 原子替换、去隔离/重签并重新启动的 Shell 脚本。"""
     import shlex
 
+    日志路径 = 日志文件 or (更新暂存根目录(创建=False) / "last-update.log")
     内容 = f"""#!/bin/sh
 set -e
 TARGET_PID={int(主程序PID)}
 APP={shlex.quote(str(应用包路径))}
 STAGE={shlex.quote(str(载荷应用路径))}
 ROLLBACK_DIR={shlex.quote(str(备份根目录))}
+LOG_FILE={shlex.quote(str(日志路径))}
+
+mkdir -p "$(dirname "$LOG_FILE")"
+exec >>"$LOG_FILE" 2>&1
+echo "[$(date '+%Y-%m-%d %H:%M:%S')] Start macOS update: PID=$TARGET_PID APP=$APP STAGE=$STAGE"
 
 i=0
 while [ "$i" -lt 120 ]; do
@@ -537,9 +557,11 @@ BACKUP="$ROLLBACK_DIR/COCauto_${{OLD_VER}}.app"
 rm -rf "$BACKUP"
 if [ -d "$APP" ]; then
     ditto "$APP" "$BACKUP"
+    echo "[$(date '+%H:%M:%S')] Backed up $OLD_VER -> $BACKUP"
 fi
 
 if ! (rm -rf "$APP" && ditto "$STAGE" "$APP"); then
+    echo "[$(date '+%H:%M:%S')] Replace failed, rolling back"
     rm -rf "$APP"
     if [ -d "$BACKUP" ]; then
         ditto "$BACKUP" "$APP"
@@ -547,7 +569,14 @@ if ! (rm -rf "$APP" && ditto "$STAGE" "$APP"); then
     exit 1
 fi
 
-TMPDIR=/tmp open -n "$APP"
+xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
+codesign --force --deep --sign - "$APP" 2>/dev/null || true
+echo "[$(date '+%H:%M:%S')] Replace complete, launching $APP"
+
+if ! TMPDIR=/tmp open -n "$APP"; then
+    echo "[$(date '+%H:%M:%S')] open -n failed, falling back to direct executable launch"
+    TMPDIR=/tmp nohup "$APP/Contents/MacOS/COCauto" >/dev/null 2>&1 &
+fi
 """
     脚本路径.write_text(内容, encoding="utf-8")
     try:
@@ -571,9 +600,10 @@ def 启动后台替换并重启(
 
     if 目标平台 == "win32":
         安装目录 = 可执行.parent
-        脚本路径 = Path(tempfile.gettempdir()) / f"cocauto-update-{pid}.ps1"
+        脚本路径 = 更新暂存根目录(创建=True) / f"cocauto-update-{pid}.ps1"
         生成Windows替换脚本(安装目录, 载荷路径, pid, 脚本路径)
-        创建标志 = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+        # 绝不混用 CREATE_NO_WINDOW | DETACHED_PROCESS（Win32 互斥标志会导致静默失败）
+        创建标志 = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         subprocess.Popen(
             [
                 "powershell.exe",
@@ -587,6 +617,7 @@ def 启动后台替换并重启(
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             creationflags=创建标志,
+            close_fds=True,
         )
         return 脚本路径
 
@@ -594,15 +625,19 @@ def 启动后台替换并重启(
         应用包 = _定位当前mac应用包(可执行)
         if 应用包 is None:
             raise 更新错误("未定位到当前 .app 应用包路径，无法执行自动替换")
+        if not os.access(应用包.parent, os.W_OK):
+            raise 更新错误(f"当前用户对应用目录无写入权限：{应用包.parent}")
         备份目录 = Path.home() / "Library" / "Application Support" / "COCauto" / "回滚"
-        脚本路径 = Path(tempfile.gettempdir()) / f"cocauto-update-{pid}.sh"
-        生成Mac替换脚本(应用包, 载荷路径, pid, 备份目录, 脚本路径)
+        日志文件 = 更新暂存根目录(创建=True) / "last-update.log"
+        脚本路径 = 更新暂存根目录(创建=True) / f"cocauto-update-{pid}.sh"
+        生成Mac替换脚本(应用包, 载荷路径, pid, 备份目录, 脚本路径, 日志文件=日志文件)
         subprocess.Popen(
             ["/bin/sh", str(脚本路径)],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
+            close_fds=True,
         )
         return 脚本路径
 

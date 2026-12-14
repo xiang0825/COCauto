@@ -55,14 +55,38 @@ function Get-LatestTag {
     try { return ([string]$r.Headers['Location'] -split '/')[-1] } finally { $r.Close() }
 }
 
+function Get-CandidateUrls([string]$Url) {
+    $list = @($Url)
+    if ($Url.StartsWith('https://github.com/') -or $Url.StartsWith('https://raw.githubusercontent.com/') -or $Url.StartsWith('https://codeload.github.com/')) {
+        if ($env:COCAUTO_UPDATE_MIRROR) {
+            $m = $env:COCAUTO_UPDATE_MIRROR.TrimEnd('/') + '/'
+            $list += ($m + $Url)
+        }
+        $list += ('https://gh-proxy.com/' + $Url)
+        $list += ('https://ghfast.top/' + $Url)
+    }
+    return $list
+}
+
 function Get-File([string]$Url, [string]$Out) {
     $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
-    if ($curl) {
-        & $curl.Source -L --fail --retry 3 --connect-timeout 20 --progress-bar -o $Out $Url
-        if ($LASTEXITCODE -ne 0) { throw "下载失败：$Url" }
-    } else {
-        (New-Object Net.WebClient).DownloadFile($Url, $Out)
+    $lastErr = $null
+    foreach ($candidate in (Get-CandidateUrls $Url)) {
+        try {
+            if ($candidate -ne $Url) { Say "直连较慢或受阻，切换加速镜像继续下载…" 'Yellow' }
+            if ($curl) {
+                & $curl.Source -L --fail --retry 2 --connect-timeout 20 --progress-bar -o $Out $candidate
+                if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $Out) -and (Get-Item -LiteralPath $Out).Length -gt 0) { return }
+                throw "curl 退出码 $LASTEXITCODE"
+            } else {
+                (New-Object Net.WebClient).DownloadFile($candidate, $Out)
+                if ((Test-Path -LiteralPath $Out) -and (Get-Item -LiteralPath $Out).Length -gt 0) { return }
+            }
+        } catch {
+            $lastErr = $_
+        }
     }
+    throw "下载失败：$Url（$lastErr）"
 }
 
 function Test-Sha([string]$File, [string]$Expected) {
@@ -119,6 +143,10 @@ function Start-App {
 function Open-App { Start-Process -FilePath (Join-Path $Root $ExeName) -WorkingDirectory $Root }
 
 function Confirm-Update([int]$Have, [int]$New, [bool]$NeedBuild) {
+    if ($env:COC_AUTO_UPDATE -eq '1') {
+        Say "已由应用内确认更新至 rc$New（当前 rc$Have），立即开始自动更新…" 'Cyan'
+        return $true
+    }
     $how = '下载约 180 MB'
     if ($NeedBuild) { $how = '要在这台电脑上打包，约 10~20 分钟' }
     Say "发现新版 rc$New（现在是 rc$Have，$how）。" 'Yellow'

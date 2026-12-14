@@ -909,13 +909,14 @@ class 主窗口(QMainWindow):
         self._弹出更新对话框()
 
     def _开始Windows脚本自更新(self, 发布):
-        from PySide6.QtWidgets import QApplication
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication, QProgressDialog
         from 应用.应用内更新 import 启动Windows脚本自更新
 
         if not 确认(
             self,
             "自动更新",
-            f"新版本 {发布.版本} 的 Windows 预编译包尚未上传，将直接从应用内自动拉起官方更新脚本完成更新并重启（无需打开浏览器，设置与数据完整保留）。\n\n是否立即开始？",
+            f"新版本 {发布.版本} 的 Windows 预编译包尚未上传，将弹出更新进度窗口自动完成下载/更新并重启（无需打开浏览器，设置与数据完整保留）。\n\n是否立即开始？",
         ):
             return
         try:
@@ -923,14 +924,25 @@ class 主窗口(QMainWindow):
                 self.控制器.停止()
         except Exception:
             pass
-        try:
-            启动Windows脚本自更新(发布)
-        except Exception as 异常:
-            提示错误(self, "启动更新失败", f"无法启动 Windows 自动更新脚本：{异常}\n\n可前往发布页手动下载。")
-            return
-        app = QApplication.instance()
-        if app is not None:
-            app.quit()
+
+        进度框 = QProgressDialog("正在准备 Windows 自动更新窗口…", "", 0, 0, self)
+        进度框.setWindowTitle(f"更新至 {发布.版本}")
+        进度框.setWindowModality(Qt.WindowModal)
+        进度框.setCancelButton(None)
+        进度框.setMinimumDuration(0)
+        进度框.show()
+
+        def 准备完成(_脚本路径):
+            进度框.close()
+            app = QApplication.instance()
+            if app is not None:
+                app.quit()
+
+        def 准备失败(错误信息: str):
+            进度框.close()
+            提示错误(self, "启动更新失败", f"无法启动 Windows 自动更新窗口：{错误信息}\n\n可前往发布页手动下载。")
+
+        后台执行(lambda: 启动Windows脚本自更新(发布), 准备完成, 准备失败)
 
     def _弹出更新对话框(self):
         发布 = self._最新发布

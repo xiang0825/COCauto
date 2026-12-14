@@ -314,6 +314,50 @@ class MAA自动更新与镜像回退测试(unittest.TestCase):
         self.assertTrue(ok_win)
         self.assertFalse(ok_mac)
 
+    def test_Windows与Mac替换脚本带日志去隔离与正确进程标志(self):
+        from 应用.应用内更新 import 生成Mac替换脚本, 生成Windows替换脚本, 启动Windows脚本自更新
+
+        with tempfile.TemporaryDirectory() as 临时目录:
+            目录 = Path(临时目录)
+            mac脚本 = 生成Mac替换脚本(
+                目录 / "COCauto.app",
+                目录 / "stage" / "COCauto.app",
+                12345,
+                目录 / "回滚",
+                目录 / "update.sh",
+                日志文件=目录 / "last-update.log",
+            )
+            mac文本 = mac脚本.read_text(encoding="utf-8")
+            self.assertIn("com.apple.quarantine", mac文本)
+            self.assertIn("codesign --force --deep --sign -", mac文本)
+            self.assertIn("last-update.log", mac文本)
+
+            win脚本 = 生成Windows替换脚本(
+                目录 / "install",
+                目录 / "stage",
+                12345,
+                目录 / "update.ps1",
+            )
+            self.assertIn("last-update.log", win脚本.read_text(encoding="utf-8-sig"))
+
+            假脚本 = 目录 / "COCauto-Windows.cmd"
+            假脚本.write_text("@echo off\r\nrem COCauto xiang0825/COCauto\r\n" + "x" * 120, encoding="utf-8")
+            with patch("应用.应用内更新.定位或下载Windows更新脚本", return_value=假脚本), \
+                 patch("subprocess.Popen") as 假启动:
+                批处理 = 启动Windows脚本自更新(
+                    当前进程PID=54321,
+                    当前可执行路径=目录 / "部落冲突.exe",
+                    平台="win32",
+                )
+            self.assertTrue(批处理.name.endswith(".cmd"))
+            批处理文本 = 批处理.read_text(encoding="utf-8")
+            self.assertIn("COC_AUTO_UPDATE=1", 批处理文本)
+            self.assertIn("COC_INSTALL_DIR=", 批处理文本)
+            假启动.assert_called_once()
+            args = 假启动.call_args[0][0]
+            self.assertEqual(args[0], "cmd.exe")
+            批处理.unlink(missing_ok=True)
+
 
 class Uma风格ADB强化测试(unittest.TestCase):
     def test_shell_png_CRLF损坏自动修复解码(self):
