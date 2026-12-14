@@ -30,7 +30,7 @@ from 界面.组件 import 后台执行, 提示信息, 提示错误, 标签, 横�
     "event": "adv_event",
 }
 共享刷墙字段 = ("满仓自动顺手刷墙", "夜世界满仓自动刷墙")
-页顺序 = (连接页键, "adv_daily", "adv_search", "adv_combat", "adv_event", "adv_evidence", "adv_official", "adv_general")
+页顺序 = (连接页键, "adv_hosting", "adv_daily", "adv_search", "adv_combat", "adv_event", "adv_evidence", "adv_official", "adv_general")
 
 
 class _参数页(QWidget):
@@ -199,7 +199,21 @@ class 高级设置窗口(QDialog):
         self.合盖提示标签.setWordWrap(True)
         self.合盖提示标签.setVisible(sys.platform == "darwin")
         常规布局.addWidget(self.合盖提示标签)
-        附加 = {"adv_general": [常规附加]}
+        self.托管状态提示 = 标签("", "次要", 换行=True)
+        self.一键托管按钮 = QPushButton("一键开启 24h 账号托管")
+        self.一键托管按钮.setObjectName("主按钮")
+        self.一键托管按钮.setCursor(Qt.PointingHandCursor)
+        self.一键托管按钮.clicked.connect(self._一键开启托管)
+        self.切回大号按钮 = QPushButton("切回大号安全模式")
+        self.切回大号按钮.setCursor(Qt.PointingHandCursor)
+        self.切回大号按钮.clicked.connect(self._一键切回大号)
+        托管附加 = QWidget()
+        托管布局 = QVBoxLayout(托管附加)
+        托管布局.setContentsMargins(0, 6, 0, 6)
+        托管布局.setSpacing(8)
+        托管布局.addWidget(self.托管状态提示)
+        托管布局.addLayout(横排(self.一键托管按钮, self.切回大号按钮, None))
+        附加 = {"adv_hosting": [托管附加], "adv_general": [常规附加]}
         for 键 in 页顺序[1:]:
             self.页面[键] = _参数页(键, 计划组件, 附加.get(键))
         for 键 in 页顺序:
@@ -225,11 +239,76 @@ class 高级设置窗口(QDialog):
                 if isinstance(页, _参数页):
                     页.载入()
             设置 = self._计划.设置
+            self._刷新托管页横幅()
             self.服务器.setCurrentText(getattr(设置, "服务器", "国际服") or "国际服")
             if self._托盘开关 is not None:
                 self.托盘开关.setChecked(bool(self._托盘开关[0]()))
         finally:
             self._载入中 = False
+
+    def _刷新托管页横幅(self):
+        设置 = self._计划.设置
+        模式 = getattr(设置, "账号模式", "大号") if 设置 is not None else "大号"
+        if 模式 == "新手号":
+            self.托管状态提示.setText(
+                "当前状态：已开启【24小时账号托管模式（新手号）】—— 自动派工人/研究、免费日常、清障碍、领战令与自适应配兵。"
+            )
+            self.一键托管按钮.setText("重新同步账号识别方案")
+            self.切回大号按钮.setEnabled(True)
+        else:
+            self.托管状态提示.setText(
+                "当前状态：未开启托管【大号安全模式】—— 严格锁死工人、升王与宝石，绝不自动升级或花宝石。"
+            )
+            self.一键托管按钮.setText("一键开启 24h 账号托管")
+            self.切回大号按钮.setEnabled(False)
+
+    def _一键开启托管(self):
+        设置 = self._计划.设置
+        if 设置 is None:
+            return
+        if not 确认(
+            self,
+            "确认开启 24 小时账号托管",
+            "开启后将把当前实例切换为【24小时账号托管（新手号）】模式：\n"
+            "• 允许自动派工人升级建筑与英雄、自动研究、满仓转下一项；\n"
+            "• 自动开启免费日常（清灌木丛/成就宝石/帮手指派/战令免费轨/夜世界发育/自适应配兵）；\n"
+            "• 绝不花真钱。如当前是大号请点取消！",
+            按钮文字="确认开启托管",
+        ):
+            return
+        from 模块 import 账号接管, 账号档案, 账号模式
+
+        档 = 账号档案.读取最新()
+        if 档 is not None:
+            计划表 = 账号接管.生成接管计划(档, 模式=账号模式.新手号)
+            账号接管.应用方案到设置(设置, 计划表)
+        else:
+            设置.账号模式 = 账号模式.新手号
+            设置.资源打满后动作 = "继续下一项"
+            设置.是否保持实验室工人不闲 = True
+            设置.非人工停止后自动重启 = True
+            设置.启用自动休息 = True
+            for 键 in (
+                "是否自动清理障碍物", "是否自动领成就宝石", "是否自动指派免费帮手",
+                "是否自动使用其他零食", "是否自动升级英雄装备", "是否夜世界自动发育",
+                "是否自动领战令免费奖励", "是否自适应调整配兵",
+            ):
+                if hasattr(设置, 键):
+                    setattr(设置, 键, True)
+        self._计划.保存外部修改("已开启 24 小时账号托管模式")
+        self.载入()
+        提示信息(self, "账号托管已开启", "已切换为【24小时账号托管模式】并保存；若正在运行，请停止后重新点「开始」使其生效。")
+
+    def _一键切回大号(self):
+        设置 = self._计划.设置
+        if 设置 is None:
+            return
+        from 模块 import 账号模式
+
+        设置.账号模式 = 账号模式.大号
+        self._计划.保存外部修改("已切回大号安全模式")
+        self.载入()
+        提示信息(self, "已切回大号安全模式", "已恢复【大号安全模式】（不派工人、不升王、不花宝石）。")
 
     def _搜索(self, 文本: str):
         """按参数名/说明过滤；没有匹配的页在导航里隐藏，自动跳到第一个有匹配的页。"""

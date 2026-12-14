@@ -205,6 +205,13 @@ class 主窗口(QMainWindow):
         self.设备按钮.setToolTip("模拟器连接（点击打开连接设置）")
         self.设备按钮.clicked.connect(lambda: self.打开高级设置("connection"))
         布局.addWidget(self.设备按钮, 0, Qt.AlignVCenter)
+        self.托管按钮 = QPushButton("未托管(大号)")
+        self.托管按钮.setObjectName("托管芯片")
+        self.托管按钮.setCursor(Qt.PointingHandCursor)
+        self.托管按钮.setToolTip("查看或切换 24 小时账号托管模式")
+        self.托管按钮.clicked.connect(lambda: self.打开高级设置("adv_hosting"))
+        布局.addWidget(self.托管按钮, 0, Qt.AlignVCenter)
+        self._上次托管徽章状态 = None
         self.主按钮 = QPushButton("开始")
         self.主按钮.setObjectName("主按钮")
         self.主按钮.setMinimumWidth(92)
@@ -512,6 +519,7 @@ class 主窗口(QMainWindow):
         # 芯片里只放序列号，完整说明在提示里：800 宽时要给左边的运行提示留位置。
         self.设备按钮.setText(f"{快照.设备序列号} ✓" if 快照.设备已确认 and 快照.设备序列号
                            else (f"{快照.设备序列号}（未确认）" if 快照.设备序列号 else "模拟器未连接"))
+        self._刷新托管徽章(快照.状态)
         if 快照.状态 == 状态已停止:
             原因 = 快照.停止原因
             # 窄窗口（800 宽）只剩约 150px，提示要短到放得下。
@@ -528,6 +536,42 @@ class 主窗口(QMainWindow):
             if 快照.已运行秒 is not None:
                 文本 += f" · 已运行 {时长文本(快照.已运行秒)}"
         self.当前动作.设置文本(文本)
+
+    def _刷新托管徽章(self, 运行状态: str):
+        设置 = getattr(self.运行页.计划, "设置", None)
+        if 设置 is None:
+            try:
+                设置 = self.控制器.数据库.获取设置()
+            except Exception:
+                设置 = None
+        模式 = getattr(设置, "账号模式", "大号") if 设置 is not None else "大号"
+        托管开 = 模式 == "新手号"
+        运行中 = 运行状态 == 状态运行中
+        键 = (托管开, 运行中)
+        if 键 == self._上次托管徽章状态:
+            return
+        self._上次托管徽章状态 = 键
+        if 托管开 and 运行中:
+            self.托管按钮.setText("24h托管中 ✓")
+            self.托管按钮.setStyleSheet(
+                "QPushButton { background:#1f7a4c; color:#ffffff; border:none; border-radius:10px; padding:4px 10px; font-weight:600; }"
+                "QPushButton:hover { background:#258f5a; }"
+            )
+            self.托管按钮.setToolTip("当前正在【24小时账号托管中】（自动派工/研究/日常/配兵）。点击打开「账号托管」设置或切换模式")
+        elif 托管开:
+            self.托管按钮.setText("托管已开(未启动)")
+            self.托管按钮.setStyleSheet(
+                "QPushButton { background:#0f766e; color:#ffffff; border:none; border-radius:10px; padding:4px 10px; font-weight:600; }"
+                "QPushButton:hover { background:#115e59; }"
+            )
+            self.托管按钮.setToolTip("已开启【24小时账号托管模式】，点「开始」即进入托管运行。点击打开「账号托管」设置")
+        else:
+            self.托管按钮.setText("未托管(大号)")
+            self.托管按钮.setStyleSheet(
+                "QPushButton { background:#334155; color:#e2e8f0; border:none; border-radius:10px; padding:4px 10px; }"
+                "QPushButton:hover { background:#475569; }"
+            )
+            self.托管按钮.setToolTip("当前未开启托管（大号安全模式：不派工人、不升王、不花宝石）。点击打开「账号托管」设置")
 
     def _刷新数据条(self):
         try:
