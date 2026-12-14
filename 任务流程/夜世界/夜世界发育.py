@@ -94,6 +94,7 @@ _菜单标题与杂词 = (
     "军队升级", "軍隊升級", "部队升级", "部隊升級",
     "英雄装备", "英雄裝備", "英雄战宠", "英雄戰寵",
     "建议升级", "建議升級", "建设升级", "其他升级", "其他升級",
+    "博仔棚屋", "奧仔棚屋", "博仔",
     "可使用", "可用", "免费", "免費", "新",
     "x", "×", "✕", "✖", "关闭", "關閉",
 )
@@ -348,10 +349,18 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
         return None
 
     def _识别直接升级确认弹窗(self) -> tuple[bool, tuple[int, int] | None, str]:
-        """识别新版“将XXX升至N级？”直接确认弹窗并定位安全亮绿色资源确认按钮。"""
+        """识别新版“将XXX升至N级？”/“确定升至N级吗？”升级确认弹窗并定位安全亮绿色资源按钮。
+
+        同时兼容两种按钮样式：
+        1. 带文字标签的绿按钮（顶部「确认/升级/研究」+ 下方费用数字）；
+        2. 夜世界经典/新版纯数字绿按钮（亮绿胶囊内直接显示费用数字如 ``700 000`` + 金币/圣水图标）。
+        严格排除蓝色建筑之锤/之书、红字资源不足、宝石补足弹窗与真钱按钮。
+        """
         图 = _截图(self.上下文)
         if 图 is None or not hasattr(图, "shape") or len(图.shape) < 3:
             return False, None, ""
+        if 图.shape[:2] != (600, 800):
+            图 = cv2.resize(图, (800, 600), interpolation=cv2.INTER_AREA)
         try:
             OCR结果 = self.执行OCR识别((0, 0, 800, 600))
         except Exception:
@@ -385,25 +394,48 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
         全文 = "".join(全文片段)
         if not 顶部有升至:
             return False, None, ""
-        if any(禁 in 全文 for 禁 in ("正在进行升级", "正在進行升級", "正在研究", "立即完成")):
+        if any(
+            禁 in 全文
+            for 禁 in ("正在进行升级", "正在進行升級", "正在研究", "立即完成", "缺少资源", "缺少資源", "资源不足", "資源不足", "宝石补足", "寶石補足")
+        ):
             return False, None, ""
 
         高, 宽 = int(图.shape[0]), int(图.shape[1])
         hsv = cv2.cvtColor(图, cv2.COLOR_BGR2HSV)
-        for _x1, _y1, _x2, _y2, cx, cy, 文 in 项列表:
-            if 文 not in {"确认", "確認", "升级", "升級", "研究", "confirm"}:
-                continue
-            if not (340 <= cx <= 660 and 455 <= cy <= 545):
-                continue
-            bx1 = max(0, min(宽 - 1, int(cx - 64)))
-            by1 = max(0, min(高 - 1, int(cy - 18)))
-            bx2 = max(bx1 + 1, min(宽, int(cx + 64)))
-            by2 = max(by1 + 1, min(高, int(cy + 58)))
+
+        # 候选分两类：优先带“确认/升级/研究”标签的绿按钮，其次夜世界纯数字费用绿按钮（如 400 000 / 700 000）
+        按钮候选: list[tuple[int, float, float, int, int, int, int, tuple[int, int], str]] = []
+        for x1, y1, x2, y2, cx, cy, 文 in 项列表:
+            if 文 in {"确认", "確認", "升级", "升級", "研究", "confirm"}:
+                if not (340 <= cx <= 660 and 455 <= cy <= 545):
+                    continue
+                bx1 = max(0, min(宽 - 1, int(cx - 64)))
+                by1 = max(0, min(高 - 1, int(cy - 18)))
+                bx2 = max(bx1 + 1, min(宽, int(cx + 64)))
+                by2 = max(by1 + 1, min(高, int(cy + 58)))
+                点击点 = (round(cx), min(545, round(cy + 20)))
+                按钮候选.append((0, cx, cy, bx1, by1, bx2, by2, 点击点, "文字"))
+            elif re.fullmatch(r"[\d,.\s]+", 文):
+                纯数字 = re.sub(r"\D", "", 文)
+                if len(纯数字) < 3:
+                    continue
+                if not (240 <= cx <= 660 and 465 <= cy <= 565):
+                    continue
+                bx1 = max(0, min(宽 - 1, int(min(x1 - 24, cx - 55))))
+                by1 = max(0, min(高 - 1, int(min(y1 - 18, cy - 34))))
+                bx2 = max(bx1 + 1, min(宽, int(max(x2 + 44, cx + 75))))
+                by2 = max(by1 + 1, min(高, int(max(y2 + 18, cy + 34))))
+                点击点 = (min(660, round(cx + 8)), min(555, round(cy)))
+                按钮候选.append((1, cx, cy, bx1, by1, bx2, by2, 点击点, "纯数字"))
+
+        按钮候选.sort(key=lambda t: t[0])
+        for _优先, cx, cy, bx1, by1, bx2, by2, 点击点, 类型 in 按钮候选:
             区域hsv = hsv[by1:by2, bx1:bx2]
             if 区域hsv.size == 0:
                 continue
+            # 实机标定 night_wall_elixir_confirm_rc182.png：CoC 亮绿确认按钮 H≈33~41（测试绿 H≈60），整体绿占比 ~0.67
             绿占比 = float(np.mean(
-                (区域hsv[:, :, 0] >= 35) & (区域hsv[:, :, 0] <= 85)
+                (区域hsv[:, :, 0] >= 30) & (区域hsv[:, :, 0] <= 85)
                 & (区域hsv[:, :, 1] >= 90) & (区域hsv[:, :, 2] >= 100)
             ))
             蓝占比 = float(np.mean(
@@ -412,7 +444,7 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
             ))
             if 绿占比 < 0.35 or 蓝占比 > 0.08:
                 continue
-            费用带 = hsv[max(by1, int(cy + 6)):by2, bx1:bx2]
+            费用带 = hsv[max(by1, int(cy - 14 if 类型 == "纯数字" else cy + 6)):min(by2, int(cy + 20 if 类型 == "纯数字" else by2)), bx1:bx2]
             if 费用带.size > 0:
                 红占比 = float(np.mean(
                     ((费用带[:, :, 0] <= 10) | (费用带[:, :, 0] >= 170))
@@ -430,31 +462,42 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
             费用匹配 = re.search(r"\d{3,}", 按钮串)
             if not 费用匹配:
                 continue
-            点击点 = (round(cx), min(545, round(cy + 20)))
             return True, 点击点, f"费用={费用匹配.group(0)} 绿占比={绿占比:.2f}"
 
         return True, None, "未找到可用的绿色资源确认按钮（可能资源不足）"
 
     def _收尾关闭残留面板(self, 说明: str) -> None:
-        """提交或跳过后安全收起残留建造菜单或弹窗，保持夜世界主页干净。"""
+        """循环关闭残留升级详情弹窗与底层建造菜单，彻底避免留着建造菜单触发安全待命。"""
+        识别 = getattr(self.上下文, "识别点击画面", None)
+        for _ in range(5):
+            if not callable(识别):
+                break
+            try:
+                结果 = 识别(强制=True)
+            except Exception:
+                break
+            页 = str(getattr(结果, "页面", "") or "")
+            依据 = str(getattr(结果, "依据", "") or "")
+            if 页 == "夜世界主页":
+                return
+            if 页 == "建造菜单展开" or "建造菜单展开" in 依据:
+                try:
+                    self._公共_关闭建造菜单(self.上下文, 关闭延时=550, ESC说明=说明)
+                except Exception:
+                    pass
+                continue
+            # 升级详情弹窗/活动弹窗/未知页面：先关顶层弹窗，绝不提前 return，继续下一轮把底层建造菜单一并收起
+            try:
+                关到主页(self.上下文, 最多=2)
+            except Exception:
+                pass
+            try:
+                self.上下文.脚本延时(350)
+            except Exception:
+                pass
+        # 最终兜底：若仍疑似露出建造菜单，主动再收一次红 X
         try:
-            识别 = getattr(self.上下文, "识别点击画面", None)
-            if callable(识别):
-                for _ in range(2):
-                    结果 = 识别(强制=True)
-                    页 = str(getattr(结果, "页面", "") or "")
-                    依据 = str(getattr(结果, "依据", "") or "")
-                    if 页 == "夜世界主页":
-                        return
-                    if 页 == "建造菜单展开" or "建造菜单展开" in 依据:
-                        self._公共_关闭建造菜单(self.上下文, 关闭延时=500, ESC说明=说明)
-                        continue
-                    关到主页(self.上下文, 最多=2)
-                    return
-        except Exception:
-            pass
-        try:
-            关到主页(self.上下文, 最多=2)
+            self._公共_关闭建造菜单(self.上下文, 关闭延时=500, ESC说明=f"{说明}(兜底)")
         except Exception:
             pass
 
@@ -660,78 +703,83 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
         已尝试集合: set[str] = set()
         跳过明细: list[str] = []
 
-        for 轮 in range(3):
-            停止 = getattr(self.上下文, "停止事件", None)
-            if 停止 is not None and 停止.is_set():
-                return False
-            try:
-                打开成功, ocr = self._公共_打开建造菜单并切换标签(
-                    self.上下文,
-                    "军队升级",
-                    夜世界=True,
-                )
-                if not 打开成功:
-                    if 轮 == 0:
-                        self.上下文.置脚本状态("夜世界研究：未能打开建造菜单「军队升级」标签，稍后再试")
-                        _记结果("失败", "未能打开夜世界建造菜单「军队升级」标签")
+        finally_close = True
+        try:
+            for 轮 in range(3):
+                停止 = getattr(self.上下文, "停止事件", None)
+                if 停止 is not None and 停止.is_set():
                     return False
-
-                实验室状态 = self._查询星空实验室状态()
-                if 实验室状态 is not None and 实验室状态[0] <= 0:
-                    self._公共_关闭建造菜单(self.上下文, 关闭延时=500, ESC说明="关闭夜世界建造菜单(星空实验室忙碌)")
-                    日常公共.写入任务记录(self.数据库, 研究任务键, {"下次检查时间": time.time() + 研究检查间隔秒})
-                    msg = f"夜世界研究：星空实验室正在研究中（{实验室状态[0]}/{实验室状态[1]}），20 分钟后再查"
-                    self.上下文.置脚本状态(msg)
-                    _记结果("进行中等待", msg, 实验室状态={"空闲": 实验室状态[0], "总数": 实验室状态[1]})
-                    return False
-
-                命中 = self._在当前菜单标签查找目标(
-                    研究队列,
-                    初始ocr=ocr,
-                    排除集合=已尝试集合,
-                    允许兜底=True,
-                    跳过城墙=True,
-                    最大滑动次数=3,
-                    保活说明="夜世界星空实验室菜单扫描",
-                )
-                if 命中 is None:
-                    self._公共_关闭建造菜单(self.上下文, 关闭延时=500, ESC说明="关闭夜世界建造菜单(无研究目标)")
-                    日常公共.写入任务记录(self.数据库, 研究任务键, {"下次检查时间": time.time() + 研究检查间隔秒})
-                    msg = "夜世界研究：星空实验室暂无可升级兵种或均已尝试"
-                    self.上下文.置脚本状态(msg)
-                    _记结果("无目标", msg, 跳过明细=跳过明细[:4])
-                    return False
-
-                目标名, 坐标 = 命中
-                已尝试集合.add(目标名)
-                self.上下文.置脚本状态(f"夜世界研究：选中星空实验室兵种【{目标名}】")
-                self._公共_点击建造菜单安全点(self.上下文, 坐标[0], 坐标[1], 延时=900)
-                成功, 说明 = self._尝试提交目标升级(
-                    目标名,
-                    前缀="夜世界研究",
-                    入口标签=self.研究按钮标签,
-                    确认标签=self.确认按钮标签,
-                )
-                if 成功:
-                    日常公共.写入任务记录(
-                        self.数据库,
-                        研究任务键,
-                        {"上次研究": 目标名, "下次检查时间": time.time() + 研究检查间隔秒},
+                try:
+                    打开成功, ocr = self._公共_打开建造菜单并切换标签(
+                        self.上下文,
+                        "军队升级",
+                        夜世界=True,
                     )
-                    self.上下文.置脚本状态(f"夜世界研究：{说明}")
-                    _记结果("成功", 说明, 已研究=目标名)
-                    return True
-                跳过明细.append(说明)
-                self.上下文.置脚本状态(f"夜世界研究：{说明}，继续检查下一项")
-            except Exception as 异常:
-                self._收尾关闭残留面板("夜世界研究异常收尾")
-                self.上下文.置脚本状态(f"夜世界研究异常，安全跳过：{异常}")
-                _记结果("异常", str(异常), 跳过明细=跳过明细[:4])
-                return False
+                    if not 打开成功:
+                        if 轮 == 0:
+                            self.上下文.置脚本状态("夜世界研究：未能打开建造菜单「军队升级」标签，稍后再试")
+                            _记结果("失败", "未能打开夜世界建造菜单「军队升级」标签")
+                        return False
 
-        日常公共.写入任务记录(self.数据库, 研究任务键, {"下次检查时间": time.time() + 研究检查间隔秒})
-        _记结果("资源不足", f"已尝试 {len(已尝试集合)} 项夜世界研究但均未满足升级条件", 跳过明细=跳过明细[:4])
-        return False
+                    实验室状态 = self._查询星空实验室状态()
+                    if 实验室状态 is not None and 实验室状态[0] <= 0:
+                        self._公共_关闭建造菜单(self.上下文, 关闭延时=500, ESC说明="关闭夜世界建造菜单(星空实验室忙碌)")
+                        日常公共.写入任务记录(self.数据库, 研究任务键, {"下次检查时间": time.time() + 研究检查间隔秒})
+                        msg = f"夜世界研究：星空实验室正在研究中（{实验室状态[0]}/{实验室状态[1]}），20 分钟后再查"
+                        self.上下文.置脚本状态(msg)
+                        _记结果("进行中等待", msg, 实验室状态={"空闲": 实验室状态[0], "总数": 实验室状态[1]})
+                        return False
+
+                    命中 = self._在当前菜单标签查找目标(
+                        研究队列,
+                        初始ocr=ocr,
+                        排除集合=已尝试集合,
+                        允许兜底=True,
+                        跳过城墙=True,
+                        最大滑动次数=3,
+                        保活说明="夜世界星空实验室菜单扫描",
+                    )
+                    if 命中 is None:
+                        self._公共_关闭建造菜单(self.上下文, 关闭延时=500, ESC说明="关闭夜世界建造菜单(无研究目标)")
+                        日常公共.写入任务记录(self.数据库, 研究任务键, {"下次检查时间": time.time() + 研究检查间隔秒})
+                        msg = "夜世界研究：星空实验室暂无可升级兵种或均已尝试"
+                        self.上下文.置脚本状态(msg)
+                        _记结果("无目标", msg, 跳过明细=跳过明细[:4])
+                        return False
+
+                    目标名, 坐标 = 命中
+                    已尝试集合.add(目标名)
+                    self.上下文.置脚本状态(f"夜世界研究：选中星空实验室兵种【{目标名}】")
+                    self._公共_点击建造菜单安全点(self.上下文, 坐标[0], 坐标[1], 延时=900)
+                    成功, 说明 = self._尝试提交目标升级(
+                        目标名,
+                        前缀="夜世界研究",
+                        入口标签=self.研究按钮标签,
+                        确认标签=self.确认按钮标签,
+                    )
+                    if 成功:
+                        日常公共.写入任务记录(
+                            self.数据库,
+                            研究任务键,
+                            {"上次研究": 目标名, "下次检查时间": time.time() + 研究检查间隔秒},
+                        )
+                        self.上下文.置脚本状态(f"夜世界研究：{说明}")
+                        _记结果("成功", 说明, 已研究=目标名)
+                        return True
+                    跳过明细.append(说明)
+                    self.上下文.置脚本状态(f"夜世界研究：{说明}，继续检查下一项")
+                except Exception as 异常:
+                    self._收尾关闭残留面板("夜世界研究异常收尾")
+                    self.上下文.置脚本状态(f"夜世界研究异常，安全跳过：{异常}")
+                    _记结果("异常", str(异常), 跳过明细=跳过明细[:4])
+                    return False
+
+            日常公共.写入任务记录(self.数据库, 研究任务键, {"下次检查时间": time.time() + 研究检查间隔秒})
+            _记结果("资源不足", f"已尝试 {len(已尝试集合)} 项夜世界研究但均未满足升级条件", 跳过明细=跳过明细[:4])
+            return False
+        finally:
+            if finally_close:
+                self._收尾关闭残留面板("夜世界研究结束确认回主页")
 
     def 执行夜世界升级(self, *, 强制: bool = False) -> bool:
         """在托管模式下，若有空闲建筑大师，按第 6 工人路线连续安排安全升级直到无空闲大师。"""
@@ -764,65 +812,68 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
         已尝试集合: set[str] = set()
         跳过明细: list[str] = []
 
-        for _ in range(max(4, 最大提交数 + 2)):
-            停止 = getattr(self.上下文, "停止事件", None)
-            if 停止 is not None and 停止.is_set():
-                break
-            if len(已升级列表) >= 最大提交数:
-                break
-            if 已升级列表:
-                当前大师 = self._查询建筑大师状态()
-                if 当前大师 is not None and 当前大师[0] <= 0:
+        try:
+            for _ in range(max(4, 最大提交数 + 2)):
+                停止 = getattr(self.上下文, "停止事件", None)
+                if 停止 is not None and 停止.is_set():
                     break
-            try:
-                打开成功, ocr = self._公共_打开建造菜单并切换标签(
-                    self.上下文,
-                    "建筑和英雄",
-                    夜世界=True,
-                )
-                if not 打开成功:
+                if len(已升级列表) >= 最大提交数:
+                    break
+                if 已升级列表:
+                    当前大师 = self._查询建筑大师状态()
+                    if 当前大师 is not None and 当前大师[0] <= 0:
+                        break
+                try:
+                    打开成功, ocr = self._公共_打开建造菜单并切换标签(
+                        self.上下文,
+                        "建筑和英雄",
+                        夜世界=True,
+                    )
+                    if not 打开成功:
+                        if not 已升级列表:
+                            self.上下文.置脚本状态("夜世界发育：未能打开建造菜单「建筑和英雄」标签，稍后再试")
+                            _记结果("失败", "未能打开夜世界建造菜单「建筑和英雄」标签")
+                            return False
+                        break
+
+                    命中 = self._在当前菜单标签查找目标(
+                        优先队列,
+                        初始ocr=ocr,
+                        排除集合=已尝试集合,
+                        允许兜底=True,
+                        跳过城墙=True,
+                        最大滑动次数=4,
+                        保活说明="夜世界发育菜单扫描",
+                    )
+                    if 命中 is None:
+                        self._公共_关闭建造菜单(self.上下文, 关闭延时=500, ESC说明="关闭夜世界建造菜单")
+                        break
+
+                    目标名, 坐标 = 命中
+                    已尝试集合.add(目标名)
+                    self.上下文.置脚本状态(f"夜世界发育：选中第 6 工人路线目标【{目标名}】")
+                    self._公共_点击建造菜单安全点(self.上下文, 坐标[0], 坐标[1], 延时=900)
+                    成功, 说明 = self._尝试提交目标升级(
+                        目标名,
+                        前缀="夜世界发育",
+                        入口标签=self.升级按钮标签,
+                        确认标签=self.确认按钮标签,
+                    )
+                    if 成功:
+                        已升级列表.append(目标名)
+                        self.上下文.置脚本状态(f"夜世界发育：{说明}")
+                        continue
+                    跳过明细.append(说明)
+                    self.上下文.置脚本状态(f"夜世界发育：{说明}，继续检查下一项")
+                except Exception as 异常:
+                    self._收尾关闭残留面板("夜世界发育异常收尾")
+                    self.上下文.置脚本状态(f"夜世界发育升级异常，安全跳过：{异常}")
                     if not 已升级列表:
-                        self.上下文.置脚本状态("夜世界发育：未能打开建造菜单「建筑和英雄」标签，稍后再试")
-                        _记结果("失败", "未能打开夜世界建造菜单「建筑和英雄」标签")
+                        _记结果("异常", str(异常), 跳过明细=跳过明细[:4])
                         return False
                     break
-
-                命中 = self._在当前菜单标签查找目标(
-                    优先队列,
-                    初始ocr=ocr,
-                    排除集合=已尝试集合,
-                    允许兜底=True,
-                    跳过城墙=True,
-                    最大滑动次数=4,
-                    保活说明="夜世界发育菜单扫描",
-                )
-                if 命中 is None:
-                    self._公共_关闭建造菜单(self.上下文, 关闭延时=500, ESC说明="关闭夜世界建造菜单")
-                    break
-
-                目标名, 坐标 = 命中
-                已尝试集合.add(目标名)
-                self.上下文.置脚本状态(f"夜世界发育：选中第 6 工人路线目标【{目标名}】")
-                self._公共_点击建造菜单安全点(self.上下文, 坐标[0], 坐标[1], 延时=900)
-                成功, 说明 = self._尝试提交目标升级(
-                    目标名,
-                    前缀="夜世界发育",
-                    入口标签=self.升级按钮标签,
-                    确认标签=self.确认按钮标签,
-                )
-                if 成功:
-                    已升级列表.append(目标名)
-                    self.上下文.置脚本状态(f"夜世界发育：{说明}")
-                    continue
-                跳过明细.append(说明)
-                self.上下文.置脚本状态(f"夜世界发育：{说明}，继续检查下一项")
-            except Exception as 异常:
-                self._收尾关闭残留面板("夜世界发育异常收尾")
-                self.上下文.置脚本状态(f"夜世界发育升级异常，安全跳过：{异常}")
-                if not 已升级列表:
-                    _记结果("异常", str(异常), 跳过明细=跳过明细[:4])
-                    return False
-                break
+        finally:
+            self._收尾关闭残留面板("夜世界发育结束确认回主页")
 
         if 已升级列表:
             日常公共.写入任务记录(

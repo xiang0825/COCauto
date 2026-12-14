@@ -741,6 +741,56 @@ class Uma风格ADB强化测试(unittest.TestCase):
             已刷新 = set(日常公共.刷新会话冷却(库))
             self.assertTrue({"night_clear_obstacles", "night_develop_upgrade", "night_lab_research", "night_clock_tower"}.issubset(已刷新))
 
+    def test_夜世界纯数字绿按钮确认弹窗实机样张与双层面板收尾防待命(self):
+        import threading
+        import cv2
+        from 任务流程.夜世界.夜世界发育 import 夜世界发育任务, 解析建造菜单优先目标
+
+        # 1) 实机夜世界“确定升至7级吗？”纯数字亮绿按钮（400 000 + 圣水图标，无“确认”文字）必须精准识别
+        样张路径 = Path(__file__).resolve().parent / "fixtures" / "night_wall_elixir_confirm_rc182.png"
+        样张 = cv2.imread(str(样张路径))
+        self.assertIsNotNone(样张)
+        假ocr = [
+            ([[305, 22], [445, 22], [445, 58], [305, 58]], "确定升至7级吗？"),
+            ([[335, 505], [435, 505], [435, 540], [335, 540]], "400 000"),
+        ]
+        上下文 = SimpleNamespace(
+            数据库=None,
+            停止事件=threading.Event(),
+            op=SimpleNamespace(获取屏幕图像cv=lambda *_a, **_kw: 样张),
+            置脚本状态=Mock(),
+            脚本延时=Mock(),
+            点击=Mock(return_value=True),
+            点击已确认安全按钮=Mock(return_value=True),
+        )
+        任务 = 夜世界发育任务(上下文)
+        任务.执行OCR识别 = lambda _区域: 假ocr
+        with patch("任务流程.夜世界.夜世界发育._截图", return_value=样张):
+            是弹窗, 点, 说明 = 任务._识别直接升级确认弹窗()
+        self.assertTrue(是弹窗)
+        self.assertIsNotNone(点, 说明)
+        self.assertTrue(340 <= 点[0] <= 460 and 495 <= 点[1] <= 550, f"坐标偏差：{点}")
+
+        # 2) 建造菜单蓝卡“博仔棚屋”必须被忽略
+        蓝卡ocr = [
+            ([[610, 100], [700, 100], [700, 120], [610, 120]], "建议升级"),
+            ([[610, 160], [700, 160], [700, 185], [610, 185]], "博仔棚屋"),
+        ]
+        self.assertIsNone(解析建造菜单优先目标(蓝卡ocr, ["博仔棚屋"], 允许兜底=True))
+
+        # 3) 收尾必须同时关掉顶层升级弹窗 + 底层建造菜单（绝不留着建造菜单进入安全待命）
+        页面序 = iter([
+            SimpleNamespace(页面="升级详情弹窗", 世界="未知", 依据="中央升级标题栏"),
+            SimpleNamespace(页面="未知", 世界="未知", 依据="建造菜单展开候选需两帧一致确认"),
+            SimpleNamespace(页面="夜世界主页", 世界="夜世界", 依据="夜世界主页"),
+        ])
+        上下文.识别点击画面 = Mock(side_effect=lambda **_kw: next(页面序))
+        任务._公共_关闭建造菜单 = Mock(return_value=True)
+        with patch("任务流程.夜世界.夜世界发育.关到主页", return_value=True) as 关弹窗:
+            任务._收尾关闭残留面板("测试双层收尾")
+        关弹窗.assert_called_once()
+        任务._公共_关闭建造菜单.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
