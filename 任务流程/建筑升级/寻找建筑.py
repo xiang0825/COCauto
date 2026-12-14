@@ -182,10 +182,9 @@ class 寻找建筑(夜世界基础任务):
         try:
 
             if self.查找模式 == 建筑查找模式.指定建筑:
-                # 英雄不在普通建筑入口的建议列表里。国际服当前 UI
-                # 需要从顶部英雄状态入口打开“英雄殿堂”，再在其可滚动
-                # 列表中选择目标；混合配置时先尝试英雄，找不到再回到
-                # 普通建筑入口，避免把英雄名称永远交给错误的 OCR 页面。
+                # 英雄与普通建筑都在新版右侧“建筑和英雄”面板内，按实际优先级顺序决定先查哪类：
+                # 若首项是普通建筑（如兵营/法术工厂），先走普通建筑扫描，避免先去英雄入口把面板打开
+                # 又因首屏未见英雄触发页面恢复失败，导致 2/5 空闲工人完全派不出去。
                 英雄列表 = [
                     名称 for 名称 in self.建筑列表
                     if 名称 in self.英雄名称集合
@@ -194,9 +193,21 @@ class 寻找建筑(夜世界基础任务):
                     名称 for 名称 in self.建筑列表
                     if 名称 not in self.英雄名称集合
                 ]
+                首项是英雄 = bool(self.建筑列表) and self.建筑列表[0] in self.英雄名称集合
+                if 普通建筑列表 and not 首项是英雄:
+                    self.建筑列表 = 普通建筑列表
+                    if self.找建筑循环():
+                        return True
+                    if getattr(self.上下文, "页面恢复失败", False):
+                        return False
+                    if 英雄列表:
+                        return self._寻找指定英雄(英雄列表)
+                    return False
                 if 英雄列表:
                     if self._寻找指定英雄(英雄列表):
                         return True
+                    if getattr(self.上下文, "页面恢复失败", False):
+                        return False
                     if not 普通建筑列表:
                         self.安全跳过 = True
                         return False
@@ -799,9 +810,30 @@ class 寻找建筑(夜世界基础任务):
         return "升级中" in 文本 and ("可使用" in 文本 or "可用" in 文本)
 
     def 关闭建筑页面(self):
-        """点已实机确认的面板外海面收起侧栏，不点被面板覆盖的旧入口。"""
+        """优先点外侧安全点；若因“建造菜单展开”护栏仅放行右上角关闭X，则走公共建造菜单关闭X。"""
         try:
+            当前页 = str(
+                getattr(getattr(self.上下文, "_最近点击页面结果", None), "页面", "") or ""
+            )
+            if 当前页 == "建造菜单展开":
+                from 任务流程.建造菜单公共 import 建造菜单助手
+
+                建造菜单助手(self)._公共_关闭建造菜单(self.上下文, ESC说明="关闭建造菜单(建筑升级)")
+                self.上下文.脚本延时(300)
+                if not self._建筑升级面板已打开():
+                    return True
             if self.上下文.点击(*锚定(建造面板外侧安全点), 延时=700, 是否精确点击=True) is False:
+                # 若外侧点被“建造菜单展开仅允许点击右上角关闭X”拒绝，补一次公共红X关闭
+                更新后页 = str(
+                    getattr(getattr(self.上下文, "_最近点击页面结果", None), "页面", "") or ""
+                )
+                if 更新后页 == "建造菜单展开":
+                    from 任务流程.建造菜单公共 import 建造菜单助手
+
+                    建造菜单助手(self)._公共_关闭建造菜单(self.上下文, ESC说明="关闭建造菜单(护栏回退)")
+                    self.上下文.脚本延时(300)
+                    if not self._建筑升级面板已打开():
+                        return True
                 self.上下文.页面恢复失败 = True
                 self.上下文.置脚本状态(
                     "建造面板外侧安全收起点击被安全层拒绝，停止后续建筑操作"
@@ -842,13 +874,30 @@ class 寻找建筑(夜世界基础任务):
         停止事件 = getattr(self.上下文, "停止事件", None)
         if 停止事件 is not None and 停止事件.is_set():
             return False
+        # 建造菜单展开态本身会触发点击护栏“仅允许点击右上角关闭X”；
+        # 只要当前确实是已确认的建造菜单且无断线/维护弹窗，应放行面板内垂直滚动（与刷墙建造菜单一致）。
+        当前页 = str(
+            getattr(getattr(self.上下文, "_最近点击页面结果", None), "页面", "") or ""
+        )
         允许输入 = getattr(self.上下文, "输入前安全检查", None)
-        if callable(允许输入):
+        if callable(允许输入) and 当前页 != "建造菜单展开":
             try:
                 if 允许输入():
-                    return False
+                    新页 = str(
+                        getattr(getattr(self.上下文, "_最近点击页面结果", None), "页面", "") or ""
+                    )
+                    if 新页 != "建造菜单展开":
+                        return False
             except Exception as 异常:
                 self.上下文.置脚本状态(f"建筑面板滑动前安全检查失败：{异常}")
+                return False
+        if 当前页 == "建造菜单展开" or str(
+            getattr(getattr(self.上下文, "_最近点击页面结果", None), "页面", "") or ""
+        ) == "建造菜单展开":
+            if (
+                getattr(self.上下文, "_宝石保护已触发", False)
+                or getattr(self.上下文, "_内存保护已触发", False)
+            ):
                 return False
 
         设备 = getattr(getattr(self.上下文, "op", None), "设备", None)
@@ -970,10 +1019,26 @@ class 寻找建筑(夜世界基础任务):
             return True
 
     def 选中建筑(self, x1, y1, x2, y2) -> bool:
-        """执行升级操作"""
+        """点击经 OCR 确认的建造面板条目；建造菜单展开态走已确认安全点避免被关闭X护栏误拒。"""
         中心x = (x1 + x2) // 2 + random.randint(-5, 5)
         中心y = (y1 + y2) // 2 + random.randint(-5, 5)
+        当前页 = str(
+            getattr(getattr(self.上下文, "_最近点击页面结果", None), "页面", "") or ""
+        )
+        安全点击 = getattr(self.上下文, "点击已确认安全按钮", None)
+        if 当前页 == "建造菜单展开" and callable(安全点击):
+            if 安全点击(中心x, 中心y, 延时=1500) is False:
+                self.上下文.置脚本状态("建筑候选点击被安全层拒绝，停止当前升级目标")
+                self.上下文.页面恢复失败 = True
+                return False
+            return True
         if self.上下文.点击(中心x, 中心y, 延时=1500) is False:
+            更新后页 = str(
+                getattr(getattr(self.上下文, "_最近点击页面结果", None), "页面", "") or ""
+            )
+            if 更新后页 == "建造菜单展开" and callable(安全点击):
+                if 安全点击(中心x, 中心y, 延时=1500) is not False:
+                    return True
             self.上下文.置脚本状态("建筑候选点击被安全层拒绝，停止当前升级目标")
             self.上下文.页面恢复失败 = True
             return False

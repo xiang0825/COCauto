@@ -255,3 +255,44 @@ def test_托管前置内政按用户指定顺序执行_大号模式不受影响(
     档 = 账号档案.解析(原始)
     计划 = 账号接管.生成接管计划(档, 模式=账号模式.新手号)
     assert 计划["执行配置"]["推荐任务顺序"][0] == "keep_busy"
+
+
+def test_建造菜单展开态允许建筑扫描滑动选中与红X关闭():
+    from 任务流程.建筑升级.寻找建筑 import 寻找建筑, 建筑查找模式
+
+    滑动调用 = []
+    安全点击调用 = []
+    ctx = SimpleNamespace(
+        停止事件=threading.Event(),
+        _最近点击页面结果=SimpleNamespace(页面="建造菜单展开"),
+        _宝石保护已触发=False,
+        _内存保护已触发=False,
+        页面恢复失败=False,
+        输入前安全检查=Mock(return_value=True),  # 模拟关闭X护栏拦截普通点击
+        点击=Mock(return_value=False),
+        点击已确认安全按钮=Mock(side_effect=lambda x, y, **kw: (安全点击调用.append((x, y)), True)[1]),
+        脚本延时=Mock(),
+        置脚本状态=Mock(),
+        op=SimpleNamespace(设备=SimpleNamespace(滑动=lambda p1, p2, 时长毫秒=900: (滑动调用.append((p1, p2)), True)[1])),
+    )
+
+    任务 = 寻找建筑.__new__(寻找建筑)
+    任务.上下文 = ctx
+    # 1) 建造菜单展开态下，面板内垂直滚动不再被关闭X护栏误拒
+    assert 任务._执行新版建造面板滑动((700, 440), (700, 140)) is True
+    assert len(滑动调用) == 1
+    # 2) 选中经 OCR 确认的建造面板条目改走点击已确认安全按钮，不再被关闭X护栏误拒
+    assert 任务.选中建筑(610, 220, 740, 250) is True
+    assert len(安全点击调用) == 1
+
+    # 3) 混合队列首项为普通建筑时，先找普通建筑不因英雄入口误置页面恢复失败
+    任务2 = 寻找建筑.__new__(寻找建筑)
+    任务2.上下文 = SimpleNamespace(页面恢复失败=False, 置脚本状态=Mock())
+    任务2.查找模式 = 建筑查找模式.指定建筑
+    任务2.建筑列表 = ["兵营", "法术工厂", "大守护者"]
+    任务2.找建筑循环 = Mock(return_value=True)
+    任务2._寻找指定英雄 = Mock(return_value=False)
+    assert 任务2.执行() is True
+    任务2.找建筑循环.assert_called_once()
+    任务2._寻找指定英雄.assert_not_called()
+

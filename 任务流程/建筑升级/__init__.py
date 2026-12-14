@@ -365,6 +365,19 @@ class 建筑升级任务(夜世界基础任务):
             or getattr(self, "_仅建议升级阶段", False)
         ):
             return None
+        if getattr(self.上下文, "页面恢复失败", False):
+            return False
+        # 进入建议升级阶段前先确保右侧建造菜单已收起，否则会遮挡右下角工人计数 OCR（如 2/5）导致假失败。
+        try:
+            当前页 = str(
+                getattr(getattr(self.上下文, "_最近点击页面结果", None), "页面", "") or ""
+            )
+            if 当前页 == "建造菜单展开":
+                from 任务流程.建造菜单公共 import 建造菜单助手
+
+                建造菜单助手(self)._公共_关闭建造菜单(self.上下文, ESC说明="切换建议升级前关闭建造菜单")
+        except Exception:
+            pass
         self._仅建议升级阶段 = True
         self.上下文.置脚本状态(
             "固定建筑/英雄目标已处理，继续扫描建议升级列表"
