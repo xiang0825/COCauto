@@ -46,6 +46,10 @@ class 升级弹窗Mixin:
         }.items():
             文本 = 文本.replace(原字, 新字)
         有英雄名称 = any(名称 in 文本 for 名称 in cls.英雄详情英雄名称)
+        # “将英雄殿堂升至8级？”升级的是英雄殿堂这座普通建筑，而不是英雄本身；
+        # 不能把它交给英雄任务，否则普通建筑升级关闭护栏会拒关并卡进安全待命。
+        if "将英雄殿堂升至" in 文本 or ("英雄殿堂" in 文本 and "升至" in 文本 and not 有英雄名称):
+            return False
         有英雄殿堂 = "英雄殿堂" in 文本
         有基础升级结构 = any(词 in 文本 for 词 in cls.英雄详情升级词) and any(
             词 in 文本 for 词 in cls.英雄详情升级结构词

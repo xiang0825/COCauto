@@ -101,6 +101,75 @@ class 建造菜单与升级恢复测试(unittest.TestCase):
         self.assertFalse(旧新手.是否开启账号托管)
         self.assertEqual(旧新手.账号模式, "大号")
 
+    def test_英雄殿堂升级确认窗不被误判为英雄且精准命中绿色资源确认避开蓝色建筑之锤(self):
+        from 任务流程.基础任务框架 import 任务上下文
+        from 任务流程.建筑升级.升级普通建筑 import 升级普通建筑任务
+
+        # 构造模拟确认弹窗：左蓝（建筑之锤）+ 中绿（4750000资源确认）
+        图 = np.full((600, 800, 3), (40, 40, 40), dtype=np.uint8)
+        图[486:558, 376:490] = (230, 120, 30)  # BGR 蓝色（建筑之锤）
+        图[486:558, 498:626] = (40, 200, 60)   # BGR 绿色（资源确认）
+        ocr = [
+            ([[324, 31], [475, 31], [475, 57], [324, 57]], "将英雄殿堂升至8级？", 0.98),
+            ([[421, 492], [446, 492], [446, 514], [421, 514]], "确认", 0.99),
+            ([[395, 524], [444, 524], [444, 545], [395, 545]], "建筑之锤", 0.97),
+            ([[549, 493], [573, 493], [573, 514], [549, 514]], "确认", 0.99),
+            ([[507, 509], [590, 509], [590, 536], [507, 536]], "4750000", 0.99),
+        ]
+        self.assertFalse(任务上下文._OCR确认英雄升级详情(ocr))
+
+        ctx = SimpleNamespace(
+            数据库=None,
+            置脚本状态=Mock(),
+            脚本延时=Mock(),
+            点击已确认安全按钮=Mock(return_value=True),
+            op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=图)),
+        )
+        任务 = 升级普通建筑任务(ctx, "英雄殿堂")
+        任务.执行OCR识别 = Mock(return_value=ocr)
+        是弹窗, 点, 说明 = 任务._识别直接升级确认弹窗()
+        self.assertTrue(是弹窗)
+        self.assertIsNotNone(点)
+        self.assertTrue(498 <= 点[0] <= 626 and 486 <= 点[1] <= 558)
+        self.assertIn("4750000", 说明)
+
+    def test_只勾选账号托管时自动全包接管主夜世界作业且新版本清旧退避(self):
+        from 模块 import 托管守护
+        from 线程.自动化机器人 import 自动化机器人
+
+        # 1) 旧版本记录的退避冷却，升级新版本后必须立即失效
+        状态 = {}
+        for _ in range(4):
+            托管守护.记录任务失败(状态, "keep_busy", 原因="旧bug", 现在=1000.0, 当前版本="rc214")
+        self.assertGreater(托管守护.任务冷却剩余秒(状态, "keep_busy", 现在=1010.0, 当前版本="rc214"), 0.0)
+        self.assertEqual(托管守护.任务冷却剩余秒(状态, "keep_busy", 现在=1010.0, 当前版本="rc215"), 0.0)
+
+        # 2) 外层仅启用 account_hosting 时，自动全包执行 event → main_star_bonus → main_resource → night_star_bonus → night_resource
+        机器人 = 自动化机器人.__new__(自动化机器人)
+        机器人.停止事件 = SimpleNamespace(is_set=lambda: False)
+        机器人.数据库 = None
+        假设置 = SimpleNamespace(满仓自动顺手刷墙=False, 夜世界满仓自动刷墙=False, 资源打满后动作="退出")
+        机器人._执行托管前置内政 = Mock(return_value=True)
+        执行过: list[str] = []
+
+        def 假分派(键, _ctx, _det):
+            执行过.append(键)
+            return True, False
+
+        机器人._执行任务计划项 = Mock(side_effect=假分派)
+        ctx = SimpleNamespace(
+            置脚本状态=Mock(),
+            页面恢复失败=False,
+            _启用任务键集合={"account_hosting"},
+            _外层任务下次检查时间={},
+            设置=假设置,
+        )
+        self.assertTrue(机器人._执行账号托管任务(ctx, object(), 1))
+        self.assertEqual(
+            执行过,
+            ["event", "main_star_bonus", "main_resource", "night_star_bonus", "night_resource"],
+        )
+
     def test_关闭升级详情后露出建造菜单自动收起回到主页(self):
         from 任务流程.上下文_弹窗清理 import 弹窗清理Mixin
 

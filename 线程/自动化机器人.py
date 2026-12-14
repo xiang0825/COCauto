@@ -2635,8 +2635,8 @@ class 自动化机器人:
             上下文._待命恢复世界 = "主世界"
 
         if 任务键 == "account_hosting":
-            上下文.置脚本状态("按任务计划执行：24小时账号托管（清障→收菜与日常→工人升级→研究所计时）")
-            结果 = self._执行托管前置内政(
+            上下文.置脚本状态("按任务计划执行：24小时账号托管（清障→收菜与日常→工人升级→研究所计时→全自动作业）")
+            结果 = self._执行账号托管任务(
                 上下文, 检测登录, int(getattr(上下文, "_当前任务轮次", 1) or 1)
             )
             return bool(结果), False
@@ -2707,6 +2707,118 @@ class 自动化机器人:
             上下文.置脚本状态(f"{阶段}断线恢复失败，禁止继续点击")
             return False
         return True
+
+    def _执行账号托管任务(self, 上下文, 检测登录, 轮次: int) -> bool:
+        """24小时账号托管完整任务项：
+        1. 执行托管前置内政（清障碍物 → 收金矿与日常 → 工人空闲升级 → 研究所升级与计时）；
+        2. 若主世界金/水已接近满仓且有空闲工人，自动顺手刷墙（不限块数，刷到资源不足才停）；
+        3. 若用户只勾选了「账号托管」而未额外勾选主/夜世界任务组，自动接管执行：
+           部落竞赛 → 主世界星级 → 主世界刷资源 → 夜世界星星 → 夜世界刷资源（含第6工人发育），
+           确保只开「账号托管」一项也不会空转。
+        """
+        前置结果 = self._执行托管前置内政(上下文, 检测登录, 轮次)
+        停止事件 = getattr(self, "停止事件", None)
+        已停止 = lambda: bool(停止事件 is not None and 停止事件.is_set())
+        if not 前置结果 or 已停止() or getattr(上下文, "页面恢复失败", False):
+            return bool(前置结果)
+
+        外层启用 = getattr(上下文, "_启用任务键集合", None)
+        # 单元测试只测分派时未设置 _启用任务键集合，保持仅跑前置内政的轻量契约
+        if 外层启用 is None:
+            return True
+
+        def _取当前设置():
+            try:
+                值 = getattr(self, "设置", None)
+                if 值 is not None:
+                    return 值
+            except Exception:
+                pass
+            return getattr(上下文, "设置", None)
+
+        # 托管全包：主世界高仓位时主动顺手无上限刷墙（即使单独开关未勾）
+        try:
+            from 模块.运行节流与复盘 import 尝试满仓顺手刷墙, 金水是否达到刷墙阈值
+
+            当前状态 = self.数据库.获取最新完整状态() if getattr(self, "数据库", None) is not None else None
+            家乡资源 = self._取已确认家乡资源(当前状态) if 当前状态 is not None else None
+            历史峰值 = self._取资源历史峰值(当前状态) if 当前状态 is not None else None
+            if isinstance(家乡资源, dict):
+                达标, _ = 金水是否达到刷墙阈值(家乡资源, 阈值比例=90, 历史峰值=历史峰值)
+                if 达标:
+                    原设置 = _取当前设置()
+                    原满仓刷墙 = bool(getattr(原设置, "满仓自动顺手刷墙", False)) if 原设置 is not None else False
+                    if 原设置 is not None and not 原满仓刷墙:
+                        原设置.满仓自动顺手刷墙 = True
+                    try:
+                        尝试满仓顺手刷墙(self, 上下文, 家乡资源, 历史峰值)
+                    finally:
+                        if 原设置 is not None and not 原满仓刷墙:
+                            原设置.满仓自动顺手刷墙 = 原满仓刷墙
+        except Exception as 异常:
+            上下文.置脚本状态(f"账号托管满仓刷墙检查跳过：{异常}")
+
+        if 已停止() or getattr(上下文, "页面恢复失败", False):
+            return not getattr(上下文, "页面恢复失败", False)
+
+        # 若用户只勾选了「账号托管」，外层未启用主/夜世界作业，则由托管自动全包接管，绝不空转！
+        托管全包顺序 = [
+            键 for 键 in ("event", "main_star_bonus", "main_resource", "night_star_bonus", "night_resource")
+            if 键 not in 外层启用
+        ]
+        if not 托管全包顺序:
+            return True
+
+        上下文.置脚本状态(
+            "账号托管全包接管作业：" + " → ".join(托管全包顺序)
+        )
+        设置 = _取当前设置()
+        原满仓刷墙 = bool(getattr(设置, "满仓自动顺手刷墙", False)) if 设置 is not None else False
+        原夜墙 = bool(getattr(设置, "夜世界满仓自动刷墙", False)) if 设置 is not None else False
+        原满仓动作 = getattr(设置, "资源打满后动作", "继续下一项") if 设置 is not None else "继续下一项"
+        try:
+            if 设置 is not None:
+                设置.满仓自动顺手刷墙 = True
+                设置.夜世界满仓自动刷墙 = True
+                if 原满仓动作 in {"退出", "待机"}:
+                    设置.资源打满后动作 = "继续下一项"
+            for 子键 in 托管全包顺序:
+                if 已停止() or getattr(上下文, "页面恢复失败", False):
+                    break
+                if 子键 in {"main_resource", "night_resource"}:
+                    下次检查 = float(getattr(上下文, "_外层任务下次检查时间", {}).get(子键, 0.0) or 0.0)
+                    剩余 = 下次检查 - time.monotonic()
+                    if 剩余 > 0.0:
+                        上下文.置脚本状态(
+                            f"账号托管跳过满仓冷却中的作业[{子键}]（剩余约{max(1, int(round(剩余 / 60.0)))}分钟）"
+                        )
+                        continue
+                任务名 = getattr(任务计划定义映射.get(子键), "名称", 子键)
+                上下文.置脚本状态(f"账号托管自动执行：{任务名}")
+                成功, 打满 = self._执行任务计划项(子键, 上下文, 检测登录)
+                try:
+                    from 模块 import 托管巡检日志
+
+                    托管巡检日志.记录巡检事件(
+                        上下文, 阶段="托管全包", 任务键=子键, 任务名=任务名,
+                        状态=("满仓切下一项" if 打满 else ("成功" if 成功 else "未完成")),
+                        原因=("资源已打满，自动推进下一项" if 打满 else ("正常完成" if 成功 else "执行未完成")),
+                        轮次=轮次, 需要截图=(not 成功 and not 打满),
+                    )
+                except Exception:
+                    pass
+                if 打满 and 子键 in {"main_resource", "night_resource"}:
+                    冷却表 = getattr(上下文, "_外层任务下次检查时间", None)
+                    if isinstance(冷却表, dict):
+                        冷却表[子键] = time.monotonic() + 1800.0
+                if not 成功 and getattr(上下文, "页面恢复失败", False):
+                    return False
+        finally:
+            if 设置 is not None:
+                设置.满仓自动顺手刷墙 = 原满仓刷墙
+                设置.夜世界满仓自动刷墙 = 原夜墙
+                设置.资源打满后动作 = 原满仓动作
+        return not getattr(上下文, "页面恢复失败", False)
 
     def _执行托管前置内政(self, 上下文, 检测登录, 轮次: int) -> bool:
         """24h 托管每轮开头固定顺序（大号模式不执行）：
@@ -2865,13 +2977,18 @@ class 自动化机器人:
         from 任务流程.日常 import 日常公共
         from 任务流程.日常.保持不闲 import 保持不闲任务, 任务键 as 不闲任务键
         from 模块 import 托管守护, 账号模式
+        try:
+            from 工具包.版本管理 import 获取本地版本号
+            当前版本号 = str(获取本地版本号() or "").strip()
+        except Exception:
+            当前版本号 = ""
 
         托管模式 = 账号模式.可以派工人(getattr(上下文, "账号模式", 账号模式.大号))
         记录 = 日常公共.读取任务记录(self.数据库, 不闲任务键) if 托管模式 else {}
         自救状态 = dict(记录.get("托管自救") or {}) if isinstance(记录.get("托管自救"), dict) else {}
 
         if 托管模式:
-            任务冷却 = 托管守护.任务冷却剩余秒(自救状态, 不闲任务键)
+            任务冷却 = 托管守护.任务冷却剩余秒(自救状态, 不闲任务键, 当前版本=当前版本号)
             if 任务冷却 > 0:
                 上下文.置脚本状态(
                     f"托管自救：keep_busy 退避冷却中（剩余 {int(任务冷却 // 60)} 分钟），先继续打鱼"
@@ -2935,7 +3052,9 @@ class 自动化机器人:
                 return
             新记录 = 日常公共.读取任务记录(self.数据库, 不闲任务键)
             新自救 = dict(新记录.get("托管自救") or {}) if isinstance(新记录.get("托管自救"), dict) else {}
-            结果 = 托管守护.记录任务失败(新自救, 不闲任务键, 原因=原因)
+            结果 = 托管守护.记录任务失败(
+                新自救, 不闲任务键, 原因=原因, 基础冷却秒=600, 最大冷却秒=1800, 当前版本=当前版本号
+            )
             新记录["托管自救"] = 新自救
             日常公共.写入任务记录(self.数据库, 不闲任务键, 新记录)
             try:

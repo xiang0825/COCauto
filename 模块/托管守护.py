@@ -95,12 +95,15 @@ def 记录任务失败(
     阈值: int = 默认任务失败阈值,
     基础冷却秒: float = 默认任务基础冷却秒,
     最大冷却秒: float = 默认任务最大冷却秒,
+    当前版本: str = "",
 ) -> dict:
     """子任务连续异常达到阈值后指数退避冷却，避免一个任务把整晚拖死。"""
     现在 = time.time() if 现在 is None else float(现在)
     表 = _子表(状态, "任务失败")
     旧 = 表.get(任务键) if isinstance(表.get(任务键), dict) else {}
-    次数 = int(旧.get("失败次数", 0) or 0) + 1
+    旧版本 = str(旧.get("版本") or "")
+    # 升级到新版本后自动清零旧版本的历史失败计数
+    次数 = (0 if (当前版本 and 旧版本 != 当前版本) else int(旧.get("失败次数", 0) or 0)) + 1
     冷却秒 = 0.0
     if 次数 >= max(1, int(阈值)):
         步 = 次数 - max(1, int(阈值))
@@ -114,6 +117,7 @@ def 记录任务失败(
         "冷却秒": 冷却秒,
         "冷却至": 冷却至,
         "已冷却": 冷却至 > 现在,
+        "版本": str(当前版本 or ""),
     }
     表[任务键] = 记录
     return 记录
@@ -125,11 +129,20 @@ def 记录任务成功(状态: dict, 任务键: str) -> None:
         del 表[任务键]
 
 
-def 任务冷却剩余秒(状态: dict, 任务键: str, 现在: float | None = None) -> float:
+def 任务冷却剩余秒(
+    状态: dict,
+    任务键: str,
+    现在: float | None = None,
+    *,
+    当前版本: str = "",
+) -> float:
     现在 = time.time() if 现在 is None else float(现在)
     表 = 状态.get("任务失败") if isinstance(状态, dict) else None
     记录 = 表.get(任务键) if isinstance(表, dict) else None
     if not isinstance(记录, dict):
+        return 0.0
+    if 当前版本 and str(记录.get("版本") or "") != str(当前版本):
+        # 升级新版本后自动失效旧版本残留退避，立刻验证新修复
         return 0.0
     return max(0.0, float(记录.get("冷却至", 0.0) or 0.0) - 现在)
 

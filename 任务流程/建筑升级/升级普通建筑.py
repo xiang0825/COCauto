@@ -1,3 +1,7 @@
+import re
+import cv2
+import numpy as np
+
 from 任务流程.基础任务框架 import 任务上下文, 基础任务
 from 任务流程.建筑升级.升级安全识别 import 定位安全升级按钮
 
@@ -52,6 +56,12 @@ class 升级普通建筑任务(基础任务):
                 self.跳过原因 = "非普通建筑详情"
                 self._安全关闭当前建筑面板()
                 return False
+
+            # 新版右侧“建筑和英雄”抽屉点击建筑后会直接弹出“将XXX升至N级？”确认窗，
+            # 绿色资源确认按钮写着“确认”+数字费用（左侧蓝色是建筑之锤，绝不触碰）。
+            直接确认结果 = self._尝试提交直接确认弹窗()
+            if 直接确认结果 is not None:
+                return 直接确认结果
 
             可升级, 坐标 = self.是否出现图片(
                 "建筑升级界面锤子.bmp|建筑升级界面锤子[1].bmp",
@@ -215,6 +225,177 @@ class 升级普通建筑任务(基础任务):
                 "建筑升级面板已点击关闭但未确认主世界，禁止继续点击"
             )
             return False
+        return True
+
+    _直接确认危险词 = (
+        "建筑之锤", "建築之錘", "之锤", "之錘", "之书", "之書",
+        "宝石", "寶石", "立即", "购买", "購買", "加速", "令牌",
+        "黄金", "黃金", "hammer", "book", "gem", "gems", "pass", "buy",
+    )
+
+    def _识别直接升级确认弹窗(self) -> tuple[bool, tuple[int, int] | None, str]:
+        """识别新版“将XXX升至N级？”直接确认弹窗并定位安全绿色资源确认按钮。
+
+        返回 ``(是确认弹窗, 绿色按钮坐标或None, 说明)``：
+        - 严格要求顶部标题含“升至”且不含“正在进行升级/立即完成”；
+        - 只接受亮绿色按钮（绿占比>=0.35 且 蓝占比<=0.08），100% 排除左侧蓝色“建筑之锤”、
+          灰色资源不足按钮和右侧深色“升级时间”信息卡；
+        - 按钮区内严禁出现锤/书/宝石/黄金令牌词，必须包含 >=3 位资源费用数字且非红字。
+        """
+        op = getattr(self.上下文, "op", None)
+        取图 = getattr(op, "获取屏幕图像cv", None)
+        if not callable(取图):
+            return False, None, ""
+        try:
+            图 = 取图(0, 0, 800, 600, 强制刷新=True)
+        except TypeError:
+            try:
+                图 = 取图(0, 0, 800, 600)
+            except Exception:
+                return False, None, ""
+        except Exception:
+            return False, None, ""
+        if 图 is None or not hasattr(图, "shape") or len(图.shape) < 3:
+            return False, None, ""
+        try:
+            OCR结果 = self.执行OCR识别((0, 0, 800, 600))
+        except Exception:
+            return False, None, ""
+        if not OCR结果:
+            return False, None, ""
+
+        项列表 = []
+        全文片段 = []
+        顶部有升至 = False
+        for 项 in OCR结果:
+            if not isinstance(项, (list, tuple)) or len(项) < 2 or not 项[0]:
+                continue
+            文 = str(项[1] or "").replace(" ", "").replace("\n", "")
+            if not 文:
+                continue
+            全文片段.append(文)
+            try:
+                xs = [float(p[0]) for p in 项[0]]
+                ys = [float(p[1]) for p in 项[0]]
+            except (TypeError, ValueError, IndexError):
+                continue
+            x1, y1, x2, y2 = min(xs), min(ys), max(xs), max(ys)
+            cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+            项列表.append((x1, y1, x2, y2, cx, cy, 文))
+            if y2 <= 95 and 160 <= cx <= 680 and ("升至" in 文 or "upgradeto" in 文.lower()):
+                顶部有升至 = True
+
+        全文 = "".join(全文片段)
+        if not 顶部有升至:
+            return False, None, ""
+        if any(禁 in 全文 for 禁 in ("正在进行升级", "正在進行升級", "立即完成")):
+            return False, None, ""
+
+        高, 宽 = int(图.shape[0]), int(图.shape[1])
+        hsv = cv2.cvtColor(图, cv2.COLOR_BGR2HSV)
+        for _x1, _y1, _x2, _y2, cx, cy, 文 in 项列表:
+            if 文 not in {"确认", "確認", "升级", "升級", "confirm"}:
+                continue
+            if not (350 <= cx <= 645 and 470 <= cy <= 535):
+                continue
+            bx1 = max(0, min(宽 - 1, int(cx - 64)))
+            by1 = max(0, min(高 - 1, int(cy - 18)))
+            bx2 = max(bx1 + 1, min(宽, int(cx + 64)))
+            by2 = max(by1 + 1, min(高, int(cy + 58)))
+            区域hsv = hsv[by1:by2, bx1:bx2]
+            if 区域hsv.size == 0:
+                continue
+            绿占比 = float(np.mean(
+                (区域hsv[:, :, 0] >= 35) & (区域hsv[:, :, 0] <= 85)
+                & (区域hsv[:, :, 1] >= 90) & (区域hsv[:, :, 2] >= 100)
+            ))
+            蓝占比 = float(np.mean(
+                (区域hsv[:, :, 0] >= 95) & (区域hsv[:, :, 0] <= 135)
+                & (区域hsv[:, :, 1] >= 90) & (区域hsv[:, :, 2] >= 100)
+            ))
+            # 亮绿色按钮（实机 ~0.75）直接过滤掉左侧蓝色建筑之锤（蓝 ~0.82）与灰色不足按钮
+            if 绿占比 < 0.35 or 蓝占比 > 0.08:
+                continue
+            # 检查按钮内数字是否发红（资源不足）
+            费用带 = hsv[max(by1, int(cy + 6)):by2, bx1:bx2]
+            if 费用带.size > 0:
+                红占比 = float(np.mean(
+                    ((费用带[:, :, 0] <= 10) | (费用带[:, :, 0] >= 170))
+                    & (费用带[:, :, 1] >= 130) & (费用带[:, :, 2] >= 130)
+                ))
+                if 红占比 >= 0.12:
+                    continue
+            按钮内词 = [
+                o文 for ox1, oy1, ox2, oy2, ocx, ocy, o文 in 项列表
+                if (bx1 - 12) <= ocx <= (bx2 + 12) and (by1 - 8) <= ocy <= (by2 + 8)
+            ]
+            按钮串 = "".join(按钮内词).lower()
+            if any(危 in 按钮串 for 危 in self._直接确认危险词):
+                continue
+            费用匹配 = re.search(r"\d{3,}", 按钮串)
+            if not 费用匹配:
+                continue
+            点击点 = (round(cx), min(545, round(cy + 20)))
+            return True, 点击点, f"费用={费用匹配.group(0)} 绿占比={绿占比:.2f}"
+
+        return True, None, "未找到可用的绿色资源确认按钮（可能资源不足）"
+
+    def _尝试提交直接确认弹窗(self) -> bool | None:
+        """若当前已是“将XXX升至N级？”确认窗，直接安全提交并返回 True/False；非该页面返回 None。"""
+        是弹窗, 绿按钮点, 说明 = self._识别直接升级确认弹窗()
+        if not 是弹窗:
+            return None
+        if 绿按钮点 is None:
+            self.上下文.置脚本状态(
+                f"{self.要升级的建筑} 升级确认窗不可安全提交（{说明}），关闭弹窗跳过"
+            )
+            self.安全跳过 = True
+            self.跳过原因 = "资源不足"
+            self._安全关闭当前建筑面板()
+            return False
+
+        self.上下文.置脚本状态(
+            f"检测到[{self.要升级的建筑}]升级确认弹窗（{说明}），点击安全绿色资源确认按钮{绿按钮点[0]},{绿按钮点[1]}"
+        )
+        安全点击 = getattr(self.上下文, "点击已确认安全按钮", None)
+        if callable(安全点击):
+            点击结果 = 安全点击(绿按钮点[0], 绿按钮点[1], 延时=1000)
+        else:
+            点击结果 = self.上下文.点击(绿按钮点[0], 绿按钮点[1], 延时=1000, 是否精确点击=True)
+        if 点击结果 is False:
+            self.上下文.置脚本状态("建筑升级确认弹窗绿色按钮点击被安全层拒绝")
+            self.安全跳过 = True
+            self._安全关闭当前建筑面板()
+            return False
+
+        self.上下文.脚本延时(600)
+        仍在弹窗, _, _ = self._识别直接升级确认弹窗()
+        if 仍在弹窗:
+            self.上下文.置脚本状态(
+                f"点击[{self.要升级的建筑}]绿色确认后弹窗仍未关闭，可能资源不足或工人已满，安全关闭跳过"
+            )
+            self.安全跳过 = True
+            self.跳过原因 = "资源不足"
+            self._安全关闭当前建筑面板()
+            return False
+
+        # 提交成功后若底层仍露着“建造菜单展开”，顺手点右上角红X收起，保证后续读工人 4/5 干净无遮挡
+        try:
+            识别 = getattr(self.上下文, "识别点击画面", None)
+            if callable(识别):
+                结果 = 识别(强制=True)
+                if getattr(结果, "页面", "") == "建造菜单展开":
+                    from 任务流程.建造菜单公共 import 建造菜单助手
+
+                    建造菜单助手(self)._公共_关闭建造菜单(
+                        self.上下文, ESC说明="提交建筑升级后收起建造菜单"
+                    )
+                    self.上下文.脚本延时(300)
+        except Exception:
+            pass
+
+        self.上下文._最近存在合法消耗 = True
+        self.上下文.置脚本状态(f"已成功提交[{self.要升级的建筑}]升级（{说明}）")
         return True
 
     def _升级确认按钮可用(self) -> bool:
