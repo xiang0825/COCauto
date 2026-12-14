@@ -235,7 +235,7 @@ class 批内降到阈值以下即停测试(unittest.TestCase):
         from 模块.运行节流与复盘 import 尝试满仓顺手刷墙
 
         上下文 = SimpleNamespace(置脚本状态=Mock(), 刷墙需要资源=False, 数据库=None)
-        机器人 = SimpleNamespace(设置=玩家设置(满仓自动顺手刷墙=True))
+        机器人 = SimpleNamespace(设置=玩家设置(满仓自动顺手刷墙=True, 单次顺手刷墙上限=2))
         看到的 = {}
 
         class 假墙:
@@ -262,7 +262,7 @@ class 批内降到阈值以下即停测试(unittest.TestCase):
             置脚本状态=Mock(), 刷墙需要资源=False, 数据库=数据库
         )
         机器人 = SimpleNamespace(
-            设置=玩家设置(满仓自动顺手刷墙=True, 刷墙资源阈值比例=90)
+            设置=玩家设置(满仓自动顺手刷墙=True, 刷墙资源阈值比例=90, 单次顺手刷墙上限=2)
         )
         看到的 = {}
 

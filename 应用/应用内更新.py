@@ -28,7 +28,7 @@ import urllib.request
 import zipfile
 
 from 工具包 import 运行路径
-from 工具包.更新检查器 import 版本发布, 构建TLS上下文, _版本序号
+from 工具包.更新检查器 import 版本发布, 构建TLS上下文, 构造候选下载地址, _版本序号
 
 最大文件数 = 10_000
 单文件最大字节 = 1024 * 1024 * 1024  # 1 GB
@@ -36,6 +36,7 @@ from 工具包.更新检查器 import 版本发布, 构建TLS上下文, _版本�
 下载块字节 = 256 * 1024
 下载超时秒 = 30.0
 最大重试次数 = 3
+_Windows脚本远端地址 = "https://raw.githubusercontent.com/xiang0825/COCauto/main/COCauto-Windows.cmd"
 
 
 class 更新错误(RuntimeError):
@@ -94,6 +95,105 @@ def 计算文件SHA256(路径: Path) -> str:
     return 摘要.hexdigest().lower()
 
 
+def 可Windows脚本自更新(
+    发布: 版本发布 | None,
+    *,
+    平台: str | None = None,
+) -> tuple[bool, str]:
+    """当 Windows 尚未上传预编译完整 ZIP 时，允许应用内一键调用官方自动更新脚本，无需打开浏览器。"""
+    if 发布 is None:
+        return False, "未获取到新版本信息"
+    目标平台 = (平台 or sys.platform).lower()
+    if 目标平台 != "win32":
+        return False, "仅 Windows 平台支持脚本自更新回退"
+    return True, "当前版本暂未上传 Windows 预编译包，将自动在后台拉起一键更新脚本完成升级"
+
+
+def 定位或下载Windows更新脚本(
+    *,
+    当前可执行路径: str | Path | None = None,
+    暂存目录: str | Path | None = None,
+    超时秒: float = 15.0,
+) -> Path:
+    """优先复用本机同级/父级的 COCauto-Windows.cmd，不存在时从官方仓库（含镜像兜底）下载到暂存目录。"""
+    可执行 = Path(当前可执行路径 or sys.executable).resolve()
+    候选局部路径 = [
+        可执行.parent / "COCauto-Windows.cmd",
+        可执行.parent.parent / "COCauto-Windows.cmd",
+        Path.cwd() / "COCauto-Windows.cmd",
+    ]
+    for 候选 in 候选局部路径:
+        if 候选.is_file() and 候选.stat().st_size > 100:
+            return 候选
+
+    目标 = Path(暂存目录 or 更新暂存根目录(创建=True)) / "COCauto-Windows.cmd"
+    目标.parent.mkdir(parents=True, exist_ok=True)
+    tls = 构建TLS上下文()
+    最后错误: Exception | None = None
+    for 候选地址 in 构造候选下载地址(_Windows脚本远端地址):
+        请求 = urllib.request.Request(
+            候选地址,
+            headers={"User-Agent": "COCauto-desktop-updater"},
+        )
+        try:
+            try:
+                响应对象 = urllib.request.urlopen(请求, timeout=超时秒, context=tls)
+            except TypeError:
+                响应对象 = urllib.request.urlopen(请求, timeout=超时秒)
+            with 响应对象 as 响应:
+                内容 = 响应.read(256 * 1024)
+            文本 = 内容.decode("utf-8", errors="ignore")
+            if "COCauto" not in 文本 or "xiang0825/COCauto" not in 文本:
+                raise 更新错误("下载到的 Windows 更新脚本校验不通过")
+            目标.write_bytes(内容)
+            return 目标
+        except Exception as 错:
+            最后错误 = 错
+            continue
+    raise 更新错误(f"无法获取 Windows 一键更新脚本：{最后错误}")
+
+
+def 启动Windows脚本自更新(
+    发布: 版本发布 | None = None,
+    *,
+    当前进程PID: int | None = None,
+    当前可执行路径: str | Path | None = None,
+    平台: str | None = None,
+) -> Path:
+    """在主程序退出后自动运行官方 COCauto-Windows.cmd 完成更新并重启，全程无需手动打开 GitHub。"""
+    目标平台 = (平台 or sys.platform).lower()
+    if 目标平台 != "win32":
+        raise 更新错误(f"当前平台不支持 Windows 脚本自更新：{目标平台}")
+    脚本 = 定位或下载Windows更新脚本(当前可执行路径=当前可执行路径)
+    pid = int(当前进程PID or os.getpid())
+    引导脚本 = Path(tempfile.gettempdir()) / f"cocauto-win-launcher-{pid}.ps1"
+    引导内容 = f"""$TargetPid = {pid}
+for ($i = 0; $i -lt 120; $i++) {{
+    if (-not (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue)) {{ break }}
+    Start-Sleep -Milliseconds 500
+}}
+Start-Sleep -Milliseconds 500
+Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', '"{str(脚本)}"' -WorkingDirectory '{str(脚本.parent).replace("'", "''")}'
+"""
+    引导脚本.write_text(引导内容, encoding="utf-8-sig")
+    创建标志 = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+    subprocess.Popen(
+        [
+            "powershell.exe",
+            "-NoLogo",
+            "-NoProfile",
+            "-ExecutionPolicy", "Bypass",
+            "-WindowStyle", "Hidden",
+            "-File", str(引导脚本),
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=创建标志,
+    )
+    return 引导脚本
+
+
 def 断点下载文件(
     地址: str,
     目标路径: Path,
@@ -102,61 +202,73 @@ def 断点下载文件(
     取消事件=None,
     超时秒: float = 下载超时秒,
     最大重试: int = 最大重试次数,
+    允许镜像回退: bool = True,
 ) -> Path:
-    """支持 HTTP Range 断点续传与断线自动重试的流式下载。"""
+    """支持 HTTP Range 断点续传、断线自动重试与 MAA 风格镜像兜底的流式下载。"""
     目标路径.parent.mkdir(parents=True, exist_ok=True)
     暂存路径 = 目标路径.with_name(目标路径.name + ".part")
     tls = 构建TLS上下文()
+    候选地址列表 = 构造候选下载地址(地址, 允许镜像=允许镜像回退)
 
     最后错误: Exception | None = None
-    for 尝试 in range(1, max(1, int(最大重试)) + 1):
-        if 取消事件 is not None and 取消事件.is_set():
-            raise 更新错误("用户已取消下载（已保留断点，下次可续传）")
-        已有字节 = 暂存路径.stat().st_size if 暂存路径.is_file() else 0
-        请求头 = {"User-Agent": "COCauto-desktop-updater"}
-        if 已有字节 > 0:
-            请求头["Range"] = f"bytes={已有字节}-"
-        请求 = urllib.request.Request(地址, headers=请求头)
-        try:
-            with urllib.request.urlopen(请求, timeout=超时秒, context=tls) as 响应:
-                状态码 = getattr(响应, "status", 200)
-                if 已有字节 > 0 and 状态码 != 206:
-                    # 服务器未接受 Range，从头覆盖写
-                    已有字节 = 0
-                内容长度头 = 响应.headers.get("Content-Length")
-                本次长度 = int(内容长度头) if (内容长度头 and 内容长度头.isdigit()) else 0
-                总字节 = (已有字节 + 本次长度) if 本次长度 > 0 else 0
-                模式 = "ab" if 已有字节 > 0 else "wb"
-                已下 = 已有字节
-                if callable(进度回调):
-                    进度回调(已下, 总字节, "正在下载更新包…")
-                with 暂存路径.open(模式) as 写入:
-                    while True:
-                        if 取消事件 is not None and 取消事件.is_set():
-                            raise 更新错误("用户已取消下载（已保留断点，下次可续传）")
-                        块 = 响应.read(下载块字节)
-                        if not 块:
-                            break
-                        写入.write(块)
-                        已下 += len(块)
-                        if callable(进度回调):
-                            进度回调(已下, 总字节, "正在下载更新包…")
-                if 总字节 > 0 and 已下 < 总字节:
-                    raise 更新错误(f"下载中断（仅完成 {已下}/{总字节} 字节）")
-                暂存路径.replace(目标路径)
-                return 目标路径
-        except urllib.error.HTTPError as 错:
-            if 错.code == 416 and 暂存路径.is_file():
-                # 已下满或偏移越界：清掉旧 .part 重下
-                暂存路径.unlink(missing_ok=True)
-            最后错误 = 错
-        except 更新错误:
-            raise
-        except Exception as 错:
-            最后错误 = 错
-        if 尝试 < 最大重试:
-            time.sleep(min(3.0, 1.0 * 尝试))
-    raise 更新错误(f"下载更新包失败（已重试 {最大重试} 次）：{最后错误}")
+    for 通道序号, 候选地址 in enumerate(候选地址列表):
+        是镜像 = 通道序号 > 0
+        单通道重试 = max(1, int(最大重试)) if not 是镜像 else min(2, max(1, int(最大重试)))
+        if 是镜像 and callable(进度回调):
+            进度回调(0, 0, f"直连较慢或失败，切换加速镜像通道 {通道序号} 继续下载…")
+        for 尝试 in range(1, 单通道重试 + 1):
+            if 取消事件 is not None and 取消事件.is_set():
+                raise 更新错误("用户已取消下载（已保留断点，下次可续传）")
+            已有字节 = 暂存路径.stat().st_size if 暂存路径.is_file() else 0
+            请求头 = {"User-Agent": "COCauto-desktop-updater"}
+            if 已有字节 > 0:
+                请求头["Range"] = f"bytes={已有字节}-"
+            请求 = urllib.request.Request(候选地址, headers=请求头)
+            提示文 = "正在通过加速镜像下载更新包…" if 是镜像 else "正在下载更新包…"
+            try:
+                try:
+                    响应对象 = urllib.request.urlopen(请求, timeout=超时秒, context=tls)
+                except TypeError:
+                    响应对象 = urllib.request.urlopen(请求, timeout=超时秒)
+                with 响应对象 as 响应:
+                    状态码 = getattr(响应, "status", 200)
+                    if 已有字节 > 0 and 状态码 != 206:
+                        # 服务器未接受 Range，从头覆盖写
+                        已有字节 = 0
+                    内容长度头 = 响应.headers.get("Content-Length")
+                    本次长度 = int(内容长度头) if (内容长度头 and 内容长度头.isdigit()) else 0
+                    总字节 = (已有字节 + 本次长度) if 本次长度 > 0 else 0
+                    模式 = "ab" if 已有字节 > 0 else "wb"
+                    已下 = 已有字节
+                    if callable(进度回调):
+                        进度回调(已下, 总字节, 提示文)
+                    with 暂存路径.open(模式) as 写入:
+                        while True:
+                            if 取消事件 is not None and 取消事件.is_set():
+                                raise 更新错误("用户已取消下载（已保留断点，下次可续传）")
+                            块 = 响应.read(下载块字节)
+                            if not 块:
+                                break
+                            写入.write(块)
+                            已下 += len(块)
+                            if callable(进度回调):
+                                进度回调(已下, 总字节, 提示文)
+                    if 总字节 > 0 and 已下 < 总字节:
+                        raise 更新错误(f"下载中断（仅完成 {已下}/{总字节} 字节）")
+                    暂存路径.replace(目标路径)
+                    return 目标路径
+            except urllib.error.HTTPError as 错:
+                if 错.code == 416 and 暂存路径.is_file():
+                    # 已下满或偏移越界：清掉旧 .part 重下
+                    暂存路径.unlink(missing_ok=True)
+                最后错误 = 错
+            except 更新错误:
+                raise
+            except Exception as 错:
+                最后错误 = 错
+            if 尝试 < 单通道重试:
+                time.sleep(min(3.0, 1.0 * 尝试))
+    raise 更新错误(f"下载更新包失败（已尝试 {len(候选地址列表)} 条通道）：{最后错误}")
 
 
 def 安全解压ZIP(压缩包路径: Path, 输出目录: Path) -> Path:

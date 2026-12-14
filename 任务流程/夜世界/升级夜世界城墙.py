@@ -61,7 +61,7 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
         self,
         上下文: 任务上下文,
         *,
-        最大升级块数: int = 8,
+        最大升级块数: int = 0,
         优先货币: str | None = None,
         历史峰值: dict | None = None,
         大厅等级=None,
@@ -69,7 +69,12 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
         停止阈值比例: int | None = None,
     ):
         super().__init__(上下文)
-        self.最大升级块数 = max(1, min(20, int(最大升级块数 or 8)))
+        try:
+            原始块数 = int(最大升级块数)
+        except (TypeError, ValueError):
+            原始块数 = 0
+        # 0 表示不限块数，一直刷到资源不足/无墙/无建筑大师为止（单轮硬安全上限 200 防死循环）
+        self.最大升级块数 = 200 if 原始块数 <= 0 else max(1, min(200, 原始块数))
         self.优先货币 = 优先货币  # "金币" / "圣水" / None
         self.历史峰值 = 历史峰值
         self.大厅等级 = 大厅等级
@@ -1096,14 +1101,16 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
 
     @staticmethod
     def _解析停止阈值比例(上下文, 显式值, 满仓阈值比例) -> int:
-        """rc183：触发仍要求满仓线（默认 98%），本轮持续刷到低于停止阈值（默认 90%）。"""
+        """0 表示不设停止阈值，一直刷到资源不足才停；正值保持 50..98。"""
         值 = 显式值
         if 值 is None:
-            值 = getattr(getattr(上下文, "设置", None), "夜世界刷墙停止阈值比例", 90)
+            值 = getattr(getattr(上下文, "设置", None), "夜世界刷墙停止阈值比例", 0)
         try:
             值 = int(值)
         except (TypeError, ValueError):
-            值 = 90
+            值 = 0
+        if 值 <= 0:
+            return 0
         try:
             上界 = int(满仓阈值比例)
         except (TypeError, ValueError):
@@ -1111,7 +1118,15 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
         return max(50, min(值, 上界, 98))
 
     def _仍高于停止阈值(self, 资源: dict) -> tuple[bool, dict]:
-        """金币/圣水任一仍不低于“参考上限×停止阈值”就继续；读数无效一律停止。"""
+        """停止阈值=0 时仅检查资源是否有效（刷到不够资源才停）；否则按上限百分比判定。"""
+        if self.停止阈值比例 <= 0:
+            try:
+                金币 = int(资源.get("金币", 0) or 0)
+                圣水 = int(资源.get("圣水", 0) or 0)
+            except (TypeError, ValueError, AttributeError):
+                return False, {"金币满仓": False, "圣水满仓": False}
+            高于 = {"金币满仓": 金币 > 0, "圣水满仓": 圣水 > 0}
+            return bool(金币 > 0 or 圣水 > 0), 高于
         满仓状态 = 夜世界资源满仓状态(
             资源,
             历史峰值=self.历史峰值,

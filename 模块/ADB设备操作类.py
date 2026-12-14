@@ -27,6 +27,7 @@ from 模块.截图后端 import (
     BACKEND_ADB_PNG,
     BACKEND_ADB_RAW,
     BACKEND_ADB_RAW_GZIP,
+    BACKEND_ADB_SHELL_PNG,
     BACKEND_MUMU_IPC,
     后端测速结果,
     截图测速报告,
@@ -446,6 +447,12 @@ class ADB设备操作类:
         self._截图后端连续失败: dict[str, int] = {}
         self._截图后端冷却秒数 = 15.0
         self._测速采样帧数 = 2
+        # 参考 UmamusumeAss DeviceSession：记录会话代数、几何代数与调用诊断
+        self._会话代数 = 1
+        self._几何代数 = 0
+        self._ADB调用总次数 = 0
+        self._ADB重连次数 = 0
+        self._最近截图耗时ms = 0.0
         锁键 =(os.path.normcase(os.path.abspath(self.adb路径)), self.设备序列号)
         with self._设备命令锁容器锁:
             self._命令锁 = self._设备命令锁容器.setdefault(锁键, threading.RLock())
@@ -634,8 +641,50 @@ class ADB设备操作类:
         return [adb路径, "-s", 序列号.strip(), *map(str, 参数)]
 
     @staticmethod
+    def 校验远端触控路径(路径: str) -> bool:
+        """参考 UmamusumeAss TouchOptions：严格校验设备端 /data/local/tmp/ 辅助路径，防御注入与越界。"""
+        文本 = str(路径 or "")
+        前缀 = "/data/local/tmp/"
+        if not 文本.startswith(前缀) or len(文本) > 192 or 文本.endswith("/"):
+            return False
+        if ".." in 文本:
+            return False
+        if not re.fullmatch(r"/data/local/tmp/[A-Za-z0-9/_\-.]+", 文本):
+            return False
+        for 段 in 文本[len(前缀):].split("/"):
+            if not 段 or 段 in {".", ".."}:
+                return False
+        return True
+
+    @staticmethod
+    def _是否TCP网络序列号(序列号: str) -> bool:
+        """判断序列号是否为 host:port 形式的模拟器 TCP 端点（如 127.0.0.1:5555）。"""
+        串 = str(序列号 or "").strip()
+        if ":" not in 串 or 串.startswith("emulator-"):
+            return False
+        主机, _, 端口 = 串.rpartition(":")
+        if not 主机 or not 端口.isdigit():
+            return False
+        端口值 = int(端口)
+        return 1 <= 端口值 <= 65535
+
+    def 获取ADB诊断摘要(self) -> dict[str, Any]:
+        """返回参考 UmamusumeAss DeviceSession 的轻量会话/几何/耗时诊断摘要。"""
+        return {
+            "序列号": self.设备序列号,
+            "会话代数": int(getattr(self, "_会话代数", 1)),
+            "几何代数": int(getattr(self, "_几何代数", 0)),
+            "屏幕尺寸": getattr(self, "_屏幕尺寸", None) or getattr(self, "_最近截图尺寸", None),
+            "截图后端": getattr(self, "_已选截图后端", None) or ("adb_png" if getattr(self, "_截图使用PNG", False) else "adb_raw"),
+            "ADB调用总次数": int(getattr(self, "_ADB调用总次数", 0)),
+            "ADB重连次数": int(getattr(self, "_ADB重连次数", 0)),
+            "最近截图耗时ms": round(float(getattr(self, "_最近截图耗时ms", 0.0)), 1),
+            "连续传输失败次数": int(getattr(self, "_连续传输失败次数", 0)),
+        }
+
+    @staticmethod
     def _终止ADB进程树(进程ID: int) -> None:
-        """超时后清理 adb 客户端及其可能残留的子进程。"""
+        """超时后清理 adb 客户端及其可能残留的子进程（POSIX 优先按进程组终止）。"""
         if not 进程ID:
             return
         try:
@@ -648,7 +697,10 @@ class ADB设备操作类:
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
             else:
-                os.kill(int(进程ID), 9)
+                try:
+                    os.killpg(int(进程ID), 9)
+                except OSError:
+                    os.kill(int(进程ID), 9)
         except (OSError, subprocess.TimeoutExpired, ValueError):
             pass
 
@@ -672,7 +724,11 @@ class ADB设备操作类:
             return 套接字结果
         try:
             return self._子进程运行ADB命令(
-                命令, timeout, startupinfo=startupinfo, creationflags=creationflags
+                命令,
+                timeout,
+                startupinfo=startupinfo,
+                creationflags=creationflags,
+                最大输出字节=(24 * 1024 * 1024 if binary else 4 * 1024 * 1024),
             )
         finally:
             _性能.记录("ADB命令", (time.perf_counter() - 开始) * 1000.0)
@@ -706,7 +762,16 @@ class ADB设备操作类:
         except 需要回退:
             return None
 
-    def _子进程运行ADB命令(self, 命令: list[str], timeout: float, *, startupinfo, creationflags):
+    def _子进程运行ADB命令(
+        self,
+        命令: list[str],
+        timeout: float,
+        *,
+        startupinfo,
+        creationflags,
+        最大输出字节: int = 24 * 1024 * 1024,
+    ):
+        额外参数 = {"start_new_session": True} if os.name != "nt" else {}
         进程 = subprocess.Popen(
             命令,
             stdout=subprocess.PIPE,
@@ -714,6 +779,7 @@ class ADB设备操作类:
             startupinfo=startupinfo,
             creationflags=creationflags,
             env=self._ADB子进程环境(),
+            **额外参数,
         )
         try:
             标准输出, 标准错误 = 进程.communicate(timeout=timeout)
@@ -725,6 +791,8 @@ class ADB设备操作类:
                 进程.kill()
                 标准输出, 标准错误 = 进程.communicate()
             raise
+        if 最大输出字节 > 0 and isinstance(标准输出, (bytes, bytearray)) and len(标准输出) > 最大输出字节:
+            标准输出 = bytes(标准输出[:最大输出字节])
         return subprocess.CompletedProcess(
             命令, 进程.returncode, 标准输出, 标准错误
         )
@@ -756,6 +824,7 @@ class ADB设备操作类:
         参数 = list(参数)
         self._拒绝危险结束命令(参数)
         self._拒绝实体设备系统设置命令(参数)
+        self._ADB调用总次数 = int(getattr(self, "_ADB调用总次数", 0)) + 1
         命令 = self.构造设备命令(self.adb路径, self.设备序列号, 参数)
         with self._命令锁:
             当前时间 = time.monotonic()
@@ -980,6 +1049,8 @@ class ADB设备操作类:
         if 当前时间 - self._最近恢复时间 < self._恢复冷却秒数:
             return
         self._最近恢复时间 = 当前时间
+        self._会话代数 = int(getattr(self, "_会话代数", 1)) + 1
+        self._ADB重连次数 = int(getattr(self, "_ADB重连次数", 0)) + 1
         命令 = [self.adb路径, "reconnect", "offline"]
         startupinfo = None
         creationflags = 0
@@ -993,6 +1064,18 @@ class ADB设备操作类:
             else:
                 self._runner(
                     命令,
+                    capture_output=True,
+                    timeout=5,
+                    check=False,
+                    startupinfo=startupinfo,
+                    creationflags=creationflags,
+                    env=self._ADB子进程环境(),
+                )
+            # 参考 UmamusumeAss AdbRunner.ConnectAsync：TCP 模拟器（BlueStacks/MuMu/雷电）
+            # 断线后仅 reconnect offline 常无法恢复，显式补一次 adb connect <host:port>。
+            if self._是否TCP网络序列号(self.设备序列号):
+                self._runner(
+                    [self.adb路径, "connect", self.设备序列号],
                     capture_output=True,
                     timeout=5,
                     check=False,
@@ -2767,7 +2850,7 @@ class ADB设备操作类:
         return 原始数据
 
     def _解码ADB后端字节(self, 后端: str, 原始数据: bytes, *, 测速模式: bool = False):
-        if 后端 == BACKEND_ADB_PNG:
+        if 后端 in (BACKEND_ADB_PNG, BACKEND_ADB_SHELL_PNG):
             图像 = 解码PNG截图(原始数据)
             if 图像 is None:
                 raise ADB错误("ADB 截图返回的内容不是有效 PNG，已停止解码并准备重试。")
@@ -3188,6 +3271,12 @@ class ADB设备操作类:
         尝试顺序 = 非冷却 + 冷却中
         if BACKEND_ADB_PNG not in 尝试顺序 and BACKEND_ADB_PNG not in self._永久禁用截图后端:
             尝试顺序.append(BACKEND_ADB_PNG)
+        # 参考 UmamusumeAss 4 级截图兜底：exec-out 全部失败时自动回退 shell screencap -p
+        if (
+            BACKEND_ADB_SHELL_PNG not in 尝试顺序
+            and BACKEND_ADB_SHELL_PNG not in self._永久禁用截图后端
+        ):
+            尝试顺序.append(BACKEND_ADB_SHELL_PNG)
         return 尝试顺序
 
     def _按测速通道获取完整画面(self):
@@ -3319,6 +3408,7 @@ class ADB设备操作类:
         # 先验证目标设备，再读取主机内存。这样在实体手机、未授权设备等
         # 不应被触碰的目标上，始终返回明确的设备安全错误，而不会被主机
         # 当前内存状态遮蔽；通过验证后才允许创建截图缓冲。
+        截图开始 = time.perf_counter()
         self._验证目标()
         最后错误 = None
         图像 = self._录屏流取帧()
@@ -3405,6 +3495,7 @@ class ADB设备操作类:
 
         if 图像 is None:
             raise 最后错误 or ADB错误("ADB 截图失败。")
+        self._最近截图耗时ms = (time.perf_counter() - 截图开始) * 1000.0
         self._最近成功截图时间 = time.monotonic()
         图像 = self._原生画面转虚拟16比9(图像)
         高, 宽 = 图像.shape[:2]
@@ -3560,9 +3651,12 @@ class ADB设备操作类:
         )
 
     def 记录截图尺寸(self, 宽度: int, 高度: int) -> None:
-        """记录最近一次有效截图的真实宽高，供点击映射与缓存命中复用。"""
+        """记录最近一次有效截图的真实宽高；尺寸变化时递增几何代数（参考 UmamusumeAss）。"""
         宽度, 高度 = int(宽度), int(高度)
         if 宽度 > 0 and 高度 > 0:
+            旧尺寸 = getattr(self, "_屏幕尺寸", None) or getattr(self, "_最近截图尺寸", None)
+            if 旧尺寸 != (宽度, 高度):
+                self._几何代数 = int(getattr(self, "_几何代数", 0)) + 1
             self._屏幕尺寸 = (宽度, 高度)
             self._最近截图尺寸 = (宽度, 高度)
 

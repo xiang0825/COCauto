@@ -1,0 +1,306 @@
+"""rc211 综合回归测试：
+1. 建造菜单升级中条目过滤与升级详情关闭露出建造菜单恢复；
+2. 刷墙/清障/成就/战令无人工上限（刷到不够资源或无目标才停止）；
+3. MAA 风格镜像回退下载与 Windows 脚本自更新回退；
+4. UmamusumeAss 风格 ADB 强化（shell_png CRLF 修复、TCP connect 重连、触控路径校验、诊断摘要）。
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import cv2
+import numpy as np
+
+
+class 建造菜单与升级恢复测试(unittest.TestCase):
+    def test_寻找建筑跳过升级中倒计时条目并选中可升级目标(self):
+        from 任务流程.建筑升级.寻找建筑 import 寻找建筑, 建筑查找模式
+
+        上下文 = SimpleNamespace(数据库=None, 置脚本状态=Mock(), 页面恢复失败=False)
+        任务 = 寻找建筑(上下文, ["铁匠铺", "天鹰火炮"], 查找模式=建筑查找模式.指定建筑)
+        任务.检查升级条件 = Mock(return_value=True)
+        任务.选中建筑 = Mock(return_value=True)
+
+        # 实机 rc210 现场还原：铁匠铺同行带 “2天” 倒计时；天鹰火炮是可升级建筑（含“天”字但非倒计时）
+        ocr = [
+            ([[10, 40], [90, 40], [90, 62], [10, 62]], "铁匠铺", 0.96),
+            ([[120, 42], [175, 42], [175, 60], [120, 60]], "2天", 0.95),
+            ([[10, 120], [95, 120], [95, 142], [10, 142]], "天鹰火炮", 0.96),
+            ([[120, 122], [190, 122], [190, 140], [120, 140]], "1200000", 0.95),
+        ]
+        self.assertTrue(任务.尝试选中指定建筑(ocr))
+        self.assertEqual(任务.当前建筑, "天鹰火炮")
+        任务.选中建筑.assert_called_once()
+
+    def test_关闭升级详情后露出建造菜单自动收起回到主页(self):
+        from 任务流程.上下文_弹窗清理 import 弹窗清理Mixin
+
+        class 假上下文(弹窗清理Mixin):
+            def __init__(self):
+                self.页面恢复失败 = False
+                self._战斗中 = False
+                self._点击识别截图 = None
+                self._点击识别截图时间 = 0.0
+                self._最近点击页面结果 = None
+                self.状态日志: list[str] = []
+                self.点击记录: list[tuple[int, int]] = []
+                self.op = SimpleNamespace(
+                    获取屏幕图像cv=Mock(return_value=np.zeros((600, 800, 3), dtype=np.uint8))
+                )
+                self._页面序列 = iter([
+                    SimpleNamespace(页面="升级详情弹窗", 世界="主世界", 可信度=0.96, 摘要=lambda: "升级详情弹窗"),
+                    SimpleNamespace(页面="建造菜单展开", 世界="主世界", 可信度=0.96, 摘要=lambda: "建造菜单展开"),
+                    SimpleNamespace(页面="主世界主页", 世界="主世界", 可信度=0.98, 摘要=lambda: "主世界主页"),
+                ])
+
+            def 置脚本状态(self, 文本, *_args):
+                self.状态日志.append(str(文本))
+
+            def 脚本延时(self, _ms):
+                pass
+
+            def 点击已确认安全按钮(self, x, y, **_kw):
+                self.点击记录.append((int(x), int(y)))
+                return True
+
+            def _检测升级详情弹窗关闭点(self, _图):
+                return None
+
+            def _当前画面是英雄升级详情(self, _图):
+                return False
+
+            def 获取OCR引擎(self):
+                return lambda _图: ([], None)
+
+            def _OCR确认升级详情页(self, _结果):
+                return False
+
+            def _获取点击页面识别器(self):
+                return SimpleNamespace(识别=lambda *_a, **_kw: next(self._页面序列))
+
+        ctx = 假上下文()
+        ctx._检测升级详情弹窗关闭点 = Mock(side_effect=[(706, 47), None, None])
+        with patch("任务流程.建造菜单公共.建造菜单助手._公共_关闭建造菜单", return_value=True) as 关菜单:
+            self.assertTrue(ctx.关闭升级详情弹窗(np.zeros((600, 800, 3), dtype=np.uint8)))
+        self.assertFalse(ctx.页面恢复失败)
+        关菜单.assert_called_once()
+
+    def test_关闭建筑升级页面遇到建造菜单展开走红X而非空白点(self):
+        from 任务流程.建筑升级.升级普通建筑 import 升级普通建筑任务
+
+        ctx = SimpleNamespace(
+            数据库=None,
+            置脚本状态=Mock(),
+            脚本延时=Mock(),
+            点击=Mock(return_value=False),
+            页面恢复失败=False,
+            _最近点击页面结果=SimpleNamespace(页面="建造菜单展开"),
+        )
+        任务 = 升级普通建筑任务(ctx, "铁匠铺")
+        with patch("任务流程.建造菜单公共.建造菜单助手._公共_关闭建造菜单", return_value=True) as 关菜单:
+            self.assertTrue(任务.关闭建筑升级页面())
+        关菜单.assert_called_once()
+        ctx.点击.assert_not_called()
+        self.assertFalse(ctx.页面恢复失败)
+
+
+class 无限制刷墙与清障测试(unittest.TestCase):
+    def test_主世界顺手刷墙默认不限块数且不挂阈值早停钩子(self):
+        from 数据库.任务数据库 import 玩家设置
+        from 模块.运行节流与复盘 import 尝试满仓顺手刷墙
+
+        设置 = 玩家设置(满仓自动顺手刷墙=True)
+        self.assertEqual(设置.单次顺手刷墙上限, 0)
+        上下文 = SimpleNamespace(置脚本状态=Mock(), 刷墙需要资源=False, 数据库=None)
+        机器人 = SimpleNamespace(设置=设置)
+        记录 = {}
+
+        class 假墙:
+            def __init__(self, ctx, 最大升级块数=None, **_kw):
+                记录["最大升级块数"] = 最大升级块数
+                记录["钩子"] = getattr(ctx, "_顺手刷墙已降到阈值以下", None)
+
+            def 执行(self, **_kw):
+                上下文._本次顺手刷墙成功块数 = 7
+                return True
+
+        with patch("模块.运行节流与复盘.检查是否存在可用工人", return_value=(True, "可用建筑工人 2/5")):
+            self.assertTrue(尝试满仓顺手刷墙(
+                机器人, 上下文,
+                {"金币": 20_000_000, "圣水": 20_000_000, "识别成功": True},
+                {"金币": 20_000_000, "圣水": 20_000_000},
+                墙任务类=假墙,
+            ))
+        self.assertIsNone(记录["最大升级块数"])
+        self.assertIsNone(记录["钩子"])
+
+    def test_夜世界刷墙默认不设停止阈值一直刷到无资源(self):
+        from 数据库.任务数据库 import 玩家设置
+        from 任务流程.夜世界.升级夜世界城墙 import 升级夜世界城墙任务
+
+        self.assertEqual(玩家设置().夜世界刷墙停止阈值比例, 0)
+        ctx = SimpleNamespace(
+            设置=玩家设置(),
+            置脚本状态=Mock(),
+            停止事件=SimpleNamespace(is_set=lambda: False),
+            数据库=None,
+        )
+        任务 = 升级夜世界城墙任务(ctx)
+        self.assertEqual(任务.停止阈值比例, 0)
+        self.assertEqual(任务.最大升级块数, 200)
+        仍继续, 状态 = 任务._仍高于停止阈值({"金币": 300_000, "圣水": 100_000})
+        self.assertTrue(仍继续)
+        self.assertTrue(状态["金币满仓"] and 状态["圣水满仓"])
+
+    def test_清理障碍物不限每日上限且单轮连续清理多个直到弹窗或清完(self):
+        from 任务流程.日常 import 清理障碍物
+
+        self.assertEqual(清理障碍物.每日最多清理数, 0)
+        ctx = SimpleNamespace(
+            数据库=None,
+            停止事件=SimpleNamespace(is_set=lambda: False),
+            置脚本状态=Mock(),
+            点击已确认安全按钮=Mock(),
+            脚本延时=Mock(),
+        )
+        假图 = np.zeros((600, 800, 3), dtype=np.uint8)
+        with patch.object(清理障碍物, "_截图", return_value=假图), \
+             patch.object(清理障碍物, "_是主世界主页", return_value=True), \
+             patch.object(清理障碍物, "查找障碍物候选点", return_value=[(310, 120), (410, 110), (520, 130)]), \
+             patch.object(清理障碍物, "_读文字", return_value=[]), \
+             patch.object(
+                 清理障碍物,
+                 "查找安全移除按钮",
+                 side_effect=[
+                     ((400, 500), "灌木丛"),
+                     ((400, 500), "蘑菇"),
+                     ((400, 500), "倒下的树干"),
+                 ],
+             ):
+            self.assertTrue(清理障碍物.清理障碍物(ctx))
+        结果 = ctx._最近障碍物清理结果
+        self.assertEqual(结果["状态"], "成功")
+        self.assertEqual(结果["本轮清理数"], 3)
+
+
+class MAA自动更新与镜像回退测试(unittest.TestCase):
+    def test_候选下载地址直连优先加加速镜像兜底(self):
+        from 工具包.更新检查器 import 构造候选下载地址
+
+        原地址 = "https://github.com/xiang0825/COCauto/releases/download/v2026.12.14-rc211/COCauto-macOS-2026-12-14-rc211.zip"
+        with patch.dict(os.environ, {"COCAUTO_UPDATE_MIRROR": "https://mirror.example.com"}, clear=False):
+            列表 = 构造候选下载地址(原地址)
+        self.assertEqual(列表[0], 原地址)
+        self.assertEqual(列表[1], f"https://mirror.example.com/{原地址}")
+        self.assertGreaterEqual(len(列表), 3)
+
+    def test_断点下载直连失败自动切镜像并完成(self):
+        from 应用.应用内更新 import 断点下载文件
+
+        数据 = b"COCauto-rc211-payload"
+        调用地址: list[str] = []
+
+        class 假响应:
+            status = 200
+            headers = {"Content-Length": str(len(数据))}
+
+            def __init__(self):
+                self._buf = io.BytesIO(数据)
+
+            def read(self, n=-1):
+                return self._buf.read(n)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def 假打开(req, timeout=30, context=None):
+            调用地址.append(req.full_url)
+            if len(调用地址) == 1:
+                raise OSError("direct github timeout")
+            return 假响应()
+
+        with tempfile.TemporaryDirectory() as 临时目录:
+            目标 = Path(临时目录) / "pkg.zip"
+            with patch("urllib.request.urlopen", side_effect=假打开), patch("time.sleep"):
+                断点下载文件(
+                    "https://github.com/xiang0825/COCauto/releases/download/v2026.12.14-rc211/test.zip",
+                    目标,
+                    最大重试=1,
+                )
+            self.assertEqual(目标.read_bytes(), 数据)
+        self.assertGreaterEqual(len(调用地址), 2)
+        self.assertTrue(调用地址[0].startswith("https://github.com/"))
+        self.assertNotEqual(调用地址[1], 调用地址[0])
+
+    def test_Windows无预编译包时允许应用内脚本自更新(self):
+        from 工具包.更新检查器 import 版本发布
+        from 应用.应用内更新 import 可Windows脚本自更新
+
+        发布 = 版本发布("rc211", "v2026.12.14-rc211", "rc211", "", "https://github.com/xiang0825/COCauto/releases/tag/v2026.12.14-rc211", "")
+        ok_win, _ = 可Windows脚本自更新(发布, 平台="win32")
+        ok_mac, _ = 可Windows脚本自更新(发布, 平台="darwin")
+        self.assertTrue(ok_win)
+        self.assertFalse(ok_mac)
+
+
+class Uma风格ADB强化测试(unittest.TestCase):
+    def test_shell_png_CRLF损坏自动修复解码(self):
+        from 模块.截图后端 import BACKEND_ADB_SHELL_PNG, 构造ADB截图命令参数, 解码PNG截图
+
+        self.assertEqual(构造ADB截图命令参数(BACKEND_ADB_SHELL_PNG), ["shell", "screencap", "-p"])
+        图像 = np.full((32, 48, 3), (12, 180, 90), dtype=np.uint8)
+        ok, buf = cv2.imencode(".png", 图像)
+        self.assertTrue(ok)
+        损坏字节 = buf.tobytes().replace(b"\n", b"\r\n")
+        解码后 = 解码PNG截图(损坏字节)
+        self.assertIsNotNone(解码后)
+        self.assertEqual(解码后.shape, (32, 48, 3))
+
+    def test_校验远端触控路径与TCP重连及诊断摘要(self):
+        from 模块.ADB设备操作类 import ADB设备操作类
+
+        self.assertTrue(ADB设备操作类.校验远端触控路径("/data/local/tmp/minitouch"))
+        self.assertFalse(ADB设备操作类.校验远端触控路径("/data/local/tmp/../evil"))
+        self.assertFalse(ADB设备操作类.校验远端触控路径("/system/bin/sh"))
+        self.assertFalse(ADB设备操作类.校验远端触控路径("/data/local/tmp/a;rm -rf /"))
+
+        调用命令: list[list[str]] = []
+
+        def 假runner(cmd, **_kw):
+            调用命令.append(list(cmd))
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+        设备 = ADB设备操作类(
+            adb路径=sys.executable,
+            设备序列号="127.0.0.1:5555",
+            runner=假runner,
+            自动检测路径=False,
+            启用截图测速=False,
+        )
+        设备._恢复冷却秒数 = 0.0
+        with patch("time.sleep"):
+            设备._尝试恢复ADB连接()
+        self.assertTrue(any(c[1:] == ["connect", "127.0.0.1:5555"] for c in 调用命令))
+        设备.记录截图尺寸(1280, 720)
+        设备.记录截图尺寸(1920, 1080)
+        摘要 = 设备.获取ADB诊断摘要()
+        self.assertEqual(摘要["会话代数"], 2)
+        self.assertEqual(摘要["几何代数"], 2)
+        self.assertEqual(摘要["ADB重连次数"], 1)
+        self.assertEqual(摘要["屏幕尺寸"], (1920, 1080))
+
+
+if __name__ == "__main__":
+    unittest.main()

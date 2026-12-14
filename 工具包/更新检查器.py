@@ -25,6 +25,12 @@ _发布列表地址 = f"https://api.github.com/repos/{_仓库}/releases?per_page
 _最新发布跳转地址 = f"https://github.com/{_仓库}/releases/latest"
 _发布页前缀 = f"https://github.com/{_仓库}/releases/tag/"
 _下载前缀 = f"https://github.com/{_仓库}/releases/download/"
+# MAA 风格加速镜像兜底：始终优先直连 GitHub；直连超时/被阻断时自动回退镜像，
+# 且所有完整安装包下载完成后一律强制校验官方 SHA-256，防止任何中间人篡改。
+_内置GitHub加速镜像前缀: tuple[str, ...] = (
+    "https://gh-proxy.com/",
+    "https://ghfast.top/",
+)
 _RC版本模式 = re.compile(r"(?:^|[^a-z0-9])rc[-_ ]?(\d+)", re.IGNORECASE)
 _标签日期模式 = re.compile(r"^v(\d{4})\.(\d{2})\.(\d{2})-(rc\d+)$", re.IGNORECASE)
 _SHA256模式 = re.compile(r"(?:sha256:)?([0-9a-fA-F]{64})")
@@ -226,22 +232,56 @@ class _不跟随重定向(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def 构造候选下载地址(原始地址: str, *, 允许镜像: bool = True) -> list[str]:
+    """返回直连优先 + MAA 风格加速镜像兜底的候选下载 URL 列表（去重保序）。
+
+    支持环境变量 ``COCAUTO_UPDATE_MIRROR`` 指定优先加速镜像前缀；仅对公开
+    ``https://github.com/`` 与 ``https://raw.githubusercontent.com/`` 生效。
+    """
+    地址 = str(原始地址 or "").strip()
+    if not 地址:
+        return []
+    结果: list[str] = [地址]
+    if not 允许镜像 or not 地址.startswith(("https://github.com/", "https://raw.githubusercontent.com/")):
+        return 结果
+    import os
+
+    自定义 = str(os.environ.get("COCAUTO_UPDATE_MIRROR") or "").strip()
+    镜像前缀们: list[str] = []
+    if 自定义 and 自定义.startswith(("https://", "http://")):
+        镜像前缀们.append(自定义 if 自定义.endswith("/") else 自定义 + "/")
+    镜像前缀们.extend(_内置GitHub加速镜像前缀)
+    for 前缀 in 镜像前缀们:
+        候选 = f"{前缀}{地址}"
+        if 候选 not in 结果:
+            结果.append(候选)
+    return 结果
+
+
 def 获取校验摘要(校验文件地址: str, *, timeout: float = 6.0) -> str:
-    """下载 ``*.zip.sha256`` 文本并提取 64 位 SHA-256 摘要；不存在或失败返回空串。"""
+    """下载 ``*.zip.sha256`` 文本并提取 64 位 SHA-256 摘要；直连失败时自动回退加速镜像。"""
     if not 校验文件地址:
         return ""
-    请求 = urllib.request.Request(
-        校验文件地址,
-        headers={"User-Agent": "COCauto-desktop-update-check"},
-    )
-    try:
-        with urllib.request.urlopen(
-            请求, timeout=max(1.0, float(timeout)), context=构建TLS上下文()
-        ) as 响应:
-            文本 = 响应.read(4096).decode("utf-8", errors="ignore")
-        return _解析sha256(文本)
-    except Exception:
-        return ""
+    tls = 构建TLS上下文()
+    超时 = max(1.0, float(timeout))
+    for 候选地址 in 构造候选下载地址(校验文件地址):
+        请求 = urllib.request.Request(
+            候选地址,
+            headers={"User-Agent": "COCauto-desktop-update-check"},
+        )
+        try:
+            try:
+                响应对象 = urllib.request.urlopen(请求, timeout=超时, context=tls)
+            except TypeError:
+                响应对象 = urllib.request.urlopen(请求, timeout=超时)
+            with 响应对象 as 响应:
+                文本 = 响应.read(4096).decode("utf-8", errors="ignore")
+            摘要 = _解析sha256(文本)
+            if 摘要:
+                return 摘要
+        except Exception:
+            continue
+    return ""
 
 
 def 通过网页跳转获取最新发布(*, timeout: float = 6.0, 平台: str | None = None) -> 版本发布 | None:

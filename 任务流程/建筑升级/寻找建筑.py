@@ -938,6 +938,59 @@ class 寻找建筑(夜世界基础任务):
         finally:
             鼠标.左键抬起()
 
+    @staticmethod
+    def _提取升级倒计时文本(文本: str) -> str:
+        """识别建造面板中“正在升级中”条目的倒计时（如 2天、4天12、天12时、12小时、30分钟）。"""
+        串 = re.sub(r"\s+", "", str(文本 or ""))
+        if not 串:
+            return ""
+        匹配 = re.search(
+            r"(?:\d+(?:天|日|小时|小時|时|時|分钟|分鐘)\d*|天\d+[时時]?|\d+d\d*h?|\d+h\d*m?)",
+            串,
+            re.IGNORECASE,
+        )
+        return 匹配.group(0) if 匹配 else ""
+
+    def _判定候选是否已在升级中(self, ocr结果, 候选框, 候选文本: str) -> str:
+        """若候选项位于“升级中”分区或同行带倒计时，返回原因文本，避免误点正在升级中的建筑。"""
+        自身倒计时 = self._提取升级倒计时文本(候选文本)
+        if 自身倒计时:
+            return f"条目含倒计时 {自身倒计时}"
+        try:
+            cx1, cy1, cx2, cy2 = self.解析坐标(候选框)
+        except Exception:
+            return ""
+        候选中心y = (cy1 + cy2) / 2.0
+
+        升级中y: float | None = None
+        可用区y: float | None = None
+        for 项 in ocr结果 or ():
+            if not isinstance(项, (list, tuple)) or len(项) < 2:
+                continue
+            文本 = str(项[1] or "").strip()
+            if not 文本:
+                continue
+            try:
+                ix1, iy1, ix2, iy2 = self.解析坐标(项[0])
+            except Exception:
+                continue
+            中心y = (iy1 + iy2) / 2.0
+            规范 = self._规范候选名称(文本)
+            if 规范 in {"升级中", "正在升级", "升级列表"}:
+                升级中y = 中心y if 升级中y is None else min(升级中y, 中心y)
+            elif any(标 in 规范 for 标 in ("建议升级", "其他升级", "可使用", "可用")):
+                if 升级中y is None or 中心y > 升级中y:
+                    可用区y = 中心y if 可用区y is None else min(可用区y, 中心y)
+            # 同一水平行（±22px）出现倒计时，说明该建筑正在占用工人升级
+            if abs(中心y - 候选中心y) <= 22 and ix1 >= cx1 - 15:
+                行倒计时 = self._提取升级倒计时文本(文本)
+                if 行倒计时:
+                    return f"同行倒计时 {行倒计时}"
+
+        if 升级中y is not None and 可用区y is not None and 升级中y < 候选中心y < 可用区y:
+            return "位于“升级中”分区"
+        return ""
+
     # ---------------------- OCR处理 ----------------------
     def 尝试选中指定建筑(self, ocr结果) -> bool:
         """判断ocr结果中是否有指定建筑，有则选中，没有则直接返回"""
@@ -973,6 +1026,13 @@ class 寻找建筑(夜世界基础任务):
             ):
                 self.上下文.置脚本状态(
                     f"跳过本轮已提交的建筑候选：{文本内容}"
+                )
+                continue
+
+            升级中原因 = self._判定候选是否已在升级中(ocr结果, 识别项[0], 文本内容)
+            if 升级中原因:
+                self.上下文.置脚本状态(
+                    f"跳过正在升级中的建筑候选：{文本内容}（{升级中原因}）"
                 )
                 continue
 

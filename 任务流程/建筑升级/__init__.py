@@ -224,6 +224,10 @@ class 建筑升级任务(夜世界基础任务):
 
                 成功 = 升级任务.执行()
                 if not 成功:
+                    if getattr(self.上下文, "页面恢复失败", False):
+                        self._写入建筑执行摘要("失败", f"{self.当前建筑} 升级收尾页面恢复失败，已停止继续迭代")
+                        self.记录失败(f"{self.当前建筑} 升级收尾页面恢复失败")
+                        return False
                     if getattr(升级任务, "安全跳过", False):
                         跳过原因 = str(getattr(升级任务, "跳过原因", "") or "资源不足或不可安全提交")
                         self.本轮跳过建筑.append({"目标": str(self.当前建筑), "原因": 跳过原因})

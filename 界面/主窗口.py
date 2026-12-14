@@ -177,6 +177,7 @@ class 主窗口(QMainWindow):
         纵.addWidget(self.光条)
         纵.addWidget(self._构建数据条())
         纵.addWidget(self._构建今日条())
+        纵.addWidget(self._构建更新提示条())
         纵.addWidget(self._构建提醒条())
         self.运行页 = 运行页(self.上下文, self.切换悬浮窗, self.打开高级设置)
         纵.addWidget(self.运行页, 1)
@@ -314,6 +315,39 @@ class 主窗口(QMainWindow):
         from 模块 import 今日活动
 
         self.今日文字.设置文本("📅 " + 今日活动.一句话(*self.今日活动()))
+
+    def _构建更新提示条(self) -> QWidget:
+        """MAA 风格主窗口顶部更新提示条：发现新版本即展示一键自动更新，无需翻设置或开网页。"""
+        外 = QWidget()
+        外布局 = QHBoxLayout(外)
+        外布局.setContentsMargins(14, 8, 14, 0)
+        self.更新条 = QFrame()
+        self.更新条.setObjectName("提醒条")
+        布局 = QHBoxLayout(self.更新条)
+        布局.setContentsMargins(10, 4, 6, 4)
+        布局.setSpacing(8)
+        self.更新提示文字 = 省略标签("")
+        self.更新提示文字.setObjectName("提醒文字")
+        布局.addWidget(self.更新提示文字, 1)
+        self.一键更新按钮 = QPushButton("一键自动更新")
+        self.一键更新按钮.setObjectName("主按钮")
+        self.一键更新按钮.setCursor(Qt.PointingHandCursor)
+        self.一键更新按钮.clicked.connect(self._一键自动更新)
+        详情 = QPushButton("更新详情")
+        详情.setObjectName("链接")
+        详情.setCursor(Qt.PointingHandCursor)
+        详情.clicked.connect(self._弹出更新对话框)
+        关闭 = QPushButton("稍后")
+        关闭.setObjectName("链接")
+        关闭.setCursor(Qt.PointingHandCursor)
+        关闭.clicked.connect(lambda: self._更新提示外框.setVisible(False))
+        布局.addWidget(self.一键更新按钮)
+        布局.addWidget(详情)
+        布局.addWidget(关闭)
+        外布局.addWidget(self.更新条)
+        self._更新提示外框 = 外
+        外.setVisible(False)
+        return 外
 
     def _构建提醒条(self) -> QWidget:
         外 = QWidget()
@@ -822,22 +856,82 @@ class 主窗口(QMainWindow):
             self._最新发布 = 发布 if 有可用更新(self.版本号, 发布) else None
             if self._最新发布 is not None:
                 self.设置按钮.setText(f"高级设置 · 新版本 {self._最新发布.版本}")
-                self.设置按钮.setToolTip("发现新版本，点击“高级设置”里的“检查更新”下载并重启更新")
+                self.设置按钮.setToolTip("发现新版本，可直接点击主界面上方“一键自动更新”自动完成升级")
+                提示框 = getattr(self, "_更新提示外框", None)
+                提示文 = getattr(self, "更新提示文字", None)
+                if 提示文 is not None:
+                    大小说明 = (
+                        f"（约 {self._最新发布.包大小字节 / (1024 * 1024):.1f} MB）"
+                        if self._最新发布.包大小字节 > 0
+                        else ""
+                    )
+                    提示文.设置文本(
+                        f"发现新版本 {self._最新发布.版本}{大小说明}（当前 {self.版本号}）· 应用内自动下载校验并重启替换"
+                    )
+                if 提示框 is not None:
+                    提示框.setVisible(True)
                 if 手动:
                     self._弹出更新对话框()
-            elif 手动:
-                提示信息(self, "检查更新", "当前已是最新版本。" if 发布 is not None else "暂时无法连接发布页，请稍后再试。")
+            else:
+                提示框 = getattr(self, "_更新提示外框", None)
+                if 提示框 is not None:
+                    提示框.setVisible(False)
+                if 手动:
+                    提示信息(self, "检查更新", "当前已是最新版本。" if 发布 is not None else "暂时无法连接发布页，请稍后再试。")
 
         后台执行(lambda: 获取最新发布(timeout=6), 完成, lambda _信息: 完成(None))
+
+    def _一键自动更新(self):
+        """MAA 风格一键应用内自动更新入口：优先完整包直更，Windows 无包时直接拉起脚本，绝不逼用户开网页。"""
+        发布 = getattr(self, "_最新发布", None)
+        if 发布 is None:
+            self._检查更新(手动=True)
+            return
+        from 应用.应用内更新 import 可应用内自更新, 可Windows脚本自更新
+
+        可自更新, _ = 可应用内自更新(发布)
+        if 可自更新:
+            self._开始应用内下载更新(发布)
+            return
+        可脚本更新, _ = 可Windows脚本自更新(发布)
+        if 可脚本更新:
+            self._开始Windows脚本自更新(发布)
+            return
+        self._弹出更新对话框()
+
+    def _开始Windows脚本自更新(self, 发布):
+        from PySide6.QtWidgets import QApplication
+        from 应用.应用内更新 import 启动Windows脚本自更新
+
+        if not 确认(
+            self,
+            "自动更新",
+            f"新版本 {发布.版本} 的 Windows 预编译包尚未上传，将直接从应用内自动拉起官方更新脚本完成更新并重启（无需打开浏览器，设置与数据完整保留）。\n\n是否立即开始？",
+        ):
+            return
+        try:
+            if getattr(self.控制器, "状态", "") in ("运行中", "暂停中"):
+                self.控制器.停止()
+        except Exception:
+            pass
+        try:
+            启动Windows脚本自更新(发布)
+        except Exception as 异常:
+            提示错误(self, "启动更新失败", f"无法启动 Windows 自动更新脚本：{异常}\n\n可前往发布页手动下载。")
+            return
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
 
     def _弹出更新对话框(self):
         发布 = self._最新发布
         if 发布 is None:
             return
         from PySide6.QtWidgets import QMessageBox
-        from 应用.应用内更新 import 可应用内自更新
+        from 应用.应用内更新 import 可应用内自更新, 可Windows脚本自更新
 
         可自更新, 原因 = 可应用内自更新(发布)
+        可脚本更新, 脚本原因 = (False, "") if 可自更新 else 可Windows脚本自更新(发布)
         说明文本 = (发布.说明 or "").strip()
         if len(说明文本) > 500:
             说明文本 = 说明文本[:500] + "…"
@@ -846,19 +940,24 @@ class 主窗口(QMainWindow):
             正文 += f"\n完整包大小：约 {发布.包大小字节 / (1024 * 1024):.1f} MB"
         if 说明文本:
             正文 += f"\n\n更新内容：\n{说明文本}"
-        if not 可自更新 and 原因:
+        if not 可自更新 and 可脚本更新 and 脚本原因:
+            正文 += f"\n\n提示：{脚本原因}"
+        elif not 可自更新 and 原因:
             正文 += f"\n\n提示：{原因}"
 
         框 = QMessageBox(self)
         框.setWindowTitle("发现新版本")
         框.setText(正文)
-        下载按钮 = 框.addButton("下载并重启更新", QMessageBox.AcceptRole) if 可自更新 else None
+        下载按钮 = 框.addButton("立即自动更新（不跳转网页）", QMessageBox.AcceptRole) if 可自更新 else None
+        脚本按钮 = 框.addButton("一键自动更新（无需打开网页）", QMessageBox.AcceptRole) if 可脚本更新 else None
         网页按钮 = 框.addButton("打开发布页", QMessageBox.ActionRole)
         框.addButton("暂不更新", QMessageBox.RejectRole)
         框.exec()
         点击按钮 = 框.clickedButton()
         if 下载按钮 is not None and 点击按钮 == 下载按钮:
             self._开始应用内下载更新(发布)
+        elif 脚本按钮 is not None and 点击按钮 == 脚本按钮:
+            self._开始Windows脚本自更新(发布)
         elif 点击按钮 == 网页按钮:
             self._打开更新页()
 

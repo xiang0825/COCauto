@@ -839,18 +839,18 @@ class 满仓顺手刷墙策略测试(unittest.TestCase):
         默认 = 玩家设置()
         self.assertFalse(默认.满仓自动顺手刷墙)
         self.assertEqual(默认.刷墙资源阈值比例, 90)
-        self.assertEqual(默认.单次顺手刷墙上限, 2)
+        self.assertEqual(默认.单次顺手刷墙上限, 0)
         self.assertEqual(默认.模型空闲释放秒数, 600)
 
         越界 = 玩家设置(
             满仓自动顺手刷墙=1,
             刷墙资源阈值比例=150,
-            单次顺手刷墙上限=9,
+            单次顺手刷墙上限=9999,
             模型空闲释放秒数=-5,
         )
         self.assertTrue(越界.满仓自动顺手刷墙)
         self.assertEqual(越界.刷墙资源阈值比例, 100)
-        self.assertEqual(越界.单次顺手刷墙上限, 2)
+        self.assertEqual(越界.单次顺手刷墙上限, 999)
         self.assertEqual(越界.模型空闲释放秒数, 0)
 
         # _安全整型 校验必须排除 bool 与 None，回落到安全默认值
@@ -860,7 +860,7 @@ class 满仓顺手刷墙策略测试(unittest.TestCase):
             模型空闲释放秒数=None,
         )
         self.assertEqual(布尔与空值.刷墙资源阈值比例, 90)
-        self.assertEqual(布尔与空值.单次顺手刷墙上限, 2)
+        self.assertEqual(布尔与空值.单次顺手刷墙上限, 0)
         self.assertEqual(布尔与空值.模型空闲释放秒数, 600)
 
         字段映射 = {项.字段: 项 for 项 in 所有参数字段()}
@@ -883,7 +883,7 @@ class 满仓顺手刷墙策略测试(unittest.TestCase):
         self.assertEqual(设置.刷墙资源阈值比例, 85)
         self.assertEqual(设置.单次顺手刷墙上限, 1)
         with self.assertRaises(ValueError):
-            应用参数(设置, "resource_policy", {"单次顺手刷墙上限": "3"})
+            应用参数(设置, "resource_policy", {"单次顺手刷墙上限": "1000"})
 
     def test_刷墙阈值与工人可用性边界条件(self):
         # 历史已知 20M 上限，18.2M (91%) >= 90%，17M (85%) < 90%

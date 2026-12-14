@@ -15,6 +15,7 @@ BACKEND_MUMU_IPC = "mumu_ipc"
 BACKEND_ADB_RAW = "adb_raw"
 BACKEND_ADB_RAW_GZIP = "adb_raw_gzip"
 BACKEND_ADB_PNG = "adb_png"
+BACKEND_ADB_SHELL_PNG = "adb_shell_png"
 
 默认ADB候选顺序: tuple[str, ...] = (
     BACKEND_ADB_RAW,
@@ -27,6 +28,7 @@ BACKEND_ADB_PNG = "adb_png"
     BACKEND_ADB_RAW: 1,
     BACKEND_ADB_RAW_GZIP: 2,
     BACKEND_ADB_PNG: 3,
+    BACKEND_ADB_SHELL_PNG: 4,
 }
 
 后端中文名称: dict[str, str] = {
@@ -34,6 +36,7 @@ BACKEND_ADB_PNG = "adb_png"
     BACKEND_ADB_RAW: "ADB原始像素(screencap)",
     BACKEND_ADB_RAW_GZIP: "ADB压缩原始像素(screencap|gzip)",
     BACKEND_ADB_PNG: "ADB PNG截图(screencap -p)",
+    BACKEND_ADB_SHELL_PNG: "ADB Shell PNG兜底(shell screencap -p)",
 }
 
 PNG签名 = b"\x89PNG\r\n\x1a\n"
@@ -112,24 +115,40 @@ def 构造ADB截图命令参数(后端: str, 显示ID: str | None = None) -> lis
         参数.append("-p")
         return 参数
 
+    if 后端 == BACKEND_ADB_SHELL_PNG:
+        参数 = ["shell", "screencap"]
+        if 显示串:
+            参数.extend(["-d", 显示串])
+        参数.append("-p")
+        return 参数
+
     raise ValueError(f"未知的 ADB 截图后端：{后端!r}")
 
 
 def 解码PNG截图(数据: bytes):
-    """解码 PNG 字节流（兼容前面附带的 adb 警告文本），返回 BGR ndarray 或 None。"""
+    """解码 PNG 字节流（兼容诊断前缀与 adb shell 的 CRLF 转换），返回 BGR ndarray 或 None。"""
     if not 数据 or len(数据) > 最大原始字节数:
-        return None
-    起点 = 数据.find(PNG签名)
-    if 起点 < 0:
         return None
     import cv2
     import numpy as np
 
-    数组 = np.frombuffer(数据[起点:], dtype=np.uint8)
-    图像 = cv2.imdecode(数组, cv2.IMREAD_COLOR)
-    if 图像 is None or getattr(图像, "size", 0) == 0:
-        return None
-    return 图像
+    起点 = 数据.find(PNG签名)
+    if 起点 >= 0:
+        数组 = np.frombuffer(数据[起点:], dtype=np.uint8)
+        图像 = cv2.imdecode(数组, cv2.IMREAD_COLOR)
+        if 图像 is not None and getattr(图像, "size", 0) > 0:
+            return 图像
+
+    # 参考 UmamusumeAss shell_png 兜底：部分老版本 adb shell 会把 \n 转成 \r\n
+    if b"\r\n" in 数据:
+        修复后 = 数据.replace(b"\r\n", b"\n")
+        修复起点 = 修复后.find(PNG签名)
+        if 修复起点 >= 0:
+            数组 = np.frombuffer(修复后[修复起点:], dtype=np.uint8)
+            图像 = cv2.imdecode(数组, cv2.IMREAD_COLOR)
+            if 图像 is not None and getattr(图像, "size", 0) > 0:
+                return 图像
+    return None
 
 
 def 解码原始截图(数据: bytes):

@@ -557,10 +557,15 @@ def 尝试满仓顺手刷墙(
         阈值比例 = max(50, min(100, int(getattr(设置, "刷墙资源阈值比例", 90) or 90)))
     except (TypeError, ValueError):
         阈值比例 = 90
-    try:
-        最大块数 = max(1, min(2, int(getattr(设置, "单次顺手刷墙上限", 2) or 2)))
-    except (TypeError, ValueError):
-        最大块数 = 2
+    原始上限 = getattr(设置, "单次顺手刷墙上限", 0)
+    if isinstance(原始上限, bool) or 原始上限 is None:
+        最大块数: int | None = None
+    else:
+        try:
+            数值 = int(原始上限)
+            最大块数 = None if 数值 <= 0 else max(1, min(999, 数值))
+        except (TypeError, ValueError):
+            最大块数 = None
 
     达到阈值, 命中资源 = 金水是否达到刷墙阈值(
         家乡资源, 阈值比例=阈值比例, 历史峰值=历史峰值, 显式上限=显式上限
@@ -583,10 +588,16 @@ def 尝试满仓顺手刷墙(
         _记录(f"满仓顺手刷墙跳过：{工人说明}（{', '.join(命中资源)}）")
         return False
 
-    _记录(
-        f"触发满仓顺手刷墙（{', '.join(命中资源)}，{工人说明}）："
-        f"本次最多尝试升级 {最大块数} 块城墙"
-    )
+    if 最大块数 is None:
+        _记录(
+            f"触发满仓顺手刷墙（{', '.join(命中资源)}，{工人说明}）："
+            "不限块数，将持续刷墙直到资源不足或无空闲工人"
+        )
+    else:
+        _记录(
+            f"触发满仓顺手刷墙（{', '.join(命中资源)}，{工人说明}）："
+            f"本次最多尝试升级 {最大块数} 块城墙"
+        )
     原需要资源 = bool(getattr(上下文, "刷墙需要资源", False))
     原顺手标记 = bool(getattr(上下文, "_顺手刷墙模式", False))
     原阈值判定 = getattr(上下文, "_顺手刷墙已降到阈值以下", None)
@@ -612,7 +623,8 @@ def 尝试满仓顺手刷墙(
             return True
         return not 仍达标
 
-    上下文._顺手刷墙已降到阈值以下 = _已降到阈值以下
+    # 不限块数模式（单次顺手刷墙上限 == 0）时，不设阈值早停：一直刷到真正资源不足才停
+    上下文._顺手刷墙已降到阈值以下 = None if 最大块数 is None else _已降到阈值以下
     上下文._本次顺手刷墙成功块数 = 0
 
     try:

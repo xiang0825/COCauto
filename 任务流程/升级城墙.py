@@ -102,7 +102,8 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             目标上限 = 默认上限 if 最大升级块数 is None else 最大升级块数
             if 目标上限 is not None:
                 try:
-                    目标上限 = max(0, int(目标上限))
+                    数值上限 = int(目标上限)
+                    目标上限 = None if 数值上限 <= 0 else 数值上限
                 except (TypeError, ValueError):
                     目标上限 = None
             强制忽略开关 = (
@@ -148,7 +149,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
     def _批量刷墙(self, 上下文, 目标上限) -> bool:
             已升级块数 = 0
             上下文._本次顺手刷墙成功块数 = 0
-            for _ in range(300):
+            for _ in range(500):
                 if 上下文.停止事件.is_set():
                     break
                 if 目标上限 is not None and 已升级块数 >= 目标上限:
