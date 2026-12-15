@@ -1968,6 +1968,53 @@ class Uma风格ADB强化测试(unittest.TestCase):
             "金币",
         )
 
+    def test_rc236_视觉进度条识别圣水爆满与隐形弹簧活动弹窗秒关防重复点(self):
+        from pathlib import Path
+        from unittest.mock import Mock
+        import cv2
+        import numpy as np
+
+        from 模块.运行节流与复盘 import 读取主世界金水进度条占比, 金水是否达到刷墙阈值
+        from 线程.自动化机器人 import 自动化机器人
+
+        # 1) 真实夹具 home.jpg（圣水 29.8M/31M = 96%，金币 14.7M/31M = 48%）视觉进度条直判圣水满仓（零历史峰值）
+        夹具 = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "account" / "home.jpg"
+        self.assertTrue(夹具.is_file())
+        主图 = cv2.resize(cv2.imread(str(夹具)), (800, 600), interpolation=cv2.INTER_AREA)
+        占比全屏 = 读取主世界金水进度条占比(主图, 仅资源栏区域=False)
+        占比裁剪 = 读取主世界金水进度条占比(主图[0:140, 590:800], 仅资源栏区域=True)
+        self.assertGreaterEqual(占比全屏["圣水进度条占比"], 0.90)
+        self.assertLess(占比全屏["金币进度条占比"], 0.65)
+        self.assertGreaterEqual(占比裁剪["圣水进度条占比"], 0.90)
+
+        # 即使无历史峰值、甚至 OCR 吞掉首位导致 识别成功=False，圣水进度条 >=90% 仍必须立刻判达标触发刷墙
+        达标, 说明 = 金水是否达到刷墙阈值(
+            {"金币": 15_146_097, "圣水": 4_043_057, "识别成功": False, **占比裁剪},
+            阈值比例=90,
+            历史峰值={},
+        )
+        self.assertTrue(达标)
+        self.assertTrue(any("圣水进度条" in s for s in 说明))
+
+        # 2) 页面识别器把 隐形弹簧（5级） 归为“活动弹窗”时，_清理已知残余面板回主页 必须立刻点红叉关闭
+        弹窗图 = np.full((600, 800, 3), 50, dtype=np.uint8)
+        红块 = cv2.cvtColor(np.full((46, 38, 3), (2, 165, 220), dtype=np.uint8), cv2.COLOR_HSV2BGR)
+        弹窗图[16:62, 650:688] = 红块
+        cv2.line(弹窗图, (656, 22), (682, 56), (255, 255, 255), 3)
+        cv2.line(弹窗图, (682, 22), (656, 56), (255, 255, 255), 3)
+        点击点 = []
+        弹簧ctx = SimpleNamespace(
+            识别点击画面=lambda 强制=False: SimpleNamespace(页面="活动弹窗"),
+            op=SimpleNamespace(获取屏幕图像cv=lambda *_a, **_k: 弹窗图),
+            获取OCR引擎=lambda: (lambda _img: ([([[280, 30], [500, 30], [500, 60], [280, 60]], "隐形弹簧（5级）弹射能力：4", 0.99)], None)),
+            点击已确认安全按钮=lambda x, y, 延时=100: (点击点.append((x, y)), True)[1],
+            脚本延时=lambda *_a: None,
+            置脚本状态=Mock(),
+        )
+        self.assertTrue(自动化机器人._清理已知残余面板回主页(弹簧ctx))
+        self.assertEqual(len(点击点), 1)
+        self.assertTrue(648 <= 点击点[0][0] <= 690 and 15 <= 点击点[0][1] <= 65)
+
 
 if __name__ == "__main__":
     unittest.main()

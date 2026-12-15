@@ -464,23 +464,95 @@ def 推断金水储存参考上限(
     return 结果
 
 
+def 读取主世界金水进度条占比(
+    图像: Any,
+    *,
+    仅资源栏区域: bool = False,
+) -> dict[str, float]:
+    """直接读取主世界右上角金币/圣水进度条的真实视觉填充占比（0.0~1.0）。
+
+    不依赖历史峰值或固定大本容量档位，解决混合储罐等级、首次启动缺历史峰值、
+    或满仓导致最左侧首位数字被 OCR 吞掉时“明明圣水爆满却未识别出满仓”的问题。
+    """
+    try:
+        import cv2
+        import numpy as np
+    except Exception:
+        return {}
+    if 图像 is None or not hasattr(图像, "shape") or getattr(图像, "ndim", 0) != 3:
+        return {}
+    h, w = 图像.shape[:2]
+    if h < 80 or w < 150:
+        return {}
+    try:
+        if 仅资源栏区域:
+            # 主世界资源栏OCR区域=(590, 0, 800, 140) -> 210x140（兼容 210x160）
+            参考高 = 140 if h <= 148 else 160
+            缩图 = cv2.resize(图像, (210, 参考高), interpolation=cv2.INTER_AREA)
+            x1, x2 = 32, 178  # 对应全屏 622..768
+        else:
+            缩图 = cv2.resize(图像, (800, 600), interpolation=cv2.INTER_AREA)
+            x1, x2 = 622, 768
+        hsv = cv2.cvtColor(缩图, cv2.COLOR_BGR2HSV)
+        结果: dict[str, float] = {}
+        # 仅采样进度条顶部高亮带（避开白色数字主体）：金币 y=20..22，圣水 y=60..62
+        for 键, y1, y2, h_lo, h_hi in (
+            ("金币进度条占比", 20, 23, 14, 36),
+            ("圣水进度条占比", 60, 63, 125, 168),
+        ):
+            带 = hsv[y1:y2, x1:x2]
+            if 带.size == 0:
+                continue
+            命中 = (
+                (带[:, :, 0] >= h_lo)
+                & (带[:, :, 0] <= h_hi)
+                & (带[:, :, 1] >= 75)
+                & (带[:, :, 2] >= 90)
+            ).any(axis=0)
+            结果[键] = round(float(命中.mean()), 3)
+        return 结果
+    except Exception:
+        return {}
+
+
 def 金水是否达到刷墙阈值(
     家乡资源: dict,
     阈值比例: int = 90,
     历史峰值: dict | None = None,
     显式上限: dict | None = None,
 ) -> tuple[bool, list[str]]:
-    """判断主世界金币或圣水是否达到顺手刷墙阈值比例。"""
-    if not isinstance(家乡资源, dict) or 家乡资源.get("识别成功") is False:
+    """判断主世界金币或圣水是否达到顺手刷墙阈值比例（视觉进度条 + 数值档位双路径）。"""
+    if not isinstance(家乡资源, dict):
         return False, []
     try:
         比例 = max(50, min(100, int(阈值比例)))
     except (TypeError, ValueError):
         比例 = 90
 
-    参考上限 = 推断金水储存参考上限(家乡资源, 历史峰值, 显式上限)
     命中说明: list[str] = []
+    已命中币种: set[str] = set()
+
+    # 1) 视觉进度条占比直判（实机 96% 满仓读约 0.95，留 3% 视觉容差；不受混合储罐或首位 OCR 漏字影响）
+    视觉门槛 = max(0.50, (比例 - 3) / 100.0)
+    for 类型, 键 in (("金币", "金币进度条占比"), ("圣水", "圣水进度条占比")):
+        占比 = 家乡资源.get(键)
+        if isinstance(占比, (int, float)) and not isinstance(占比, bool):
+            占比值 = float(占比)
+            # 识别失败时（例如满仓首位被吞）仅在视觉条 >= 0.90 强确信爆满时才放行
+            当前门槛 = max(0.90, 视觉门槛) if 家乡资源.get("识别成功") is False else 视觉门槛
+            if 占比值 >= 当前门槛:
+                已命中币种.add(类型)
+                当前值 = _安全整数(家乡资源.get(类型, 0))
+                命中说明.append(f"{类型}进度条 {占比值:.0%}（余额 {当前值:,}）")
+
+    if 家乡资源.get("识别成功") is False:
+        return bool(命中说明), 命中说明
+
+    # 2) 数值与已知/历史参考上限核对
+    参考上限 = 推断金水储存参考上限(家乡资源, 历史峰值, 显式上限)
     for 类型 in ("金币", "圣水"):
+        if 类型 in 已命中币种:
+            continue
         上限 = 参考上限.get(类型, 0)
         当前值 = _安全整数(家乡资源.get(类型, 0))
         if 上限 > 0 and 当前值 >= int(上限 * (比例 / 100.0)):

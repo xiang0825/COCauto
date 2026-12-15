@@ -112,11 +112,26 @@ def _找部落聊天收起按钮(图像) -> tuple[int, int] | None:
     return (327, 265)
 
 
-def 关到主页(上下文, 最多: int = 3) -> bool:
+def 关到主页(上下文, 最多: int = 3, *, 允许夜世界: bool = False) -> bool:
     """优先点取消/右上角红叉，再兜底左侧贴边聊天收起拉手，一层层关掉。"""
+    def _已回目标主页(图像) -> bool:
+        if _是主世界主页(上下文, 图像):
+            return True
+        if 允许夜世界:
+            try:
+                获取识 = getattr(上下文, "_获取点击页面识别器", None)
+                识 = 获取识() if callable(获取识) else None
+                if 识 is not None:
+                    res = 识.识别(图像, 战斗中=False)
+                    if getattr(res, "页面", "") == "夜世界主页" or getattr(res, "世界", "") == "夜世界":
+                        return True
+            except Exception:
+                pass
+        return False
+
     for _ in range(最多):
         图像 = _截图(上下文)
-        if _是主世界主页(上下文, 图像):
+        if _已回目标主页(图像):
             return True
         # “确定/取消”小窗口没有红叉，而且会把下面窗口的红叉压暗：先点取消。
         取消 = 找按钮(_读文字(上下文, 图像, (230, 340, 400, 450)), "取消", (230, 340, 400, 450))
@@ -134,7 +149,7 @@ def 关到主页(上下文, 最多: int = 3) -> bool:
             上下文.脚本延时(800)
             continue
         _点(上下文, 位置, 1000)
-    return _是主世界主页(上下文, _截图(上下文))
+    return _已回目标主页(_截图(上下文))
 
 
 def 找红叉(图像) -> tuple[int, int] | None:
