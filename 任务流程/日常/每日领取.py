@@ -130,19 +130,19 @@ def 关到主页(上下文, 最多: int = 3) -> bool:
 
 def 找红叉(图像) -> tuple[int, int] | None:
     """右上方的红底白叉方块；多层窗口时取最靠左下的一层（最上面那层）。"""
-    hsv = cv2.cvtColor(图像[20:130, 560:800], cv2.COLOR_BGR2HSV)
-    红 = cv2.inRange(hsv, np.array([0, 150, 150], np.uint8), np.array([8, 255, 255], np.uint8)) | cv2.inRange(
-        hsv, np.array([170, 150, 150], np.uint8), np.array([180, 255, 255], np.uint8))
-    红 = cv2.morphologyEx(红, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+    hsv = cv2.cvtColor(图像[15:130, 560:800], cv2.COLOR_BGR2HSV)
+    红 = cv2.inRange(hsv, np.array([0, 115, 120], np.uint8), np.array([10, 255, 255], np.uint8)) | cv2.inRange(
+        hsv, np.array([168, 115, 120], np.uint8), np.array([180, 255, 255], np.uint8))
+    红 = cv2.morphologyEx(红, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
     候选 = []
     for 轮廓 in cv2.findContours(红, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
         x, y, 宽, 高 = cv2.boundingRect(轮廓)
-        if not (22 <= 宽 <= 38 and 26 <= 高 <= 46):
+        if not (20 <= 宽 <= 44 and 24 <= 高 <= 52):
             continue
-        块 = 图像[20 + y:20 + y + 高, 560 + x:560 + x + 宽]
+        块 = 图像[15 + y:15 + y + 高, 560 + x:560 + x + 宽]
         白 = float(np.mean(块.min(axis=2) > 200))
-        if 0.08 <= 白 <= 0.4:      # 实机 0.11~0.16
-            候选.append((x, 560 + x + 宽 // 2, 20 + y + 高 // 2))
+        if 0.08 <= 白 <= 0.42:      # 实机 0.11~0.16（护盾商店红叉实测 0.15）
+            候选.append((x, 560 + x + 宽 // 2, 15 + y + 高 // 2))
     return min(候选)[1:] if 候选 else None
 
 

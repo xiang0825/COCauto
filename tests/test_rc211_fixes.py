@@ -1188,6 +1188,105 @@ class Uma风格ADB强化测试(unittest.TestCase):
         self.assertEqual(重测["阶段"], "探索试打")
         self.assertEqual(重测["阵容名"], "飞龙气球狂暴")
 
+    def test_rc226_护盾不误判结算_清障排除护盾商店_红叉关闭_安全待命护栏与防死循环(self):
+        import threading
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import Mock, patch
+        import cv2
+        import numpy as np
+
+        from 数据库.任务数据库 import 任务数据库
+        from 任务流程.基础任务框架 import 任务上下文
+        from 任务流程.日常 import 清理障碍物, 每日领取
+        from 模块 import 托管决策脑, 账号模式
+        from 模块.检测.模板匹配器 import 模板匹配引擎
+        from 模块.检测.页面识别器 import 页面识别器
+        from 线程.自动化机器人 import 自动化机器人
+
+        # 1) 清障排除区覆盖：顶部栏、右上新护盾条、右侧商店与发光边、夜世界右上边（同时保留 x=690 右侧草地树干）
+        for x, y in ((673, 199), (707, 206), (722, 225), (715, 349), (720, 312), (372, 16)):
+            self.assertTrue(清理障碍物._在排除区内(x, y), f"({x},{y}) 必须在主世界排除区内")
+        self.assertFalse(清理障碍物._在排除区内(690, 300))
+        self.assertTrue(清理障碍物._在夜世界排除区内(610, 156))
+
+        # 2) 深红框弹窗右上角红叉（S=136）可被 找红叉 与 页面识别器._存在弹窗右上红叉 稳定检出
+        假弹窗 = np.full((600, 800, 3), 60, dtype=np.uint8)
+        # 在 (751, 22) 画一个 35×46 的 S≈136 暗红底白叉（复现护盾商店 X@770,44）
+        红块 = cv2.cvtColor(np.full((46, 35, 3), (2, 136, 207), dtype=np.uint8), cv2.COLOR_HSV2BGR)
+        假弹窗[22:68, 751:786] = 红块
+        cv2.line(假弹窗, (758, 30), (779, 58), (255, 255, 255), 4)
+        cv2.line(假弹窗, (779, 30), (758, 58), (255, 255, 255), 4)
+        叉点 = 每日领取.找红叉(假弹窗)
+        self.assertIsNotNone(叉点)
+        self.assertTrue(755 <= 叉点[0] <= 785 and 30 <= 叉点[1] <= 60)
+        self.assertTrue(页面识别器._存在弹窗右上红叉(假弹窗))
+
+        # 实机护盾商店截图若存在，验证绝不被误判成战斗结算
+        实机护盾 = Path.home() / "Library/Application Support/COCauto/托管巡检/截图/20261215_105422_R001_account_hosting_未完成.png"
+        if 实机护盾.exists():
+            护盾图 = cv2.resize(cv2.imread(str(实机护盾)), (800, 600), interpolation=cv2.INTER_AREA)
+            识别器 = 页面识别器(模板匹配引擎(图片库路径=str(Path(__file__).resolve().parents[1] / "img")))
+            结果 = 识别器.识别(护盾图, 战斗中=False)
+            self.assertNotEqual(结果.页面, "战斗结算")
+
+        # 实机冬季雪地最远视距截图若存在，验证四边外围地形判据直接通过
+        实机雪地 = Path.home() / "Library/Application Support/COCauto/托管巡检/截图/20261215_105557_R001_cycle_audit_存在未运行项.png"
+        if 实机雪地.exists():
+            雪地图 = cv2.resize(cv2.imread(str(实机雪地)), (800, 600), interpolation=cv2.INTER_AREA)
+            ok_z, _ = 任务上下文.评估最远视距外围地形(雪地图)
+            self.assertTrue(ok_z)
+
+        # 3) P0 宝石护栏：安全待命回营在护盾商店 OCR 下必须强行拦截，绝不调 尝试点击回营按钮
+        机器人 = 自动化机器人.__new__(自动化机器人)
+        机器人.记录日志 = Mock()
+        假待命ctx = SimpleNamespace(
+            _战斗中=False,
+            _战斗结束已确认=False,
+            op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=假弹窗)),
+            获取OCR引擎=lambda: (lambda _img: ([([[0, 0]], "两天魔法护盾"), ([[0, 0]], "150"), ([[0, 0]], "冷却时间：")], None)),
+            置脚本状态=Mock(),
+        )
+        with patch("任务流程.日常.每日领取.关到主页", return_value=True) as mock_close, \
+             patch("任务流程.夜世界.夜世界打鱼.等待回营或第二场战斗.等待回营或第二次战斗.尝试点击回营按钮") as mock_ret:
+            self.assertFalse(机器人._安全待命结算回营(假待命ctx, "主世界", 1, 4))
+            mock_ret.assert_not_called()
+            mock_close.assert_called_once()
+
+        # 4) 清障碍刚失败 1 分钟时，托管前置内政遵守托管决策脑退避，不再死循环重入
+        with tempfile.TemporaryDirectory() as 临时目录:
+            库 = 任务数据库(文件路径=str(Path(临时目录) / "t.db"))
+            设置 = 库.获取设置()
+            设置.账号模式 = 账号模式.新手号
+            设置.是否自动清理障碍物 = True
+            设置.是否保持实验室工人不闲 = False
+            库.保存设置(设置)
+            托管决策脑.记录事项执行("clear_obstacles", "失败", "测试失败退避", 根目录=临时目录)
+
+            实例 = 自动化机器人.__new__(自动化机器人)
+            实例.数据库 = 库
+            实例.停止事件 = threading.Event()
+            实例._日常任务前确认主世界 = Mock(return_value=True)
+            实例._主世界收集资源 = Mock(return_value=True)
+            ctx = SimpleNamespace(
+                数据库=库,
+                设置=设置,
+                账号模式=账号模式.新手号,
+                _托管巡检根目录=临时目录,
+                _当前任务轮次=2,
+                _本轮巡检事件=[],
+                页面恢复失败=False,
+                停止事件=实例.停止事件,
+                op=SimpleNamespace(获取屏幕图像cv=lambda *_a, **_k: np.zeros((600, 800, 3), dtype=np.uint8)),
+                置脚本状态=Mock(),
+                请求任务计划等待=Mock(),
+            )
+            with patch("任务流程.日常.清理障碍物.清理障碍物") as mock_clear, \
+                 patch("任务流程.日常.每日领取.顺手做一遍", return_value=0), \
+                 patch("线程.自动化机器人.更新家乡资源状态任务", return_value=SimpleNamespace(执行=lambda: True)):
+                self.assertTrue(实例._执行托管前置内政(ctx, object(), 2))
+                mock_clear.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

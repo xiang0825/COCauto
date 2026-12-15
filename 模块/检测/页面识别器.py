@@ -2441,6 +2441,37 @@ class 页面识别器:
         )
 
     @staticmethod
+    def _存在弹窗右上红叉(屏幕图像: np.ndarray) -> bool:
+        """检测全屏/大号商店与功能弹窗右上角红底白叉（如护盾商店 X@770,44）。
+
+        真实战斗结算页右上角绝不会出现红色关闭 X；用于阻断宽松“结果横幅+回营视觉”
+        将护盾/商店/商人/战令等弹窗误判成战斗结算，彻底杜绝安全待命误点宝石按钮。
+        """
+        if not isinstance(屏幕图像, np.ndarray) or 屏幕图像.ndim != 3:
+            return False
+        try:
+            图 = cv2.resize(屏幕图像, (800, 600), interpolation=cv2.INTER_AREA)
+            区域 = 图[15:130, 560:800]
+            hsv = cv2.cvtColor(区域, cv2.COLOR_BGR2HSV)
+            红 = cv2.inRange(
+                hsv, np.array([0, 115, 120], np.uint8), np.array([10, 255, 255], np.uint8)
+            ) | cv2.inRange(
+                hsv, np.array([168, 115, 120], np.uint8), np.array([180, 255, 255], np.uint8)
+            )
+            红 = cv2.morphologyEx(红, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
+            for 轮廓 in cv2.findContours(红, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+                x, y, 宽, 高 = cv2.boundingRect(轮廓)
+                if not (20 <= 宽 <= 44 and 24 <= 高 <= 52):
+                    continue
+                块 = 区域[y:y + 高, x:x + 宽]
+                白 = float(np.mean(块.min(axis=2) > 200))
+                if 0.08 <= 白 <= 0.42:
+                    return True
+        except Exception:
+            return False
+        return False
+
+    @staticmethod
     def 定位建造菜单关闭按钮(
         屏幕图像: np.ndarray,
     ) -> tuple[int, int, int, int] | None:
@@ -2709,7 +2740,10 @@ class 页面识别器:
             not 战斗中
             and 视觉结算分数 >= 0.90
             and 模板结算分数 < self.结算阈值
-            and self.定位建造菜单关闭按钮(屏幕图像) is not None
+            and (
+                self.定位建造菜单关闭按钮(屏幕图像) is not None
+                or self._存在弹窗右上红叉(屏幕图像)
+            )
         ):
             视觉结算分数 = 0.0
         结算分数 = max(模板结算分数, 视觉结算分数)
