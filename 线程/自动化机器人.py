@@ -1187,7 +1187,7 @@ class 自动化机器人:
                 家乡资源, 当前优先级, 历史峰值, 黑油储存上限
             )
             当前设置 = getattr(self, "设置", None) or getattr(上下文, "设置", None)
-            if getattr(当前设置, "满仓自动顺手刷墙", False):
+            if getattr(当前设置, "满仓自动顺手刷墙", False) or getattr(当前设置, "开启刷墙", False):
                 from 模块.运行节流与复盘 import (
                     尝试满仓顺手刷墙,
                     金水是否达到刷墙阈值,
