@@ -1855,15 +1855,43 @@ class Uma风格ADB强化测试(unittest.TestCase):
             self.assertTrue(回营.等待主界面就绪(假ctx))
 
     def test_rc234_整行刷墙二次确认_默认无门槛刷到没资源与圣水单边快满优先泄洪(self):
+        import tempfile
+        from pathlib import Path
         from unittest.mock import Mock, patch
-        from 数据库.任务数据库 import 玩家设置
+        from 数据库.任务数据库 import 任务数据库, 玩家设置
         from 任务流程.升级城墙 import 城墙升级任务
         from 模块.运行节流与复盘 import 尝试满仓顺手刷墙
 
-        # 1) 默认普通刷墙起始金币/圣水为 0（有资源刷几块就是几块，刷到不够资源为止）
+        # 1) 默认起始门槛不设 0（初值 100,000），并按上次检测到的最低城墙价格自动校准、每日刷新
         默认 = 玩家设置()
-        self.assertEqual(默认.刷墙起始金币, 0)
-        self.assertEqual(默认.刷墙起始圣水, 0)
+        self.assertEqual(默认.刷墙起始金币, 100000)
+        self.assertEqual(默认.刷墙起始圣水, 100000)
+
+        with tempfile.TemporaryDirectory() as 临时目录:
+            库 = 任务数据库(文件路径=str(Path(临时目录) / "wall_price.db"))
+            设置 = 库.获取设置()
+            ctx_p = SimpleNamespace(数据库=库, 设置=设置, 置脚本状态=Mock())
+            # 实测检测到最便宜城墙为 1,000,000（13级）→ 自动同步到刷墙起始金币/圣水与当日状态
+            城墙升级任务._自动更新最低刷墙门槛(ctx_p, 1_000_000, 1_000_000, 等级=13)
+            同步后 = 库.获取设置()
+            self.assertEqual(同步后.刷墙起始金币, 1_000_000)
+            self.assertEqual(同步后.刷墙起始圣水, 1_000_000)
+            价格态 = 库.获取最新完整状态().状态数据.get("城墙最低价格")
+            self.assertEqual(价格态["金币"], 1_000_000)
+
+            # 跨日（昨日记录）→ 即使资源暂低于旧价，今日首次检查也会放行进场刷新最新最低墙价
+            库.更新状态("城墙最低价格", {"日期": "2026-12-14", "金币": 2_000_000, "圣水": 2_000_000})
+            同步后.刷墙起始金币 = 2_000_000
+            同步后.刷墙起始圣水 = 2_000_000
+            库.保存设置(同步后)
+            刷墙 = 城墙升级任务.__new__(城墙升级任务)
+            刷墙.上下文 = SimpleNamespace(数据库=库, 设置=同步后, 置脚本状态=Mock())
+            刷墙.获取当前墙体资源 = Mock(return_value=(420_000, 380_000))
+            with patch("任务流程.升级城墙.更新家乡资源状态任务") as 假更新:
+                假更新.return_value.执行.return_value = True
+                self.assertTrue(刷墙.已够资源升级())
+                # 同一天内未再次跨日且未达 2M → 不重复空跑
+                self.assertFalse(刷墙.已够资源升级())
 
         # 2) 实机 20:25 整行刷墙确认框（升级城墙 / 您确定要花费9350000个金币升级选中的城墙吗？ / 取消 / 确定）
         实机整行ocr = [
@@ -1906,7 +1934,7 @@ class Uma风格ADB强化测试(unittest.TestCase):
         假ctx2.点击已确认安全按钮.assert_not_called()
 
         # 3) 圣水单边快满（21M/22.5M = 93%）而金币未满（5M/22.5M = 22%）：
-        # 即使只开了普通 开启刷墙=True（未单独勾满仓顺手刷墙），也会立刻触发刷墙且限定只花圣水不花金币
+        # 触发顺手刷墙且不锁死金币（_满仓刷墙限定资源=None），开刷后先花圣水再顺手一起把金币也刷了
         捕获限定 = []
 
         class 假墙任务:
@@ -1929,8 +1957,16 @@ class Uma风格ADB强化测试(unittest.TestCase):
                 墙任务类=假墙任务,
             )
         self.assertTrue(ok)
-        self.assertEqual(捕获限定, [("圣水",)])
-        self.assertIsNone(getattr(ctx, "_满仓刷墙限定资源", None))
+        self.assertEqual(捕获限定, [None])
+        # 余额选择顺序：圣水更多时先花圣水，圣水花完后再花金币
+        self.assertEqual(
+            城墙升级任务.选择可安全使用的升级资源(5_000_000, 21_000_000, 1_000_000, 1_000_000, True, True),
+            "圣水",
+        )
+        self.assertEqual(
+            城墙升级任务.选择可安全使用的升级资源(5_000_000, 500_000, 1_000_000, 1_000_000, True, True),
+            "金币",
+        )
 
 
 if __name__ == "__main__":
