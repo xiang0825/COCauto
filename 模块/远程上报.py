@@ -174,6 +174,14 @@ class _可复用HTTP服务(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
 
+    def server_bind(self) -> None:
+        # 跳过 HTTPServer 默认的 socket.getfqdn() 反向 DNS 查询，避免 macOS 打包版主线程卡顿 15~20 秒
+        import socketserver
+
+        socketserver.TCPServer.server_bind(self)
+        self.server_name = "0.0.0.0"
+        self.server_port = self.server_address[1]
+
 
 def _停止发现应答内部() -> None:
     停止事件 = _当前服务.get("udp_stop")
