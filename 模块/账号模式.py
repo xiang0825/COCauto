@@ -17,6 +17,11 @@ def 可以派工人(模式: str) -> bool:
     return 模式 == 新手号
 
 
+def 允许托管派工人(模式: str, 设置=None) -> bool:
+    """新手号模式，或用户显式开启「24小时账号托管」时允许派工人/实验室升级（绝不碰宝石和真钱）。"""
+    return 可以派工人(模式) or bool(getattr(设置, "是否开启账号托管", False))
+
+
 def 可以升王(模式: str) -> bool:
     return 模式 == 新手号
 

@@ -81,6 +81,25 @@ class 保持不闲任务(基础任务):
                     if 可复查:
                         self.上下文.置脚本状态(f"实验室/工人不闲（资源增长唤醒）：{复查说明}")
                         return False
+                    # 若当前明明有空闲建筑工人且仓库资源充裕，距上次检查已超 5 分钟则立刻唤醒派工，绝不让工人干等 60 分钟！
+                    上次检查 = float(记录.get("上次检查", 0.0) or 0.0)
+                    if time.time() - 上次检查 >= 300.0 and self.数据库 is not None and hasattr(self.数据库, "获取最新完整状态"):
+                        状态数据 = getattr(self.数据库.获取最新完整状态(), "状态数据", None) or {}
+                        工人态 = 状态数据.get("工人状态") if isinstance(状态数据, dict) else None
+                        if isinstance(工人态, dict):
+                            空闲 = int(工人态.get("空闲工人", 0) or 0)
+                            总数 = int(工人态.get("工人总数", 0) or 0)
+                            真空闲 = 空闲 > 0 and not (总数 == 7 and 空闲 == 1)
+                            资源 = self._当前资源快照()
+                            有余粮 = (
+                                max(int(资源.get("金币", 0) or 0), int(资源.get("圣水", 0) or 0)) >= 1_000_000
+                                or int(资源.get("黑油", 0) or 0) >= 50_000
+                            )
+                            if 真空闲 and 有余粮:
+                                self.上下文.置脚本状态(
+                                    f"实验室/工人不闲（空闲工人唤醒）：当前有 {空闲}/{总数} 位空闲建筑工人且资源充裕，立即派工升级"
+                                )
+                                return False
                 except Exception:
                     pass
             self.上下文.置脚本状态(f"实验室/工人不闲：冷却中，{int(剩余 // 60)} 分钟后再检查")
@@ -120,7 +139,10 @@ class 保持不闲任务(基础任务):
     def _托管自救启用(self) -> bool:
         from 模块 import 账号模式
 
-        return 账号模式.可以派工人(getattr(self.上下文, "账号模式", 账号模式.大号))
+        return 账号模式.允许托管派工人(
+            getattr(self.上下文, "账号模式", 账号模式.大号),
+            getattr(self.上下文, "设置", None),
+        )
 
     def _读托管自救(self) -> dict:
         记录 = 日常公共.读取任务记录(self.数据库, 任务键)
@@ -143,7 +165,7 @@ class 保持不闲任务(基础任务):
         from 模块 import 账号接管, 账号档案, 账号模式
 
         模式 = getattr(self.上下文, "账号模式", 账号模式.大号)
-        if not 账号模式.可以派工人(模式):
+        if not 账号模式.允许托管派工人(模式, getattr(self.上下文, "设置", None)):
             return []
         try:
             计划 = getattr(self.上下文, "最近接管计划", None)

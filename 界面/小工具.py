@@ -221,7 +221,24 @@ class 玩家数据页(QWidget):
               + time.strftime("%m-%d %H:%M", time.localtime(档.时间))]
         资源 = self._取资源() if callable(self._取资源) else None
         if 资源:
-            行.append("　".join(f"{名} {int(资源[名]):,}" for 名 in ("金币", "圣水", "黑油") if 资源.get(名) is not None))
+            储罐 = 资源.get("储罐容量档案") if isinstance(资源.get("储罐容量档案"), dict) else {}
+            主罐 = 储罐.get("主世界") if isinstance(储罐.get("主世界"), dict) else {}
+            主段 = []
+            for 名 in ("金币", "圣水", "黑油"):
+                if 资源.get(名) is not None:
+                    限 = int((主罐.get(名) or {}).get("上限", 0) or 0)
+                    主段.append(f"{名} {int(资源[名]):,}/{限:,}" if 限 > 0 else f"{名} {int(资源[名]):,}")
+            if 主段:
+                行.append("主世界：" + "　".join(主段))
+            夜资 = 资源.get("夜世界资源") if isinstance(资源.get("夜世界资源"), dict) else {}
+            夜罐 = 储罐.get("夜世界") if isinstance(储罐.get("夜世界"), dict) else {}
+            夜段 = []
+            for 名 in ("金币", "圣水"):
+                if 夜资.get(名) is not None:
+                    限 = int((夜罐.get(名) or {}).get("上限", 0) or 0)
+                    夜段.append(f"{名} {int(夜资[名]):,}/{限:,}" if 限 > 0 else f"{名} {int(夜资[名]):,}")
+            if 夜段:
+                行.append("夜世界：" + "　".join(夜段))
         行.append("可用的王：" + ("、".join(f"{项.名称} {项.等级} 级" for 项 in 档.可用英雄(现在)) or "都在升级"))
         升级中 = 档.升级中(现在)
         if 升级中:

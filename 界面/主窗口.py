@@ -468,9 +468,17 @@ class 主窗口(QMainWindow):
         self._工具窗.activateWindow()
 
     def _最近资源(self) -> dict:
-        """程序最近一次读到的主世界金币、圣水、黑油。"""
+        """程序最近一次读到的主世界与夜世界资源（严格分世界返回，绝不混用）。"""
         try:
-            return dict((self.控制器.数据库.获取最新完整状态().状态数据 or {}).get("家乡资源") or {})
+            数据 = self.控制器.数据库.获取最新完整状态().状态数据 or {}
+            主 = dict(数据.get("家乡资源") or {})
+            夜 = dict(数据.get("夜世界资源") or {})
+            档案 = dict(数据.get("储罐容量档案") or {}) if isinstance(数据.get("储罐容量档案"), dict) else {}
+            if 夜:
+                主["夜世界资源"] = 夜
+            if 档案:
+                主["储罐容量档案"] = 档案
+            return 主
         except Exception:
             return {}
 

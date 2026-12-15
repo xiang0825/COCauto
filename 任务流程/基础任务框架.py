@@ -3578,7 +3578,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
     def 允许派工人(self) -> bool:
         from 模块 import 账号模式 as _账号模式
 
-        return _账号模式.可以派工人(self.账号模式)
+        return _账号模式.允许托管派工人(self.账号模式, getattr(self, "设置", None))
 
     def 允许升王(self) -> bool:
         from 模块 import 账号模式 as _账号模式

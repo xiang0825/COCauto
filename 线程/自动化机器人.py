@@ -1697,7 +1697,12 @@ class 自动化机器人:
     def _是否托管模式(上下文) -> bool:
         from 模块 import 账号模式
 
-        return bool(账号模式.可以派工人(getattr(上下文, "账号模式", 账号模式.大号)))
+        return bool(
+            账号模式.允许托管派工人(
+                getattr(上下文, "账号模式", 账号模式.大号),
+                getattr(上下文, "设置", None),
+            )
+        )
 
     def _任务计划包含主世界任务(self, 上下文, 当前设置=None) -> bool:
         """判断当前任务计划是否同时包含任意主世界任务（仅此时启用夜世界单轮让出轮换）。"""
@@ -2145,6 +2150,13 @@ class 自动化机器人:
                             pass
                     elif 无可用建筑大师:
                         刷墙结果摘要 = "跳过：无空闲建筑大师"
+                        try:
+                            上下文.数据库.更新状态(
+                                "夜世界工人状态",
+                                {"空闲": 0, "总数": 2, "更新时间": time.time()},
+                            )
+                        except Exception:
+                            pass
                     elif 未找到城墙:
                         刷墙结果摘要 = "跳过：无城墙可升（已记入24h满墙记忆）"
                     elif 刷墙结果摘要 == "待命（未达满仓线）":
@@ -2278,6 +2290,22 @@ class 自动化机器人:
                     上次另一资源跟踪 = None
 
                 if self._任务计划包含主世界任务(上下文, 当前设置):
+                    # 24h 托管下，若夜世界已有资源满仓且无空闲建筑大师，而主世界尚未满仓，立刻让回主世界不浪费时间
+                    if self._是否托管模式(上下文) and 无可用建筑大师 and 满仓状态.get("任一满仓", False):
+                        try:
+                            主资源 = self._取已确认家乡资源(当前状态)
+                            from 模块.运行节流与复盘 import 金水是否达到刷墙阈值 as _主满判断
+
+                            主满, _ = _主满判断(主资源, 阈值比例=90) if isinstance(主资源, dict) else (False, [])
+                        except Exception:
+                            主满 = False
+                        if not 主满:
+                            上下文._本项请求等待秒 = 1800.0
+                            上下文._资源计划已打满 = False
+                            上下文.置脚本状态(
+                                "夜世界已有资源满仓且无空闲建筑大师，而主世界尚未满仓；立即返回主世界，不再停留在夜世界空刷"
+                            )
+                            return True
                     已持续秒 = max(0.0, time.monotonic() - 夜世界计划开始时间)
                     单边僵持 = (
                         单边满仓
@@ -3026,14 +3054,19 @@ class 自动化机器人:
 
             根目录 = getattr(上下文, "_托管巡检根目录", None)
             当前状态 = self.数据库.获取最新完整状态() if getattr(self, "数据库", None) is not None else None
+            状态数据 = (getattr(当前状态, "状态数据", None) or {}) if 当前状态 is not None else {}
             家乡资源 = self._取已确认家乡资源(当前状态) if 当前状态 is not None else None
+            夜世界资源 = self._取已确认夜世界资源(当前状态) if 当前状态 is not None else None
             历史峰值 = self._取资源历史峰值(当前状态) if 当前状态 is not None else {}
-            工人状态 = (getattr(当前状态, "状态数据", None) or {}).get("工人状态") if 当前状态 is not None else None
+            工人状态 = 状态数据.get("工人状态")
+            夜世界工人状态 = 状态数据.get("夜世界工人状态")
             原设置 = _取当前设置()
             决策 = 托管决策脑.生成本轮托管决策(
                 家乡资源=家乡资源,
                 历史峰值=历史峰值,
                 工人状态=工人状态,
+                夜世界资源=夜世界资源,
+                夜世界工人状态=夜世界工人状态,
                 设置=原设置,
                 根目录=根目录,
             )
@@ -3046,8 +3079,10 @@ class 自动化机器人:
                         f"托管决策脑：识别到主世界资源已满（{'、'.join(满仓明细 or 决策.get('满仓明细') or [])}），立即优先刷墙！"
                     )
                     原满仓刷墙 = bool(getattr(原设置, "满仓自动顺手刷墙", False)) if 原设置 is not None else False
-                    if 原设置 is not None and not 原满仓刷墙:
+                    原墙上限 = getattr(原设置, "单次顺手刷墙上限", 0) if 原设置 is not None else 0
+                    if 原设置 is not None:
                         原设置.满仓自动顺手刷墙 = True
+                        原设置.单次顺手刷墙上限 = 0
                     try:
                         刷墙结果 = bool(尝试满仓顺手刷墙(self, 上下文, 家乡资源, 历史峰值))
                         托管决策脑.记录事项执行(
@@ -3057,8 +3092,9 @@ class 自动化机器人:
                             根目录=根目录,
                         )
                     finally:
-                        if 原设置 is not None and not 原满仓刷墙:
+                        if 原设置 is not None:
                             原设置.满仓自动顺手刷墙 = 原满仓刷墙
+                            原设置.单次顺手刷墙上限 = 原墙上限
         except Exception as 异常:
             上下文.置脚本状态(f"账号托管满仓刷墙检查跳过：{异常}")
 
@@ -3079,17 +3115,50 @@ class 自动化机器人:
         设置 = _取当前设置()
         原满仓刷墙 = bool(getattr(设置, "满仓自动顺手刷墙", False)) if 设置 is not None else False
         原夜墙 = bool(getattr(设置, "夜世界满仓自动刷墙", False)) if 设置 is not None else False
+        原墙上限 = getattr(设置, "单次顺手刷墙上限", 0) if 设置 is not None else 0
         原满仓动作 = getattr(设置, "资源打满后动作", "继续下一项") if 设置 is not None else "继续下一项"
         try:
             if 设置 is not None:
                 设置.满仓自动顺手刷墙 = True
                 设置.夜世界满仓自动刷墙 = True
-                if 原满仓动作 in {"退出", "待机"}:
-                    设置.资源打满后动作 = "继续下一项"
+                # 24h 托管下不设刷墙块数上限（有资源就刷到不够为止），且满仓一律自动切下一项绝不原地空刷！
+                设置.单次顺手刷墙上限 = 0
+                设置.资源打满后动作 = "继续下一项"
             本轮已跑战斗 = False
             for 子键 in 托管全包顺序:
                 if 已停止() or getattr(上下文, "页面恢复失败", False):
                     break
+                if 子键 in {"night_star_bonus", "night_resource"}:
+                    # 出海去夜世界前先检查：若夜世界资源已满（双满仓，或任一满仓且0空闲大师）且主世界未满仓，直接跳过夜世界！
+                    try:
+                        最新态 = self.数据库.获取最新完整状态() if getattr(self, "数据库", None) is not None else None
+                        态数 = (getattr(最新态, "状态数据", None) or {}) if 最新态 is not None else {}
+                        夜资 = self._取已确认夜世界资源(最新态) if 最新态 is not None else None
+                        主资 = self._取已确认家乡资源(最新态) if 最新态 is not None else None
+                        夜工 = 态数.get("夜世界工人状态") if isinstance(态数, dict) else None
+                        夜空闲 = int(夜工.get("空闲", -1)) if isinstance(夜工, dict) and 夜工.get("空闲") is not None else -1
+                        if isinstance(夜资, dict) and 夜资.get("识别成功") is not False:
+                            夜满 = 夜世界资源满仓状态(夜资)
+                            from 模块.运行节流与复盘 import 金水是否达到刷墙阈值 as _主满判断
+
+                            主满, _ = _主满判断(主资, 阈值比例=90) if isinstance(主资, dict) else (False, [])
+                            夜无事可做 = bool(
+                                夜满.get("双满仓", False)
+                                or (夜满.get("任一满仓", False) and 夜空闲 == 0)
+                            )
+                            if 夜无事可做 and not 主满:
+                                上下文.置脚本状态(
+                                    f"账号托管跳过夜世界[{子键}]：夜世界已满仓且无空闲建筑大师，而主世界尚未满仓，优先留在主世界打鱼/升建筑/刷墙"
+                                )
+                                冷却表 = getattr(上下文, "_外层任务下次检查时间", None)
+                                if isinstance(冷却表, dict):
+                                    冷却表["night_resource"] = max(
+                                        float(冷却表.get("night_resource", 0.0) or 0.0),
+                                        time.monotonic() + 1800.0,
+                                    )
+                                continue
+                    except Exception:
+                        pass
                 if 子键 in {"main_resource", "night_resource"}:
                     下次检查 = float(getattr(上下文, "_外层任务下次检查时间", {}).get(子键, 0.0) or 0.0)
                     剩余 = 下次检查 - time.monotonic()
@@ -3116,29 +3185,31 @@ class 自动化机器人:
                             continue
                 任务名 = getattr(任务计划定义映射.get(子键), "名称", 子键)
                 上下文.置脚本状态(f"账号托管自动执行：{任务名}")
+                上下文._本项请求等待秒 = 0.0
                 成功, 打满 = self._执行任务计划项(子键, 上下文, 检测登录)
-                if 子键 in {"main_resource", "night_resource"}:
+                请求等待秒 = float(getattr(上下文, "_本项请求等待秒", 0.0) or 0.0)
+                if 子键 in {"main_resource", "night_resource"} and not 打满 and 请求等待秒 <= 0.0:
                     本轮已跑战斗 = True
                 try:
                     from 模块 import 托管巡检日志
 
                     托管巡检日志.记录巡检事件(
                         上下文, 阶段="托管全包", 任务键=子键, 任务名=任务名,
-                        状态=("满仓切下一项" if 打满 else ("成功" if 成功 else "未完成")),
-                        原因=("资源已打满，自动推进下一项" if 打满 else ("正常完成" if 成功 else "执行未完成")),
-                        轮次=轮次, 需要截图=(not 成功 and not 打满),
+                        状态=("满仓切下一项" if (打满 or 请求等待秒 >= 300.0) else ("成功" if 成功 else "未完成")),
+                        原因=("资源已打满，自动推进下一项并进入冷却" if (打满 or 请求等待秒 >= 300.0) else ("正常完成" if 成功 else "执行未完成")),
+                        轮次=轮次, 需要截图=(not 成功 and not 打满 and 请求等待秒 <= 0.0),
                     )
                 except Exception:
                     pass
-                if 打满 and 子键 in {"main_resource", "night_resource"}:
+                if (打满 or 请求等待秒 >= 300.0) and 子键 in {"main_resource", "night_resource"}:
                     冷却表 = getattr(上下文, "_外层任务下次检查时间", None)
                     if isinstance(冷却表, dict):
-                        冷却表[子键] = time.monotonic() + 1800.0
+                        冷却表[子键] = time.monotonic() + max(1800.0, 请求等待秒)
                 if not 成功 and getattr(上下文, "页面恢复失败", False):
                     return False
 
             # 若主/夜世界都处于满仓冷却没打战斗，检查是否还有未完成的自主学习/配兵探索，
-            # 有就主动打一场学习试打（不干等挂机！），持续优化配兵与打法胜率。
+            # 有就主动打一场学习试打（不干等挂机！），但严禁在主世界未满时跑去打满仓夜世界。
             if (
                 not 本轮已跑战斗
                 and not 已停止()
@@ -3149,23 +3220,34 @@ class 自动化机器人:
                     from 模块.学习 import 配兵探索
 
                     学习任务 = 配兵探索.检查待学习探索(self.数据库)
-                    if 学习任务.get("需要学习") and 学习任务.get("任务键") in {"main_resource", "night_resource"}:
-                        学习键 = str(学习任务["任务键"])
-                        上下文.置脚本状态(
-                            f"账号托管自主学习：主/夜世界均满仓但仍有未完成探索（{学习任务['摘要']}），主动发起学习试打！"
-                        )
-                        if 设置 is not None:
-                            设置.资源打满后动作 = "继续打鱼"
-                            设置.是否自适应调整配兵 = True
-                            设置.自动试打法 = True
-                            设置.是否试战统计胜率 = True
-                        self._执行任务计划项(学习键, 上下文, 检测登录)
+                    学习键 = str(学习任务.get("任务键") or "")
+                    if 学习任务.get("需要学习") and 学习键 in {"main_resource", "night_resource"}:
+                        允许学习 = True
+                        if 学习键 == "night_resource":
+                            最新态 = self.数据库.获取最新完整状态()
+                            主资 = self._取已确认家乡资源(最新态)
+                            from 模块.运行节流与复盘 import 金水是否达到刷墙阈值 as _主满判断
+
+                            主满, _ = _主满判断(主资, 阈值比例=90) if isinstance(主资, dict) else (False, [])
+                            if not 主满:
+                                允许学习 = False
+                        if 允许学习:
+                            上下文.置脚本状态(
+                                f"账号托管自主学习：主/夜世界均满仓但仍有未完成探索（{学习任务['摘要']}），主动发起学习试打！"
+                            )
+                            if 设置 is not None:
+                                设置.资源打满后动作 = "继续打鱼"
+                                设置.是否自适应调整配兵 = True
+                                设置.自动试打法 = True
+                                设置.是否试战统计胜率 = True
+                            self._执行任务计划项(学习键, 上下文, 检测登录)
                 except Exception as 异常:
                     上下文.置脚本状态(f"账号托管自主学习检查跳过：{异常}")
         finally:
             if 设置 is not None:
                 设置.满仓自动顺手刷墙 = 原满仓刷墙
                 设置.夜世界满仓自动刷墙 = 原夜墙
+                设置.单次顺手刷墙上限 = 原墙上限
                 设置.资源打满后动作 = 原满仓动作
         return not getattr(上下文, "页面恢复失败", False)
 
@@ -3415,7 +3497,10 @@ class 自动化机器人:
         except Exception:
             当前版本号 = ""
 
-        托管模式 = 账号模式.可以派工人(getattr(上下文, "账号模式", 账号模式.大号))
+        托管模式 = 账号模式.允许托管派工人(
+            getattr(上下文, "账号模式", 账号模式.大号),
+            getattr(上下文, "设置", None),
+        )
         记录 = 日常公共.读取任务记录(self.数据库, 不闲任务键) if 托管模式 else {}
         自救状态 = dict(记录.get("托管自救") or {}) if isinstance(记录.get("托管自救"), dict) else {}
 
@@ -4525,7 +4610,7 @@ class 自动化机器人:
             # 正常累计，防止战斗永久卡死。
             if not (页面 == "战斗中" and 可信度 >= 0.90):
                 非战斗待命已累计秒 += 本轮增量秒
-            if 页面 in {"活动弹窗", "升级详情弹窗", "多按钮弹窗", "未知", "军队配置页", "主世界战斗模式选择", "建造菜单展开"}:
+            if 页面 in {"活动弹窗", "升级详情弹窗", "多按钮弹窗", "未知", "军队配置页", "主世界战斗模式选择", "建造菜单展开"} and getattr(上下文, "op", None) is not None:
                 try:
                     上次弹窗清 = float(getattr(上下文, "_上次待命弹窗清理时间", 0.0) or 0.0)
                     if 当前时间 - 上次弹窗清 >= 8.0:

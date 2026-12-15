@@ -167,7 +167,12 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                             break
                     except Exception:
                         pass
+                上下文._本批刚刚禁用选择整行 = False
                 if not self.刷一次墙():
+                    if getattr(上下文, "_本批刚刚禁用选择整行", False) and not getattr(上下文, "页面恢复失败", False):
+                        上下文._本批刚刚禁用选择整行 = False
+                        上下文.置脚本状态("批量刷墙：已切换为逐块升级，继续消耗剩余资源刷墙")
+                        continue
                     if getattr(上下文, "刷墙需要资源", False):
                         return True
                     if getattr(上下文, "刷墙无空闲建筑工人", False):
@@ -515,12 +520,14 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
 
     @staticmethod
     def 查找空白草地(屏幕图像) -> tuple[int, int] | None:
-        """在当前画面里找一块确认是纯草地的位置，用来取消选中。
+        """在当前画面里找一块确认是安全空地的位置，用来取消选中。
 
         旧实现固定点击左上 (90,80)；建造菜单把视角拉近到墙阵后，那里
-        恰好是商人摊位，会打开宝石商店。这里只接受 36×36 范围内全部为
-        草地绿色且纹理平坦的位置，并避开所有 HUD；找不到就返回 None，
-        调用方不点击。
+        恰好是商人摊位，会打开宝石商店。这里采用三级安全空地策略，严格避开
+        顶部/左右 HUD、商人摊位与底部操作条：
+        1. 优先 36×36 严格纯绿草地（绿占比>=0.96，纹理<=14）；
+        2. 退回 24×24 纯绿草地（绿占比>=0.88，纹理<=18），应对墙阵放大后草地较窄；
+        3. 退回 26×26 极平坦纯色地面（纹理<=9，边缘均值<=8），兼容雪地/暗色场景。
         """
         if not isinstance(屏幕图像, np.ndarray) or 屏幕图像.ndim != 3:
             return None
@@ -530,19 +537,69 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         hsv图像 = cv2.cvtColor(屏幕图像, cv2.COLOR_BGR2HSV)
         灰度 = cv2.cvtColor(屏幕图像, cv2.COLOR_BGR2GRAY)
         绿色 = (
-            (hsv图像[:, :, 0] >= 30) & (hsv图像[:, :, 0] <= 90)
-            & (hsv图像[:, :, 1] >= 70) & (hsv图像[:, :, 2] >= 70)
+            (hsv图像[:, :, 0] >= 28) & (hsv图像[:, :, 0] <= 92)
+            & (hsv图像[:, :, 1] >= 65) & (hsv图像[:, :, 2] >= 65)
         )
+
+        def _在禁区(x: int, y: int) -> bool:
+            # 避开右上资源栏与宝石按钮、左上头像/聊天、底部操作条
+            if x >= 560 and y <= 170:
+                return True
+            if x <= 110 or x >= 705:
+                return True
+            if y <= 82 or y >= 388:
+                return True
+            return False
+
+        # 第 1 档：严格 36×36 纯绿草地
         最佳 = None
         for y in range(100, 381, 10):
             for x in range(150, 671, 10):
+                if _在禁区(x, y):
+                    continue
                 绿块 = 绿色[y - 18:y + 18, x - 18:x + 18]
-                if 绿块.mean() < 0.98:
+                if 绿块.mean() < 0.96:
                     continue
                 纹理 = float(灰度[y - 18:y + 18, x - 18:x + 18].std())
-                if 纹理 > 12:
+                if 纹理 > 14:
                     continue
                 评分 = 纹理 + abs(x - 400) / 100
+                if 最佳 is None or 评分 < 最佳[0]:
+                    最佳 = (评分, x, y)
+        if 最佳 is not None:
+            return (最佳[1], 最佳[2])
+
+        # 第 2 档：缩小窗口 24×24 纯绿草地（放大的紧凑墙阵常见）
+        for y in range(95, 378, 8):
+            for x in range(118, 692, 8):
+                if _在禁区(x, y):
+                    continue
+                绿块 = 绿色[y - 12:y + 12, x - 12:x + 12]
+                if 绿块.mean() < 0.88:
+                    continue
+                纹理 = float(灰度[y - 12:y + 12, x - 12:x + 12].std())
+                if 纹理 > 18:
+                    continue
+                评分 = 纹理 + abs(x - 400) / 100
+                if 最佳 is None or 评分 < 最佳[0]:
+                    最佳 = (评分, x, y)
+        if 最佳 is not None:
+            return (最佳[1], 最佳[2])
+
+        # 第 3 档：雪地/特殊主题的极平坦空地（非建筑、非文字、极低梯度）
+        边缘 = cv2.Canny(灰度, 50, 120)
+        for y in range(105, 366, 10):
+            for x in range(135, 650, 10):
+                if _在禁区(x, y):
+                    continue
+                块 = 灰度[y - 13:y + 13, x - 13:x + 13]
+                纹理 = float(块.std())
+                if 纹理 > 9.0:
+                    continue
+                边密度 = float(边缘[y - 13:y + 13, x - 13:x + 13].mean())
+                if 边密度 > 8.0:
+                    continue
+                评分 = 纹理 + 边密度 + abs(x - 400) / 100
                 if 最佳 is None or 评分 < 最佳[0]:
                     最佳 = (评分, x, y)
         return (最佳[1], 最佳[2]) if 最佳 else None
@@ -1963,7 +2020,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                 命中, (tx, ty), 分数 = 模板引擎.执行匹配(卡片图, 目标模板, 0.55)
                 if 命中 and float(分数 or 0.0) >= 0.55:
                     修正点 = (
-                        min(650, max(380, 左 + int(tx) - 20)),
+                        min(650, max(340, 左 + int(tx) - 20)),
                         min(520, max(460, 上 + int(ty) + 26)),
                     )
                     return True, 修正点, f"图标复核({float(分数):.2f})"
@@ -2107,7 +2164,8 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         if 行ocr is not None:
             最终ocr = 行ocr
         elif getattr(上下文, "_本批禁用选择整行", False):
-            # 刚点过“选择整行”但整行费用偏高，先取消选中由下一轮从建造菜单单块升级
+            # 刚点过“选择整行”但整行费用偏高：安全取消选中并标记立即继续逐块升级（绝不因回退就整批停刷）
+            上下文._本批刚刚禁用选择整行 = True
             self._安全关闭已确认面板(上下文)
             return False
         if self.执行升级(上下文, 0, 0, 0, 0, 已选中=True, OCR结果=最终ocr):
@@ -2166,9 +2224,8 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         return 数值 if 10_000 <= 数值 <= 100_000_000 else None
 
     def 解析城墙升级费用(self, ocr结果) -> tuple[int | None, int | None]:
-        """按升级按钮的左右位置读取金币/圣水费用。"""
-        金币费用 = None
-        圣水费用 = None
+        """按升级按钮的左右相对位置读取金币/圣水费用（同时兼容单块 5 按钮与「选择整行」3 按钮居中排版）。"""
+        候选费用: list[tuple[float, int]] = []
         for 识别项 in ocr结果 or []:
             if len(识别项) < 2:
                 continue
@@ -2177,21 +2234,36 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             except Exception:
                 continue
             # 实机 800×600 城墙面板的费用文字上沿通常在 420～428；
-            # 旧的 430 下限会漏掉真实的 10,000,000/5,000,000 费用，
-            # 随后错误地进入“费用未知”分支并触发危险的 ESC 恢复。
+            # 旧的 430 下限会漏掉真实的 10,000,000/5,000,000 费用。
             if y1 < 395 or y2 > 500:
                 continue
             数值 = self.OCR文本数字(识别项[1])
             if 数值 is None:
                 continue
-            # 实机左侧金币文字框为 x=456..516，会横跨旧的 485 分界。
-            # 与升级按钮定位使用同一张卡片中线，按中心而非边缘归类。
-            中心x = (x1 + x2) / 2
-            if 390 <= 中心x < 528:
-                金币费用 = 数值
-            elif 528 <= 中心x <= 650:
-                圣水费用 = 数值
-        return 金币费用, 圣水费用
+            中心x = (x1 + x2) / 2.0
+            if not (250.0 <= 中心x <= 680.0):
+                continue
+            候选费用.append((中心x, 数值))
+
+        if not 候选费用:
+            return None, None
+
+        候选费用.sort(key=lambda 项: 项[0])
+        去重费用: list[tuple[float, int]] = []
+        for cx, 数值 in 候选费用:
+            if 去重费用 and abs(cx - 去重费用[-1][0]) < 28.0:
+                continue
+            去重费用.append((cx, 数值))
+
+        # 实机「选择整行」后底部只有 3 个居中按钮（整排旋转 x≈315，金币升级 x≈404，圣水升级 x≈486），
+        # 两个按钮都在旧硬编码分界线 528 左侧！按左右相对顺序归位：左=金币，右=圣水。
+        if len(去重费用) >= 2 and (去重费用[-1][0] - 去重费用[0][0]) >= 40.0:
+            return 去重费用[0][1], 去重费用[-1][1]
+
+        单cx, 单值 = 去重费用[0]
+        if 单cx < 528.0:
+            return 单值, None
+        return None, 单值
 
     @staticmethod
     def 获取城墙升级资源模板() -> tuple[str, str]:
@@ -2281,10 +2353,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         OCR金币费用框 = None
         OCR圣水费用框 = None
         OCR升级文字候选: list[tuple[int, int]] = []
-        # 当前 MuMu 画面中左侧费用框可能横跨旧的 x=485 分界线
-        # （例如 457..515），不能用“右边界 <= 485”判断卡片归属。
-        # 两张升级卡片的实际中线约为 528；按文字框中心分栏，兼容
-        # 1280x720 映射到 800x600 后的轻微横向偏移。
+        费用框候选: list[tuple[float, tuple[int, int, int, int]]] = []
         卡片分栏中线 = 528
         for 识别项 in OCR结果 or []:
             if len(识别项) < 2:
@@ -2308,12 +2377,26 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                 continue
 
             数值 = self.OCR文本数字(识别项[1])
-            if 数值 is None or not (400 <= y1 <= 470):
+            if 数值 is None or not (395 <= y1 <= 475):
                 continue
-            if 中心x < 卡片分栏中线 and OCR金币费用框 is None:
-                OCR金币费用框 = (x1, y1, x2, y2)
-            elif 卡片分栏中线 <= 中心x and OCR圣水费用框 is None:
-                OCR圣水费用框 = (x1, y1, x2, y2)
+            if 250 <= 中心x <= 680:
+                费用框候选.append(((x1 + x2) / 2.0, (x1, y1, x2, y2)))
+
+        费用框候选.sort(key=lambda 项: 项[0])
+        去重框: list[tuple[float, tuple[int, int, int, int]]] = []
+        for cx, 框 in 费用框候选:
+            if 去重框 and abs(cx - 去重框[-1][0]) < 28.0:
+                continue
+            去重框.append((cx, 框))
+        if len(去重框) >= 2 and (去重框[-1][0] - 去重框[0][0]) >= 40.0:
+            OCR金币费用框 = 去重框[0][1]
+            OCR圣水费用框 = 去重框[-1][1]
+            卡片分栏中线 = int(round((去重框[0][0] + 去重框[-1][0]) / 2.0))
+        elif len(去重框) == 1:
+            if 去重框[0][0] < 卡片分栏中线:
+                OCR金币费用框 = 去重框[0][1]
+            else:
+                OCR圣水费用框 = 去重框[0][1]
 
         def _匹配卡片升级文字(费用框, 左边界: int, 右边界: int) -> tuple[int, int] | None:
             if 费用框 is not None:
@@ -2330,8 +2413,8 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             ]
             return 区间候选[-1] if 区间候选 else None
 
-        OCR金币点击点 = _匹配卡片升级文字(OCR金币费用框, 390, 卡片分栏中线)
-        OCR圣水点击点 = _匹配卡片升级文字(OCR圣水费用框, 卡片分栏中线, 651)
+        OCR金币点击点 = _匹配卡片升级文字(OCR金币费用框, 330, 卡片分栏中线)
+        OCR圣水点击点 = _匹配卡片升级文字(OCR圣水费用框, 卡片分栏中线, 660)
 
         核验说明 = []
         if OCR金币点击点 is None and OCR金币费用框 is not None:

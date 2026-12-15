@@ -2172,6 +2172,25 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
                     f"当前胜率：{统计['胜率'] if 统计['胜率'] is not None else '待识别'}%；"
                     f"英雄技能：{统计['最近英雄技能状态'] or '无英雄'}；{诊断}"
                 )
+            if 星数 is not None and 摧毁率 is not None:
+                try:
+                    from 模块.学习 import 技能学习
+
+                    当前技能策略 = str(
+                        getattr(上下文, "_夜世界技能学习策略", "")
+                        if 是否夜世界
+                        else getattr(上下文, "_主世界技能学习策略", "")
+                    )
+                    if 当前技能策略:
+                        技能学习.记录技能战果(
+                            上下文.数据库,
+                            规范世界,
+                            当前技能策略,
+                            星数=int(星数),
+                            摧毁率=float(摧毁率),
+                        )
+                except Exception:
+                    pass
             if getattr(getattr(上下文, "设置", None), "是否自适应调整配兵", False) and 星数 is not None and 摧毁率 is not None:
                 try:
                     from 模块.学习 import 配兵探索

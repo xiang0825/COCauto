@@ -555,6 +555,256 @@ def _规整推断容量上限(原始估算: int, 世界: str) -> int:
     return max(步进, int(round(值 / 步进)) * 步进)
 
 
+def 解析资源栏储量弹窗(ocr结果) -> dict[str, int]:
+    """解析点击右上角资源栏弹出的「最大储量 / 宝库中」提示窗 OCR 结果。"""
+    import re as _re
+    import unicodedata as _ud
+
+    条目们: list[tuple[float, float, float, float, str]] = []
+    for 项 in ocr结果 or []:
+        if not isinstance(项, (list, tuple)) or len(项) < 2 or not 项[0]:
+            continue
+        try:
+            xs = [float(p[0]) for p in 项[0]]
+            ys = [float(p[1]) for p in 项[0]]
+            x1, y1, x2, y2 = min(xs), min(ys), max(xs), max(ys)
+        except (TypeError, ValueError, IndexError):
+            continue
+        原文 = _ud.normalize("NFKC", str(项[1] or "")).strip()
+        if 原文:
+            条目们.append((x1, y1, x2, y2, 原文))
+
+    def _提取正整数(文: str) -> int | None:
+        数字 = "".join(ch for ch in 文 if ch.isdigit())
+        if not 数字:
+            return None
+        try:
+            val = int(数字)
+            return val if val > 0 else None
+        except ValueError:
+            return None
+
+    结果: dict[str, int] = {}
+    标签映射 = (
+        ("最大储量", ("最大储量", "最大儲量", "最大容量", "max")),
+        ("宝库中", ("宝库中", "寶庫中", "treasury")),
+    )
+    for 字段名, 关键词们 in 标签映射:
+        for x1, y1, x2, y2, 原文 in 条目们:
+            低 = 原文.replace(" ", "").lower()
+            if not any(词 in 低 for 词 in 关键词们):
+                continue
+            # 1) 同框带数字（如 "最大储量：22 500 000"）
+            后段 = _re.split(r"[:：]", 原文, maxsplit=1)[-1] if (":" in 原文 or "：" in 原文) else 原文
+            同框数 = _提取正整数(后段)
+            if 同框数 is not None and 同框数 >= 1_000:
+                结果[字段名] = 同框数
+                break
+            # 2) 同行右侧相邻数字框（实机最常见：(598,63,'最大储量：') + (709,62,'22 500000')）
+            cy = (y1 + y2) / 2.0
+            同行候选 = []
+            for ox1, oy1, ox2, oy2, o文 in 条目们:
+                ocy = (oy1 + oy2) / 2.0
+                if abs(ocy - cy) > 18.0 or ox1 < x2 - 12.0:
+                    continue
+                if any(词 in o文.replace(" ", "").lower() for 词 in 关键词们):
+                    continue
+                数 = _提取正整数(o文)
+                if 数 is not None:
+                    同行候选.append((ox1 - x2, 数))
+            if 同行候选:
+                同行候选.sort(key=lambda t: t[0])
+                结果[字段名] = 同行候选[0][1]
+                break
+    return 结果
+
+
+def 直读资源栏最大储量(
+    上下文: Any,
+    世界: str = "主世界",
+    *,
+    强制: bool = False,
+    ocr引擎: Any = None,
+    当前资源: dict | None = None,
+) -> dict[str, int]:
+    """直接安全点击主世界或夜世界右上角资源栏，读取游戏原生的「最大储量」精确上限。
+
+    - 主世界与夜世界完全独立存储，绝不混用。
+    - 点击点固定在资源条中部 (700,32)/(700,72)/(700,114)，远离下方宝石 '+' (y≈156)。
+    - 每会话每个世界只测一次（除非强制、超 6 小时、或当前余额超过已存上限触发重测）。
+    """
+    if 世界 not in ("主世界", "夜世界"):
+        return {}
+    op = getattr(上下文, "op", None)
+    取图 = getattr(op, "获取屏幕图像cv", None)
+    点击 = getattr(上下文, "点击已确认安全按钮", None) or getattr(上下文, "点击", None)
+    if not callable(取图) or not callable(点击):
+        return {}
+
+    数据库 = getattr(上下文, "数据库", None)
+    全档案: dict[str, Any] = {}
+    if 数据库 is not None and callable(getattr(数据库, "获取最新完整状态", None)):
+        try:
+            完整态 = 数据库.获取最新完整状态()
+            数据 = getattr(完整态, "状态数据", None)
+            if isinstance(数据, dict) and isinstance(数据.get("储罐容量档案"), dict):
+                全档案 = dict(数据["储罐容量档案"])
+        except Exception:
+            全档案 = {}
+
+    旧世界档案 = 全档案.get(世界) if isinstance(全档案.get(世界), dict) else {}
+    now = time.time()
+    会话标记 = f"_已直读资源栏最大储量_{世界}"
+    必检币种 = ("金币", "圣水")
+    需要重测 = bool(强制)
+    if not 需要重测:
+        if not getattr(上下文, 会话标记, False):
+            # 本会话首次进入该世界：检查是否已有 6 小时内的「资源栏实测」精确值
+            全已实测 = all(
+                isinstance(旧世界档案.get(币), dict)
+                and str(旧世界档案[币].get("来源") or "") == "资源栏实测"
+                and int(旧世界档案[币].get("上限", 0) or 0) > 0
+                and (now - float(旧世界档案[币].get("更新时间", 0) or 0)) < 6 * 3600
+                for 币 in 必检币种
+            )
+            if not 全已实测:
+                需要重测 = True
+        if isinstance(当前资源, dict):
+            for 币 in 必检币种:
+                现值 = _安全整数(当前资源.get(币, 0))
+                旧限 = _安全整数((旧世界档案.get(币) or {}).get("上限", 0))
+                if 现值 > 0 and 旧限 > 0 and 现值 > int(旧限 * 1.02):
+                    需要重测 = True
+                    break
+    if not 需要重测:
+        return {
+            币: int(旧世界档案[币]["上限"])
+            for 币 in ("金币", "圣水", "黑油")
+            if isinstance(旧世界档案.get(币), dict) and int(旧世界档案[币].get("上限", 0) or 0) > 0
+        }
+
+    # 切世界/页面安全门：仅在已确认的目标世界主页点击资源条
+    识别 = getattr(上下文, "识别点击画面", None)
+    if callable(识别):
+        try:
+            try:
+                页 = 识别(强制=True)
+            except TypeError:
+                页 = 识别()
+            期望页 = "主世界主页" if 世界 == "主世界" else "夜世界主页"
+            页名 = str(getattr(页, "页面", "") or "")
+            世名 = str(getattr(页, "世界", "") or "")
+            if 页名 and 页名 != 期望页:
+                return {}
+            if 世名 and 世名 != 世界:
+                return {}
+        except Exception:
+            pass
+
+    引擎 = ocr引擎
+    if 引擎 is None:
+        获取引擎 = getattr(上下文, "获取OCR引擎", None)
+        if callable(获取引擎):
+            try:
+                引擎 = 获取引擎()
+            except Exception:
+                引擎 = None
+    if 引擎 is None:
+        return {}
+
+    栏列表 = (
+        (("金币", (700, 32), 35_000_000), ("圣水", (700, 72), 35_000_000), ("黑油", (700, 114), 1_000_000))
+        if 世界 == "主世界"
+        else (("金币", (700, 32), 8_000_000), ("圣水", (700, 72), 8_000_000))
+    )
+    延时 = getattr(上下文, "脚本延时", None)
+    实测上限: dict[str, int] = {}
+    实测宝库: dict[str, int] = {}
+
+    def _点击栏(tx: int, ty: int, ms: int) -> bool:
+        try:
+            try:
+                return 点击(tx, ty, 延时=ms, 是否精确点击=True) is not False
+            except TypeError:
+                return 点击(tx, ty, 延时=ms) is not False
+        except Exception:
+            return False
+
+    for 币, (tx, ty), 合理上界 in 栏列表:
+        最低合理 = 1_000 if 币 == "黑油" else 10_000
+        已打开 = False
+        try:
+            for 尝试 in range(2):
+                if not _点击栏(tx, ty, 450):
+                    break
+                if callable(延时):
+                    延时(120)
+                弹窗图 = 取图(420, 25, 795, 240)
+                if 弹窗图 is None or getattr(弹窗图, "size", 0) == 0:
+                    break
+                返回 = 引擎(弹窗图)
+                ocr项 = 返回[0] if isinstance(返回, tuple) else 返回
+                解析 = 解析资源栏储量弹窗(ocr项)
+                上限值 = _安全整数(解析.get("最大储量", 0))
+                if 最低合理 <= 上限值 <= 合理上界:
+                    实测上限[币] = 上限值
+                    if 解析.get("宝库中"):
+                        实测宝库[币] = _安全整数(解析["宝库中"])
+                    已打开 = True
+                    break
+                # 第 1 次点击可能恰好关闭了上一个残留提示窗，允许补点一次
+                if 尝试 == 0 and callable(延时):
+                    延时(200)
+        except Exception:
+            pass
+        finally:
+            if 已打开:
+                # 再点一次同一资源条立即收起提示窗，恢复干净主页
+                _点击栏(tx, ty, 260)
+
+    setattr(上下文, 会话标记, True)
+    if not 实测上限:
+        return {}
+
+    新世界档案 = dict(旧世界档案)
+    for 币, 上限值 in 实测上限.items():
+        旧项 = 新世界档案.get(币) if isinstance(新世界档案.get(币), dict) else {}
+        新世界档案[币] = {
+            "上限": int(上限值),
+            "触发90": int(round(上限值 * 0.90)),
+            "来源": "资源栏实测",
+            "上次占比": float(旧项.get("上次占比", 0.0) or 0.0),
+            "更新时间": int(now),
+        }
+        if 币 in 实测宝库:
+            新世界档案[币]["宝库中"] = int(实测宝库[币])
+
+    全档案[世界] = 新世界档案
+    if 数据库 is not None and callable(getattr(数据库, "更新状态", None)):
+        try:
+            数据库.更新状态("储罐容量档案", 全档案)
+        except Exception:
+            pass
+
+    if callable(getattr(上下文, "置脚本状态", None)):
+        片段 = []
+        for 币 in ("金币", "圣水", "黑油"):
+            if 币 in 实测上限:
+                限 = 实测上限[币]
+                if 币 in ("金币", "圣水"):
+                    片段.append(f"{币}最大储量 {限:,}（90%={int(round(限 * 0.90)):,}）")
+                else:
+                    片段.append(f"{币}最大储量 {限:,}")
+        if 片段:
+            上下文.置脚本状态(f"[储罐实测] {世界}：" + "、".join(片段))
+
+    return {
+        币: int(新世界档案[币]["上限"])
+        for 币 in ("金币", "圣水", "黑油")
+        if isinstance(新世界档案.get(币), dict) and int(新世界档案[币].get("上限", 0) or 0) > 0
+    }
+
+
 def 校准单世界储罐容量(
     世界: str,
     资源字典: dict,
@@ -566,7 +816,7 @@ def 校准单世界储罐容量(
     now = time.time() if 当前时间 is None else float(当前时间)
     新档案: dict[str, dict[str, Any]] = {
         币: dict(旧世界档案[币])
-        for 币 in ("金币", "圣水")
+        for 币 in ("金币", "圣水", "黑油")
         if isinstance(旧世界档案, dict) and isinstance(旧世界档案.get(币), dict)
     }
     if not isinstance(资源字典, dict) or 资源字典.get("识别成功") is False:
@@ -592,7 +842,16 @@ def 校准单世界储罐容量(
         目标上限 = 旧上限
         目标来源 = 旧来源
 
-        if 占比 is not None and 占比 >= 0.96:
+        if 旧来源 == "资源栏实测" and 旧上限 > 0:
+            # 已通过点击资源栏拿到游戏原生精确「最大储量」：不被粗略进度条反推覆盖！
+            # 仅在当前余额超出实测上限（升级了储罐/切大号）或满条明显低 10%+（切小号）时更新。
+            if 当前值 > int(旧上限 * 1.02):
+                目标上限 = 当前值
+                目标来源 = "实测新峰值"
+            elif 占比 is not None and 占比 >= 0.96 and abs(当前值 - 旧上限) / max(1, 旧上限) >= 0.10:
+                目标上限 = 当前值
+                目标来源 = "实测满仓"
+        elif 占比 is not None and 占比 >= 0.96:
             # 进度条已实测满仓：当前值就是本账号该储罐的真实峰值（切小号/混级储罐立刻生效）
             目标上限 = 当前值
             目标来源 = "实测满仓"
