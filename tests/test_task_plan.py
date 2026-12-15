@@ -696,6 +696,7 @@ class 任务计划测试(unittest.TestCase):
         机器人._执行保持不闲计划 = Mock(return_value=True)
         机器人._执行夜世界星星计划 = Mock(return_value=True)
         机器人._执行主世界星级奖励计划 = Mock(return_value=True)
+        机器人._执行排位赛计划 = Mock(return_value=True)
         机器人._执行主世界面板日常计划 = Mock(return_value=True)
         机器人._执行托管前置内政 = Mock(return_value=True)
         上下文 = SimpleNamespace(
@@ -762,6 +763,7 @@ class 任务计划测试(unittest.TestCase):
             "keep_busy": ("任务流程.日常.保持不闲", "保持不闲任务"),
             "night_star_bonus": ("任务流程.日常.夜世界星星", "夜世界星星任务"),
             "main_star_bonus": ("任务流程.日常.主世界星级奖励", "主世界星级奖励任务"),
+            "ranked_battle": ("任务流程.主世界打鱼", "主世界打鱼任务"),
             "capital_donate": ("任务流程.日常.都城捐金币", "都城捐金币任务"),
             "capital_raid": ("任务流程.日常.都城突袭", "都城突袭任务"),
         }

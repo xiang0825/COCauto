@@ -2894,6 +2894,9 @@ class 自动化机器人:
         elif 任务键 == "main_star_bonus":
             上下文.置脚本状态("按任务计划执行：main_star_bonus")
             结果 = self._执行主世界星级奖励计划(上下文, 检测登录)
+        elif 任务键 == "ranked_battle":
+            上下文.置脚本状态("按任务计划执行：ranked_battle")
+            结果 = self._执行排位赛计划(上下文, 检测登录)
         elif 任务键 == "night_star_bonus":
             上下文.置脚本状态("按任务计划执行：night_star_bonus")
             结果 = self._执行夜世界星星计划(上下文, 检测登录)
@@ -2940,6 +2943,46 @@ class 自动化机器人:
             上下文.置脚本状态(f"{阶段}断线恢复失败，禁止继续点击")
             return False
         return True
+
+    def _执行排位赛计划(self, 上下文, 检测登录) -> bool:
+        """独立排位赛任务：按守门规则执行主世界排位报名与出击，不误打常规战。"""
+        设置 = getattr(self, "设置", None)
+        if 设置 is None and getattr(self, "数据库", None) is not None:
+            try:
+                设置 = self.数据库.获取设置()
+            except Exception:
+                设置 = None
+        if getattr(self, "数据库", None) is not None and 设置 is not None:
+            try:
+                from 任务流程.主世界打鱼 import 排位状态
+                from 任务流程.日常 import 日常公共
+
+                旧 = 日常公共.读取任务记录(self.数据库, 排位状态.任务键) or {}
+                if 旧.get("状态") in {"已打完", "未开放", "可进攻"}:
+                    可打, 原因 = 排位状态.托管有待打排位(self.数据库, 设置)
+                    if not 可打 and 旧.get("状态") in {"已打完", "未开放"}:
+                        上下文.置脚本状态(f"[排位赛] {原因}，本轮跳过")
+                        return True
+                    if not 可打 and ("0 星" in 原因 or "上限" in 原因 or "打完" in 原因):
+                        上下文.置脚本状态(f"[排位赛] {原因}，本轮跳过")
+                        return True
+            except Exception:
+                pass
+
+        if not self._进入并确认主世界(上下文, "排位赛任务"):
+            上下文.页面恢复失败 = True
+            return False
+        if 检测登录 is not None and not self._断线时恢复游戏连接(上下文, 检测登录):
+            上下文.页面恢复失败 = True
+            return False
+
+        上下文._仅排位赛任务 = True
+        上下文._排位本轮跳过 = False
+        try:
+            return bool(主世界打鱼任务(上下文).执行())
+        finally:
+            上下文._仅排位赛任务 = False
+            上下文._排位本轮跳过 = False
 
     def _执行账号托管任务(self, 上下文, 检测登录, 轮次: int) -> bool:
         """24小时账号托管完整任务项：
@@ -3017,7 +3060,7 @@ class 自动化机器人:
 
         # 若用户只勾选了「账号托管」，外层未启用主/夜世界作业，则由托管自动全包接管，绝不空转！
         托管全包顺序 = [
-            键 for 键 in ("event", "main_star_bonus", "main_resource", "night_star_bonus", "night_resource")
+            键 for 键 in ("event", "main_star_bonus", "ranked_battle", "main_resource", "night_star_bonus", "night_resource")
             if 键 not in 外层启用
         ]
         if not 托管全包顺序:

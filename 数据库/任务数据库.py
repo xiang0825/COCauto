@@ -35,6 +35,7 @@ class 任务计划定义:
 任务计划定义列表 = (
     任务计划定义("event", "部落竞赛接任务", "是否部落竞赛接任务", "bool", "部落竞赛期间打开大篷车，按白名单接可由打鱼完成的任务"),
     任务计划定义("main_star_bonus", "主世界每日拿满星级奖励", "是否主世界星级奖励", "bool", "每天先在主世界打到胜利之星奖励领取为止（拿星打法，有每日场次上限）"),
+    任务计划定义("ranked_battle", "排位赛", "是否自动打排位赛", "bool", "主世界排位赛（守门保护）：100% 满兵出击、自动确认二次进攻框、启用空军一字线精细下兵，连输 2 场 0 星自动熔断"),
     任务计划定义("main_resource", "主世界刷资源", "是否刷主世界", "bool", "按资源阈值搜索并进攻"),
     任务计划定义("night_resource", "夜世界刷资源", "是否刷夜世界", "bool", "执行夜世界搜索、下兵和回营流程"),
     任务计划定义("wall", "刷墙", "开启刷墙", "bool", "达到金币或圣水阈值后执行刷墙"),
@@ -65,8 +66,8 @@ class 任务组定义:
 
 
 任务组定义列表 = (
-    任务组定义("main", "主世界", ("event", "main_star_bonus", "main_resource"),
-               "主世界搜敌进攻；可先拿满每日星级奖励、顺带接部落竞赛任务。"),
+    任务组定义("main", "主世界", ("event", "main_star_bonus", "ranked_battle", "main_resource"),
+               "主世界搜敌进攻；可先拿满每日星级奖励、打排位赛、顺带接部落竞赛任务。"),
     任务组定义("night", "夜世界", ("night_star_bonus", "night_resource"),
                "夜世界进攻；可先打满每日星星奖励。"),
     任务组定义("upgrade", "升级与研究", ("wall", "building", "hero", "pet", "research", "keep_busy"),
@@ -83,6 +84,7 @@ class 任务组定义:
     "account_hosting": "24小时全自动托管",
     "event": "部落竞赛接任务",
     "main_star_bonus": "每天先拿满星级奖励",
+    "ranked_battle": "排位赛（守门自动打）",
     "main_resource": "刷资源",
     "night_star_bonus": "每天先打满星星奖励",
     "night_resource": "刷资源",

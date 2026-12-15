@@ -66,16 +66,15 @@ def 解析(文字们) -> dict | None:
     场次, 总场次 = 解析场次(分行)
     if any(词 in 全 for 词 in ("离开始", "距开始", "开始还有")):
         状态 = "未开放"
+    elif "进攻已完成" in 全 or (场次 is not None and 总场次 is not None and 场次 >= 总场次):
+        状态 = "已打完"
     elif "报名" in 全 or "参加锦标赛" in 全:
         状态 = "可报名"
     elif (
         "搜索对手" in 全
         or (any(词 in 全 for 词 in ("进攻", "攻击", "战斗")) and "排位战斗" not in 全)
     ):
-        if 场次 is not None and 总场次 is not None and 场次 >= 总场次:
-            状态 = "已打完"
-        else:
-            状态 = "可进攻"
+        状态 = "可进攻"
     else:
         状态 = "没见过"
     return {

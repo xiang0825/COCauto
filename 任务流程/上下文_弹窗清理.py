@@ -70,6 +70,7 @@ class 弹窗清理Mixin:
                     if 已开箱:
                         self._战后奖励动画处理中 = False
                         self._战后星级奖励检查截止时间 = 0.0
+                        self._战后宝箱已开回主页时间 = time.monotonic()
                         状态 = "已领取胜利之星奖励并敲开宝箱，已回到主世界"
                     else:
                         self._战后奖励动画处理中 = True

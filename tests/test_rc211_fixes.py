@@ -168,7 +168,7 @@ class 建造菜单与升级恢复测试(unittest.TestCase):
         self.assertTrue(机器人._执行账号托管任务(ctx, object(), 1))
         self.assertEqual(
             执行过,
-            ["event", "main_star_bonus", "main_resource", "night_star_bonus", "night_resource"],
+            ["event", "main_star_bonus", "ranked_battle", "main_resource", "night_star_bonus", "night_resource"],
         )
 
     def test_开启账号托管一键全开全部托管与自主学习开关且满仓主动发起学习试打(self):
@@ -1786,6 +1786,73 @@ class Uma风格ADB强化测试(unittest.TestCase):
                 self.assertTrue((主机目录 / "远程上报" / "远程上报总览.log").is_file())
             finally:
                 远程上报.停止主机接收服务()
+
+    def test_rc233_独立排位赛任务项_12场已打完识别与开箱回主页不空等10分钟(self):
+        import time
+        from unittest.mock import Mock
+        import numpy as np
+
+        from 数据库.任务数据库 import 任务计划定义映射, 任务组定义映射
+        from 应用.任务计划 import 主界面参数表
+        from 任务流程.主世界打鱼 import 排位状态
+        from 任务流程.主世界打鱼.等待战斗结束并回营 import 等待战斗结束并回营任务
+
+        # 1) 主界面“主世界”任务组内必须直接有独立可勾选的 ranked_battle（排位赛）任务与参数页
+        self.assertIn("ranked_battle", 任务计划定义映射)
+        self.assertIn("ranked_battle", 任务组定义映射["main"].子任务)
+        self.assertIn("ranked_battle", 主界面参数表)
+
+        # 2) 实机 12/12 打完卡片“排位战 + 进攻已完成！ + 12/12”精准识别为 已打完
+        实机打完 = [
+            ("排位战", (347, 389)),
+            ("进攻已完成！", (346, 430)),
+            ("12/12", (345, 463)),
+            ("剩余时间：", (305, 497)),
+            ("5天20小时", (405, 497)),
+        ]
+        结果 = 排位状态.解析(实机打完)
+        self.assertEqual(结果["状态"], "已打完")
+        self.assertEqual((结果["场次"], 结果["总场次"]), (12, 12))
+        self.assertEqual(排位状态.解析([("排位战", (347, 389)), ("进攻已完成！", (346, 430))])["状态"], "已打完")
+
+        # 3) 战后敲开宝箱耗时超 30 秒回到主页时，等待主界面就绪必须重置计时窗并立刻确认返回 True，不再空等 10 分钟
+        假图 = np.zeros((600, 800, 3), dtype=np.uint8)
+        调用次 = [0]
+        假识别器 = SimpleNamespace(
+            识别=lambda _img, 战斗中=False: (
+                SimpleNamespace(页面="主世界主页", 世界="主世界", 可信度=0.86, 依据=("主世界资源栏0.94", "新版战斗入口0.98"))
+                if 调用次[0] >= 2
+                else SimpleNamespace(页面="战斗星级奖励", 世界="未知", 可信度=0.99, 依据=())
+            )
+        )
+        假ctx = SimpleNamespace(
+            _战后宝箱已开回主页时间=0.0,
+            _获取点击页面识别器=lambda: 假识别器,
+            置脚本状态=Mock(),
+            op=SimpleNamespace(获取屏幕图像cv=lambda *_a, **_k: 假图),
+        )
+
+        def 模拟延时(_ms):
+            调用次[0] += 1
+            if 调用次[0] == 1:
+                # 模拟敲完宝箱回主页的瞬间（更新时间戳）
+                假ctx._战后宝箱已开回主页时间 = time.monotonic()
+
+        假ctx.脚本延时 = 模拟延时
+        回营 = 等待战斗结束并回营任务.__new__(等待战斗结束并回营任务)
+        回营.模板识别 = Mock()
+        # 模拟第 1 次循环结束时墙钟已经超过 35 秒（旧代码此时会直接退出循环返回 False！）
+        时钟 = [1000.0]
+
+        def 假time():
+            if 调用次[0] == 1:
+                时钟[0] = 1036.0
+            return 时钟[0]
+
+        with patch("任务流程.主世界打鱼.等待战斗结束并回营.time.time", side_effect=假time), \
+             patch("任务流程.主世界打鱼.等待战斗结束并回营.检测游戏登录状态任务._检测断线弹窗", return_value=(False, None)), \
+             patch("任务流程.主世界打鱼.等待战斗结束并回营.奖励宝箱.识别宝箱页", return_value=None):
+            self.assertTrue(回营.等待主界面就绪(假ctx))
 
 
 if __name__ == "__main__":
