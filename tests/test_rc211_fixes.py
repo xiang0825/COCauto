@@ -988,6 +988,147 @@ class Uma风格ADB强化测试(unittest.TestCase):
             self.assertIn("铁匠铺", 决策2["摘要"])
             self.assertTrue(托管决策脑.账本文件路径(临时目录, 创建=False).is_file())
 
+    def test_rc224_下兵节奏_选择整行刷墙_视距缓存_账本看板_大本营灰度与建造菜单兜底(self):
+        import threading
+        from pathlib import Path
+        from unittest.mock import MagicMock, Mock, patch
+        import cv2
+        import numpy as np
+
+        from 任务流程.升级城墙 import 城墙升级任务
+        from 任务流程.基础任务框架 import 任务上下文
+        from 任务流程.日常 import 每日领取, 装备升级
+        from 界面.页面_运行 import 格式化托管账本摘要
+        from 模块 import 托管决策脑
+        from 模块.检测 import 大本营识别
+
+        # 1) Opt #1: 前置闪电预算收紧至 12s，且空军英雄殿后不再被 按职责下兵 屏蔽
+        进攻源码 = (Path(__file__).resolve().parents[1] / "任务流程" / "主世界打鱼" / "进攻.py").read_text(encoding="utf-8")
+        self.assertIn("前置闪电最长秒数 = 12.0", 进攻源码)
+        空军行 = next((行 for 行 in 进攻源码.splitlines() if "空军英雄殿后 =" in 行), "")
+        self.assertTrue(空军行)
+        self.assertNotIn("按职责下兵", 空军行)
+        self.assertIn("return (0, 0)", 进攻源码)  # 气球最先探雷
+        self.assertIn('return (4, 0 if "大守护者" in 名 else 1)', 进攻源码)  # 大守护者优先于其他英雄
+
+        # 2) Opt #2: 批量刷墙支持安全“选择整行”并在整行费用超额时自动退回单块
+        假ctx = SimpleNamespace(
+            设置=SimpleNamespace(刷墙使用资源="金币与圣水"),
+            置脚本状态=Mock(),
+            点击=Mock(return_value=True),
+            脚本延时=Mock(),
+            _本批禁用选择整行=False,
+        )
+        任务 = 城墙升级任务.__new__(城墙升级任务)
+        任务.上下文 = 假ctx
+        任务._批内延迟复位视距 = True
+        假行ocr = [([[420, 480], [500, 480], [500, 520], [420, 520]], "250000", 0.99)]
+        任务.执行OCR识别 = Mock(return_value=假行ocr)
+        任务.解析城墙状态 = Mock(return_value={"状态": "可升级", "金币费用": 250_000, "圣水费用": 250_000})
+        行按钮ocr = [([[280, 480], [360, 480], [360, 520], [280, 520]], "选择整行", 0.99)]
+        命中结果 = 任务._尝试选择整行升级(
+            假ctx, 行按钮ocr, {"等级": 6, "金币费用": 25_000, "圣水费用": 25_000}, 20_000_000, 20_000_000
+        )
+        self.assertEqual(命中结果, 假行ocr)
+        self.assertFalse(假ctx._本批禁用选择整行)
+
+        # 资源不足以升整行时应标记本批禁用选择整行并退回单块
+        任务.解析城墙状态 = Mock(return_value={"状态": "资源不足", "金币费用": 50_000_000, "圣水费用": 50_000_000})
+        失败结果 = 任务._尝试选择整行升级(
+            假ctx, 行按钮ocr, {"等级": 6, "金币费用": 25_000, "圣水费用": 25_000}, 20_000_000, 20_000_000
+        )
+        self.assertIsNone(失败结果)
+        self.assertTrue(假ctx._本批禁用选择整行)
+
+        # 3) Opt #3: 运行页托管账本实时看板格式化
+        现在 = 1_800_000_000.0
+        假档案 = {
+            "进行中项目": {
+                "主世界:建筑:箭塔": {
+                    "世界": "主世界", "类别": "建筑", "名称": "箭塔",
+                    "预计完成时间戳": 现在 + 3900,
+                },
+                "夜世界:实验室:飞龙宝宝": {
+                    "世界": "夜世界", "类别": "实验室", "名称": "飞龙宝宝",
+                    "预计完成时间戳": 现在 + 1800,
+                },
+            },
+            "最近决策": {"摘要": "满仓有空工→优先刷墙"},
+        }
+        with patch("time.time", return_value=现在):
+            主文, 提示 = 格式化托管账本摘要(假档案)
+        self.assertIn("飞龙宝宝", 主文)
+        self.assertIn("箭塔", 提示)
+        self.assertIn("优先刷墙", 主文)
+
+        # 4) Opt #4: 45秒最远视距缓存复用（二次同画面 0 次捏合）
+        夹具图 = cv2.imread(
+            str(Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "rc179_zoom" / "home_max_0107_a.jpg")
+        )
+        self.assertIsNotNone(夹具图)
+        日志: list[str] = []
+        缩放ctx = 任务上下文.__new__(任务上下文)
+        缩放ctx.设备 = SimpleNamespace(游戏内拉远视距=Mock(return_value=True))
+        缩放ctx.op = SimpleNamespace(
+            设备=缩放ctx.设备,
+            获取屏幕图像cv=Mock(side_effect=[夹具图.copy(), 夹具图.copy(), 夹具图.copy()]),
+        )
+        缩放ctx.置脚本状态 = lambda s, *a, **k: 日志.append(str(s))
+        缩放ctx.脚本延时 = Mock()
+        缩放ctx.识图引擎 = None
+        self.assertTrue(缩放ctx.游戏内拉远视距(次数=5))
+        self.assertEqual(缩放ctx.设备.游戏内拉远视距.call_count, 1)
+        # 第二次在 45 秒内同画面直接命中缓存，不再发双指手势
+        self.assertTrue(缩放ctx.游戏内拉远视距(次数=5))
+        self.assertEqual(缩放ctx.设备.游戏内拉远视距.call_count, 1)
+        self.assertTrue(any("跳过重复缩放" in m for m in 日志))
+
+        # 5) Opt #5: 大本营灰度唯一峰兜底（把高本截图去色偏暗仍能识别，云层仍为 None）
+        测试图 = cv2.imread(
+            str(Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "air_defense" / "134128.jpg")
+        )
+        偏色图 = 测试图.copy()
+        偏色图[:, :, 0] = np.clip(偏色图[:, :, 0].astype(np.int32) * 0.65 + 45, 0, 255).astype(np.uint8)
+        偏色图[:, :, 2] = np.clip(偏色图[:, :, 2].astype(np.int32) * 0.55, 0, 255).astype(np.uint8)
+        大本目录 = Path(__file__).resolve().parents[1] / "img" / "大本营"
+        命中 = 大本营识别.查找大本营(偏色图, 大本目录)
+        self.assertIsNotNone(命中)
+        self.assertLessEqual(abs(命中[0] - 420), 6)
+        self.assertLessEqual(abs(命中[1] - 293), 6)
+
+        # 6) Opt #6: 宝库与铁匠铺建造菜单跨本兜底安全定位
+        彩图 = np.random.default_rng(7).integers(30, 220, (600, 800, 3), dtype=np.uint8)
+        假助手 = MagicMock()
+        假助手._公共_打开建造菜单并切换标签.return_value = (
+            True,
+            [([[610, 200], [720, 200], [720, 224], [610, 224]], "部落城堡")],
+        )
+        假助手._公共_文本包含危险词.return_value = None
+        假助手._公共_点击建造菜单安全点.return_value = True
+        假宝库ctx = SimpleNamespace(点击=Mock(return_value=True))
+        with patch("任务流程.日常.每日领取._截图", return_value=彩图), \
+             patch("任务流程.日常.每日领取._是主世界主页", return_value=True), \
+             patch("任务流程.日常.每日领取._选中栏", return_value=[("部落城堡", (400, 400))]), \
+             patch("任务流程.建造菜单公共.建造菜单助手", return_value=假助手):
+            选中结果 = 每日领取._通过建造菜单定位部落城堡(假宝库ctx)
+        self.assertIsNotNone(选中结果)
+        假助手._公共_点击建造菜单安全点.assert_called_once()
+
+        假装备助手 = MagicMock()
+        假装备助手._公共_打开建造菜单并切换标签.return_value = (
+            True,
+            [([[610, 210], [720, 210], [720, 234], [610, 234]], "永恒书卷")],
+        )
+        假装备助手._公共_文本包含危险词.return_value = None
+        假装备助手._公共_点击建造菜单安全点.return_value = True
+        假装备ctx = SimpleNamespace(点击=Mock(return_value=True))
+        with patch("任务流程.日常.装备升级._截图", return_value=彩图), \
+             patch("任务流程.日常.装备升级._读文字", return_value=[("铁匠铺", (400, 60)), ("永恒书卷", (300, 220))]), \
+             patch("任务流程.建造菜单公共.建造菜单助手", return_value=假装备助手):
+            ok = 装备升级._通过建造菜单进入铁匠铺(假装备ctx, [{"名称": "永恒书卷", "等级": 10}])
+        self.assertTrue(ok)
+        假装备助手._公共_点击建造菜单安全点.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

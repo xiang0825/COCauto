@@ -149,6 +149,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
     def _批量刷墙(self, 上下文, 目标上限) -> bool:
             已升级块数 = 0
             上下文._本次顺手刷墙成功块数 = 0
+            上下文._本批禁用选择整行 = False
             for _ in range(500):
                 if 上下文.停止事件.is_set():
                     break
@@ -1892,6 +1893,69 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                 return True, (cx, cy), f"费用旁图标复核({图标占比:.2f})"
         return False, (0, 0), f"未检出{资源类型}按钮色块/图标({色块占比:.3f})"
 
+    def _尝试选择整行升级(
+        self,
+        上下文,
+        ocr结果,
+        墙体状态: dict,
+        当前金币: int,
+        当前圣水: int,
+    ) -> list | None:
+        """批量刷墙且余粮充裕（>= 单块费用×10）时，安全点击「选择整行」一次升一整排城墙。
+
+        任何校验不通过均返回 None（不强点、不碰宝石/城墙戒指），由调用方退回单块升级。
+        """
+        if not getattr(self, "_批内延迟复位视距", False):
+            return None
+        if getattr(上下文, "_本批禁用选择整行", False):
+            return None
+        费用们 = [f for f in (墙体状态.get("金币费用"), 墙体状态.get("圣水费用")) if f and int(f) > 0]
+        if not 费用们:
+            return None
+        单块费用 = min(int(f) for f in 费用们)
+        if max(int(当前金币 or 0), int(当前圣水 or 0)) < 单块费用 * 10:
+            return None
+
+        整行点 = None
+        for 识别项 in ocr结果 or []:
+            if len(识别项) < 2:
+                continue
+            文 = self._规范OCR文本(识别项[1])
+            if not any(词 in 文 for 词 in ("选择整行", "選擇整行", "selectrow")):
+                continue
+            try:
+                x1, y1, x2, y2 = self.解析OCR坐标(识别项[0])
+            except Exception:
+                continue
+            cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+            if 240 <= cx <= 420 and 465 <= cy <= 535:
+                整行点 = (cx, cy)
+                break
+        if 整行点 is None:
+            return None
+
+        点击 = getattr(上下文, "点击", None)
+        if not callable(点击):
+            return None
+        if 点击(整行点[0], 整行点[1], 延时=650, 是否精确点击=True) is False:
+            return None
+        行ocr = self.执行OCR识别(上下文)
+        if not 行ocr:
+            上下文._本批禁用选择整行 = True
+            return None
+        行状态 = self.解析城墙状态(行ocr, 当前金币, 当前圣水)
+        if 行状态.get("状态") != "可升级":
+            # 整行总价超过当前余额：本批停用整行选择，后续安全退回单块升级
+            上下文._本批禁用选择整行 = True
+            上下文.置脚本状态(
+                f"批量刷墙：整行总费用超出当前余额（{行状态.get('金币费用')}/{行状态.get('圣水费用')}），改回逐块升级"
+            )
+            return None
+        上下文.置脚本状态(
+            f"批量刷墙提速：已选中整行城墙（费用 金币={行状态.get('金币费用')} 圣水={行状态.get('圣水费用')}），直接整行升级！"
+        )
+        return 行ocr
+
     def _升级已选中城墙(self, 上下文, 当前金币, 当前圣水):
         """对已经选中的墙段做确认和升级。返回 None 表示画面不是城墙面板。"""
         标记过渡 = getattr(上下文, "标记过渡画面保护", None)
@@ -1920,7 +1984,15 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         if 墙体状态["状态"] != "可升级":
             self._安全关闭已确认面板(上下文)
             return False
-        if self.执行升级(上下文, 0, 0, 0, 0, 已选中=True, OCR结果=ocr结果):
+        最终ocr = ocr结果
+        行ocr = self._尝试选择整行升级(上下文, ocr结果, 墙体状态, 当前金币, 当前圣水)
+        if 行ocr is not None:
+            最终ocr = 行ocr
+        elif getattr(上下文, "_本批禁用选择整行", False):
+            # 刚点过“选择整行”但整行费用偏高，先取消选中由下一轮从建造菜单单块升级
+            self._安全关闭已确认面板(上下文)
+            return False
+        if self.执行升级(上下文, 0, 0, 0, 0, 已选中=True, OCR结果=最终ocr):
             self.记录城墙升级提交(上下文, 0, 0, 墙体状态.get("等级"))
             return True
         return False

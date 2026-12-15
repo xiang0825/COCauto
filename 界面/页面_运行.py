@@ -68,6 +68,56 @@ def 格式化过夜早报摘要(早报数据: dict | None) -> str:
         return "过夜早报：暂无记录"
 
 
+def 格式化托管账本摘要(档案: dict | None = None) -> tuple[str, str]:
+    """返回 (单行托管账本摘要, 多行悬浮详情) 供运行页实时展示。"""
+    try:
+        from 模块 import 托管决策脑
+
+        数据 = 档案 if isinstance(档案, dict) else 托管决策脑.读取档案()
+        到期 = 托管决策脑.扫描到期项目(数据)
+        决策 = 数据.get("最近决策") if isinstance(数据.get("最近决策"), dict) else {}
+        事项表 = 数据.get("事项账本") if isinstance(数据.get("事项账本"), dict) else {}
+        if not 决策 and not 事项表 and not 到期["进行中"] and not 到期["已到期"]:
+            return "托管账本：待启动（开启 24h 托管后自动记录进度与升级倒计时）", ""
+
+        段: list[str] = []
+        if 到期["已到期"]:
+            段.append(f"已到期 {len(到期['已到期'])} 项（待验收）")
+        elif 到期["进行中"]:
+            段.append(f"升级/研究中 {len(到期['进行中'])} 项｜最早：{到期['最早完工摘要']}")
+        最近摘要 = str(决策.get("摘要") or "").strip()
+        if 最近摘要:
+            段.append(最近摘要[:85] + ("…" if len(最近摘要) > 85 else ""))
+        elif 事项表:
+            段.append(f"已记 {len(事项表)} 项执行记录")
+        单行 = "托管账本：" + ("｜".join(段) if 段 else "运行中")
+
+        详情行: list[str] = []
+        if 决策.get("时刻"):
+            详情行.append(f"最近决策（{决策['时刻']}）：{决策.get('摘要', '')}")
+        if 到期["已到期"]:
+            详情行.append("【已到期验收】" + "、".join(f"{x['世界']}{x['名称']}({x['状态说明']})" for x in 到期["已到期"]))
+        if 到期["进行中"]:
+            详情行.append("【进行中倒计时】")
+            for x in 到期["进行中"][:8]:
+                详情行.append(f"  · {x['世界']}{x['名称']}：{x['状态说明']}（预计 {x['预计完成时刻']}）")
+        if 事项表:
+            最近项 = sorted(
+                (v for v in 事项表.values() if isinstance(v, dict) and v.get("上次执行时间戳")),
+                key=lambda v: float(v.get("上次执行时间戳", 0)),
+                reverse=True,
+            )[:8]
+            if 最近项:
+                详情行.append("【最近执行记录】")
+                for v in 最近项:
+                    详情行.append(
+                        f"  · {v.get('名称', v.get('任务键', ''))}：{v.get('上次执行时刻', '')[-8:]} [{v.get('上次结果', '')}] {v.get('上次摘要', '')[:40]}"
+                    )
+        return 单行, "\n".join(详情行)
+    except Exception:
+        return "托管账本：暂无记录", ""
+
+
 class 运行页(页面基类):
     标题 = "一键运行"
     说明 = "勾选任务并排好顺序，点击“开始”。只运行你勾选的任务。"
@@ -108,8 +158,12 @@ class 运行页(页面基类):
         self.看板按钮.setObjectName("分段")
         self.看板按钮.setCheckable(True)
         self.看板按钮.setToolTip("显示/隐藏夜世界刷墙、过夜看板和早报")
+        self.账本按钮 = QPushButton("账本")
+        self.账本按钮.setObjectName("分段")
+        self.账本按钮.setToolTip("打开 24 小时托管账本与巡检截图目录")
+        self.账本按钮.clicked.connect(self.打开托管巡检目录)
         日志卡.布局.addLayout(横排(
-            标签("日志", "卡片标题"), None, *self.模式按钮.values(), self.看板按钮, 悬浮, 间距=4,
+            标签("日志", "卡片标题"), None, *self.模式按钮.values(), self.看板按钮, self.账本按钮, 悬浮, 间距=4,
         ))
         self.视图 = 日志视图(上下文.配色)
         self.视图.自动跟随 = True
@@ -146,6 +200,10 @@ class 运行页(页面基类):
         看板布局.addWidget(self.合盖提示标签)
         self.看板区.setVisible(False)
         self.看板按钮.toggled.connect(self.看板区.setVisible)
+        self.托管账本标签 = 标签("托管账本：待启动", "次要")
+        self.托管账本标签.setWordWrap(True)
+        self.托管账本标签.setVisible(False)
+        日志卡.布局.addWidget(self.托管账本标签)
         日志卡.布局.addWidget(self.看板区)
         日志卡.布局.addWidget(self.视图, 1)
         self.分栏.addWidget(日志卡)
@@ -190,6 +248,24 @@ class 运行页(页面基类):
                 self.过夜早报标签.setToolTip(str(早报信息.get("文本")))
             else:
                 self.过夜早报标签.setToolTip("")
+            托管开启 = bool(getattr(设置, "是否开启账号托管", False))
+            self.托管账本标签.setVisible(托管开启)
+            if 托管开启:
+                账本文, 账本提示 = 格式化托管账本摘要()
+                self.托管账本标签.setText(账本文)
+                self.托管账本标签.setToolTip(账本提示)
+        except Exception:
+            pass
+
+    def 打开托管巡检目录(self):
+        """在系统文件管理器中打开 24 小时托管账本与巡检截图目录。"""
+        try:
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+            from 模块 import 托管巡检日志
+
+            目录 = 托管巡检日志.巡检目录(创建=True)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(目录)))
         except Exception:
             pass
 

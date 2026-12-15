@@ -322,6 +322,65 @@ def _选中栏(上下文, 名称: str):
     return 文字们 if any(名称 in 文 and 380 <= 点[1] <= 425 for 文, 点 in 文字们) else None
 
 
+def _通过建造菜单定位部落城堡(上下文):
+    """模板未匹配时（如跨本数外观不同），通过右侧建造菜单“建筑和英雄”列表安全定位部落城堡。"""
+    if not callable(getattr(上下文, "点击", None)):
+        return None
+    图像 = _截图(上下文)
+    if 图像 is None or not hasattr(图像, "shape") or float(图像.std()) < 12.0:
+        return None
+    try:
+        if not _是主世界主页(上下文, 图像):
+            return None
+    except Exception:
+        return None
+
+    from 任务流程.建造菜单公共 import 建造菜单助手
+
+    助手 = 建造菜单助手(上下文)
+    已打开, 结果 = 助手._公共_打开建造菜单并切换标签(上下文, "建筑和英雄", 夜世界=False)
+    if not 已打开:
+        return None
+    try:
+        for 翻页 in range(3):
+            if 翻页 > 0:
+                if not 助手._公共_快速滑动建造菜单(上下文, (692, 500), (692, 160), 时长毫秒=420):
+                    break
+                结果 = 助手._公共_识别建造菜单(上下文)
+                if 助手._公共_包含危险词(结果):
+                    return None
+            for 项 in 结果 or []:
+                if not isinstance(项, (list, tuple)) or len(项) < 2:
+                    continue
+                文本 = str(项[1] or "").replace(" ", "")
+                低 = 文本.lower()
+                if not any(词 in 文本 for 词 in ("部落城堡", "部落城")) and "clancastle" not in 低:
+                    continue
+                if 助手._公共_文本包含危险词(文本):
+                    continue
+                try:
+                    框 = 项[0]
+                    cx = round((min(p[0] for p in 框) + max(p[0] for p in 框)) / 2)
+                    cy = round((min(p[1] for p in 框) + max(p[1] for p in 框)) / 2)
+                except (TypeError, ValueError, IndexError):
+                    continue
+                if not (590 <= cx <= 785 and 70 <= cy <= 530):
+                    continue
+                if 助手._公共_点击建造菜单安全点(上下文, cx, cy, 延时=900):
+                    文字们 = _选中栏(上下文, "部落城堡")
+                    if 文字们 is not None:
+                        return 文字们
+                    助手._公共_关闭建造菜单(上下文, ESC说明="收起建造菜单复核部落城堡")
+                    return _选中栏(上下文, "部落城堡")
+        return None
+    finally:
+        try:
+            if _选中栏(上下文, "部落城堡") is None:
+                助手._公共_关闭建造菜单(上下文, ESC说明="关闭建造菜单(部落城堡定位收尾)")
+        except Exception:
+            pass
+
+
 def _打开部落城堡(上下文):
     文字们 = _选中栏(上下文, "部落城堡")
     for _ in range(2):
@@ -329,6 +388,8 @@ def _打开部落城堡(上下文):
         if 文字们 is not None or not _打开(上下文, "部落城堡"):
             break
         文字们 = _选中栏(上下文, "部落城堡")
+    if 文字们 is None:
+        文字们 = _通过建造菜单定位部落城堡(上下文)
     return 文字们
 
 

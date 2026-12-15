@@ -1257,6 +1257,39 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         except Exception:
             return False
 
+    最远视距缓存有效秒 = 45.0
+
+    def 失效最远视距缓存(self) -> None:
+        """清除已确认最远视距的短时缓存（切换世界、进战斗或选墙拉近后调用）。"""
+        self._最近最远视距确认时间 = 0.0
+        self._最近最远视距帧 = None
+        self._最近最远视距设备 = None
+
+    def _记录已确认最远视距(self, 设备, 确认帧) -> None:
+        if 确认帧 is None or not isinstance(确认帧, np.ndarray):
+            return
+        self._最近最远视距确认时间 = time.monotonic()
+        self._最近最远视距帧 = 确认帧.copy()
+        self._最近最远视距设备 = 设备
+
+    def _可复用已确认最远视距(self, 设备, 当前帧) -> tuple[bool, float]:
+        if 当前帧 is None or not isinstance(当前帧, np.ndarray):
+            return False, 0.0
+        if getattr(self, "_最近最远视距设备", None) is not 设备:
+            return False, 0.0
+        确认时间 = float(getattr(self, "_最近最远视距确认时间", 0.0) or 0.0)
+        有效秒 = float(getattr(self, "最远视距缓存有效秒", 45.0) or 45.0)
+        if 确认时间 <= 0.0 or (time.monotonic() - 确认时间) > 有效秒:
+            return False, 0.0
+        上次帧 = getattr(self, "_最近最远视距帧", None)
+        if 上次帧 is None or not isinstance(上次帧, np.ndarray):
+            return False, 0.0
+        try:
+            无变化, 相关 = self.评估拉远前后画面无变化(上次帧, 当前帧)
+        except Exception:
+            return False, 0.0
+        return bool(无变化 and 相关 >= 0.92), float(相关)
+
     def 游戏内拉远视距(
         self,
         次数: int = 5,
@@ -1291,8 +1324,16 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             第几次 += 1
             缩放前 = 取新帧()
             if 缩放前 is not None and self._当前帧已达最远视距(缩放前):
+                self._记录已确认最远视距(设备, 缩放前)
                 self.置脚本状态("游戏内真实双指拉远视距已确认生效（当前已达最远视距）")
                 return True
+            if 第几次 == 1 and 缩放前 is not None:
+                可复用, 缓存相关 = self._可复用已确认最远视距(设备, 缩放前)
+                if 可复用:
+                    self.置脚本状态(
+                        f"游戏内拉远视距：45秒内已确认最远视距且画面未变(相关={缓存相关:.2f})，跳过重复缩放"
+                    )
+                    return True
             本轮次数 = max(1, min(3, int(次数)))
             执行结果 = bool(操作(次数=本轮次数))
             if not 执行结果:
@@ -1309,10 +1350,12 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                 最后原因 = "缩放后截帧失败"
                 continue
             if self._当前帧已达最远视距(缩放后):
+                self._记录已确认最远视距(设备, 缩放后)
                 self.置脚本状态("游戏内真实双指拉远视距已确认生效（已达最远视距）")
                 return True
             已生效, 详情 = self.评估拉远视距视觉效果(缩放前, 缩放后)
             if 已生效:
+                self._记录已确认最远视距(设备, 缩放后)
                 self.置脚本状态(f"游戏内真实双指拉远视距已确认生效（{详情}）")
                 return True
             # rc186：若缩放前尚未见最远视距外围地形、单轮双指拉远后新帧已清晰露出
@@ -1324,6 +1367,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             后已达最远, 后地形详情 = self.评估最远视距外围地形(缩放后)
             满屏外围 = self.外围地形过多(后地形详情)
             if (not 前已达最远) and 后已达最远 and not 满屏外围:
+                self._记录已确认最远视距(设备, 缩放后)
                 self.置脚本状态(
                     f"游戏内真实双指拉远视距已确认生效（由近景拉至最远视距：{后地形详情}）"
                 )
@@ -1333,6 +1377,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             无变化, 相关 = self.评估拉远前后画面无变化(缩放前, 缩放后)
             if 无变化:
                 if 后已达最远:
+                    self._记录已确认最远视距(设备, 缩放后)
                     self.置脚本状态(
                         f"游戏内拉远视距：画面已在最远视距（拉远后无进一步变化，相关={相关:.2f}；{后地形详情}）"
                     )
@@ -1341,6 +1386,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                     # rc182 实机：刷墙选中城墙会把镜头平移到地图角落；最远视距下再捏合画面
                     # 不变，但右侧是基地、左右地形判据永不成立 → 启动/切换世界被永久拒绝。
                     # “捏合后画面不变 + 上/左大片外围地形”同样只可能是最远视距。
+                    self._记录已确认最远视距(设备, 缩放后)
                     self.置脚本状态(
                         f"游戏内拉远视距：画面已在最远视距且镜头位于地图角落（拉远后无进一步变化，相关={相关:.2f}；{后地形详情}）"
                     )
