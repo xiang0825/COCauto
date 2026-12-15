@@ -2834,6 +2834,17 @@ class 自动化机器人:
         )
         return bool(结果), 资源已打满
 
+    @staticmethod
+    def _取资源历史峰值(当前状态) -> dict:
+        """从运行时完整状态安全提取家乡资源历史峰值字典。"""
+        if 当前状态 is None:
+            return {}
+        数据 = getattr(当前状态, "状态数据", None)
+        if not isinstance(数据, dict):
+            return {}
+        峰值 = 数据.get("家乡资源历史峰值")
+        return dict(峰值) if isinstance(峰值, dict) else {}
+
     def _日常任务前确认主世界(self, 上下文, 检测登录, 阶段: str) -> bool:
         if not self._进入并确认主世界(上下文, 阶段):
             上下文.页面恢复失败 = True
@@ -2879,7 +2890,7 @@ class 自动化机器人:
 
             当前状态 = self.数据库.获取最新完整状态() if getattr(self, "数据库", None) is not None else None
             家乡资源 = self._取已确认家乡资源(当前状态) if 当前状态 is not None else None
-            历史峰值 = self._取资源历史峰值(当前状态) if 当前状态 is not None else None
+            历史峰值 = self._取资源历史峰值(当前状态) if 当前状态 is not None else {}
             if isinstance(家乡资源, dict):
                 达标, _ = 金水是否达到刷墙阈值(家乡资源, 阈值比例=90, 历史峰值=历史峰值)
                 if 达标:

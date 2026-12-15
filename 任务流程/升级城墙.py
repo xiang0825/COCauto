@@ -532,8 +532,8 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             & (hsv图像[:, :, 1] >= 70) & (hsv图像[:, :, 2] >= 70)
         )
         最佳 = None
-        for y in range(100, 341, 10):
-            for x in range(150, 621, 10):
+        for y in range(100, 381, 10):
+            for x in range(150, 671, 10):
                 绿块 = 绿色[y - 18:y + 18, x - 18:x + 18]
                 if 绿块.mean() < 0.98:
                     continue
@@ -967,7 +967,8 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         return str(文本 or "").replace(" ", "").replace("级", "級").lower()
 
     def 解析城墙等级(self, ocr结果) -> int | None:
-        """从选中墙体的标题提取等级，例如“城墙（16级-）”。"""
+        """从选中墙体的标题提取等级，例如“城墙（16级-）”或被 OCR 拆成相邻两框的“城墙”+“6级”。"""
+        # 1) 优先同框匹配（城墙（6级）、城墙6级、Wall Lv.6 等）
         for 识别项 in ocr结果 or []:
             if len(识别项) < 2 or not self.文本是否城墙(识别项[1]):
                 continue
@@ -983,6 +984,61 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                     return int(匹配.group(1))
                 except (TypeError, ValueError):
                     pass
+
+        # 2) 兼容实机 RapidOCR 把“城墙（6级）”拆成相邻两个框（例如 “城墙” 在左、“6级” 在右或正下方）
+        def _取框(原始框):
+            if not isinstance(原始框, (list, tuple)) or len(原始框) < 4:
+                return None
+            try:
+                xs = [float(p[0]) for p in 原始框]
+                ys = [float(p[1]) for p in 原始框]
+                return min(xs), min(ys), max(xs), max(ys)
+            except (TypeError, ValueError, IndexError):
+                return None
+
+        城墙框们: list[tuple[float, float, float, float]] = []
+        等级框们: list[tuple[int, float, float, float, float]] = []
+        for 识别项 in ocr结果 or []:
+            if len(识别项) < 2:
+                continue
+            框 = _取框(识别项[0])
+            if 框 is None:
+                continue
+            原文本 = 识别项[1]
+            规范 = self._规范OCR文本(原文本)
+            if self.文本是否城墙(原文本):
+                城墙框们.append(框)
+            纯级 = re.fullmatch(
+                r"[（(]?\s*(\d{1,2})\s*(?:級|lvl|level)[）)]?[-—]?",
+                规范,
+                re.IGNORECASE,
+            )
+            if 纯级:
+                try:
+                    级 = int(纯级.group(1))
+                    if 1 <= 级 <= 25:
+                        等级框们.append((级, *框))
+                except (TypeError, ValueError):
+                    pass
+
+        if 城墙框们 and 等级框们:
+            # 优先底部选中标题条（y>=340），其次地图悬浮标签
+            候选匹配: list[tuple[int, float, int]] = []
+            for wx1, wy1, wx2, wy2 in 城墙框们:
+                wcx, wcy = (wx1 + wx2) / 2.0, (wy1 + wy2) / 2.0
+                标题优先 = 0 if wcy >= 340 else 1
+                for 级, lx1, ly1, lx2, ly2 in 等级框们:
+                    lcx, lcy = (lx1 + lx2) / 2.0, (ly1 + ly2) / 2.0
+                    # 同行紧邻右侧：如 '城墙' (354..391, 389..412) + '6级' (401..434, 388..411)
+                    if abs(lcy - wcy) <= 22 and -12 <= (lx1 - wx2) <= 95:
+                        候选匹配.append((标题优先, abs(lx1 - wx2) + abs(lcy - wcy), 级))
+                    # 悬浮标签正下方：'城墙' 在上、'6级' 在下
+                    elif abs(lcx - wcx) <= 45 and -8 <= (ly1 - wy2) <= 36:
+                        候选匹配.append((标题优先 + 1, abs(ly1 - wy2) + abs(lcx - wcx), 级))
+            if 候选匹配:
+                候选匹配.sort(key=lambda t: (t[0], t[1]))
+                return 候选匹配[0][2]
+
         return None
 
     def 解析城墙状态(self, ocr结果, 当前金币=None, 当前圣水=None) -> dict:
