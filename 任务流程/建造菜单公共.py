@@ -757,7 +757,14 @@ class 建造菜单公共Mixin:
                 缩放x, 缩放y = 800.0 / 原宽, 600.0 / 原高
 
         try:
-            结果, _ = self.ocr引擎(识别图像)
+            引擎 = getattr(self, "ocr引擎", None)
+            if not callable(引擎):
+                获取ocr = getattr(上下文, "获取OCR引擎", None)
+                引擎 = 获取ocr() if callable(获取ocr) else None
+            if not callable(引擎):
+                raise AttributeError("未找到可用的 OCR 引擎")
+            返回 = 引擎(识别图像)
+            结果 = 返回[0] if isinstance(返回, tuple) else 返回
         except Exception as 异常:
             上下文.置脚本状态(f"{失败日志前缀}：{异常}")
             return []
@@ -924,6 +931,15 @@ class 建造菜单公共Mixin:
             self._公共_关闭建造菜单(上下文)
             return False, []
         if not self._建造菜单任意标签已打开(结果):
+            # 防止 OCR 失败/读花时建造菜单实际已经展开却直接返回导致抽屉悬空
+            try:
+                获取识别器 = getattr(上下文, "_获取点击页面识别器", None)
+                识别器 = 获取识别器() if callable(获取识别器) else None
+                最新图 = self._公共_取最新画面兼容(上下文)
+                if 识别器 is not None and 最新图 is not None and 识别器.定位建造菜单关闭按钮(最新图) is not None:
+                    self._公共_关闭建造菜单(上下文, ESC说明="关闭未识别标签的建造菜单")
+            except Exception:
+                pass
             return False, []
         if self._公共_包含危险词(结果):
             self._公共_关闭建造菜单(上下文)
@@ -1078,6 +1094,22 @@ class 建造菜单公共Mixin:
                 置状态(f"{ESC说明}：识别建造菜单异常，未关闭（{type(异常).__name__}: {异常}）")
             return
         if not self._建造菜单任意标签已打开(结果):
+            # OCR 为空或读花时，再做一次视觉红 X 复核：若抽屉实际仍展开，直接点右上红 X 关闭
+            try:
+                获取识别器 = getattr(上下文, "_获取点击页面识别器", None)
+                识别器 = 获取识别器() if callable(获取识别器) else None
+                最新图 = self._公共_取最新画面兼容(上下文)
+                关闭框 = (
+                    识别器.定位建造菜单关闭按钮(最新图)
+                    if 识别器 is not None and 最新图 is not None
+                    else None
+                )
+                if 关闭框 is not None:
+                    cx = round((关闭框[0] + 关闭框[2]) / 2.0)
+                    cy = round((关闭框[1] + 关闭框[3]) / 2.0)
+                    上下文.点击(cx, cy, 延时=关闭延时, 是否精确点击=True)
+            except Exception:
+                pass
             return
         定位关闭点 = getattr(self, "_定位建造菜单关闭点", None)
         if callable(定位关闭点):
@@ -1250,5 +1282,19 @@ class 建造菜单助手(建造菜单公共Mixin):
         宿主 = self._宿主任务
         if 宿主 is None:
             raise AttributeError("建造菜单助手没有宿主任务，无法 OCR")
-        return 宿主.ocr引擎
+        引擎 = getattr(宿主, "ocr引擎", None)
+        if callable(引擎):
+            return 引擎
+        获取ocr = getattr(宿主, "获取OCR引擎", None)
+        if callable(获取ocr):
+            return 获取ocr()
+        上下文 = getattr(宿主, "上下文", None)
+        if 上下文 is not None:
+            引擎 = getattr(上下文, "ocr引擎", None)
+            if callable(引擎):
+                return 引擎
+            获取ocr = getattr(上下文, "获取OCR引擎", None)
+            if callable(获取ocr):
+                return 获取ocr()
+        raise AttributeError(f"{type(宿主).__name__} 没有可用的 ocr引擎 / 获取OCR引擎()")
 

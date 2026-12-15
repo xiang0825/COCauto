@@ -1287,6 +1287,76 @@ class Uma风格ADB强化测试(unittest.TestCase):
                 self.assertTrue(实例._执行托管前置内政(ctx, object(), 2))
                 mock_clear.assert_not_called()
 
+    def test_rc227_建造菜单助手兼容真实任务上下文OCR且绝不残留打开抽屉(self):
+        from pathlib import Path
+        import cv2
+        import numpy as np
+
+        from 任务流程.基础任务框架 import 任务上下文
+        from 任务流程.建造菜单公共 import 建造菜单助手
+        from 任务流程.日常 import 每日领取
+        from 模块.检测.OCR识别器 import 安全OCR引擎
+        from 模块.检测.模板匹配器 import 模板匹配引擎
+        from 模块.检测.页面识别器 import 页面识别器
+
+        # 构造真实 任务上下文 实例（不含 .ocr引擎 属性，仅通过 获取OCR引擎() 提供）
+        假ocr = lambda _img: ([
+            ([[620, 12], [750, 12], [750, 34], [620, 34]], "建筑和英雄", 0.96),
+            ([[775, 8], [795, 8], [795, 30], [775, 30]], "X", 0.99),
+            ([[615, 190], [720, 190], [720, 214], [615, 214]], "建议升级", 0.95),
+            ([[615, 230], [720, 230], [720, 254], [615, 254]], "箭塔", 0.94),
+        ], None)
+        真实ctx = 任务上下文.__new__(任务上下文)
+        self.assertFalse(hasattr(真实ctx, "ocr引擎"))
+        真实ctx.获取OCR引擎 = lambda: 假ocr
+        真实ctx.置脚本状态 = lambda *_a, **_k: None
+        真实ctx.脚本延时 = lambda *_a, **_k: None
+        真实ctx.op = SimpleNamespace(获取屏幕图像cv=lambda *_a, **_k: np.full((600, 800, 3), 80, dtype=np.uint8))
+
+        # 1) 真实 建造菜单助手(真实ctx) 必须通过 获取OCR引擎() 正常识别，绝不抛 AttributeError
+        助手 = 建造菜单助手(真实ctx)
+        self.assertIs(助手.ocr引擎, 假ocr)
+        识别结果 = 助手._公共_识别建造菜单(真实ctx)
+        self.assertTrue(助手._建造菜单任意标签已打开(识别结果))
+
+        # 2) 若本机有实机建造菜单截图，验证真实 OCR + 真实页面识别器 + 关到主页 1 下点红 X 关回主页
+        实机菜单 = Path.home() / "Library/Application Support/COCauto/托管巡检/截图/20261215_112647_R001_treasury_未命中或失败.png"
+        实机主页 = Path.home() / "Library/Application Support/COCauto/托管巡检/截图/20261215_105557_R001_cycle_audit_存在未运行项.png"
+        if 实机菜单.exists() and 实机主页.exists():
+            菜单图 = cv2.resize(cv2.imread(str(实机菜单)), (800, 600), interpolation=cv2.INTER_AREA)
+            主页图 = cv2.resize(cv2.imread(str(实机主页)), (800, 600), interpolation=cv2.INTER_AREA)
+            ocr = 安全OCR引擎()
+            识别器 = 页面识别器(模板匹配引擎(图片库路径=str(Path(__file__).resolve().parents[1] / "img")))
+            状态 = {"图": 菜单图}
+            点击列表 = []
+
+            def 假点击(x, y, **_k):
+                点击列表.append((x, y))
+                if x >= 760 and y <= 45:
+                    状态["图"] = 主页图
+                return True
+
+            实测ctx = 任务上下文.__new__(任务上下文)
+            实测ctx.获取OCR引擎 = lambda: ocr
+            实测ctx._获取点击页面识别器 = lambda: 识别器
+            实测ctx.点击 = 假点击
+            实测ctx.点击已确认安全按钮 = lambda x, y, 延时=100: 假点击(x, y, 延时=延时)
+            实测ctx.脚本延时 = lambda *_a, **_k: None
+            实测ctx.置脚本状态 = lambda *_a, **_k: None
+            实测ctx.op = SimpleNamespace(获取屏幕图像cv=lambda *_a, **_k: 状态["图"])
+
+            实测助手 = 建造菜单助手(实测ctx)
+            ocr结果 = 实测助手._公共_识别建造菜单(实测ctx)
+            self.assertTrue(实测助手._建造菜单任意标签已打开(ocr结果))
+            实测助手._公共_关闭建造菜单(实测ctx)
+            self.assertEqual(识别器.识别(状态["图"], 战斗中=False).页面, "主世界主页")
+
+            状态["图"] = 菜单图
+            点击列表.clear()
+            self.assertTrue(每日领取.关到主页(实测ctx, 最多=3))
+            self.assertEqual(len(点击列表), 1)
+            self.assertTrue(点击列表[0][0] >= 760 and 点击列表[0][1] <= 45)
+
 
 if __name__ == "__main__":
     unittest.main()
