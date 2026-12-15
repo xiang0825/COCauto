@@ -66,6 +66,83 @@ class 打开进攻页面任务(基础任务):
         )
 
 
+    @staticmethod
+    def _关闭军队配置页回主页(上下文) -> bool:
+        """军队未满跳过进攻时安全关闭「我的军队」/战斗模式页回到主世界主页，避免阻塞后续任务。"""
+        识别 = getattr(上下文, "识别点击画面", None)
+        if not callable(识别):
+            return False
+        for _ in range(5):
+            try:
+                try:
+                    页面结果 = 识别(强制=True)
+                except TypeError:
+                    页面结果 = 识别()
+                页面名 = str(getattr(页面结果, "页面", "") or "")
+            except Exception:
+                return False
+            if 页面名 == "主世界主页":
+                return True
+            if 页面名 == "军队配置页":
+                关闭点 = (772, 55)
+                try:
+                    op = getattr(上下文, "op", None)
+                    取图 = getattr(op, "获取屏幕图像cv", None)
+                    图 = 取图(0, 0, 800, 600, 强制刷新=True) if callable(取图) else None
+                    if 图 is not None:
+                        from 任务流程.日常 import 每日领取
+                        import cv2 as _cv2
+
+                        缩图 = _cv2.resize(图, (800, 600), interpolation=_cv2.INTER_AREA)
+                        红叉 = 每日领取.找红叉(缩图)
+                        if 红叉 is not None:
+                            关闭点 = 红叉
+                except Exception:
+                    pass
+                安全点 = getattr(上下文, "点击已确认安全按钮", None)
+                if callable(安全点):
+                    安全点(int(关闭点[0]), int(关闭点[1]), 延时=900)
+                else:
+                    点击 = getattr(上下文, "点击", None)
+                    if callable(点击):
+                        点击(int(关闭点[0]), int(关闭点[1]), 延时=900, 是否精确点击=True)
+                continue
+            if 页面名 in {"主世界战斗模式选择", "未知"}:
+                键盘 = getattr(上下文, "键盘", None)
+                按键 = getattr(键盘, "按键按压", None) if 键盘 is not None else None
+                if callable(按键):
+                    try:
+                        按键("esc")
+                    except Exception:
+                        break
+                    延时 = getattr(上下文, "脚本延时", None)
+                    if callable(延时):
+                        延时(900)
+                    continue
+            break
+        try:
+            页面结果 = 识别(强制=True)
+        except Exception:
+            return False
+        return str(getattr(页面结果, "页面", "") or "") == "主世界主页"
+
+    @staticmethod
+    def _清除陈旧自动配兵签名(上下文) -> None:
+        """军队长期处于未满（如 120/300）时清空配兵签名缓存，确保下轮自动配兵立即补满。"""
+        设置 = getattr(上下文, "设置", None)
+        if not getattr(设置, "是否自动配置军队", False):
+            return
+        上下文._本次运行已配兵签名 = None
+        上下文._本次运行配兵尝试 = {}
+        数据库 = getattr(上下文, "数据库", None)
+        if 数据库 is not None and hasattr(数据库, "更新状态"):
+            try:
+                from 任务流程.军队配置.编辑军队 import 状态类型
+
+                数据库.更新状态(状态类型, {})
+            except Exception:
+                pass
+
     def 执行(self) -> bool:
         上下文 = self.上下文
         if self._已收到停止请求(上下文):
@@ -1238,8 +1315,10 @@ class 打开进攻页面任务(基础任务):
         ):
             return True
         if getattr(上下文, "_军队未满待机", False):
+            self._清除陈旧自动配兵签名(上下文)
+            self._关闭军队配置页回主页(上下文)
             上下文.置脚本状态(
-                "军队容量在等待窗口内仍未恢复，本轮跳过进攻；下一轮继续检查"
+                "军队容量在等待窗口内仍未恢复，已关闭配置页并清除配兵缓存，本轮跳过进攻；下一轮自动补齐并继续"
             )
             return True
         上下文.置脚本状态("进入进攻页面失败：45秒内未确认军队配置、搜索页或战斗页")

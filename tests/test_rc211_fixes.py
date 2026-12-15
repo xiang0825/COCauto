@@ -1357,6 +1357,70 @@ class Uma风格ADB强化测试(unittest.TestCase):
             self.assertEqual(len(点击列表), 1)
             self.assertTrue(点击列表[0][0] >= 760 and 点击列表[0][1] <= 45)
 
+    def test_rc228_军队未满关闭配置页清签名与切世界前清残余面板(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import Mock
+        import cv2
+
+        from 数据库.任务数据库 import 任务数据库
+        from 任务流程.主世界打鱼.打开进攻页面 import 打开进攻页面任务
+        from 任务流程.军队配置.编辑军队 import 状态类型
+        from 模块.检测.模板匹配器 import 模板匹配引擎
+        from 模块.检测.页面识别器 import 页面识别器
+        from 线程.自动化机器人 import 自动化机器人
+
+        # 1) 军队未满时必须清除陈旧配兵签名（防止下轮仍误判“已是上次配好的军队”）
+        with tempfile.TemporaryDirectory() as 临时目录:
+            库 = 任务数据库(文件路径=str(Path(临时目录) / "t.db"))
+            库.更新状态(状态类型, {"签名": "旧签名", "人口": [300, 300]})
+            ctx = SimpleNamespace(
+                设置=SimpleNamespace(是否自动配置军队=True),
+                数据库=库,
+                _本次运行已配兵签名="旧签名",
+                _本次运行配兵尝试={"旧签名": 1},
+            )
+            打开进攻页面任务._清除陈旧自动配兵签名(ctx)
+            self.assertIsNone(ctx._本次运行已配兵签名)
+            self.assertEqual(ctx._本次运行配兵尝试, {})
+            self.assertEqual(库.获取最新完整状态().状态数据.get(状态类型), {})
+
+        # 2) 用今早 11:48 实机“我的军队(120/300)”截图端到端验证安全关闭回主页
+        实机军队 = Path.home() / "Library/Application Support/COCauto/托管巡检/截图/20261215_114847_R001_night_resource_未完成.png"
+        实机主页 = Path.home() / "Library/Application Support/COCauto/托管巡检/截图/20261215_105557_R001_cycle_audit_存在未运行项.png"
+        if 实机军队.exists() and 实机主页.exists():
+            军队图 = cv2.resize(cv2.imread(str(实机军队)), (800, 600), interpolation=cv2.INTER_AREA)
+            主页图 = cv2.resize(cv2.imread(str(实机主页)), (800, 600), interpolation=cv2.INTER_AREA)
+            识别器 = 页面识别器(模板匹配引擎(图片库路径=str(Path(__file__).resolve().parents[1] / "img")))
+            状态 = {"图": 军队图}
+            点击列表 = []
+            esc次数 = [0]
+
+            def 假点击(x, y, **_k):
+                点击列表.append((x, y))
+                if 755 <= x <= 790 and 40 <= y <= 70:
+                    状态["图"] = 主页图
+                return True
+
+            def 假按键(键):
+                if 键 == "esc":
+                    esc次数[0] += 1
+                    状态["图"] = 主页图
+
+            实测ctx = SimpleNamespace(
+                识别点击画面=lambda 强制=False: 识别器.识别(状态["图"], 战斗中=False),
+                op=SimpleNamespace(获取屏幕图像cv=lambda *_a, **_k: 状态["图"]),
+                点击已确认安全按钮=假点击,
+                键盘=SimpleNamespace(按键按压=假按键),
+                脚本延时=lambda *_a: None,
+                置脚本状态=Mock(),
+            )
+            self.assertEqual(识别器.识别(军队图, 战斗中=False).页面, "军队配置页")
+            self.assertTrue(自动化机器人._清理已知残余面板回主页(实测ctx))
+            self.assertEqual(len(点击列表), 1)
+            self.assertTrue(760 <= 点击列表[0][0] <= 785 and 45 <= 点击列表[0][1] <= 65)
+            self.assertEqual(识别器.识别(状态["图"], 战斗中=False).页面, "主世界主页")
+
 
 if __name__ == "__main__":
     unittest.main()
