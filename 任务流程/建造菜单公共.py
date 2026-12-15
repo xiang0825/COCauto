@@ -934,7 +934,13 @@ class 建造菜单公共Mixin:
         if 标签点 is None:
             self._公共_关闭建造菜单(上下文)
             return False, []
-        if 上下文.点击(标签点[0], 标签点[1], 延时=700, 是否精确点击=True) is False:
+        原菜单点击 = bool(getattr(上下文, "_建造菜单内安全点击中", False))
+        上下文._建造菜单内安全点击中 = True
+        try:
+            切换点击成功 = 上下文.点击(标签点[0], 标签点[1], 延时=700, 是否精确点击=True) is not False
+        finally:
+            上下文._建造菜单内安全点击中 = 原菜单点击
+        if not 切换点击成功:
             self._公共_关闭建造菜单(上下文)
             return False, []
         if self._公共_检测建造菜单中断弹窗(上下文):

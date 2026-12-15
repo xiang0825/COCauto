@@ -1129,6 +1129,65 @@ class Uma风格ADB强化测试(unittest.TestCase):
         self.assertTrue(ok)
         假装备助手._公共_点击建造菜单安全点.assert_called_once()
 
+    def test_rc225_配兵心跳_建造菜单标签放行_雪地商人_低星解封(self):
+        import threading
+        from pathlib import Path
+        from unittest.mock import Mock
+        import cv2
+        import numpy as np
+
+        from 任务流程.基础任务框架 import 任务上下文
+        from 任务流程.军队配置.编辑军队 import 编辑军队任务
+        from 任务流程.日常 import 每日领取
+        from 模块.学习 import 配兵探索
+
+        # 1) 自动配兵心跳：每 12 秒上报一次状态，防止 60s 无心跳看门狗误杀
+        日志: list[str] = []
+        配兵 = 编辑军队任务.__new__(编辑军队任务)
+        配兵.上下文 = SimpleNamespace(置脚本状态=日志.append)
+        配兵._上次配兵心跳时间 = 0.0
+        配兵._发配兵心跳("添加飞龙（余 6）", 最小间隔秒=12.0)
+        配兵._发配兵心跳("添加飞龙（余 3）", 最小间隔秒=12.0)  # 12s 内节流不刷屏
+        self.assertEqual(len(日志), 1)
+        self.assertIn("添加飞龙", 日志[0])
+
+        # 2) 建造菜单展开时：未授权点击仍拦截，短暂置位 _建造菜单内安全点击中 时放行
+        护栏ctx = 任务上下文.__new__(任务上下文)
+        护栏ctx.停止事件 = threading.Event()
+        护栏ctx._内存保护已触发 = False
+        护栏ctx._正在开启奖励宝箱 = False
+        护栏ctx.检查宝石商店危险页面 = Mock(return_value=False)
+        护栏ctx._最近点击页面结果 = SimpleNamespace(页面="建造菜单展开")
+        护栏ctx._建造菜单展开放行当前点击 = Mock(return_value=False)
+        护栏ctx._建造菜单内安全点击中 = False
+        self.assertTrue(护栏ctx.输入前安全检查())  # 未授权：阻断
+        护栏ctx._建造菜单内安全点击中 = True
+        self.assertFalse(护栏ctx.输入前安全检查())  # 公共标签/条目安全点击：放行
+
+        # 3) 冬季雪地/暗色背景商人帐篷左上崖壁灰度兜底（空白黑图仍返回 None）
+        self.assertIsNone(每日领取.找入口(np.zeros((600, 800, 3), dtype=np.uint8), "商人帐篷"))
+        实拍 = Path.home() / "Library/Application Support/COCauto/托管巡检/截图/20261215_091621_R001_trader_free_未命中或失败.png"
+        if 实拍.exists():
+            冬图 = cv2.resize(cv2.imread(str(实拍)), (800, 600), interpolation=cv2.INTER_AREA)
+            命中 = 每日领取.找入口(冬图, "商人帐篷")
+            self.assertIsNotNone(命中)
+            self.assertTrue(175 <= 命中[0] <= 220 and 90 <= 命中[1] <= 135)
+
+        # 4) 主世界长期低星（<1.0 星）锁定阵容自动解除锁定并重测挑战者
+        探索态 = {
+            "主世界": {
+                "锁定最佳": "纯飞龙闪电",
+                "当前阵容": "纯飞龙闪电",
+                "阵容统计": {
+                    "纯飞龙闪电": {"场次": 10, "总星": 7.0, "均星": 0.70, "总摧毁": 550.0, "两星数": 1, "三星数": 0, "近期星数": [1, 0, 1, 1, 0, 1, 0, 1]},
+                    "飞龙气球狂暴": {"场次": 6, "总星": 3.0, "均星": 0.50, "总摧毁": 300.0, "两星数": 0, "三星数": 0, "近期星数": [0, 1, 0, 1, 0, 1]},
+                },
+            }
+        }
+        重测 = 配兵探索.选择当前阵容(探索态, "主世界", ["纯飞龙闪电", "飞龙气球狂暴"])
+        self.assertEqual(重测["阶段"], "探索试打")
+        self.assertEqual(重测["阵容名"], "飞龙气球狂暴")
+
 
 if __name__ == "__main__":
     unittest.main()

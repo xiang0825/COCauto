@@ -160,7 +160,13 @@ class 打开研究面板任务(基础任务):
         # 在确认研究目标页打开之前，绝不提前放宽 _研究面板已确认 护栏
         setattr(self.上下文, "_研究面板已确认", False)
         try:
-            if self.上下文.点击(候选点[0], 候选点[1], 延时=450, 是否精确点击=True) is False:
+            原菜单点击 = bool(getattr(self.上下文, "_建造菜单内安全点击中", False))
+            self.上下文._建造菜单内安全点击中 = True
+            try:
+                点击结果 = self.上下文.点击(候选点[0], 候选点[1], 延时=450, 是否精确点击=True)
+            finally:
+                self.上下文._建造菜单内安全点击中 = 原菜单点击
+            if 点击结果 is False:
                 setattr(self.上下文, "_研究面板已确认", False)
                 关闭函数(self.上下文, ESC说明="关闭建造菜单(研究条目被拦截)")
                 return "回退"

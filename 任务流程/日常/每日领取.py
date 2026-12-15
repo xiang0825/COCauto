@@ -37,10 +37,27 @@ def 找入口(图像, 名称: str) -> tuple[int, int] | None:
     if 模板 is None or 图像 is None:
         return None
     _, 分, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(图像[:540], 模板, cv2.TM_CCOEFF_NORMED))
-    if 分 < 入口阈值[名称]:
-        return None
     dx, dy = 入口落点[名称]
-    return x + dx, y + dy
+    if 分 >= 入口阈值[名称]:
+        return x + dx, y + dy
+    # 冬季雪地/暗色场景下商人帐篷周边草地变白会拉低彩色得分；在左上崖壁固定区用灰度+彩色双重兜底
+    if (
+        名称 == "商人帐篷"
+        and hasattr(图像, "shape")
+        and 图像.ndim == 3
+        and 图像.shape[0] >= 160
+        and 图像.shape[1] >= 250
+        and float(图像.std()) >= 12.0
+    ):
+        崖壁 = 图像[70:145, 160:230]
+        if 崖壁.shape[0] >= 模板.shape[0] and 崖壁.shape[1] >= 模板.shape[1]:
+            灰图 = cv2.cvtColor(崖壁, cv2.COLOR_BGR2GRAY)
+            灰模 = cv2.cvtColor(模板, cv2.COLOR_BGR2GRAY)
+            _, 灰分, _, (gx, gy) = cv2.minMaxLoc(cv2.matchTemplate(灰图, 灰模, cv2.TM_CCOEFF_NORMED))
+            _, 彩分, _, _ = cv2.minMaxLoc(cv2.matchTemplate(崖壁, 模板, cv2.TM_CCOEFF_NORMED))
+            if 灰分 >= 0.60 and 彩分 >= 0.45:
+                return 160 + gx + dx, 70 + gy + dy
+    return None
 
 
 def 找按钮(文字们, 文字: str, 区域) -> tuple[int, int] | None:

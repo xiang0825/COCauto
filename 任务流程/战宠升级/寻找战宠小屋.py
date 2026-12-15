@@ -74,7 +74,13 @@ class 寻找战宠小屋任务(基础任务):
         if 候选点 is None:
             关闭函数(self.上下文, ESC说明="关闭建造菜单(无战宠条目)")
             return "回退"
-        if self.上下文.点击(候选点[0], 候选点[1], 延时=450, 是否精确点击=True) is False:
+        原菜单点击 = bool(getattr(self.上下文, "_建造菜单内安全点击中", False))
+        self.上下文._建造菜单内安全点击中 = True
+        try:
+            点击结果 = self.上下文.点击(候选点[0], 候选点[1], 延时=450, 是否精确点击=True)
+        finally:
+            self.上下文._建造菜单内安全点击中 = 原菜单点击
+        if 点击结果 is False:
             关闭函数(self.上下文, ESC说明="关闭建造菜单(战宠条目被拦截)")
             return "回退"
         if self._点击打开按钮() or self._战宠升级界面已确认():
