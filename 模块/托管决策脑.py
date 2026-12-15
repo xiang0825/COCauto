@@ -1,0 +1,569 @@
+"""24 小时账号托管持久化账本与智能决策大脑。
+
+核心能力（彻底解决“反复重复做刚做过的事、不记得升级/研究什么时候到期、资源满仓不先刷墙”）：
+1. **事项执行账本**（落盘 ``<数据根目录>/托管巡检/托管档案账本.json``）：
+   - 记录每一项托管/日常/夜世界动作的 ``上次执行时刻``、``上次结果``、``上次摘要``、
+     ``下次计划时刻`` 与 ``今日成功次数``；
+   - 每次上线或每轮开始先计算「距离上次过了几小时几分钟」：未到计划时间且状态未变就不重复折腾。
+2. **升级与研究倒计时追踪器**（``进行中项目``）：
+   - 统一记录主世界建筑、主世界实验室、夜世界建筑大师、夜世界星空实验室的实时 ``预计完成时间戳``；
+   - 每轮自动核对「时间到了吗？」——只要有项目到期（或距到期 <= 5 分钟），立刻优先安排验收并续下一项。
+3. **上线实景实时决策引擎**（``生成本轮托管决策``）：
+   - 综合当前实时资源（金/水/黑油）、空闲工人数、账本时间差与到期项目，动态决策：
+     * 资源已满且有空闲工人 + 开启刷墙 → **立刻优先刷墙**，绝不满仓空跑打鱼；
+     * 建筑或研究时间已到 → **立刻优先验收并续升**；
+     * 刚执行过的日常/福利 → **明确写明距上次过了几分钟并跳过不重复**。
+"""
+from __future__ import annotations
+
+from datetime import datetime
+import json
+from pathlib import Path
+import threading
+import time
+from typing import Any
+
+from 模块 import 托管巡检日志
+from 模块.运行节流与复盘 import 金水是否达到刷墙阈值
+
+_锁 = threading.RLock()
+到期提前验收秒 = 300.0
+
+# 各类例行事项的默认最小不重复间隔（秒）；实际记录里的 下次计划时间戳 优先级更高
+默认事项间隔秒表: dict[str, float] = {
+    "clear_obstacles": 15 * 60,
+    "night_clear_obstacles": 15 * 60,
+    "collect_resources": 12 * 60,
+    "treasury": 6 * 3600,
+    "season_pass_free": 12 * 3600,
+    "achievements_claim": 6 * 3600,
+    "helper_assign": 4 * 3600,
+    "craft_event": 4 * 3600,
+    "trader_free": 20 * 3600,
+    "equipment_upgrade": 6 * 3600,
+    "events_page": 20 * 3600,
+    "builder_upgrade": 20 * 60,
+    "lab_upgrade": 30 * 60,
+    "night_develop_upgrade": 15 * 60,
+    "night_lab_research": 20 * 60,
+    "night_clock_tower": 3 * 3600,
+    "main_wall": 5 * 60,
+    "night_wall": 5 * 60,
+}
+
+事项中文名表: dict[str, str] = {
+    "clear_obstacles": "主世界清障碍",
+    "night_clear_obstacles": "夜世界清障碍",
+    "collect_resources": "领取采集器",
+    "treasury": "宝库",
+    "season_pass_free": "战令免费奖励",
+    "achievements_claim": "成就领宝石",
+    "helper_assign": "帮手指派",
+    "craft_event": "铸造活动",
+    "trader_free": "商人免费货品",
+    "equipment_upgrade": "装备升级",
+    "events_page": "今日活动",
+    "builder_upgrade": "主世界建筑升级",
+    "lab_upgrade": "主世界研究所",
+    "night_develop_upgrade": "夜世界建筑大师",
+    "night_lab_research": "夜世界星空实验室",
+    "night_clock_tower": "夜世界时光钟楼",
+    "main_wall": "主世界刷墙",
+    "night_wall": "夜世界刷墙",
+}
+
+
+def 账本文件路径(根目录: str | Path | None = None, *, 创建: bool = True) -> Path:
+    return 托管巡检日志.巡检目录(根目录, 创建=创建) / "托管档案账本.json"
+
+
+def _今天(现在: float | None = None) -> str:
+    return datetime.fromtimestamp(time.time() if 现在 is None else float(现在)).strftime("%Y-%m-%d")
+
+
+def 格式化已过时长(秒数: float | None) -> str:
+    if 秒数 is None or 秒数 < 0:
+        return "从未执行"
+    总秒 = int(秒数)
+    if 总秒 < 60:
+        return f"{总秒}秒"
+    天, 余 = divmod(总秒, 86400)
+    时, 余 = divmod(余, 3600)
+    分 = 余 // 60
+    段: list[str] = []
+    if 天:
+        段.append(f"{天}天")
+    if 时:
+        段.append(f"{时}小时")
+    if 分 or not 段:
+        段.append(f"{分}分钟")
+    return "".join(段)
+
+
+def _空档案() -> dict[str, Any]:
+    return {
+        "版本": 1,
+        "更新时间": 0.0,
+        "更新时刻": "",
+        "最近上线快照": {},
+        "事项账本": {},
+        "进行中项目": {},
+        "最近决策": {},
+    }
+
+
+def 读取档案(根目录: str | Path | None = None) -> dict[str, Any]:
+    路径 = 账本文件路径(根目录, 创建=False)
+    默认 = _空档案()
+    if not 路径.exists():
+        return 默认
+    try:
+        数据 = json.loads(路径.read_text(encoding="utf-8"))
+        if not isinstance(数据, dict):
+            return 默认
+        for 键, 缺省 in 默认.items():
+            if 键 not in 数据 or not isinstance(数据[键], type(缺省)):
+                数据[键] = 缺省
+        return 数据
+    except Exception:
+        return 默认
+
+
+def 保存档案(档案: dict[str, Any], 根目录: str | Path | None = None, *, 现在: float | None = None) -> None:
+    时间戳 = time.time() if 现在 is None else float(现在)
+    try:
+        with _锁:
+            路径 = 账本文件路径(根目录, 创建=True)
+            档案["更新时间"] = 时间戳
+            档案["更新时刻"] = 托管巡检日志.格式化时刻(时间戳)
+            临时 = 路径.with_suffix(".tmp")
+            临时.write_text(json.dumps(档案, ensure_ascii=False, indent=2), encoding="utf-8")
+            临时.replace(路径)
+    except Exception:
+        pass
+
+
+def 记录事项执行(
+    任务键: str,
+    状态: str,
+    摘要: str = "",
+    *,
+    下次间隔秒: float | None = None,
+    下次时间戳: float | None = None,
+    根目录: str | Path | None = None,
+    现在: float | None = None,
+) -> dict[str, Any]:
+    """把某项托管/日常/升级任务的执行时刻、结果与下次计划时刻记入持久化账本。"""
+    时间戳 = time.time() if 现在 is None else float(现在)
+    今日 = _今天(时间戳)
+    with _锁:
+        档案 = 读取档案(根目录)
+        表 = 档案["事项账本"]
+        旧 = dict(表.get(任务键) or {}) if isinstance(表.get(任务键), dict) else {}
+        今日成功 = int(旧.get("今日成功次数", 0) or 0) if 旧.get("今日日期") == 今日 else 0
+        if 状态 in {"成功", "已完成"}:
+            今日成功 += 1
+
+        if 下次时间戳 is not None and float(下次时间戳) > 0:
+            计划戳 = float(下次时间戳)
+        elif 下次间隔秒 is not None:
+            计划戳 = 时间戳 + max(0.0, float(下次间隔秒))
+        else:
+            默认秒 = 默认事项间隔秒表.get(任务键, 20 * 60)
+            计划戳 = 时间戳 + (默认秒 if 状态 not in {"失败", "异常"} else min(默认秒, 10 * 60))
+
+        条目 = {
+            "任务键": 任务键,
+            "名称": 事项中文名表.get(任务键, 任务键),
+            "上次执行时间戳": 时间戳,
+            "上次执行时刻": 托管巡检日志.格式化时刻(时间戳),
+            "上次结果": str(状态 or ""),
+            "上次摘要": str(摘要 or "")[:200],
+            "下次计划时间戳": 计划戳,
+            "下次计划时刻": 托管巡检日志.格式化时刻(计划戳) if 计划戳 > 时间戳 else "立即可检",
+            "今日日期": 今日,
+            "今日成功次数": 今日成功,
+        }
+        表[任务键] = 条目
+        保存档案(档案, 根目录, 现在=时间戳)
+        return dict(条目)
+
+
+def 记录进行中项目(
+    *,
+    世界: str,
+    类别: str,
+    名称: str,
+    剩余秒: float | None,
+    根目录: str | Path | None = None,
+    现在: float | None = None,
+) -> dict[str, Any] | None:
+    """记录一条正在升级/研究的实时倒计时项目，供后续轮次自动判断是否到期。"""
+    if not 名称:
+        return None
+    时间戳 = time.time() if 现在 is None else float(现在)
+    有效剩余 = int(round(float(剩余秒))) if 剩余秒 is not None and float(剩余秒) > 0 else None
+    完工戳 = (时间戳 + 有效剩余) if 有效剩余 is not None else 0.0
+    键 = f"{世界}:{类别}:{名称}"
+    with _锁:
+        档案 = 读取档案(根目录)
+        条目 = {
+            "键": 键,
+            "世界": 世界,
+            "类别": 类别,
+            "名称": str(名称).strip(),
+            "记录时间戳": 时间戳,
+            "记录时刻": 托管巡检日志.格式化时刻(时间戳),
+            "剩余秒记录": 有效剩余,
+            "预计完成时间戳": 完工戳,
+            "预计完成时刻": 托管巡检日志.格式化时刻(完工戳) if 完工戳 > 0 else "未知",
+            "状态": "进行中",
+        }
+        档案["进行中项目"][键] = 条目
+        保存档案(档案, 根目录, 现在=时间戳)
+        return dict(条目)
+
+
+def 解析建造菜单顶部升级中项目(ocr结果) -> list[tuple[str, int]]:
+    """从主/夜世界建造菜单 OCR 中提取「建议升级/其他升级」上方正在升级/研究的 (名称, 剩余秒) 列表。"""
+    if not ocr结果:
+        return []
+    忽略标题 = (
+        "建筑和英雄", "建築和英雄", "建造和英雄", "建明和英", "建纳和英",
+        "军队升级", "軍隊升級", "部队升级", "部隊升級",
+        "建议升级", "建議升級", "建设升级", "其他升级", "其他升級",
+    )
+    分界y: float | None = None
+    条目们: list[tuple[float, float, str]] = []
+    for 项 in ocr结果:
+        if not isinstance(项, (list, tuple)) or len(项) < 2 or not 项[0]:
+            continue
+        文本 = str(项[1] or "").replace(" ", "").strip()
+        if not 文本:
+            continue
+        try:
+            xs = [float(p[0]) for p in 项[0]]
+            ys = [float(p[1]) for p in 项[0]]
+            cx, cy = (min(xs) + max(xs)) / 2.0, (min(ys) + max(ys)) / 2.0
+        except (TypeError, ValueError, IndexError):
+            continue
+        if any(标 in 文本 for 标 in ("建议升级", "建議升級", "建设升级", "其他升级", "其他升級")):
+            if 分界y is None or cy < 分界y:
+                分界y = cy
+            continue
+        if 42 <= cy <= 520:
+            条目们.append((cy, cx, 文本))
+    if 分界y is None:
+        return []
+
+    顶部 = sorted((t for t in 条目们 if t[0] < 分界y - 4), key=lambda t: (t[0], t[1]))
+    名称们: list[tuple[float, str]] = []
+    时长们: list[tuple[float, int]] = []
+    for cy, _cx, 文 in 顶部:
+        if any(标 in 文 for 标 in 忽略标题):
+            continue
+        秒 = 托管巡检日志.解析剩余时长秒(文)
+        if 秒 is not None and 秒 >= 60:
+            时长们.append((cy, int(秒)))
+        elif any("\u4e00" <= c <= "\u9fff" for c in 文) and len(文) >= 2:
+            名称们.append((cy, 文))
+
+    结果: list[tuple[str, int]] = []
+    已用时长索引: set[int] = set()
+    for ny, 名 in 名称们:
+        最佳 = None
+        for idx, (ty, 秒) in enumerate(时长们):
+            if idx in 已用时长索引:
+                continue
+            差距 = abs(ty - ny)
+            if 差距 <= 28 and (最佳 is None or 差距 < 最佳[0]):
+                最佳 = (差距, idx, 秒)
+        if 最佳 is not None:
+            已用时长索引.add(最佳[1])
+            结果.append((名, 最佳[2]))
+    return 结果
+
+
+def 批量同步建造菜单升级中项目(
+    世界: str,
+    类别: str,
+    项目列表: list[tuple[str, int]],
+    *,
+    根目录: str | Path | None = None,
+    现在: float | None = None,
+) -> list[dict[str, Any]]:
+    """根据当前建造菜单顶部实拍到的升级中项目与剩余秒数，刷新该世界该类别的进行中账本。"""
+    时间戳 = time.time() if 现在 is None else float(现在)
+    with _锁:
+        档案 = 读取档案(根目录)
+        表 = 档案["进行中项目"]
+        前缀 = f"{世界}:{类别}:"
+        新键集: set[str] = set()
+        结果: list[dict[str, Any]] = []
+        for 名, 剩余秒 in 项目列表 or ():
+            净名 = str(名 or "").strip()
+            if not 净名 or not 剩余秒 or int(剩余秒) <= 0:
+                continue
+            键 = f"{前缀}{净名}"
+            新键集.add(键)
+            完工戳 = 时间戳 + int(剩余秒)
+            条目 = {
+                "键": 键,
+                "世界": 世界,
+                "类别": 类别,
+                "名称": 净名,
+                "记录时间戳": 时间戳,
+                "记录时刻": 托管巡检日志.格式化时刻(时间戳),
+                "剩余秒记录": int(剩余秒),
+                "预计完成时间戳": 完工戳,
+                "预计完成时刻": 托管巡检日志.格式化时刻(完工戳),
+                "状态": "进行中",
+            }
+            表[键] = 条目
+            结果.append(dict(条目))
+        # 本次亲眼看到该类别的建造菜单顶部列表时，把已不在顶部（已经完工）的旧记录标记清除
+        if 新键集:
+            for 旧键 in list(表.keys()):
+                if 旧键.startswith(前缀) and 旧键 not in 新键集:
+                    del 表[旧键]
+        保存档案(档案, 根目录, 现在=时间戳)
+        return 结果
+
+
+def 清除进行中项目(世界: str, 类别: str, 名称: str = "", *, 根目录: str | Path | None = None) -> None:
+    """当确认升级/研究已完成或变空闲时，从进行中列表移除。"""
+    with _锁:
+        档案 = 读取档案(根目录)
+        表 = 档案["进行中项目"]
+        前缀 = f"{世界}:{类别}:{名称}" if 名称 else f"{世界}:{类别}:"
+        改动 = False
+        for 键 in list(表.keys()):
+            if (名称 and 键 == 前缀) or (not 名称 and 键.startswith(前缀)):
+                del 表[键]
+                改动 = True
+        if 改动:
+            保存档案(档案, 根目录)
+
+
+def 扫描到期项目(
+    档案: dict[str, Any],
+    *,
+    现在: float | None = None,
+    提前验收秒: float = 到期提前验收秒,
+) -> dict[str, Any]:
+    """核对所有记录在案的升级/研究倒计时：哪些时间已到、哪些仍在跑、最早还要多久。"""
+    时间戳 = time.time() if 现在 is None else float(现在)
+    已到期: list[dict[str, Any]] = []
+    进行中: list[dict[str, Any]] = []
+    触发任务键: set[str] = set()
+
+    映射 = {
+        ("主世界", "建筑"): "builder_upgrade",
+        ("主世界", "实验室"): "lab_upgrade",
+        ("夜世界", "建筑"): "night_develop_upgrade",
+        ("夜世界", "实验室"): "night_lab_research",
+    }
+
+    for 项 in (档案.get("进行中项目") or {}).values():
+        if not isinstance(项, dict):
+            continue
+        完工戳 = float(项.get("预计完成时间戳", 0.0) or 0.0)
+        if 完工戳 <= 0:
+            continue
+        剩余 = 完工戳 - 时间戳
+        信息 = {
+            "世界": 项.get("世界", ""),
+            "类别": 项.get("类别", ""),
+            "名称": 项.get("名称", ""),
+            "预计完成时刻": 项.get("预计完成时刻", ""),
+            "剩余秒": int(round(剩余)),
+        }
+        if 剩余 <= float(提前验收秒):
+            超期描述 = f"已到期(超期{格式化已过时长(-剩余)})" if 剩余 < 0 else f"即将到期(剩{格式化已过时长(剩余)})"
+            信息["状态说明"] = 超期描述
+            已到期.append(信息)
+            任务键 = 映射.get((信息["世界"], 信息["类别"]))
+            if 任务键:
+                触发任务键.add(任务键)
+        else:
+            信息["状态说明"] = f"剩{格式化已过时长(剩余)}"
+            进行中.append(信息)
+
+    进行中.sort(key=lambda x: x["剩余秒"])
+    最早剩秒 = 进行中[0]["剩余秒"] if 进行中 else None
+    最早摘要 = (
+        f"{进行中[0]['世界']}{进行中[0]['名称']}({进行中[0]['状态说明']})"
+        if 进行中
+        else ""
+    )
+    return {
+        "已到期": 已到期,
+        "进行中": 进行中,
+        "到期触发任务键": sorted(触发任务键),
+        "最早完工剩余秒": 最早剩秒,
+        "最早完工摘要": 最早摘要,
+    }
+
+
+def 评估事项间隔(
+    档案: dict[str, Any],
+    任务键: str,
+    *,
+    现在: float | None = None,
+    强制到期集合: set[str] | None = None,
+) -> dict[str, Any]:
+    """计算某事项距离上次做了多久，决定本轮是否需要执行（绝不盲目重复）。"""
+    时间戳 = time.time() if 现在 is None else float(现在)
+    名称 = 事项中文名表.get(任务键, 任务键)
+    if 强制到期集合 and 任务键 in 强制到期集合:
+        return {
+            "任务键": 任务键,
+            "名称": 名称,
+            "应执行": True,
+            "已过秒": None,
+            "原因": f"{名称}：关联升级/研究倒计时已到，立即验收并续下一项",
+        }
+
+    条目 = (档案.get("事项账本") or {}).get(任务键)
+    if not isinstance(条目, dict) or not 条目.get("上次执行时间戳"):
+        return {
+            "任务键": 任务键,
+            "名称": 名称,
+            "应执行": True,
+            "已过秒": None,
+            "原因": f"{名称}：账本无历史记录，首次执行",
+        }
+
+    上次戳 = float(条目.get("上次执行时间戳", 0.0) or 0.0)
+    计划戳 = float(条目.get("下次计划时间戳", 0.0) or 0.0)
+    已过秒 = max(0.0, 时间戳 - 上次戳)
+    上次时分 = str(条目.get("上次执行时刻") or "")[-8:-3] or "上次"
+    上次结果 = str(条目.get("上次结果") or "")
+
+    if 时间戳 >= 计划戳:
+        return {
+            "任务键": 任务键,
+            "名称": 名称,
+            "应执行": True,
+            "已过秒": int(已过秒),
+            "原因": f"{名称}：距上次({上次时分},{上次结果})已过{格式化已过时长(已过秒)}，已到点执行",
+        }
+
+    剩余秒 = max(0.0, 计划戳 - 时间戳)
+    return {
+        "任务键": 任务键,
+        "名称": 名称,
+        "应执行": False,
+        "已过秒": int(已过秒),
+        "剩余秒": int(剩余秒),
+        "原因": f"{名称}：距上次({上次时分},{上次结果})仅过{格式化已过时长(已过秒)}，还差{格式化已过时长(剩余秒)}，不重复",
+    }
+
+
+def 生成本轮托管决策(
+    *,
+    家乡资源: dict | None = None,
+    历史峰值: dict | None = None,
+    工人状态: dict | None = None,
+    设置: Any = None,
+    根目录: str | Path | None = None,
+    现在: float | None = None,
+) -> dict[str, Any]:
+    """综合实时画面状态（资源满不满、工人闲不闲）+ 持久化账本（上次几点做过、升级时间到没到），生成本轮托管决策。"""
+    时间戳 = time.time() if 现在 is None else float(现在)
+    档案 = 读取档案(根目录)
+    到期 = 扫描到期项目(档案, 现在=时间戳)
+    到期键集 = set(到期["到期触发任务键"])
+
+    # 1) 实景资源满仓与刷墙优先判断
+    阈值 = 90
+    if 设置 is not None:
+        try:
+            阈值 = max(50, min(100, int(getattr(设置, "刷墙资源阈值比例", 90) or 90)))
+        except (TypeError, ValueError):
+            阈值 = 90
+    资源满仓, 满仓明细 = (
+        金水是否达到刷墙阈值(家乡资源, 阈值比例=阈值, 历史峰值=历史峰值)
+        if isinstance(家乡资源, dict) and 家乡资源
+        else (False, [])
+    )
+    空闲工人 = None
+    总工人 = None
+    if isinstance(工人状态, dict):
+        try:
+            空闲工人 = int(工人状态.get("空闲工人", 工人状态.get("空闲")))
+            总工人 = int(工人状态.get("工人总数", 工人状态.get("总数")))
+        except (TypeError, ValueError):
+            空闲工人 = None
+            总工人 = None
+    开启刷墙 = bool(getattr(设置, "开启刷墙", False) or getattr(设置, "满仓自动顺手刷墙", False)) if 设置 is not None else True
+
+    优先刷墙 = bool(资源满仓 and 开启刷墙 and (空闲工人 is None or 空闲工人 > 0))
+    优先刷墙原因 = ""
+    if 优先刷墙:
+        工文 = f"空闲工人{空闲工人}/{总工人}" if 空闲工人 is not None and 总工人 else "有可用工人"
+        优先刷墙原因 = f"主世界资源已满({'、'.join(满仓明细)})且{工文} → 优先刷墙消化溢出资源"
+    elif 资源满仓 and 空闲工人 == 0:
+        优先刷墙原因 = f"主世界资源已满({'、'.join(满仓明细)})但工人全忙(0/{总工人}) → 暂无法刷墙"
+
+    # 2) 按账本时间表评估主要托管事项
+    需检查键 = (
+        "clear_obstacles", "collect_resources", "builder_upgrade", "lab_upgrade",
+        "treasury", "season_pass_free", "achievements_claim", "helper_assign",
+        "craft_event", "trader_free", "equipment_upgrade", "events_page",
+    )
+    事项评估 = {
+        键: 评估事项间隔(档案, 键, 现在=时间戳, 强制到期集合=到期键集)
+        for 键 in 需检查键
+    }
+    跳过不重复 = [项["原因"] for 项 in 事项评估.values() if not 项["应执行"]]
+    到点应做 = [项["名称"] for 项 in 事项评估.values() if 项["应执行"]]
+
+    # 3) 汇总一句清晰的人类可读中文决策日志
+    要点: list[str] = []
+    if 优先刷墙原因:
+        要点.append(优先刷墙原因)
+    if 到期["已到期"]:
+        到期文 = "、".join(f"{x['世界']}{x['名称']}({x['状态说明']})" for x in 到期["已到期"][:4])
+        要点.append(f"升级/研究已到期：{到期文} → 优先验收续升")
+    elif 到期["最早完工摘要"]:
+        要点.append(f"进行中{len(到期['进行中'])}项(最早完工:{到期['最早完工摘要']})")
+    if 跳过不重复:
+        要点.append(f"未到点不重复({len(跳过不重复)}项)：" + "；".join(跳过不重复[:3]))
+    if 到点应做:
+        要点.append("本轮到点执行：" + "、".join(到点应做[:6]))
+    决策摘要 = "｜".join(要点) if 要点 else "按托管计划执行"
+
+    决策 = {
+        "时刻": 托管巡检日志.格式化时刻(时间戳),
+        "资源满仓": 资源满仓,
+        "满仓明细": 满仓明细,
+        "优先刷墙": 优先刷墙,
+        "优先刷墙原因": 优先刷墙原因,
+        "已到期项目": 到期["已到期"],
+        "进行中项目": 到期["进行中"],
+        "到期触发任务键": 到期["到期触发任务键"],
+        "事项评估": 事项评估,
+        "跳过不重复数": len(跳过不重复),
+        "摘要": 决策摘要,
+    }
+    with _锁:
+        新档案 = 读取档案(根目录)
+        新档案["最近上线快照"] = {
+            "时刻": 决策["时刻"],
+            "家乡资源": dict(家乡资源) if isinstance(家乡资源, dict) else {},
+            "工人状态": {"空闲": 空闲工人, "总数": 总工人} if 空闲工人 is not None else {},
+            "资源满仓": 资源满仓,
+            "满仓明细": 满仓明细,
+        }
+        新档案["最近决策"] = {
+            "时刻": 决策["时刻"],
+            "优先刷墙": 优先刷墙,
+            "优先刷墙原因": 优先刷墙原因,
+            "到期触发任务键": 决策["到期触发任务键"],
+            "进行中数量": len(到期["进行中"]),
+            "跳过不重复数": len(跳过不重复),
+            "摘要": 决策摘要,
+        }
+        保存档案(新档案, 根目录, 现在=时间戳)
+    return 决策

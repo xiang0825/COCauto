@@ -1729,6 +1729,17 @@ class 自动化机器人:
 
         根目录 = getattr(上下文, "_托管巡检根目录", None)
         轮次 = int(getattr(上下文, "_托管巡检轮次", 1) or 1)
+        try:
+            from 模块 import 托管决策脑
+
+            夜到期 = 托管决策脑.扫描到期项目(托管决策脑.读取档案(根目录))
+            if set(夜到期.get("到期触发任务键") or ()) & {"night_develop_upgrade", "night_lab_research"}:
+                强制升级研究 = True
+                上下文.置脚本状态(
+                    "托管决策脑：检测到夜世界升级/研究倒计时已到，立即验收并续下一项！"
+                )
+        except Exception:
+            pass
         任意推进 = False
         发育 = None
         if 开启发育:
@@ -1797,6 +1808,12 @@ class 自动化机器人:
                     )
                 if 研究成功:
                     任意推进 = True
+                try:
+                    from 模块 import 托管决策脑
+
+                    托管决策脑.记录事项执行("night_lab_research", 研究状态, 研究原因, 根目录=根目录)
+                except Exception:
+                    pass
             except Exception as 异常:
                 上下文.置脚本状态(f"夜世界星空实验室研究异常，跳过继续：{异常}")
 
@@ -1822,6 +1839,12 @@ class 自动化机器人:
                     )
                 if 升级成功:
                     任意推进 = True
+                try:
+                    from 模块 import 托管决策脑
+
+                    托管决策脑.记录事项执行("night_develop_upgrade", 升级状态, 升级原因, 根目录=根目录)
+                except Exception:
+                    pass
             except Exception as 异常:
                 上下文.置脚本状态(f"夜世界建筑大师升级异常，跳过继续：{异常}")
 
@@ -2884,22 +2907,43 @@ class 自动化机器人:
                 pass
             return getattr(上下文, "设置", None)
 
-        # 托管全包：主世界高仓位时主动顺手无上限刷墙（即使单独开关未勾）
+        # 托管决策脑：结合刚刚刷新的实时资源与空闲工人数做本轮总决策（满仓先刷墙 / 升级到期优先验收 / 不重复）
         try:
+            from 模块 import 托管决策脑
             from 模块.运行节流与复盘 import 尝试满仓顺手刷墙, 金水是否达到刷墙阈值
 
+            根目录 = getattr(上下文, "_托管巡检根目录", None)
             当前状态 = self.数据库.获取最新完整状态() if getattr(self, "数据库", None) is not None else None
             家乡资源 = self._取已确认家乡资源(当前状态) if 当前状态 is not None else None
             历史峰值 = self._取资源历史峰值(当前状态) if 当前状态 is not None else {}
+            工人状态 = (getattr(当前状态, "状态数据", None) or {}).get("工人状态") if 当前状态 is not None else None
+            原设置 = _取当前设置()
+            决策 = 托管决策脑.生成本轮托管决策(
+                家乡资源=家乡资源,
+                历史峰值=历史峰值,
+                工人状态=工人状态,
+                设置=原设置,
+                根目录=根目录,
+            )
+            上下文.置脚本状态(f"托管决策脑（第{轮次}轮复核）：{决策['摘要']}")
+
             if isinstance(家乡资源, dict):
-                达标, _ = 金水是否达到刷墙阈值(家乡资源, 阈值比例=90, 历史峰值=历史峰值)
-                if 达标:
-                    原设置 = _取当前设置()
+                达标, 满仓明细 = 金水是否达到刷墙阈值(家乡资源, 阈值比例=90, 历史峰值=历史峰值)
+                if 达标 or 决策.get("优先刷墙"):
+                    上下文.置脚本状态(
+                        f"托管决策脑：识别到主世界资源已满（{'、'.join(满仓明细 or 决策.get('满仓明细') or [])}），立即优先刷墙！"
+                    )
                     原满仓刷墙 = bool(getattr(原设置, "满仓自动顺手刷墙", False)) if 原设置 is not None else False
                     if 原设置 is not None and not 原满仓刷墙:
                         原设置.满仓自动顺手刷墙 = True
                     try:
-                        尝试满仓顺手刷墙(self, 上下文, 家乡资源, 历史峰值)
+                        刷墙结果 = bool(尝试满仓顺手刷墙(self, 上下文, 家乡资源, 历史峰值))
+                        托管决策脑.记录事项执行(
+                            "main_wall",
+                            "成功" if 刷墙结果 else "跳过",
+                            f"满仓优先刷墙({'已消耗溢出资源' if 刷墙结果 else '本轮未提交城墙'})",
+                            根目录=根目录,
+                        )
                     finally:
                         if 原设置 is not None and not 原满仓刷墙:
                             原设置.满仓自动顺手刷墙 = 原满仓刷墙
@@ -3005,11 +3049,33 @@ class 自动化机器人:
         4. 查看研究所是否空闲并尝试研究（记录预计完成时间，临近到期自动复查）
         """
         from 任务流程.日常 import 日常公共, 清理障碍物, 每日领取
-        from 模块 import 托管巡检日志
+        from 模块 import 托管决策脑, 托管巡检日志
 
         上下文._本轮托管前置已完成保持不闲 = False
         根目录 = getattr(上下文, "_托管巡检根目录", None)
         设置 = getattr(上下文, "设置", None)
+
+        # 上线前先读持久化账本：核对各项距上次做了几小时几分钟、升级/研究时间是否已到
+        前置决策: dict = {}
+        try:
+            当前态 = self.数据库.获取最新完整状态() if getattr(self, "数据库", None) is not None else None
+            缓存资源 = self._取已确认家乡资源(当前态) if 当前态 is not None else None
+            缓存峰值 = self._取资源历史峰值(当前态) if 当前态 is not None else {}
+            缓存工人 = (getattr(当前态, "状态数据", None) or {}).get("工人状态") if 当前态 is not None else None
+            前置决策 = 托管决策脑.生成本轮托管决策(
+                家乡资源=缓存资源,
+                历史峰值=缓存峰值,
+                工人状态=缓存工人,
+                设置=设置,
+                根目录=根目录,
+            )
+            上下文.置脚本状态(f"托管决策脑（第{轮次}轮开局）：{前置决策['摘要']}")
+            到期键们 = set(前置决策.get("到期触发任务键") or ())
+            if 到期键们 & {"builder_upgrade", "lab_upgrade"} and getattr(self, "数据库", None) is not None:
+                # 有建筑或实验室倒计时到期：立即清零 keep_busy 冷却确保马上验收并续升
+                日常公共.刷新会话冷却(self.数据库, ("keep_busy",))
+        except Exception:
+            前置决策 = {}
 
         上下文.置脚本状态(f"托管前置内政（第{轮次}轮）：开始按顺序检查清障→收菜→工人→研究所")
         if not self._日常任务前确认主世界(上下文, 检测登录, "托管前置内政前"):
@@ -3052,6 +3118,17 @@ class 自动化机器人:
                         需要截图=(not 清障成功 or 清障状态 in ("无候选", "无目标", "失败")),
                         轮次=轮次, 根目录=根目录,
                     )
+                    try:
+                        清障下次 = float(日常公共.读取任务记录(self.数据库, 清理障碍物.任务键).get("下次检查时间", 0) or 0)
+                        托管决策脑.记录事项执行(
+                            "clear_obstacles",
+                            清障状态,
+                            清障原因,
+                            下次时间戳=(清障下次 if 清障下次 > time.time() else None),
+                            根目录=根目录,
+                        )
+                    except Exception:
+                        pass
                     if not 清障成功:
                         每日领取.关到主页(上下文, 最多=3)
                 except Exception as 异常:
@@ -3083,6 +3160,10 @@ class 自动化机器人:
                 需要截图=(not 收集成功 or 收集状态 == "无采集器气泡"),
                 轮次=轮次, 根目录=根目录,
             )
+            try:
+                托管决策脑.记录事项执行("collect_resources", 收集状态, 收集原因, 根目录=根目录)
+            except Exception:
+                pass
             if not 收集成功:
                 上下文.页面恢复失败 = True
                 return False

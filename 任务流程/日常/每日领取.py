@@ -513,6 +513,14 @@ def 顺手做一遍(
             from 模块 import 托管巡检日志 as 巡检
         except Exception:
             巡检 = None
+        try:
+            from 模块 import 托管决策脑 as 决策脑
+        except Exception:
+            决策脑 = None
+    else:
+        决策脑 = None
+    巡检根目录 = getattr(上下文, "_托管巡检根目录", None)
+    账本档案 = 决策脑.读取档案(巡检根目录) if 决策脑 is not None else None
     做成 = 0
     for 开关, 键, 名称, 动作 in 项目:
         if 键 in 跳过集:
@@ -536,6 +544,19 @@ def 顺手做一遍(
                         状态="跳过(冷却中)", 原因=f"冷却剩余约 {max(1, int(剩余 // 60))} 分钟",
                     )
                 continue
+            if 决策脑 is not None and 账本档案 is not None:
+                评估 = 决策脑.评估事项间隔(账本档案, 键)
+                旧条 = (账本档案.get("事项账本") or {}).get(键) or {}
+                if (
+                    not 评估.get("应执行", True)
+                    and str(旧条.get("上次结果") or "") == "成功"
+                ):
+                    if 巡检 is not None:
+                        巡检.记录巡检事件(
+                            上下文, 阶段="日常福利", 任务键=键, 任务名=名称,
+                            状态="跳过(账本不重复)", 原因=str(评估.get("原因") or "距上次执行未到计划间隔"),
+                        )
+                    continue
             当前图 = _截图(上下文)
             if not _是主世界主页(上下文, 当前图):
                 if 巡检 is not None:
@@ -578,6 +599,18 @@ def 顺手做一遍(
             )
             if 动作成功:
                 做成 += 1
+                if 决策脑 is not None:
+                    try:
+                        下次戳 = float(日常公共.读取任务记录(上下文.数据库, 键).get("下次检查时间", 0) or 0)
+                        决策脑.记录事项执行(
+                            键,
+                            "成功",
+                            详细说明 or "本轮检查/领取完成",
+                            下次时间戳=(下次戳 if 下次戳 > time.time() else None),
+                            根目录=巡检根目录,
+                        )
+                    except Exception:
+                        pass
                 if 巡检 is not None:
                     巡检.记录巡检事件(
                         上下文, 阶段="日常福利", 任务键=键, 任务名=名称,
@@ -585,6 +618,17 @@ def 顺手做一遍(
                     )
             else:
                 _记(上下文, 键, 失败间隔秒)
+                if 决策脑 is not None:
+                    try:
+                        决策脑.记录事项执行(
+                            键,
+                            "未命中或失败",
+                            详细说明 or "入口未找到或条件不满足",
+                            下次间隔秒=失败间隔秒,
+                            根目录=巡检根目录,
+                        )
+                    except Exception:
+                        pass
                 if 巡检 is not None:
                     原因文本 = (
                         f"{详细说明}（已记 2h 冷却）"
