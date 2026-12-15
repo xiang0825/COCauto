@@ -1443,6 +1443,228 @@ class Uma风格ADB强化测试(unittest.TestCase):
             self.assertIsNotNone(点)
             self.assertTrue(150 <= 点[0] <= 440 and 18 <= 点[1] <= 80)
 
+    def test_rc230_Windows修复_远程主机上报与受保护自动排位赛(self):
+        import json
+        import socket
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import Mock
+        import cv2
+        import numpy as np
+
+        from 数据库.任务数据库 import 任务数据库
+        from 任务流程.基础任务框架 import 任务上下文
+        from 任务流程.日常 import 清理障碍物
+        from 任务流程.主世界打鱼 import 排位状态
+        from 任务流程.主世界打鱼.打开进攻页面 import 打开进攻页面任务
+        from 任务流程.主世界打鱼.搜索敌人 import 搜索目标敌人任务
+        from 模块 import 远程上报
+        from 线程.自动化机器人 import 自动化机器人
+
+        # 1) Google Play 强制更新识别（暗黑底 + 英文/中文强更关键词；亮色正常画面不误报）
+        暗底图 = np.full((600, 800, 3), 18, dtype=np.uint8)
+        亮底图 = np.full((600, 800, 3), 140, dtype=np.uint8)
+        强更ocr = lambda _img: ([
+            ([[260, 220], [540, 220], [540, 245], [260, 245]], "Clash of Clans needs an update", 0.99),
+            ([[260, 255], [460, 255], [460, 280], [260, 280]], "Download size: 572 MB", 0.98),
+            ([[340, 520], [460, 520], [460, 550], [340, 550]], "Google Play", 0.99),
+        ], None)
+        self.assertIn("强制更新", 任务上下文.检测GooglePlay强制更新(暗底图, 强更ocr))
+        self.assertIsNone(任务上下文.检测GooglePlay强制更新(亮底图, 强更ocr))
+
+        # 2) 夜世界清障碍内圈收紧（0.66），避开内圈满级建筑；拉远视距期间主动保活心跳
+        self.assertFalse(清理障碍物._在夜世界草地外环内(400, 300))
+        self.assertFalse(清理障碍物._在夜世界草地外环内(460, 340))
+        心跳次数 = [0]
+        缩放ctx = 任务上下文.__new__(任务上下文)
+        缩放ctx.设备 = SimpleNamespace(游戏内拉远视距=Mock(return_value=True))
+        黑帧 = np.zeros((600, 800, 3), dtype=np.uint8)
+        缩放ctx.op = SimpleNamespace(
+            设备=缩放ctx.设备,
+            获取屏幕图像cv=Mock(return_value=黑帧),
+        )
+        缩放ctx.保活心跳 = lambda _备注="": 心跳次数.__setitem__(0, 心跳次数[0] + 1)
+        缩放ctx.置脚本状态 = Mock()
+        缩放ctx.脚本延时 = Mock()
+        缩放ctx.识图引擎 = None
+        缩放ctx.游戏内拉远视距(次数=1)
+        self.assertGreaterEqual(心跳次数[0], 2)
+
+        # 3) 残余建筑/陷阱信息弹窗（隐形弹簧（5级）+ 右上红 X）安全关闭，遇到宝石/购买严格拒绝
+        弹窗图 = np.full((600, 800, 3), 50, dtype=np.uint8)
+        红块 = cv2.cvtColor(np.full((34, 34, 3), (2, 160, 215), dtype=np.uint8), cv2.COLOR_HSV2BGR)
+        弹窗图[92:126, 650:684] = 红块
+        cv2.line(弹窗图, (656, 98), (678, 120), (255, 255, 255), 3)
+        cv2.line(弹窗图, (678, 98), (656, 120), (255, 255, 255), 3)
+        点击点 = []
+        安全弹窗ctx = SimpleNamespace(
+            识别点击画面=lambda 强制=False: SimpleNamespace(页面="未知"),
+            op=SimpleNamespace(获取屏幕图像cv=lambda *_a, **_k: 弹窗图),
+            获取OCR引擎=lambda: (lambda _img: ([([[280, 100], [500, 100], [500, 130], [280, 130]], "隐形弹簧（5级）", 0.98)], None)),
+            点击已确认安全按钮=lambda x, y, 延时=100: (点击点.append((x, y)), True)[1],
+            脚本延时=lambda *_a: None,
+            置脚本状态=Mock(),
+        )
+        self.assertTrue(自动化机器人._清理已知残余面板回主页(安全弹窗ctx))
+        self.assertEqual(len(点击点), 1)
+        self.assertTrue(645 <= 点击点[0][0] <= 690 and 88 <= 点击点[0][1] <= 130)
+
+        危险弹窗ctx = SimpleNamespace(
+            识别点击画面=lambda 强制=False: SimpleNamespace(页面="未知"),
+            op=SimpleNamespace(获取屏幕图像cv=lambda *_a, **_k: 弹窗图),
+            获取OCR引擎=lambda: (lambda _img: ([([[280, 100], [500, 100], [500, 130], [280, 130]], "隐形弹簧（5级）购买宝石", 0.98)], None)),
+            点击已确认安全按钮=Mock(return_value=True),
+            脚本延时=lambda *_a: None,
+            置脚本状态=Mock(),
+        )
+        self.assertFalse(自动化机器人._清理已知残余面板回主页(危险弹窗ctx))
+        危险弹窗ctx.点击已确认安全按钮.assert_not_called()
+
+        # 4) 远程主机接收服务 + 脱敏自动上报端到端测试
+        with tempfile.TemporaryDirectory() as 临时目录:
+            主机目录 = Path(临时目录) / "host"
+            客户目录 = Path(临时目录) / "client"
+            异常目录 = 客户目录 / "异常现场" / "20261215_150000_心跳超时"
+            异常目录.mkdir(parents=True, exist_ok=True)
+            (异常目录 / "摘要.txt").write_text(
+                "路径 C:\\Users\\demo\\AppData\\Local\\COCauto\\x.log IP 192.168.1.99",
+                encoding="utf-8",
+            )
+            cv2.imwrite(str(异常目录 / "当前.jpg"), 弹窗图)
+            (客户目录 / "托管巡检").mkdir(parents=True, exist_ok=True)
+            (客户目录 / "托管巡检" / "巡检摘要.log").write_text("巡检正常行1\n", encoding="utf-8")
+            (客户目录 / "托管巡检" / "托管档案账本.json").write_text('{"最近决策":{"摘要":"测试"}}', encoding="utf-8")
+
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.bind(("127.0.0.1", 0))
+                自由端口 = s.getsockname()[1]
+
+            ok_srv, msg_srv = 远程上报.启动主机接收服务(
+                端口=自由端口, 密钥="rc230-token", 保存根目录=主机目录
+            )
+            try:
+                self.assertTrue(ok_srv, msg_srv)
+                地址 = f"http://127.0.0.1:{自由端口}"
+                # 密钥错误必须 401 拒绝
+                self.assertFalse(远程上报.测试主机连接(地址, "wrong-token")[0])
+                # 密钥正确连通
+                self.assertTrue(远程上报.测试主机连接(地址, "rc230-token")[0])
+
+                载荷 = 远程上报.构造上报载荷(
+                    类别="心跳超时",
+                    原因="测试超时",
+                    设备名="win-pc-01",
+                    附带截图=True,
+                    当前图像=弹窗图,
+                    摘要文本=(异常目录 / "摘要.txt").read_text(encoding="utf-8"),
+                    根目录=客户目录,
+                )
+                self.assertNotIn("demo", 载荷.get("摘要文本", ""))
+                self.assertTrue(bool(载荷.get("截图_b64")))
+
+                ok_up, msg_up = 远程上报.上报至主机(地址, 载荷, 密钥="rc230-token", 超时秒=5.0)
+                self.assertTrue(ok_up, msg_up)
+                总览 = 主机目录 / "远程上报" / "远程上报总览.log"
+                self.assertTrue(总览.is_file())
+                self.assertIn("win-pc-01", 总览.read_text(encoding="utf-8"))
+                保存目录们 = list((主机目录 / "远程上报" / "win-pc-01").iterdir())
+                self.assertEqual(len(保存目录们), 1)
+                self.assertTrue((保存目录们[0] / "当前.jpg").is_file())
+                self.assertTrue((保存目录们[0] / "元信息.json").is_file())
+                元信息 = json.loads((保存目录们[0] / "元信息.json").read_text(encoding="utf-8"))
+                self.assertEqual(元信息["类别"], "心跳超时")
+            finally:
+                远程上报.停止主机接收服务()
+
+        # 5) 实机大号排位赛：解析“搜索对手 + 0/12 / 12/12”、默认关闭、开启守门、连续 2 场 0 星熔断、满兵100%与禁止跳过
+        实机排位ocr = [
+            ("排位战", (347, 387)),
+            ("搜索对手", (349, 437)),
+            ("0/12", (350, 463)),
+            ("剩余时间", (303, 497)),
+            ("5天22小时", (406, 498)),
+        ]
+        解析开放 = 排位状态.解析(实机排位ocr)
+        self.assertEqual(解析开放["状态"], "可进攻")
+        self.assertEqual((解析开放["场次"], 解析开放["总场次"]), (0, 12))
+        self.assertEqual(解析开放["剩余秒"], 5 * 86400 + 22 * 3600)
+
+        解析打完 = 排位状态.解析([("排位战", (347, 387)), ("搜索对手", (349, 437)), ("12/12", (350, 463))])
+        self.assertEqual(解析打完["状态"], "已打完")
+
+        with tempfile.TemporaryDirectory() as 临时目录:
+            库 = 任务数据库(文件路径=str(Path(临时目录) / "ranked.db"))
+            设置 = 库.获取设置()
+            self.assertFalse(设置.是否自动打排位赛)
+            self.assertFalse(设置.是否自动报名排位赛)
+            排位ctx = SimpleNamespace(数据库=库, 设置=设置, 置脚本状态=Mock())
+
+            # 默认关闭绝不点排位
+            self.assertEqual(排位状态.检查是否可打排位(排位ctx, 文字们=实机排位ocr)["动作"], "无")
+
+            # 开启自动报名 → 识别“参加锦标赛”
+            设置.是否自动报名排位赛 = True
+            报名决策 = 排位状态.检查是否可打排位(
+                排位ctx,
+                文字们=[("排位战", (347, 387)), ("参加锦标赛", (348, 447))],
+            )
+            self.assertEqual(报名决策["动作"], "报名")
+            self.assertEqual(报名决策["坐标"], (348, 447))
+
+            # 高风险词（宝石）必须拦截
+            self.assertEqual(
+                排位状态.检查是否可打排位(
+                    排位ctx,
+                    文字们=[("排位战", (347, 387)), ("搜索对手", (349, 437)), ("150宝石", (350, 463))],
+                )["动作"],
+                "无",
+            )
+
+            # 开启自动打排位 → 正常放行
+            设置.是否自动打排位赛 = True
+            开打决策 = 排位状态.检查是否可打排位(排位ctx, 文字们=实机排位ocr)
+            self.assertEqual(开打决策["动作"], "进攻")
+            self.assertEqual(开打决策["坐标"], (349, 437))
+
+            # 连续两场 0 星 → 触发守门熔断，自动停止排位
+            排位状态.记录排位战果(排位ctx, 0, 28)
+            self.assertEqual(排位状态.检查是否可打排位(排位ctx, 文字们=实机排位ocr)["动作"], "进攻")
+            排位状态.记录排位战果(排位ctx, 0, 35)
+            熔断决策 = 排位状态.检查是否可打排位(排位ctx, 文字们=实机排位ocr)
+            self.assertEqual(熔断决策["动作"], "无")
+            self.assertTrue(熔断决策.get("需要提醒用户"))
+
+        # 排位赛要求 100% 满兵：290/300 在排位模式被拦截，常规模式放行
+        入口任务 = 打开进攻页面任务.__new__(打开进攻页面任务)
+        入口任务._军队容量上次检查时间 = 0.0
+        入口任务._最近军队容量状态 = None
+        入口任务._上次军队容量日志 = None
+        满兵ocr = lambda _img: ([([[10, 10], [80, 10], [80, 30], [10, 30]], "290/300", 0.99)], None)
+        排位满兵ctx = SimpleNamespace(
+            获取OCR引擎=lambda: 满兵ocr,
+            置脚本状态=Mock(),
+            请求任务计划等待=Mock(),
+            _排位要求满兵=True,
+            _军队未满待机=False,
+        )
+        self.assertFalse(入口任务._检查军队容量(排位满兵ctx, 亮底图))
+        入口任务._军队容量上次检查时间 = 0.0
+        排位满兵ctx._排位要求满兵 = False
+        self.assertTrue(入口任务._检查军队容量(排位满兵ctx, 亮底图))
+
+        # 排位赛搜索阶段绝不点击“下一个”
+        搜敌 = 搜索目标敌人任务.__new__(搜索目标敌人任务)
+        搜敌.点击下一个按钮 = Mock(side_effect=AssertionError("排位赛禁止跳过对手"))
+        搜敌.上下文 = SimpleNamespace(
+            _本场为排位赛=True,
+            停止事件=None,
+            识别点击画面=lambda 强制=False: SimpleNamespace(页面="战斗中"),
+            置脚本状态=Mock(),
+            脚本延时=Mock(),
+        )
+        self.assertTrue(搜敌.执行())
+        搜敌.点击下一个按钮.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

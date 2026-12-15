@@ -223,6 +223,34 @@ class 搜索目标敌人任务(基础任务):
     def 执行(self) -> bool:
         try:
             上下文 = self.上下文
+            if getattr(上下文, "_本场为排位赛", False):
+                # 排位赛固定匹配不可跳过（无“下一个”按钮），确认退出云层进入战场后直接交由进攻下兵。
+                上下文.置脚本状态("排位赛模式：不跳过对手，等待进入排位战场后直接进攻")
+                截止 = time.monotonic() + 18.0
+                while time.monotonic() < 截止:
+                    停止事件 = getattr(上下文, "停止事件", None)
+                    if 停止事件 is not None and 停止事件.is_set():
+                        return False
+                    识别 = getattr(上下文, "识别点击画面", None)
+                    页面名 = ""
+                    if callable(识别):
+                        try:
+                            页面 = 识别(强制=True)
+                        except TypeError:
+                            页面 = 识别()
+                        except Exception:
+                            页面 = None
+                        页面名 = str(getattr(页面, "页面", "") or "")
+                    if 页面名 == "战斗结算":
+                        上下文._入口已进入结算 = True
+                        return True
+                    if 页面名 in {"敌方搜索页", "战斗中"}:
+                        break
+                    上下文.脚本延时(600)
+                上下文.本场目标战利品 = {"金币": 0, "圣水": 0, "黑油": 0}
+                上下文.本场资源易窃取评分 = None
+                上下文.脚本延时(400)
+                return True
             搜索次数 = 1
             最小资源 = 上下文.数据库.获取设置().欲进攻的最小资源
             用户门槛 = 最小资源

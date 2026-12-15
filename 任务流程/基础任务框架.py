@@ -1307,6 +1307,33 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             return False, 0.0
         return bool(无变化 and 相关 >= 0.92), float(相关)
 
+    @staticmethod
+    def 检测GooglePlay强制更新(屏幕图像, ocr引擎=None) -> str | None:
+        """检测 Google Play 强制更新页面（如 Clash of Clans needs an update / 572 MB）。"""
+        if not isinstance(屏幕图像, np.ndarray) or 屏幕图像.ndim != 3:
+            return None
+        try:
+            图 = cv2.resize(屏幕图像, (800, 600), interpolation=cv2.INTER_AREA)
+            # Google Play 强制更新页整体为暗黑背景（实测全图均值约 20~40）
+            if float(图.mean()) > 75.0:
+                return None
+            if not callable(ocr引擎):
+                return None
+            返回 = ocr引擎(图)
+            项们 = 返回[0] if isinstance(返回, tuple) else 返回
+            全文 = " ".join(str(x[1] or "") for x in (项们 or []) if isinstance(x, (list, tuple)) and len(x) >= 2)
+            低 = 全文.lower()
+            命中更新 = any(
+                词 in 低
+                for 词 in ("needs an update", "download the latest version", "需要更新", "请更新游戏")
+            )
+            命中商店 = any(词 in 低 for 词 in ("google play", "download size", "clash of clans", "部落冲突"))
+            if 命中更新 and 命中商店:
+                return "检测到 Google Play 强制更新提示（Clash of Clans needs an update），请先在模拟器中点击 Update 更新游戏客户端！"
+        except Exception:
+            return None
+        return None
+
     def 游戏内拉远视距(
         self,
         次数: int = 5,
@@ -1339,6 +1366,12 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         加试过 = False
         while 第几次 < 总尝试:
             第几次 += 1
+            保活 = getattr(self, "保活心跳", None)
+            if callable(保活):
+                try:
+                    保活(f"拉远视距：第{第几次}/{总尝试}次双指缩放")
+                except Exception:
+                    pass
             缩放前 = 取新帧()
             if 缩放前 is not None and self._当前帧已达最远视距(缩放前):
                 self._记录已确认最远视距(设备, 缩放前)
@@ -1353,6 +1386,11 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                     return True
             本轮次数 = max(1, min(3, int(次数)))
             执行结果 = bool(操作(次数=本轮次数))
+            if callable(保活):
+                try:
+                    保活(f"拉远视距：第{第几次}/{总尝试}次缩放后复核")
+                except Exception:
+                    pass
             if not 执行结果:
                 最后原因 = "设备缩放返回False"
                 continue

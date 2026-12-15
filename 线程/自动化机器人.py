@@ -1877,6 +1877,36 @@ class 自动化机器人:
             上下文.置脚本状态("切世界前检测到残留建造菜单展开，自动安全关闭回主页")
             建造菜单助手(上下文)._公共_关闭建造菜单(上下文, ESC说明="切世界前关闭残留建造菜单")
             return True
+        if 页面名 in {"升级详情弹窗", "多按钮弹窗", "未知"}:
+            # 兜底关闭残留的普通建筑/陷阱“信息”详情窗（如夜世界 隐形弹簧（5级），右上角有大红叉且无宝石/购买按钮）
+            try:
+                op = getattr(上下文, "op", None)
+                取图 = getattr(op, "获取屏幕图像cv", None)
+                获取ocr = getattr(上下文, "获取OCR引擎", None)
+                图 = 取图(0, 0, 800, 600, 强制刷新=True) if callable(取图) else None
+                if 图 is not None and getattr(图, "ndim", 0) == 3:
+                    import cv2 as _cv2
+                    import re as _re
+                    from 任务流程.日常 import 每日领取
+
+                    缩图 = _cv2.resize(图, (800, 600), interpolation=_cv2.INTER_AREA)
+                    红叉 = 每日领取.找红叉(缩图)
+                    if 红叉 is not None and callable(获取ocr):
+                        返回 = 获取ocr()(缩图)
+                        项们 = 返回[0] if isinstance(返回, tuple) else 返回
+                        全文 = "".join(str(x[1] or "") for x in (项们 or []) if isinstance(x, (list, tuple)) and len(x) >= 2)
+                        有等级标题 = bool(_re.search(r"[（(]\s*\d+\s*级\s*[）)]", 全文))
+                        无危险词 = not any(
+                            危 in 全文 for 危 in ("宝石", "寶石", "商店", "购买", "購買", "确认", "確認", "立即完成")
+                        )
+                        if 有等级标题 and 无危险词:
+                            上下文.置脚本状态(f"切世界前检测到残留建筑信息弹窗，安全点击右上角红叉({红叉[0]},{红叉[1]})关闭")
+                            安全点 = getattr(上下文, "点击已确认安全按钮", None)
+                            if callable(安全点):
+                                安全点(int(红叉[0]), int(红叉[1]), 延时=900)
+                            return True
+            except Exception:
+                pass
         return False
 
     def _执行夜世界刷资源计划(self, 上下文, 检测登录) -> bool:
@@ -4429,6 +4459,26 @@ class 自动化机器人:
             # 正常累计，防止战斗永久卡死。
             if not (页面 == "战斗中" and 可信度 >= 0.90):
                 非战斗待命已累计秒 += 本轮增量秒
+            if 页面 == "未知":
+                try:
+                    上次强更查 = float(getattr(上下文, "_上次GooglePlay强更检查", 0.0) or 0.0)
+                    if 当前时间 - 上次强更查 >= 25.0:
+                        上下文._上次GooglePlay强更检查 = 当前时间
+                        op = getattr(上下文, "op", None)
+                        取图 = getattr(op, "获取屏幕图像cv", None)
+                        获取ocr = getattr(上下文, "获取OCR引擎", None)
+                        if callable(取图) and callable(获取ocr):
+                            强更图 = 取图(0, 0, 800, 600, 强制刷新=True)
+                            from 任务流程.基础任务框架 import 任务上下文 as _任务上下文类
+                            强更提示 = _任务上下文类.检测GooglePlay强制更新(强更图, 获取ocr())
+                            if 强更提示:
+                                上下文.置脚本状态(强更提示)
+                                self.记录日志(强更提示, 120, "警告")
+                                self.保存异常现场("游戏强制更新", 强更提示, 当前图像=强更图)
+                                self.停止事件.set()
+                                return False
+                except Exception:
+                    pass
             if (
                 not 已触发待命超时告警
                 and 待命告警阈值秒 > 0
@@ -4878,6 +4928,19 @@ class 自动化机器人:
             def 已保存(路径) -> None:
                 try:
                     self.记录日志(f"[异常留证] 已保存{类别}现场：{路径}", 300, "警告")
+                except Exception:
+                    pass
+                try:
+                    from 模块 import 远程上报
+
+                    远程上报.异步上报至主机(
+                        数据库.获取设置(),
+                        类别,
+                        原因,
+                        当前图像=当前图像,
+                        摘要文本="\n".join(日志摘要()),
+                        日志回调=lambda m: self.记录日志(m, 300, "信息"),
+                    )
                 except Exception:
                     pass
 

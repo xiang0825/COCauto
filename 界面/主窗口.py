@@ -383,9 +383,27 @@ class 主窗口(QMainWindow):
             提示错误(self, "配置加载错误", str(异常))
         self.运行页.载入()
         self._同步历史()
+        self._同步远程接收服务()
         self._每秒刷新()
         QTimer.singleShot(1500, lambda: self._检查更新(手动=False))
         QTimer.singleShot(4000, self._清理过期更新缓存)
+
+    def _同步远程接收服务(self):
+        """按设置启动或停止本机远程上报接收服务（主机模式用）。"""
+        try:
+            from 模块 import 远程上报
+
+            设置 = self.控制器.数据库.获取设置()
+            if getattr(设置, "是否开启主机接收服务", False):
+                ok, 说明 = 远程上报.启动主机接收服务(
+                    端口=int(getattr(设置, "主机接收端口", 18765) or 18765),
+                    密钥=str(getattr(设置, "远程上报密钥", "") or ""),
+                )
+                self._记录操作(说明 if ok else f"远程接收服务失败：{说明}")
+            else:
+                远程上报.停止主机接收服务()
+        except Exception:
+            pass
 
     def _清理过期更新缓存(self):
         try:
@@ -481,6 +499,7 @@ class 主窗口(QMainWindow):
 
     def _高级设置关闭(self, _结果=None):
         self.控制器.设置已变更()
+        self._同步远程接收服务()
         if not self.运行页.计划.有未保存修改:
             self.运行页.计划.载入()
 

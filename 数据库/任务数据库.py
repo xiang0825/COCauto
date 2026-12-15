@@ -582,6 +582,54 @@ class 玩家设置:
         default=15,
         metadata={"显示名称": "每日最多场次", "描述": "宝箱/倒计时漏识别时的保护上限", "UI类型": "hidden"},
     )
+    是否自动报名排位赛: bool = field(
+        default=False,
+        metadata={
+            "显示名称": "自动报名排位赛",
+            "描述": "排位战处于可报名阶段时自动点击参加锦标赛（默认关闭，保护冲杯节奏）",
+            "UI类型": "bool",
+        },
+    )
+    是否自动打排位赛: bool = field(
+        default=False,
+        metadata={
+            "显示名称": "自动打排位赛（守门保护）",
+            "描述": "排位战有剩余场次时按守门红线自动出击（满兵+4王+固定成熟打法，连输2场0星自动熔断暂停）",
+            "UI类型": "bool",
+        },
+    )
+    排位赛每日最多场次: int = field(
+        default=12,
+        metadata={"显示名称": "排位赛每轮最多出击", "描述": "单轮/单日排位出击上限（防止异常重复）", "UI类型": "int", "最小值": 1, "最大值": 30},
+    )
+    是否开启远程上报: bool = field(
+        default=False,
+        metadata={"显示名称": "自动回传异常现场到主机", "描述": "异常退出/心跳超时/待命告警时自动将脱敏巡检日志与截图回传到主机", "UI类型": "bool"},
+    )
+    远程上报地址: str = field(
+        default="",
+        metadata={"显示名称": "主机接收地址", "描述": "主机局域网或 Tailscale 地址，如 http://192.168.1.10:18765", "UI类型": "text"},
+    )
+    远程上报密钥: str = field(
+        default="",
+        metadata={"显示名称": "配对密钥", "描述": "主机与远程设备两边填相同的密钥（可防局域网误访问）", "UI类型": "secret"},
+    )
+    远程上报设备名: str = field(
+        default="",
+        metadata={"显示名称": "本机设备名", "描述": "留空自动使用计算机名（用于区分多台挂机电脑）", "UI类型": "text"},
+    )
+    远程上报附带截图: bool = field(
+        default=True,
+        metadata={"显示名称": "回传时附带异常现场截图", "描述": "同时回传压缩后的现场截图便于主机远程排查", "UI类型": "bool"},
+    )
+    是否开启主机接收服务: bool = field(
+        default=False,
+        metadata={"显示名称": "本机作为主机接收远程上报", "描述": "开启后本机在后台监听局域网/Tailscale 上报并保存到 远程上报/ 目录", "UI类型": "bool"},
+    )
+    主机接收端口: int = field(
+        default=18765,
+        metadata={"显示名称": "主机接收端口", "描述": "默认 18765（局域网或 Tailscale 防火墙放行该端口即可）", "UI类型": "int", "最小值": 1024, "最大值": 65535},
+    )
 
     是否捐都城金币: bool = field(
         default=False,
@@ -1336,6 +1384,16 @@ class 玩家设置:
         self.夜世界满仓防空跑 = bool(self.夜世界满仓防空跑)
         self.启用自动休息 = bool(self.启用自动休息)
         self.是否开启账号托管 = bool(getattr(self, "是否开启账号托管", False))
+        self.是否自动报名排位赛 = bool(getattr(self, "是否自动报名排位赛", False))
+        self.是否自动打排位赛 = bool(getattr(self, "是否自动打排位赛", False))
+        self.排位赛每日最多场次 = max(1, min(30, int(getattr(self, "排位赛每日最多场次", 12) or 12)))
+        self.是否开启远程上报 = bool(getattr(self, "是否开启远程上报", False))
+        self.远程上报地址 = str(getattr(self, "远程上报地址", "") or "").strip()
+        self.远程上报密钥 = str(getattr(self, "远程上报密钥", "") or "").strip()
+        self.远程上报设备名 = str(getattr(self, "远程上报设备名", "") or "").strip()
+        self.远程上报附带截图 = bool(getattr(self, "远程上报附带截图", True))
+        self.是否开启主机接收服务 = bool(getattr(self, "是否开启主机接收服务", False))
+        self.主机接收端口 = max(1024, min(65535, int(getattr(self, "主机接收端口", 18765) or 18765)))
         原始模式 = str(getattr(self, "账号模式", "大号") or "大号").strip()
         if 原始模式 not in {"大号", "新手号"}:
             # 非法/损坏配置必须严格回退到大号安全模式，绝不误解锁托管
