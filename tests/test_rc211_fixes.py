@@ -1421,6 +1421,28 @@ class Uma风格ADB强化测试(unittest.TestCase):
             self.assertTrue(760 <= 点击列表[0][0] <= 785 and 45 <= 点击列表[0][1] <= 65)
             self.assertEqual(识别器.识别(状态["图"], 战斗中=False).页面, "主世界主页")
 
+    def test_rc229_选墙偏左上最远视距可取上缘纯外围取消选中(self):
+        from pathlib import Path
+        import cv2
+        from 任务流程.基础任务框架 import 任务上下文
+
+        # 1) 实机 13:15:56 选 14 级墙偏左上方：上=0.50 左=0.70 左下=0.64 右=0.12
+        详情 = "外围地形占比 上=0.50 左=0.70 左下=0.64 右=0.12"
+        self.assertEqual(任务上下文.镜头位于地图角落外围窗口(详情, 已最远视距=False), ())
+        self.assertEqual(任务上下文.镜头位于地图角落外围窗口(详情, 已最远视距=True), ("上", "左上"))
+        # 原 rc185 夹具（上=0.30 左=0.78）仍保持仅返回 ("左上",)
+        self.assertEqual(
+            任务上下文.镜头位于地图角落外围窗口("外围地形占比 上=0.30 左=0.78 左下=0.80 右=0.00", 已最远视距=True),
+            ("左上",),
+        )
+        # 实机 13:15:56 截图若存在，验证在 ("上", "左上") 窗口内立刻找到上方纯外围空白点取消选中
+        实机墙图 = Path.home() / "Library/Application Support/COCauto/托管巡检/截图/20261215_131556_R010_wall_未完成.png"
+        if 实机墙图.exists():
+            图 = cv2.resize(cv2.imread(str(实机墙图)), (800, 600), interpolation=cv2.INTER_AREA)
+            点 = 任务上下文.查找外围地形空白点(图, 窗口=("上", "左上"))
+            self.assertIsNotNone(点)
+            self.assertTrue(150 <= 点[0] <= 440 and 18 <= 点[1] <= 80)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -155,6 +155,42 @@ class 等待进入战斗(夜世界基础任务):
                 上次处理帧标识, _ = self._获取缓存帧状态()
                 self.上下文.脚本延时(self.轮询间隔毫秒)
 
+            # 实机 12:09：夜世界匹配偶发真卡白云超 200 秒；若超时瞬间仍确认停在“搜索对手中”
+            # 且底部正中 OCR 确认红色“取消”按钮（无宝石/商店词），主动点击取消安全退回夜世界主页。
+            try:
+                超时页 = self._读取页面状态()
+                if getattr(超时页, "页面", "") == "搜索对手中":
+                    op = getattr(self.上下文, "op", None)
+                    取图 = getattr(op, "获取屏幕图像cv", None)
+                    获取ocr = getattr(self.上下文, "获取OCR引擎", None)
+                    安全点 = getattr(self.上下文, "点击已确认安全按钮", None)
+                    if callable(取图) and callable(获取ocr) and callable(安全点):
+                        import cv2 as _cv2
+
+                        图 = 取图(0, 0, 800, 600, 强制刷新=True)
+                        if 图 is not None and getattr(图, "ndim", 0) == 3:
+                            缩图 = _cv2.resize(图, (800, 600), interpolation=_cv2.INTER_AREA)
+                            roi = 缩图[460:585, 280:520]
+                            返回 = 获取ocr()(roi)
+                            项们 = 返回[0] if isinstance(返回, tuple) else 返回
+                            全字 = "".join(str(x[1] or "") for x in (项们 or []) if len(x) >= 2)
+                            if not any(危 in 全字 for 危 in ("宝石", "寶石", "商店", "购买", "購買")):
+                                for 项 in 项们 or []:
+                                    if len(项) < 2:
+                                        continue
+                                    文 = str(项[1] or "").replace(" ", "").strip()
+                                    if 文 in ("取消", "Cancel", "CANCEL"):
+                                        框 = 项[0]
+                                        cx = 280 + round((min(p[0] for p in 框) + max(p[0] for p in 框)) / 2.0)
+                                        cy = 460 + round((min(p[1] for p in 框) + max(p[1] for p in 框)) / 2.0)
+                                        self.上下文.置脚本状态(
+                                            f"夜世界搜索对手超时 {超时时间} 秒仍卡匹配页，点击 OCR 确认的“取消”({cx},{cy}) 退回夜世界"
+                                        )
+                                        安全点(cx, cy, 延时=1200)
+                                        break
+            except Exception:
+                pass
+
             raise RuntimeError(f"操作超时：一直卡白云或者某处,导致一直没能进入战斗！已经等待了{超时时间}")
         except Exception as e:
             self.异常处理(e)
