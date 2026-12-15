@@ -26,8 +26,12 @@ from typing import Any, Callable
 from 工具包.运行路径 import 打包版数据根目录
 
 默认接收端口 = 18765
+默认发现端口 = 18766
+默认内置配对密钥 = "cocauto-lan-v1"
+发现请求载荷 = b"COCAUTO_DISCOVER_V1"
 最大请求字节 = 15 * 1024 * 1024
 默认上报节流秒 = 60.0
+默认定期巡检间隔秒 = 1800.0
 
 _服务锁 = threading.Lock()
 _当前服务: dict[str, Any] = {
@@ -36,9 +40,14 @@ _当前服务: dict[str, Any] = {
     "port": 0,
     "token": "",
     "root": None,
+    "udp_sock": None,
+    "udp_thread": None,
+    "udp_stop": None,
+    "discover_port": 0,
 }
 _上报节流锁 = threading.Lock()
 _最近上报记录: dict[str, float] = {}
+_已发现主机缓存: dict[str, Any] = {"url": "", "ts": 0.0, "host": ""}
 
 
 def 获取本机局域网IP() -> str:
@@ -161,14 +170,93 @@ def _落盘远程载荷(载荷: dict[str, Any], 保存根目录: Path, 来源IP:
     return 目标目录
 
 
+class _可复用HTTP服务(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def _停止发现应答内部() -> None:
+    停止事件 = _当前服务.get("udp_stop")
+    if 停止事件 is not None:
+        try:
+            停止事件.set()
+        except Exception:
+            pass
+    套接字 = _当前服务.get("udp_sock")
+    if 套接字 is not None:
+        try:
+            套接字.close()
+        except Exception:
+            pass
+    _当前服务.update({"udp_sock": None, "udp_thread": None, "udp_stop": None, "discover_port": 0})
+
+
+def _启动发现应答内部(http端口: int, 发现端口: int = 默认发现端口) -> None:
+    """后台 UDP 广播应答（参考手机局域网自动配对）：让同网段挂机电脑零配置找到本机主机。"""
+    _停止发现应答内部()
+    if 发现端口 <= 0:
+        return
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if hasattr(socket, "SO_REUSEPORT"):
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+            except OSError:
+                pass
+        sock.bind(("0.0.0.0", int(发现端口)))
+        sock.settimeout(0.8)
+    except Exception:
+        return
+
+    停止事件 = threading.Event()
+
+    def _循环():
+        while not 停止事件.is_set():
+            try:
+                数据, 来源 = sock.recvfrom(512)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            if not 数据 or not 数据.startswith(发现请求载荷):
+                continue
+            try:
+                回复 = json.dumps(
+                    {
+                        "service": "cocauto-remote-receiver",
+                        "v": 1,
+                        "host": socket.gethostname(),
+                        "ip": 获取本机局域网IP(),
+                        "port": int(http端口),
+                    },
+                    ensure_ascii=False,
+                ).encode("utf-8")
+                sock.sendto(回复, 来源)
+            except Exception:
+                continue
+
+    线程 = threading.Thread(target=_循环, name="cocauto-udp-discovery", daemon=True)
+    线程.start()
+    _当前服务.update({
+        "udp_sock": sock,
+        "udp_thread": 线程,
+        "udp_stop": 停止事件,
+        "discover_port": int(发现端口),
+    })
+
+
 def 启动主机接收服务(
     端口: int = 默认接收端口,
     密钥: str = "",
     保存根目录: str | Path | None = None,
+    *,
+    启用局域网发现: bool = True,
+    发现端口: int = 默认发现端口,
 ) -> tuple[bool, str]:
-    """在主机后台启动轻量 HTTP 接收器（幂等；端口/密钥变化时自动重启）。"""
+    """在主机后台启动轻量 HTTP 接收器 + UDP 自动发现应答（幂等；端口/密钥变化时自动重启）。"""
     端口 = max(1024, min(65535, int(端口 or 默认接收端口)))
-    密钥 = str(密钥 or "").strip()
+    密钥 = str(密钥 or "").strip() or 默认内置配对密钥
     目标根 = 远程上报根目录(保存根目录, 创建=True)
 
     with _服务锁:
@@ -187,6 +275,7 @@ def 启动主机接收服务(
                 现有.server_close()
             except Exception:
                 pass
+            _停止发现应答内部()
             _当前服务.update({"server": None, "thread": None, "port": 0, "token": "", "root": None})
 
         class _处理器(BaseHTTPRequestHandler):
@@ -246,20 +335,22 @@ def 启动主机接收服务(
                     self._回复JSON(500, {"ok": False, "error": str(异常)})
 
         try:
-            服务 = ThreadingHTTPServer(("0.0.0.0", 端口), _处理器)
-            服务.daemon_threads = True
+            服务 = _可复用HTTP服务(("0.0.0.0", 端口), _处理器)
             线程 = threading.Thread(target=服务.serve_forever, name="cocauto-remote-receiver", daemon=True)
             线程.start()
         except Exception as 异常:
             return False, f"启动主机接收服务失败（端口 {端口}）：{异常}"
 
         _当前服务.update({"server": 服务, "thread": 线程, "port": 端口, "token": 密钥, "root": 目标根})
+        if 启用局域网发现:
+            _启动发现应答内部(端口, 发现端口=发现端口)
         本机IP = 获取本机局域网IP()
-        return True, f"主机接收服务已启动：http://{本机IP}:{端口}（保存至 {目标根}）"
+        return True, f"主机接收服务已启动：http://{本机IP}:{端口}（已开启局域网免配置发现，保存至 {目标根}）"
 
 
 def 停止主机接收服务() -> None:
     with _服务锁:
+        _停止发现应答内部()
         现有 = _当前服务["server"]
         if 现有 is not None:
             try:
@@ -403,6 +494,87 @@ def 上报至主机(
         return False, f"回传失败：{异常}"
 
 
+def 自动发现局域网主机(
+    超时秒: float = 1.5,
+    *,
+    发现端口: int = 默认发现端口,
+    广播地址列表: tuple[str, ...] | None = None,
+) -> dict[str, Any] | None:
+    """通过局域网 UDP 广播自动寻找运行中的 COCauto 主机（零配置，参考手机端配对）。"""
+    目标们: list[str] = []
+    if 广播地址列表 is not None:
+        目标们.extend(str(a) for a in 广播地址列表 if a)
+    else:
+        目标们.append("255.255.255.255")
+        本机IP = 获取本机局域网IP()
+        段 = 本机IP.split(".")
+        if len(段) == 4 and 段[0] != "127":
+            子网广播 = f"{段[0]}.{段[1]}.{段[2]}.255"
+            if 子网广播 not in 目标们:
+                目标们.append(子网广播)
+
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            sock.settimeout(max(0.2, float(超时秒)))
+            for 地址 in 目标们:
+                try:
+                    sock.sendto(发现请求载荷, (地址, int(发现端口)))
+                except OSError:
+                    continue
+            截止 = time.monotonic() + max(0.2, float(超时秒))
+            while time.monotonic() < 截止:
+                剩余 = max(0.05, 截止 - time.monotonic())
+                sock.settimeout(剩余)
+                try:
+                    数据, 来源 = sock.recvfrom(1024)
+                except socket.timeout:
+                    break
+                except OSError:
+                    break
+                try:
+                    信息 = json.loads(数据.decode("utf-8", errors="ignore"))
+                except Exception:
+                    continue
+                if not isinstance(信息, dict) or 信息.get("service") != "cocauto-remote-receiver":
+                    continue
+                端口 = int(信息.get("port") or 默认接收端口)
+                ip = str(信息.get("ip") or "").strip()
+                if not ip or ip.startswith("127."):
+                    ip = str(来源[0])
+                url = f"http://{ip}:{端口}"
+                _已发现主机缓存.update({"url": url, "ts": time.monotonic(), "host": str(信息.get("host") or "")})
+                return {"url": url, "ip": ip, "port": 端口, "host": str(信息.get("host") or "")}
+    except Exception:
+        return None
+    return None
+
+
+def _解析有效上报目标(设置: Any) -> tuple[str, str]:
+    """返回 (目标URL, 密钥)；优先手动地址，未填时启用局域网零配置自动发现。"""
+    手动地址 = _规范地址(str(getattr(设置, "远程上报地址", "") or ""))
+    密钥 = str(getattr(设置, "远程上报密钥", "") or "").strip() or 默认内置配对密钥
+    if 手动地址:
+        return 手动地址, 密钥
+
+    # 本机正在充当主机接收器且未配置外部地址时，绝不自己回传给自己
+    if 主机接收服务状态().get("运行中"):
+        return "", 密钥
+
+    if not bool(getattr(设置, "是否自动发现局域网主机", True)):
+        return "", 密钥
+
+    缓存URL = str(_已发现主机缓存.get("url") or "")
+    缓存时间 = float(_已发现主机缓存.get("ts") or 0.0)
+    if 缓存URL and (time.monotonic() - 缓存时间) < 600.0:
+        return 缓存URL, 密钥
+
+    发现 = 自动发现局域网主机(超时秒=1.2)
+    if 发现 and 发现.get("url"):
+        return str(发现["url"]), 密钥
+    return "", 密钥
+
+
 def 异步上报至主机(
     设置: Any,
     类别: str,
@@ -413,28 +585,37 @@ def 异步上报至主机(
     根目录: str | Path | None = None,
     日志回调: Callable[[str], None] | None = None,
     节流秒: float = 默认上报节流秒,
+    附带截图覆盖: bool | None = None,
 ) -> bool:
-    """后台非阻塞自动回传到主机；未开启或未填地址时安静跳过，绝不阻塞脚本。"""
-    if 设置 is None or not bool(getattr(设置, "是否开启远程上报", False)):
+    """后台非阻塞自动回传到主机（支持局域网免配置自动发现，绝不阻塞脚本）。"""
+    if 设置 is None:
         return False
-    地址 = _规范地址(str(getattr(设置, "远程上报地址", "") or ""))
-    if not 地址:
+    显式开启 = bool(getattr(设置, "是否开启远程上报", False))
+    自动发现开启 = bool(getattr(设置, "是否自动发现局域网主机", True))
+    if not 显式开启 and not 自动发现开启:
         return False
+    # 本机是主机且未手动指定外部地址时，不自传
+    手动地址 = _规范地址(str(getattr(设置, "远程上报地址", "") or ""))
+    if not 手动地址 and 主机接收服务状态().get("运行中"):
+        return False
+
     现在 = time.monotonic()
-    节流键 = f"{地址}|{类别}"
+    节流键 = f"{手动地址 or 'auto'}|{类别}"
     with _上报节流锁:
         上次 = _最近上报记录.get(节流键, 0.0)
         if 节流秒 > 0 and (现在 - 上次) < 节流秒:
             return False
         _最近上报记录[节流键] = 现在
 
-    密钥 = str(getattr(设置, "远程上报密钥", "") or "").strip()
     设备名 = str(getattr(设置, "远程上报设备名", "") or "").strip()
-    附带截图 = bool(getattr(设置, "远程上报附带截图", True))
-    图副本 = 当前图像.copy() if hasattr(当前图像, "copy") else None
+    附带截图 = bool(getattr(设置, "远程上报附带截图", True)) if 附带截图覆盖 is None else bool(附带截图覆盖)
+    图副本 = 当前图像.copy() if (附带截图 and hasattr(当前图像, "copy")) else None
 
     def _执行():
         try:
+            地址, 密钥 = _解析有效上报目标(设置)
+            if not 地址:
+                return
             载荷 = 构造上报载荷(
                 类别,
                 原因,
@@ -445,6 +626,12 @@ def 异步上报至主机(
                 根目录=根目录,
             )
             ok, 说明 = 上报至主机(地址, 载荷, 密钥=密钥)
+            if not ok and not 手动地址:
+                # 缓存的主机 IP 可能变了，重扫一次局域网重试
+                _已发现主机缓存["ts"] = 0.0
+                新发现 = 自动发现局域网主机(超时秒=1.2)
+                if 新发现 and 新发现.get("url") and 新发现["url"] != 地址:
+                    ok, 说明 = 上报至主机(str(新发现["url"]), 载荷, 密钥=密钥)
             if callable(日志回调):
                 日志回调(f"[远程上报] {说明}" if ok else f"[远程上报警告] {说明}")
         except Exception as 异常:
@@ -453,3 +640,25 @@ def 异步上报至主机(
 
     threading.Thread(target=_执行, name="cocauto-remote-upload", daemon=True).start()
     return True
+
+
+def 定期同步巡检至主机(
+    设置: Any,
+    *,
+    原因: str = "定期巡检状态同步",
+    根目录: str | Path | None = None,
+    日志回调: Callable[[str], None] | None = None,
+    间隔秒: float = 默认定期巡检间隔秒,
+) -> bool:
+    """每 30 分钟静默同步一次纯文本巡检摘要与托管账本到主机（无截图，~5KB），免去手动查日志。"""
+    return 异步上报至主机(
+        设置,
+        "定期巡检",
+        原因,
+        当前图像=None,
+        摘要文本="",
+        根目录=根目录,
+        日志回调=日志回调,
+        节流秒=间隔秒,
+        附带截图覆盖=False,
+    )

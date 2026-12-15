@@ -173,11 +173,13 @@ class 选目标Mixin:
             getattr(设置, "是否开启账号托管", False) is True
             and not getattr(设置, "_关闭托管分阵容策略", False)
         )
+        排位自动启用 = bool(getattr(上下文, "_本场为排位赛", False) is True)
         总开关 = bool(
             getattr(上下文, "启用分阵容精细下兵策略", False)
             or getattr(设置, "启用分阵容精细下兵策略", False)
             or getattr(cls, "启用分阵容精细下兵策略", False)
             or 托管自动启用
+            or 排位自动启用
         )
         if not 子开关名:
             return 总开关

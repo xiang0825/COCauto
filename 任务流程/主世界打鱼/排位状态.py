@@ -323,3 +323,47 @@ def 记录排位战果(上下文, 星数: int | None, 摧毁率: int | None) -> 
                 f"[排位守门] 已连续 {守门.连续零星停手数} 场 0 星，自动熔断暂停排位进攻，后续改回常规战"
             )
     return 新记录
+
+
+def 托管有待打排位(数据库, 设置) -> tuple[bool, str]:
+    """供 24h 账号托管判断：即使主世界金水满仓，是否仍应进入模式页报名/出击排位赛。"""
+    if 数据库 is None or 设置 is None:
+        return False, "缺少数据库或设置"
+    自动报名 = bool(getattr(设置, "是否自动报名排位赛", False))
+    自动打 = bool(getattr(设置, "是否自动打排位赛", False))
+    if not 自动报名 and not 自动打:
+        return False, "未开启自动排位"
+    旧 = 日常公共.读取任务记录(数据库, 任务键) or {}
+    状态 = str(旧.get("状态") or "")
+    if 状态 == "已打完":
+        return False, "本周排位已打完"
+    if 状态 == "未开放":
+        截止 = float(旧.get("截止", 0.0) or 0.0)
+        if 截止 > time.time():
+            return False, "排位战尚未开放"
+    if 状态 == "可报名" and 自动报名:
+        上次报名 = float(旧.get("上次报名时间", 0.0) or 0.0)
+        if time.time() - 上次报名 >= 600.0:
+            return True, "排位赛已开放报名"
+    if 状态 == "可进攻" and 自动打:
+        场次, 总场次 = 旧.get("场次"), 旧.get("总场次")
+        if 场次 is not None and 总场次 is not None and int(场次) >= int(总场次):
+            return False, f"本周排位已打完（{场次}/{总场次}）"
+        今日 = time.strftime("%Y-%m-%d")
+        今日已打 = int(旧.get("今日已打", 0) or 0) if str(旧.get("今日日期", "")) == 今日 else 0
+        每日上限 = max(1, min(30, int(getattr(设置, "排位赛每日最多场次", 12) or 12)))
+        if 今日已打 >= 每日上限:
+            return False, f"今日排位已达上限（{今日已打}/{每日上限} 场）"
+        from 模块.学习 import 守门
+
+        最近星数 = list(旧.get("最近星数") or [])
+        核对 = 守门.排位开打前检查(
+            军队满=True,
+            可用王数=守门.排位要求王数,
+            援军已到=True,
+            最近排位星数=最近星数,
+        )
+        if not 核对["可开打"]:
+            return False, "；".join(核对["原因"])
+        return True, f"排位赛可进攻（今日已打 {今日已打}/{每日上限} 场）"
+    return False, f"当前排位状态={状态 or '未读取'}"

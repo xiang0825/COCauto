@@ -350,6 +350,74 @@ class 打开进攻页面任务(基础任务):
         except Exception:
             return {"动作": "无", "坐标": None, "原因": "排位评估异常", "状态信息": None}
 
+    @classmethod
+    def _检测并确认排位进攻弹窗(cls, 上下文, 屏幕图像: np.ndarray) -> bool:
+        """排位赛在军队页点「进攻！」后会弹出二次确认框（「确认进攻 / 消耗一次进攻机会」）。
+
+        严格核验弹窗标题、说明文案、无宝石/商店危险词以及右侧「进攻！」按钮坐标，
+        仅通过专用安全通道点击一次，绝不盲点其他多按钮弹窗。
+        """
+        获取OCR = getattr(上下文, "获取OCR引擎", None)
+        if not callable(获取OCR) or not isinstance(屏幕图像, np.ndarray) or 屏幕图像.size == 0:
+            return False
+        图像 = 屏幕图像
+        if 图像.shape[1] != cls._参考宽度 or 图像.shape[0] != cls._参考高度:
+            图像 = cv2.resize(
+                图像,
+                (cls._参考宽度, cls._参考高度),
+                interpolation=cv2.INTER_AREA,
+            )
+        左, 上, 右, 下 = 200, 120, 600, 450
+        try:
+            返回 = 获取OCR()(图像[上:下, 左:右])
+        except Exception:
+            return False
+        条目们 = 返回[0] if isinstance(返回, tuple) else 返回
+        if not 条目们:
+            return False
+        解析行: list[tuple[str, int, int]] = []
+        for 项 in 条目们:
+            try:
+                框, 文 = 项[0], str(项[1] or "").strip()
+                cx = int((框[0][0] + 框[2][0]) / 2) + 左
+                cy = int((框[0][1] + 框[2][1]) / 2) + 上
+                解析行.append((文, cx, cy))
+            except Exception:
+                continue
+        全文 = "".join(文 for 文, _, _ in 解析行)
+        if any(词 in 全文 for 词 in ("宝石", "商店", "购买", "立即完成", "￥", "$")):
+            return False
+        if "确认进攻" not in 全文 or not any(
+            词 in 全文 for 词 in ("消耗一次进攻", "进攻机会", "做好准备")
+        ):
+            return False
+        进攻点 = None
+        for 文, cx, cy in 解析行:
+            if (
+                "确认" not in 文
+                and "取消" not in 文
+                and (
+                    any(词 in 文 for 词 in ("进攻", "进政", "进功", "攻击", "Attack"))
+                    or ("进" in 文 and len(文) <= 4)
+                )
+                and 410 <= cx <= 560
+                and 355 <= cy <= 445
+            ):
+                进攻点 = (cx, cy)
+                break
+        if 进攻点 is None:
+            return False
+        点击安全按钮 = getattr(上下文, "点击已确认安全按钮", None)
+        if not callable(点击安全按钮):
+            return False
+        if not 点击安全按钮(进攻点[0], 进攻点[1], 延时=800):
+            上下文.置脚本状态("排位赛确认进攻弹窗按钮点击失败，保留当前画面")
+            return False
+        上下文.置脚本状态(
+            f"排位赛确认进攻弹窗已核验，点击「进攻！」{进攻点[0]},{进攻点[1]} 正式开打"
+        )
+        return True
+
     def _定位已确认模式页普通按钮(
         self, 上下文: 任务上下文
     ) -> tuple[int, int] | None:
@@ -951,6 +1019,7 @@ class 打开进攻页面任务(基础任务):
         # 的入口阶段；一旦发送过该输入，等待期间不得把同一页面当成
         # 新按钮重复点击。
         已点击寻找目标 = bool(模式页普通对战已点击)
+        已确认排位进攻弹窗 = False
         if 进度 is not None and 模式页普通对战已点击:
             进度.已发起匹配 = True
         断线恢复次数 = 0
@@ -1107,6 +1176,15 @@ class 打开进攻页面任务(基础任务):
                     continue
 
             if 既有页面 is None and 已点击:
+                if (
+                    getattr(上下文, "_本场为排位赛", False)
+                    and not 已确认排位进攻弹窗
+                    and self._检测并确认排位进攻弹窗(上下文, 屏幕图像)
+                ):
+                    已确认排位进攻弹窗 = True
+                    截止时间 = max(截止时间, time.monotonic() + 35.0)
+                    上下文.脚本延时(600)
+                    continue
                 当前时间 = time.monotonic()
                 if 当前时间 - 上次过渡强制复核时间 >= 过渡强制复核间隔秒:
                     上次过渡强制复核时间 = 当前时间

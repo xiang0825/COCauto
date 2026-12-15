@@ -4,6 +4,8 @@
 """
 from __future__ import annotations
 
+import os
+import sys
 import time
 import webbrowser
 
@@ -389,15 +391,25 @@ class 主窗口(QMainWindow):
         QTimer.singleShot(4000, self._清理过期更新缓存)
 
     def _同步远程接收服务(self):
-        """按设置启动或停止本机远程上报接收服务（主机模式用）。"""
+        """按设置启动或停止本机远程上报接收服务。
+
+        参考手机 App 零配置体验：在 macOS 主机上开启「局域网自动发现主机」（默认开启）
+        即自动监听接收端口 + UDP 局域网发现应答，Windows 挂机端开箱即自动回传，无需手填 IP/密钥。
+        """
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            return
         try:
             from 模块 import 远程上报
 
             设置 = self.控制器.数据库.获取设置()
-            if getattr(设置, "是否开启主机接收服务", False):
+            自动主机 = sys.platform == "darwin" and bool(
+                getattr(设置, "是否自动发现局域网主机", True)
+            )
+            if getattr(设置, "是否开启主机接收服务", False) or 自动主机:
                 ok, 说明 = 远程上报.启动主机接收服务(
                     端口=int(getattr(设置, "主机接收端口", 18765) or 18765),
                     密钥=str(getattr(设置, "远程上报密钥", "") or ""),
+                    启用局域网发现=bool(getattr(设置, "是否自动发现局域网主机", True)),
                 )
                 self._记录操作(说明 if ok else f"远程接收服务失败：{说明}")
             else:
@@ -1184,5 +1196,11 @@ class 主窗口(QMainWindow):
             if 窗 is not None:
                 窗.close()
         self.控制器.关闭()
+        try:
+            from 模块 import 远程上报
+
+            远程上报.停止主机接收服务()
+        except Exception:
+            pass
         事件.accept()
         退出应用()

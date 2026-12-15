@@ -1665,6 +1665,128 @@ class Uma风格ADB强化测试(unittest.TestCase):
         self.assertTrue(搜敌.执行())
         搜敌.点击下一个按钮.assert_not_called()
 
+    def test_rc231_排位确认弹窗_托管排位接入与手机级零配置局域网自动发现(self):
+        import socket
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import Mock
+        import numpy as np
+
+        from 数据库.任务数据库 import 任务数据库
+        from 应用.任务计划 import 启用账号托管全量默认开关
+        from 任务流程.主世界打鱼 import 排位状态
+        from 任务流程.主世界打鱼.打开进攻页面 import 打开进攻页面任务
+        from 任务流程.主世界打鱼.进攻 import 进攻任务
+        from 任务流程.日常 import 日常公共
+        from 模块 import 远程上报
+
+        # 1) 排位二次确认弹窗（兼容 CoC 艺术字体把“进攻！”读成“进政！”），含宝石词严格拦截
+        假图 = np.full((600, 800, 3), 40, dtype=np.uint8)
+        点击点 = []
+        排位弹窗ocr = lambda _img: ([
+            ([[150, 30], [250, 30], [250, 50], [150, 50]], "确认进攻", 0.99),
+            ([[80, 120], [320, 120], [320, 145], [80, 145]], "请确保您已做好准备！继续操作将消耗一次进攻机", 0.99),
+            ([[100, 270], [150, 270], [150, 292], [100, 292]], "取消", 0.99),
+            ([[250, 270], [300, 270], [300, 292], [250, 292]], "进政！", 0.93),
+        ], None)
+        弹窗ctx = SimpleNamespace(
+            获取OCR引擎=lambda: 排位弹窗ocr,
+            点击已确认安全按钮=lambda x, y, 延时=100: (点击点.append((x, y)), True)[1],
+            置脚本状态=Mock(),
+        )
+        self.assertTrue(打开进攻页面任务._检测并确认排位进攻弹窗(弹窗ctx, 假图))
+        self.assertEqual(点击点, [(475, 401)])
+
+        危险弹窗ocr = lambda _img: ([
+            ([[150, 30], [250, 30], [250, 50], [150, 50]], "确认进攻", 0.99),
+            ([[80, 120], [320, 120], [320, 145], [80, 145]], "消耗150宝石做好准备", 0.99),
+            ([[250, 270], [300, 270], [300, 292], [250, 292]], "进攻！", 0.95),
+        ], None)
+        危险ctx = SimpleNamespace(
+            获取OCR引擎=lambda: 危险弹窗ocr,
+            点击已确认安全按钮=Mock(return_value=True),
+            置脚本状态=Mock(),
+        )
+        self.assertFalse(打开进攻页面任务._检测并确认排位进攻弹窗(危险ctx, 假图))
+        危险ctx.点击已确认安全按钮.assert_not_called()
+
+        # 2) 排位赛自动启用分阵容精细下兵（空军一字线铺开 + 布局选边），非排位大号保持关闭
+        普通大号ctx = SimpleNamespace(设置=SimpleNamespace(是否开启账号托管=False), _本场为排位赛=False)
+        排位大号ctx = SimpleNamespace(设置=SimpleNamespace(是否开启账号托管=False), _本场为排位赛=True)
+        self.assertFalse(进攻任务._是否启用分阵容策略(普通大号ctx, "启用空军一字线铺开"))
+        self.assertTrue(进攻任务._是否启用分阵容策略(排位大号ctx, "启用空军一字线铺开"))
+
+        # 3) 账号托管全量默认自动启用受保护排位赛，且满仓时识别待打排位、连两场0星熔断拦截
+        with tempfile.TemporaryDirectory() as 临时目录:
+            库 = 任务数据库(文件路径=str(Path(临时目录) / "host_ranked.db"))
+            设置 = 库.获取设置()
+            self.assertTrue(设置.是否自动发现局域网主机)
+            self.assertTrue(设置.是否开启远程上报)
+            启用账号托管全量默认开关(设置)
+            self.assertTrue(设置.是否自动报名排位赛)
+            self.assertTrue(设置.是否自动打排位赛)
+            日常公共.写入任务记录(库, 排位状态.任务键, {"状态": "可进攻", "场次": 1, "总场次": 12})
+            可打, _ = 排位状态.托管有待打排位(库, 设置)
+            self.assertTrue(可打)
+            排位ctx = SimpleNamespace(数据库=库, 设置=设置, 置脚本状态=Mock())
+            排位状态.记录排位战果(排位ctx, 0, 20)
+            排位状态.记录排位战果(排位ctx, 0, 25)
+            熔断后, 熔断原因 = 排位状态.托管有待打排位(库, 设置)
+            self.assertFalse(熔断后)
+            self.assertIn("0 星", 熔断原因)
+
+        # 4) 手机级零配置局域网 UDP 自动发现 + 默认内置配对密钥 + 主机不自传
+        with tempfile.TemporaryDirectory() as 临时目录:
+            主机目录 = Path(临时目录) / "host"
+            客户目录 = Path(临时目录) / "client"
+            (客户目录 / "托管巡检").mkdir(parents=True, exist_ok=True)
+            (客户目录 / "托管巡检" / "巡检摘要.log").write_text("巡检第1轮正常\n", encoding="utf-8")
+            (客户目录 / "托管巡检" / "托管档案账本.json").write_text('{"最近决策":{"摘要":"排位中"}}', encoding="utf-8")
+
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s_http:
+                s_http.bind(("127.0.0.1", 0))
+                http端口 = s_http.getsockname()[1]
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s_udp:
+                s_udp.bind(("127.0.0.1", 0))
+                udp端口 = s_udp.getsockname()[1]
+
+            ok_srv, msg_srv = 远程上报.启动主机接收服务(
+                端口=http端口,
+                密钥="",
+                保存根目录=主机目录,
+                启用局域网发现=True,
+                发现端口=udp端口,
+            )
+            try:
+                self.assertTrue(ok_srv, msg_srv)
+                # 本机作为主机且未填外部地址时，不会自己上报给自己
+                自传设置 = SimpleNamespace(
+                    是否开启远程上报=True,
+                    是否自动发现局域网主机=True,
+                    远程上报地址="",
+                    远程上报密钥="",
+                )
+                self.assertFalse(远程上报.异步上报至主机(自传设置, "定期巡检", "防自传检查"))
+
+                # 分机免配置 UDP 自动发现主机并用内置默认密钥直连回传
+                发现 = 远程上报.自动发现局域网主机(
+                    超时秒=1.5,
+                    发现端口=udp端口,
+                    广播地址列表=("127.0.0.1",),
+                )
+                self.assertIsNotNone(发现)
+                self.assertEqual(发现["port"], http端口)
+                本机直连 = f"http://127.0.0.1:{http端口}"
+                self.assertTrue(远程上报.测试主机连接(本机直连, 远程上报.默认内置配对密钥)[0])
+                载荷 = 远程上报.构造上报载荷(
+                    "定期巡检", "零配置同步测试", 设备名="win-auto", 附带截图=False, 根目录=客户目录
+                )
+                ok_up, msg_up = 远程上报.上报至主机(本机直连, 载荷, 密钥=远程上报.默认内置配对密钥)
+                self.assertTrue(ok_up, msg_up)
+                self.assertTrue((主机目录 / "远程上报" / "远程上报总览.log").is_file())
+            finally:
+                远程上报.停止主机接收服务()
+
 
 if __name__ == "__main__":
     unittest.main()
