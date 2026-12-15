@@ -622,6 +622,10 @@ def 启用账号托管全量默认开关(设置) -> list[str]:
         if hasattr(设置, 字段名) and getattr(设置, 字段名) != 目标值:
             setattr(设置, 字段名, 目标值)
             变更.append(字段名)
+    # 托管模式默认开启清外围对比（避免空军 12 飞龙/雷龙绕圈超时 0 星），保留用户已选的“每场都清”
+    if hasattr(设置, "清外围模式") and getattr(设置, "清外围模式", "不清") == "不清":
+        设置.清外围模式 = "轮流对比"
+        变更.append("清外围模式")
     停用 = list(getattr(设置, "已停用任务组", None) or ())
     if "hosting" in 停用:
         设置.已停用任务组 = [项 for 项 in 停用 if 项 != "hosting"]

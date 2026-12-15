@@ -83,10 +83,29 @@ class 打开研究面板任务(基础任务):
         )
         if not 打开成功:
             return "回退"
+        # 1) 先检查「军队升级」列表顶部（建议升级/其他升级上方）是否已有正在研究中的倒计时项
+        顶部忙碌剩余秒 = self._检测建造菜单顶部研究忙碌(菜单结果)
+        if 顶部忙碌剩余秒 is not False:
+            try:
+                self.上下文._最近实验室忙碌信息 = {
+                    "忙碌": True,
+                    "剩余秒": 顶部忙碌剩余秒,
+                    "来源": "建造菜单军队升级顶部倒计时",
+                }
+            except Exception:
+                pass
+            说明 = (
+                f"建造菜单军队升级确认实验室研究中（顶部倒计时约 {max(1, int(顶部忙碌剩余秒 // 60))} 分钟）"
+                if isinstance(顶部忙碌剩余秒, (int, float)) and 顶部忙碌剩余秒 > 0
+                else "建造菜单军队升级确认实验室正在研究中（顶部进行中区域）"
+            )
+            self.上下文.置脚本状态(说明)
+            关闭函数(self.上下文, ESC说明="关闭建造菜单(实验室顶部倒计时忙碌)")
+            return "忙碌"
+
+        # 2) 读取底部「军队升级」标签计数徽章（失败时用 2x 放大裁剪重读，避免 0/1 被误读成 6/1）
         try:
-            计数区域 = 锚定(建造菜单军队升级计数区域)
-            计数结果 = self.执行OCR识别(计数区域)
-            空闲位置, 可同时研究总数 = self.解析实验室计数(计数结果)
+            空闲位置, 可同时研究总数 = self._读取建造菜单实验室计数(锚定(建造菜单军队升级计数区域))
             if 空闲位置 == 0 or (可同时研究总数 == 2 and 空闲位置 == 1):
                 剩余秒 = None
                 try:
@@ -113,7 +132,7 @@ class 打开研究面板任务(基础任务):
                 关闭函数(self.上下文, ESC说明="关闭建造菜单(哥布林槽位)")
                 return "忙碌"
         except Exception:
-            # 计数徽章未清晰读出时，若列表顶部已有明确倒计时条（如 `1天12小时`），仍交由地图回退复核
+            # 计数徽章未清晰读出时，继续尝试定位安全研究条目或交由地图回退复核
             pass
 
         候选点 = self._定位建造菜单首个安全研究条目(菜单结果)
@@ -146,6 +165,81 @@ class 打开研究面板任务(基础任务):
         setattr(self.上下文, "_研究面板已确认", False)
         关闭函数(self.上下文, ESC说明="关闭建造菜单(研究页未确认)")
         return "回退"
+
+    @staticmethod
+    def _检测建造菜单顶部研究忙碌(ocr结果) -> float | None | bool:
+        """检查「军队升级」菜单中“建议升级/其他升级”上方是否存在正在研究的倒计时条目。
+
+        返回：
+        - ``False``：未检测到顶部正在研究条目；
+        - ``float``（>0）：检测到顶部研究倒计时并成功解析剩余秒数；
+        - ``None``：检测到顶部存在研究倒计时文字但未能精确折算秒数（仍确认忙碌）。
+        """
+        if not ocr结果:
+            return False
+        分界y: float | None = None
+        条目们: list[tuple[float, str]] = []
+        for 项 in ocr结果:
+            if not isinstance(项, (list, tuple)) or len(项) < 2 or not 项[0]:
+                continue
+            文本 = str(项[1] or "").replace(" ", "").strip()
+            if not 文本:
+                continue
+            try:
+                ys = [float(p[1]) for p in 项[0]]
+                cy = (min(ys) + max(ys)) / 2.0
+            except (TypeError, ValueError, IndexError):
+                continue
+            if any(标 in 文本 for 标 in ("建议升级", "建議升級", "建设升级", "其他升级", "其他升級")):
+                if 分界y is None or cy < 分界y:
+                    分界y = cy
+                continue
+            if 42 <= cy <= 520:
+                条目们.append((cy, 文本))
+        if 分界y is None:
+            return False
+        顶部项 = [项 for 项 in (ocr结果 or []) if isinstance(项, (list, tuple)) and len(项) >= 2 and 项[0]]
+        顶部文本 = [文 for cy, 文 in 条目们 if cy < 分界y - 4]
+        顶部倒计时 = [文 for 文 in 顶部文本 if re.search(r"\d+\s*(?:天|日|小时|小時|分钟|分鐘|秒)", 文)]
+        if not 顶部倒计时:
+            return False
+        try:
+            from 模块.托管巡检日志 import 解析剩余时长秒
+
+            仅顶部框 = [
+                项 for 项 in 顶部项
+                if ((min(float(p[1]) for p in 项[0]) + max(float(p[1]) for p in 项[0])) / 2.0) < 分界y - 4
+            ]
+            剩余 = 解析剩余时长秒(仅顶部框)
+            return float(剩余) if 剩余 is not None and 剩余 > 0 else None
+        except Exception:
+            return None
+
+    def _读取建造菜单实验室计数(self, 计数区域) -> tuple[int, int]:
+        """先按常规区域读「军队升级」计数；失败时对裁剪做 2x 放大重读，避免 0/1 被误读成 6/1。"""
+        计数结果 = self.执行OCR识别(计数区域)
+        try:
+            return self.解析实验室计数(计数结果)
+        except ValueError:
+            pass
+        op = getattr(self.上下文, "op", None)
+        取图 = getattr(op, "获取屏幕图像cv", None)
+        获取引擎 = getattr(self.上下文, "获取OCR引擎", None)
+        if not callable(取图) or not callable(获取引擎):
+            raise ValueError("未识别到合法实验室计数")
+        try:
+            x1, y1, x2, y2 = [int(v) for v in 计数区域]
+            图 = 取图(x1, y1, x2, y2, 强制刷新=True)
+        except TypeError:
+            图 = 取图(x1, y1, x2, y2)
+        except Exception:
+            图 = None
+        if 图 is None or not hasattr(图, "shape") or 图.size == 0:
+            raise ValueError("未识别到合法实验室计数")
+        放大 = cv2.resize(图, (0, 0), fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
+        返回 = 获取引擎()(放大)
+        放大结果 = 返回[0] if isinstance(返回, tuple) else 返回
+        return self.解析实验室计数(放大结果)
 
     @classmethod
     def _定位建造菜单首个安全研究条目(cls, ocr结果) -> tuple[int, int] | None:

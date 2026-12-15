@@ -167,12 +167,17 @@ class 选目标Mixin:
 
     @classmethod
     def _是否启用分阵容策略(cls, 上下文: 任务上下文 | None = None, 子开关名: str = "") -> bool:
-        """检查主世界分阵容精细下兵策略开关；默认全部 False（与 rc180 一致）。"""
+        """检查主世界分阵容精细下兵策略开关；大号默认 False（与 rc180 一致），24h 账号托管自动启用。"""
         设置 = getattr(上下文, "设置", None) if 上下文 is not None else None
+        托管自动启用 = bool(
+            getattr(设置, "是否开启账号托管", False) is True
+            and not getattr(设置, "_关闭托管分阵容策略", False)
+        )
         总开关 = bool(
             getattr(上下文, "启用分阵容精细下兵策略", False)
             or getattr(设置, "启用分阵容精细下兵策略", False)
             or getattr(cls, "启用分阵容精细下兵策略", False)
+            or 托管自动启用
         )
         if not 子开关名:
             return 总开关

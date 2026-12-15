@@ -830,6 +830,100 @@ class Uma风格ADB强化测试(unittest.TestCase):
         self.assertEqual(自动化机器人._取资源历史峰值(假状态)["金币"], 22500000)
         self.assertEqual(自动化机器人._取资源历史峰值(None), {})
 
+    def test_rc222_主世界实验室顶部倒计时与放大重读_托管空军一字线_满级钟楼与宝库满仓明细(self):
+        import threading
+        from 数据库.任务数据库 import 任务数据库
+        from 应用.任务计划 import 启用账号托管全量默认开关
+        from 任务流程.兵种或法术升级.打开研究面板 import 打开研究面板任务
+        from 任务流程.主世界打鱼.进攻 import 进攻任务
+        from 任务流程.夜世界.夜世界发育 import 夜世界发育任务, 钟楼任务键
+        from 任务流程.日常 import 日常公共, 清理障碍物, 每日领取
+
+        # 1) 主世界实验室：建议升级上方有倒计时直接判忙碌并给出精确剩余秒数
+        忙碌菜单ocr = [
+            ([[610, 60], [700, 60], [700, 82], [610, 82]], "飞龙"),
+            ([[705, 60], [775, 60], [775, 82], [705, 82]], "1天12小时"),
+            ([[610, 110], [700, 110], [700, 130], [610, 130]], "建议升级"),
+            ([[610, 160], [700, 160], [700, 182], [610, 182]], "冰冻法术"),
+        ]
+        剩余秒 = 打开研究面板任务._检测建造菜单顶部研究忙碌(忙碌菜单ocr)
+        self.assertIsInstance(剩余秒, float)
+        self.assertGreater(剩余秒, 35 * 3600)
+
+        空闲菜单ocr = [
+            ([[610, 60], [700, 60], [700, 80], [610, 80]], "建议升级"),
+            ([[610, 110], [700, 110], [700, 132], [610, 132]], "飞龙"),
+            ([[705, 110], [775, 110], [775, 132], [705, 132]], "2天"),
+        ]
+        self.assertIs(打开研究面板任务._检测建造菜单顶部研究忙碌(空闲菜单ocr), False)
+
+        # 1b) 计数徽章 2x 放大回退：原读 '6/1' 失败时放大重读出 '0/1'
+        ctx_lab = SimpleNamespace(
+            op=SimpleNamespace(获取屏幕图像cv=lambda *_a, **_kw: np.zeros((40, 50, 3), dtype=np.uint8)),
+            获取OCR引擎=lambda: (lambda _img: ([([[5, 5], [35, 5], [35, 25], [5, 25]], "0/1", 0.95)], None)),
+            置脚本状态=Mock(),
+        )
+        lab_task = 打开研究面板任务.__new__(打开研究面板任务)
+        lab_task.上下文 = ctx_lab
+        lab_task.执行OCR识别 = lambda _区域: [([[5, 5], [35, 5], [35, 25], [5, 25]], "6/1", 0.7)]
+        self.assertEqual(lab_task._读取建造菜单实验室计数((638, 536, 694, 598)), (0, 1))
+
+        # 2) 账号托管自动启用空军一字线铺开与按布局换边，非托管保持 False；清外围模式切为轮流对比
+        大号ctx = SimpleNamespace(设置=SimpleNamespace(是否开启账号托管=False))
+        托管ctx = SimpleNamespace(设置=SimpleNamespace(是否开启账号托管=True))
+        self.assertFalse(进攻任务._是否启用分阵容策略(大号ctx, "启用空军一字线铺开"))
+        self.assertTrue(进攻任务._是否启用分阵容策略(托管ctx, "启用空军一字线铺开"))
+        self.assertTrue(进攻任务._是否启用分阵容策略(托管ctx, "启用空军低星自动换边"))
+
+        with tempfile.TemporaryDirectory() as 临时目录:
+            库 = 任务数据库(str(Path(临时目录) / "rc222.db"))
+            设置 = 库.获取设置()
+            self.assertEqual(设置.清外围模式, "不清")
+            启用账号托管全量默认开关(设置)
+            self.assertEqual(设置.清外围模式, "轮流对比")
+            # 保留用户主动选的“每场都清”
+            设置.清外围模式 = "每场都清"
+            启用账号托管全量默认开关(设置)
+            self.assertEqual(设置.清外围模式, "每场都清")
+
+            # 3) 满级时光钟楼（不在建造菜单内）：通过缓存坐标点击触发“免费加速”
+            日常公共.写入任务记录(库, 钟楼任务键, {"上次坐标": [375, 355], "下次检查时间": 0})
+            点击们: list[tuple[int, int]] = []
+            干净图 = np.full((600, 800, 3), (80, 110, 95), dtype=np.uint8)
+            ctx_ct = SimpleNamespace(
+                数据库=库,
+                停止事件=threading.Event(),
+                op=SimpleNamespace(获取屏幕图像cv=lambda *_a, **_kw: 干净图),
+                置脚本状态=Mock(),
+                脚本延时=Mock(),
+                点击=lambda x, y, *_a, **_kw: (点击们.append((int(x), int(y))), True)[1],
+                点击已确认安全按钮=lambda x, y, *_a, **_kw: (点击们.append((int(x), int(y))), True)[1],
+                识别点击画面=lambda **_kw: SimpleNamespace(页面="夜世界主页", 世界="夜世界", 依据="夜世界主页"),
+            )
+            发育 = 夜世界发育任务(ctx_ct)
+            with patch("任务流程.夜世界.夜世界发育._截图", return_value=干净图), \
+                 patch("任务流程.夜世界.夜世界发育._读文字", return_value=[("时光钟楼", (400, 405)), ("免费加速", (420, 500))]):
+                self.assertTrue(发育.尝试免费钟楼加速())
+            self.assertIn((375, 355), 点击们)
+            self.assertIn((420, 500), 点击们)
+
+            # 4) 主世界右侧草地树干开放探测，商店与建造按钮仍严格排除
+            self.assertFalse(清理障碍物._在排除区内(690, 300))
+            self.assertTrue(清理障碍物._在草地外环内(690, 300))
+            self.assertTrue(清理障碍物._在排除区内(760, 300))
+            self.assertTrue(清理障碍物._在排除区内(745, 535))
+
+            # 5) 宝库满仓前置保护：不误报失败，写入清晰原因
+            日志: list[str] = []
+            ctx_tr = SimpleNamespace(数据库=库, 置脚本状态=lambda 文, *_a, **_kw: 日志.append(str(文)))
+            ok = 每日领取.收宝库(
+                ctx_tr,
+                {"金币": 22500000, "圣水": 22500000},
+                {"金币": 22500000, "圣水": 22500000},
+            )
+            self.assertTrue(ok)
+            self.assertIn("满仓", getattr(ctx_tr, "_最近日常说明", ""))
+
 
 if __name__ == "__main__":
     unittest.main()
