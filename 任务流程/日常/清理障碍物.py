@@ -337,6 +337,21 @@ def _检查夜世界建筑大师空闲(上下文) -> bool | None:
     return None
 
 
+def _世界入口位置(上下文, 图像, 是否夜: bool) -> tuple[int, int] | None:
+    """用世界切换的船/飞艇模板找入口位置；找不到或出错返回 None（不影响清障）。"""
+    try:
+        if 是否夜:
+            from 任务流程.世界跳转.到主世界任务 import 到主世界任务 as 入口任务
+        else:
+            from 任务流程.世界跳转.到夜世界任务 import 到夜世界任务 as 入口任务
+        命中, 坐标, _分数 = 入口任务(上下文).查找世界入口(图像)
+        if 命中:
+            return int(坐标[0]), int(坐标[1])
+    except Exception:
+        记录当前异常()
+    return None
+
+
 def 查找障碍物候选点(图像, *, 最多数量: int = 单轮最多探测数) -> list[tuple[int, int]]:
     """在 800×600 主世界最远视距图上提取外围草地障碍物候选点（宝石箱优先）。"""
     if 图像 is None or not hasattr(图像, "shape") or 图像.ndim != 3:
@@ -497,6 +512,14 @@ def _执行障碍物清理(
             上下文._本会话忽略障碍物网格 = 忽略网格表
         except Exception:
             pass
+    # rc266：避开世界切换船/飞艇。固定避让区按标准镜头位置写死，镜头偏了船就挪到别处，
+    # 12/18 06:17 探测点点中了船，直接开去了夜世界。
+    船位 = _世界入口位置(上下文, 主页图, 是否夜)
+    if 船位 is not None:
+        原数 = len(候选们)
+        候选们 = [(x, y) for x, y in 候选们 if abs(x - 船位[0]) > 70 or abs(y - 船位[1]) > 70]
+        if len(候选们) < 原数:
+            上下文.置脚本状态(f"{前缀}：避开世界入口（{船位[0]},{船位[1]}）附近 {原数 - len(候选们)} 个候选点")
     for 序号, (cx, cy) in enumerate(候选们, start=1):
         停止 = getattr(上下文, "停止事件", None)
         if 停止 is not None and 停止.is_set():
