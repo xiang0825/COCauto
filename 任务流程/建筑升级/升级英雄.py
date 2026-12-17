@@ -307,6 +307,14 @@ class 升级英雄任务(夜世界基础任务):
             )
             坐标 = self._定位英雄升级按钮(OCR结果)
 
+            if not 可升级:
+                # rc247：新版英雄详情「将大守护者升至18级？」费用只画币种图标、
+                # 不写「圣水」，旧识别永远认不出，16 本号的王从没被程序升过。
+                # 改用普通建筑已在用的新版确认窗识别（亮绿按钮、费用非红字、
+                # 按钮内无宝石/令牌/锤子），点击走账号模式护栏。
+                新版点 = self._新版确认窗按钮(OCR结果)
+                if 新版点 is not None:
+                    return self._提交新版确认窗(新版点)
 
             if 可升级:
                 self.上下文.置脚本状态(f"{self.要升级的英雄} 可升级")
@@ -345,6 +353,96 @@ class 升级英雄任务(夜世界基础任务):
             # 其他异常统一处理
             self.异常处理(e)
             return False
+
+    def _新版确认窗识别器(self, OCR结果=None):
+        from 任务流程.建筑升级.升级普通建筑 import 升级普通建筑任务
+
+        识别器 = 升级普通建筑任务.__new__(升级普通建筑任务)
+        识别器.上下文 = self.上下文
+        if OCR结果 is None:
+            识别器.执行OCR识别 = self.执行OCR识别
+        else:
+            识别器.执行OCR识别 = lambda 区域=(0, 0, 800, 600): OCR结果
+        return 识别器
+
+    def _新版确认窗按钮(self, OCR结果) -> tuple[int, int] | None:
+        """标题是「将<目标英雄>升至N级？」且绿色资源按钮可安全提交时返回点击点。"""
+        原文 = "".join(
+            str(项[1]) for 项 in (OCR结果 or [])
+            if isinstance(项, (list, tuple)) and len(项) > 1
+        )
+        规范 = self._规范英雄文本(原文)
+        if not self._英雄名称匹配(self.要升级的英雄, 规范):
+            return None
+        if "升至" not in 原文 and "升至" not in 规范:
+            return None
+        try:
+            是弹窗, 点, 说明 = self._新版确认窗识别器(OCR结果)._识别直接升级确认弹窗()
+        except Exception as 异常:
+            self.上下文.置脚本状态(f"英雄新版确认窗识别异常：{异常}")
+            return None
+        if not 是弹窗:
+            return None
+        if 点 is None:
+            self.上下文.置脚本状态(f"{self.要升级的英雄} 确认窗不可安全提交（{说明}）")
+            return None
+        self.上下文.置脚本状态(f"{self.要升级的英雄} 可升级（新版确认窗，{说明}）")
+        return 点
+
+    def _提交新版确认窗(self, 点: tuple[int, int]) -> bool:
+        x, y = 点
+        # 账号模式护栏：只有新手号程序自己升王；大号的王由用户升。
+        # 不走「点击工人操作按钮」：它整屏查付费词，英雄窗里固定有一条
+        # 「使用黄金令牌最高可省」，会把每次升王都拦下。按钮区内的宝石/
+        # 令牌/锤子词已由新版确认窗识别排除。
+        允许升王 = getattr(self.上下文, "允许升王", None)
+        if not (callable(允许升王) and 允许升王()):
+            self.安全跳过 = True
+            self.上下文.置脚本状态(
+                f"当前账号模式不由程序升王，{self.要升级的英雄}留给用户自己升"
+            )
+            self.关闭英雄升级页面()
+            return False
+        点安全 = getattr(self.上下文, "点击已确认安全按钮", None)
+        已点 = bool(点安全(x, y, 延时=1000)) if callable(点安全) else False
+        if not 已点:
+            self.安全跳过 = True
+            self.上下文.置脚本状态(
+                f"{self.要升级的英雄}确认按钮点击被拒绝（账号模式或安全层），未升级"
+            )
+            self.关闭英雄升级页面()
+            return False
+        self.上下文.脚本延时(600)
+        try:
+            仍在, _, _ = self._新版确认窗识别器()._识别直接升级确认弹窗()
+        except Exception:
+            仍在 = False
+        if 仍在:
+            self.安全跳过 = True
+            self.上下文.置脚本状态(
+                f"点了{self.要升级的英雄}确认后窗口还在（可能缺工人或资源），关闭跳过"
+            )
+            self.关闭英雄升级页面()
+            return False
+        self.上下文._最近存在合法消耗 = True
+        self.上下文.置脚本状态(f"已提交[{self.要升级的英雄}]升级")
+        识别页面 = getattr(self.上下文, "识别点击画面", None)
+        if callable(识别页面):
+            try:
+                try:
+                    结果 = 识别页面(强制=True)
+                except TypeError:
+                    结果 = 识别页面()
+            except Exception:
+                结果 = None
+            if self._是建造菜单展开(结果):
+                self._收起剩下的建造菜单()
+            elif not (
+                getattr(结果, "页面", "") == "主世界主页"
+                and getattr(结果, "世界", "") == "主世界"
+            ):
+                self.关闭英雄升级页面()
+        return True
 
     @staticmethod
     def _是建造菜单展开(页面结果) -> bool:
