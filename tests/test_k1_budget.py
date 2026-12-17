@@ -51,16 +51,21 @@ def test_同屏按方案选王():
     assert 任务.当前建筑 == "亡灵王子"
 
 
-def test_顺手刷墙先攒研究费(monkeypatch):
+def test_研究缺圣水时金币余量照常刷墙(monkeypatch):
+    """研究只缺圣水：圣水可用额是 0，但金币不用预留，931 万金币照常能刷（Claude 验收时改）。"""
+    import pytest
+
     from 任务流程.升级城墙 import 更新家乡资源状态任务
     monkeypatch.setattr(更新家乡资源状态任务, "__init__", lambda *a: None)
     monkeypatch.setattr(更新家乡资源状态任务, "执行", lambda self: True)
     任务 = 城墙升级任务.__new__(城墙升级任务)
     任务.上下文 = 环境()
+    任务.上下文.刷墙需要资源 = False
     任务.进入城墙界面 = 任务._检查主世界建筑工人空闲 = lambda ctx: True
-    任务.通过建造菜单选中城墙 = lambda ctx: (_ for _ in ()).throw(AssertionError("不应选墙"))
-    assert not 任务.刷一次墙()
-    assert 任务.上下文.刷墙需要资源
+    任务.通过建造菜单选中城墙 = lambda ctx: (_ for _ in ()).throw(SystemExit("走到选墙"))
+    with pytest.raises(SystemExit, match="走到选墙"):
+        任务.刷一次墙()
+    assert 任务.获取当前墙体资源(任务.上下文) == (9310000, 0)
 
 
 def test_菜单价格():
