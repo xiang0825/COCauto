@@ -4921,16 +4921,7 @@ class 自动化机器人:
         except (TypeError, ValueError):
             窗口秒 = 1800.0
         现在 = _安全待命恢复窗口时钟()
-        原记录 = getattr(上下文, "_安全待命自动恢复时间", None)
-        记录 = []
-        if isinstance(原记录, (list, tuple)):
-            for 时间点 in 原记录:
-                try:
-                    时间点 = float(时间点)
-                except (TypeError, ValueError):
-                    continue
-                if 现在 - 时间点 < 窗口秒:
-                    记录.append(时间点)
+        记录 = 生命周期.窗口内记录(getattr(上下文, "_安全待命自动恢复时间", None), 现在, 窗口秒)
         上下文._安全待命自动恢复时间 = 记录
         return 记录
 

@@ -109,3 +109,17 @@ def 安排满仓等待(上下文, 本轮执行数, 最短满仓剩余秒):
     等待秒 = min(1800.0, max(60.0, float(最短满仓剩余秒)))
     上下文.任务计划等待秒 = max(等待秒, float(getattr(上下文, "任务计划等待秒", 0.0) or 0.0))
     上下文._任务计划等待原因 = "满仓冷却等待下一轮"
+
+
+def 窗口内记录(原记录, 现在, 窗口秒):
+    """使用调用方的单调时钟，跳过旧档中损坏的时间戳。"""
+    记录 = []
+    if isinstance(原记录, (list, tuple)):
+        for 时间点 in 原记录:
+            try:
+                时间点 = float(时间点)
+            except (TypeError, ValueError):
+                continue
+            if 现在 - 时间点 < 窗口秒:
+                记录.append(时间点)
+    return 记录
