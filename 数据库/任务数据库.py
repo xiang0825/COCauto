@@ -1227,6 +1227,15 @@ class 玩家设置(_设置快照):
         }
     )
 
+    批量刷墙提速: bool = field(
+        default=False,
+        metadata={
+            "显示名称": "批量刷墙提速（实验）",
+            "描述": "批内记忆墙组位置，可用余额够四块时尝试选择整行，按整行总价核对资源",
+            "UI类型": "checkbox",
+        }
+    )
+
     刷墙资源阈值比例: int = field(
         default=90,
         metadata={
