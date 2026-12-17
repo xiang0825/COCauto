@@ -9,6 +9,15 @@ import pytest
 from scripts.识别基准 import 快照图片, 运行识别, 比较记录
 
 
+@pytest.fixture(autouse=True)
+def _临时根指向本次测试目录(tmp_path, monkeypatch, request):
+    """脚本只许写工作区 .tmp；测试里把它换成 pytest 给的临时目录（越界测试除外）。"""
+    import scripts.识别基准 as 基准
+
+    if "禁止在工作区临时目录之外" not in request.node.name and "越界符号链接" not in request.node.name:
+        monkeypatch.setattr(基准, "临时根", tmp_path.resolve())
+
+
 def _写图(路径, 图):
     成功, 编码 = cv2.imencode(".png", 图)
     assert 成功
