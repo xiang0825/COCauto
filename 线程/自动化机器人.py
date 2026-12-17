@@ -6199,18 +6199,7 @@ class 自动化机器人:
             return
 
         try:
-            防休眠 = self._获取防休眠控制器()
-            绑定 = getattr(防休眠, "绑定线程", None)
-            if callable(绑定):
-                绑定()
-            上下文._防休眠控制器 = 防休眠
-            继续事件 = getattr(self, "继续事件", None)
-            停止事件 = getattr(self, "停止事件", None)
-            if (继续事件 is None or 继续事件.is_set()) and not (
-                停止事件 is not None and 停止事件.is_set()
-            ):
-                防休眠.保持唤醒()
-
+            继续事件 = 生命周期.绑定会话(self, 上下文)
             while not self.停止事件.is_set():
                 try:
                     if 继续事件 is not None and not 继续事件.is_set():

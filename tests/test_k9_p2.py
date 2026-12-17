@@ -56,3 +56,11 @@ def test_保留协议及统计兼容值(库):
     assert 库.获取设置().是否试战统计胜率 is False
 
 
+
+def test_暂停启动不唤醒():
+    人 = Mock()
+    人.继续事件.is_set.return_value = False
+    生命 = 人._获取防休眠控制器.return_value
+    生命周期.绑定会话(人, NS())
+    生命.绑定线程.assert_called_once()
+    生命.保持唤醒.assert_not_called()
