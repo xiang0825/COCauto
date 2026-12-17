@@ -20,6 +20,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import re
 import time
 from datetime import datetime, timedelta, timezone
@@ -120,6 +121,7 @@ def _活动日历突袭特例判定(时刻: datetime, 日历: dict | None = None
             return False
         return None
     except Exception:
+        记录当前异常()
         return None
 
 

@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import time
 
 import cv2
@@ -241,7 +242,7 @@ def _通过建造菜单进入铁匠铺(上下文, 队列: list[dict]) -> bool:
             try:
                 助手._公共_关闭建造菜单(上下文, ESC说明="关闭建造菜单(英雄装备入口收尾)")
             except Exception:
-                pass
+                记录当前异常()
 
 
 def 升级英雄装备(上下文) -> bool:

@@ -19,6 +19,7 @@ BlueStacks 退出时会把内存中的配置写回 ``bluestacks.conf``，所以�
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import os
 import re
 import shutil
@@ -84,6 +85,7 @@ def BlueStacks正在运行() -> bool:
         )
         return 结果.returncode == 0
     except Exception:
+        记录当前异常()
         return True  # 无法确认时按“正在运行”处理，拒绝写入
 
 

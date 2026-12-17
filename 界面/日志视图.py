@@ -1,6 +1,7 @@
 """MAA 式日志视图：左侧时间、右侧消息，按级别着色（主页面与悬浮窗共用）。"""
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import html
 
 from typing import Callable
@@ -93,6 +94,7 @@ class 日志视图(QTextBrowser):
             if self._曾显示过 and self.isHidden():
                 return True
         except Exception:
+            记录当前异常()
             return False
         return False
 
@@ -140,6 +142,7 @@ class 日志视图(QTextBrowser):
             try:
                 条目 = self.现场图查找(项.时间戳)
             except Exception:
+                记录当前异常()
                 条目 = None
             if 条目 is not None:
                 # 链接键用日志时间戳而不是行号：增量删除头部行后键仍然有效。
@@ -254,6 +257,7 @@ class 日志视图(QTextBrowser):
             try:
                 增量 = self._尝试增量(新签名, 新行)
             except Exception:
+                记录当前异常()
                 增量 = False
         if 增量:
             self._上次HTML = None  # 文档已增量修改，不再与某段整表 HTML 对应

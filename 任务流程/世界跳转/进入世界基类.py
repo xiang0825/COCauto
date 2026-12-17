@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 import random
 import time
 from dataclasses import dataclass
@@ -138,7 +139,7 @@ class 进入世界任务基类(基础任务):
                         上下文.置脚本状态(f"收到停止信号，中止进入{self.状态文本}")
                         return False
                 except Exception:
-                    pass
+                    记录当前异常()
                 if bool(getattr(上下文, "_宝石保护已触发", False)) or self._存在内存保护(上下文):
                     原因 = (
                         "宝石保护已触发"
@@ -462,6 +463,7 @@ class 进入世界任务基类(基础任务):
                 return False
             raise RuntimeError(f"操作超时：未找到{self.状态文本}入口")
         except Exception as e:
+            记录当前异常()
             self.异常处理(e)
             return False
 
@@ -480,6 +482,7 @@ class 进入世界任务基类(基础任务):
         try:
             return bool(标志 is not None and 标志.is_set())
         except Exception:
+            记录当前异常()
             return False
 
     @classmethod
@@ -489,7 +492,7 @@ class 进入世界任务基类(基础任务):
             if 停止 is not None and 停止.is_set():
                 return "收到停止信号"
         except Exception:
-            pass
+            记录当前异常()
         if bool(getattr(上下文, "页面恢复失败", False)):
             return "页面恢复失败标记已置位"
         if bool(getattr(上下文, "_宝石保护已触发", False)):
@@ -582,7 +585,7 @@ class 进入世界任务基类(基础任务):
             try:
                 setattr(上下文, "_世界入口搜索记忆", 表)
             except Exception:
-                pass
+                记录当前异常()
         return 表
 
     def _搜索路径数量(self) -> int:
@@ -609,7 +612,7 @@ class 进入世界任务基类(基础任务):
                 f"沿用上次成功找到{self.状态文本}入口的拖动方向（第{序号 + 1}条）优先搜索"
             )
         except Exception:
-            pass
+            记录当前异常()
         return 序号
 
     def _记录入口搜索成功(self, 上下文, 滑动序号, 坐标, 开始时间, 拖动次数) -> None:
@@ -636,7 +639,7 @@ class 进入世界任务基类(基础任务):
                 f"[找船] {self.状态文本}入口命中：耗时{耗时:.1f}s，拖动{int(拖动次数 or 0)}次"
             )
         except Exception:
-            pass
+            记录当前异常()
 
     def _登记入口搜索失败并取退避秒(self, 上下文) -> int:
         try:
@@ -646,7 +649,7 @@ class 进入世界任务基类(基础任务):
         try:
             setattr(上下文, "_世界入口连续失败次数", 次数)
         except Exception:
-            pass
+            记录当前异常()
         阶梯 = self.入口搜索退避阶梯
         return int(阶梯[min(len(阶梯), 次数) - 1])
 
@@ -665,6 +668,7 @@ class 进入世界任务基类(基础任务):
                 区域 = cv2.cvtColor(区域, cv2.COLOR_BGR2GRAY)
             return cv2.resize(区域, (70, 50), interpolation=cv2.INTER_AREA).astype(np.int16)
         except Exception:
+            记录当前异常()
             return None
 
     def _拖动无地图位移(self, 上下文, 拖动前缩略) -> bool:
@@ -674,6 +678,7 @@ class 进入世界任务基类(基础任务):
         try:
             屏幕图像 = 上下文.op.获取屏幕图像cv(0, 0, 800, 600)
         except Exception:
+            记录当前异常()
             return False
         拖动后缩略 = self._地图区缩略图(屏幕图像)
         if 拖动后缩略 is None or 拖动后缩略.shape != 拖动前缩略.shape:
@@ -728,6 +733,7 @@ class 进入世界任务基类(基础任务):
                     屏幕图像, (800, 600), interpolation=cv2.INTER_AREA
                 )
             except Exception:
+                记录当前异常()
                 return False, (0, 0), 0.0
         左, 上, 右, 下 = self.世界入口搜索区域
         高, 宽 = 屏幕图像.shape[:2]
@@ -837,6 +843,7 @@ class 进入世界任务基类(基础任务):
                             continue
                         return True, (点击x, 点击y), 分数
                 except Exception:
+                    记录当前异常()
                     continue
             多尺度命中, 多尺度坐标, 多尺度分数 = self._多尺度入口匹配(屏幕图像)
             if 多尺度命中:
@@ -860,7 +867,7 @@ class 进入世界任务基类(基础任务):
                 if self._入口候选安全(屏幕图像, 中心x, 中心y, 点击x, 点击y, 命中框):
                     return True, (点击x, 点击y), 1.0
         except Exception:
-            pass
+            记录当前异常()
         多尺度命中, 多尺度坐标, 多尺度分数 = self._多尺度入口匹配(屏幕图像)
         if 多尺度命中:
             return 多尺度命中, 多尺度坐标, 多尺度分数
@@ -900,6 +907,7 @@ class 进入世界任务基类(基础任务):
                 模板 = 加载(str(路径).strip()) if callable(加载) else None
                 模板高, 模板宽 = (int(v) for v in 模板.shape[:2])
             except Exception:
+                记录当前异常()
                 continue
             宽, 高 = max(宽, 模板宽), max(高, 模板高)
         if not 模板路径 or 宽 <= 0 or 高 <= 0:
@@ -937,6 +945,7 @@ class 进入世界任务基类(基础任务):
 
             hsv = cv2.cvtColor(屏幕图像, cv2.COLOR_BGR2HSV)
         except Exception:
+            记录当前异常()
             return False
         if self._主世界飞艇候选颜色可信(hsv, 中心x, 中心y) or self._红白帆颜色可信(
             hsv, 中心x, 中心y
@@ -957,7 +966,7 @@ class 进入世界任务基类(基础任务):
         try:
             置状态(文本)
         except Exception:
-            pass
+            记录当前异常()
 
     @staticmethod
     def _红白帆颜色可信(hsv, 中心x: int, 中心y: int) -> bool:
@@ -1041,6 +1050,7 @@ class 进入世界任务基类(基础任务):
                 return False, (0, 0), 0.0
             return True, (飞艇x, 飞艇y), 分数
         except Exception:
+            记录当前异常()
             return False, (0, 0), 0.0
 
     # rc182 #1：16:9 新版整船模板（文件名前缀）→ 相对模板中心的点击偏移。
@@ -1104,6 +1114,7 @@ class 进入世界任务基类(基础任务):
                     框列表.append((x - 外扩, y - 外扩, x + 宽 + 外扩, y + 高 + 外扩))
             return 框列表
         except Exception:
+            记录当前异常()
             return []
 
     def _多尺度入口匹配(self, 屏幕图像):

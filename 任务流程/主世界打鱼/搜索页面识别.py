@@ -7,6 +7,7 @@ CoC 国际服的界面语言可能是简体或繁体，同一个“下一個/下
 
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import cv2
 import numpy as np
 
@@ -138,6 +139,7 @@ class 搜索页面识别器:
                 分数 = float(分数)
                 中心x, 中心y = int(中心[0]), int(中心[1])
             except Exception:
+                记录当前异常()
                 continue
 
             # 文字模板可能因繁简字体不同而分数降低；位置仍必须落在

@@ -1,6 +1,7 @@
 """游戏自带的“最后阶段倍速”按钮（1x/2x/4x），主世界和夜世界共用。"""
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import time
 
 from 模块.学习 import 战斗时间线
@@ -36,6 +37,7 @@ class 倍速按钮Mixin:
             )
             return float(np.mean(绿)) >= cls.倍速按钮绿色最低占比
         except Exception:
+            记录当前异常()
             return False
 
     @staticmethod
@@ -53,6 +55,7 @@ class 倍速按钮Mixin:
         try:
             结果 = 识别(self.倍速按钮区域) or []
         except Exception:
+            记录当前异常()
             return None
         for 项 in 结果:
             try:

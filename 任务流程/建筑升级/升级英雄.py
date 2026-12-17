@@ -1,4 +1,5 @@
 
+from 工具包.异常记录 import 记录当前异常
 import cv2
 import numpy as np
 
@@ -151,6 +152,7 @@ class 升级英雄任务(夜世界基础任务):
                 from 任务流程.世界跳转.新版界面坐标 import 新版建造面板OCR区域, 锚定
                 OCR结果 = self.执行OCR识别(锚定(新版建造面板OCR区域))
             except Exception:
+                记录当前异常()
                 OCR结果 = []
             文本 = "".join(
                 str(项[1]) for 项 in (OCR结果 or [])
@@ -351,6 +353,7 @@ class 升级英雄任务(夜世界基础任务):
 
         except Exception as e:
             # 其他异常统一处理
+            记录当前异常()
             self.异常处理(e)
             return False
 
@@ -416,6 +419,7 @@ class 升级英雄任务(夜世界基础任务):
         try:
             仍在, _, _ = self._新版确认窗识别器()._识别直接升级确认弹窗()
         except Exception:
+            记录当前异常()
             仍在 = False
         if 仍在:
             self.安全跳过 = True
@@ -434,6 +438,7 @@ class 升级英雄任务(夜世界基础任务):
                 except TypeError:
                     结果 = 识别页面()
             except Exception:
+                记录当前异常()
                 结果 = None
             if self._是建造菜单展开(结果):
                 self._收起剩下的建造菜单()
@@ -483,6 +488,7 @@ class 升级英雄任务(夜世界基础任务):
                 except TypeError:
                     结果 = 识别页面()
             except Exception:
+                记录当前异常()
                 结果 = None
             if (
                 getattr(结果, "页面", "") == "主世界主页"
@@ -582,6 +588,7 @@ class 升级英雄任务(夜世界基础任务):
                             if self._检测英雄殿堂关闭点(新画面) is not None:
                                 continue
                         except Exception:
+                            记录当前异常()
                             continue
                         if self._英雄殿堂文本仍在():
                             return self._安全关闭英雄殿堂入口()

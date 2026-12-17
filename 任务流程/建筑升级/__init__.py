@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 from datetime import datetime, timedelta
 from 任务流程.夜世界.夜世界打鱼.夜世界基础任务类 import 夜世界基础任务
 from 任务流程.建筑升级.升级普通建筑 import 升级普通建筑任务
@@ -35,7 +36,7 @@ class 建筑升级任务(夜世界基础任务):
                 "跳过明细": list(self.本轮跳过建筑),
             }
         except Exception:
-            pass
+            记录当前异常()
 
     def _刷新最新工人快照(self) -> None:
         try:
@@ -47,7 +48,7 @@ class 建筑升级任务(夜世界基础任务):
                     "总数": int(工人["工人总数"]),
                 }
         except Exception:
-            pass
+            记录当前异常()
 
     def 执行(self) -> bool:
         try:
@@ -389,7 +390,7 @@ class 建筑升级任务(夜世界基础任务):
 
                 建造菜单助手(self)._公共_关闭建造菜单(self.上下文, ESC说明="切换建议升级前关闭建造菜单")
         except Exception:
-            pass
+            记录当前异常()
         self._仅建议升级阶段 = True
         self.上下文.置脚本状态(
             "固定建筑/英雄目标已处理，继续扫描建议升级列表"
@@ -484,7 +485,7 @@ class 建筑升级任务(夜世界基础任务):
                         self.上下文, ESC说明="升级收尾关闭残留建造菜单"
                     )
                 except Exception:
-                    pass
+                    记录当前异常()
                 延时 = getattr(self.上下文, "脚本延时", None)
                 if callable(延时):
                     延时(350)

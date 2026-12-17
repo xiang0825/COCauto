@@ -1,6 +1,7 @@
 """系统托盘常驻控制器：支持显示/隐藏主窗、开始/暂停、今日概览状态行与 offscreen 安全降级。"""
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import os
 from typing import Callable
 
@@ -73,6 +74,7 @@ class 系统托盘控制器(QObject):
         try:
             return bool(QSystemTrayIcon.isSystemTrayAvailable())
         except Exception:
+            记录当前异常()
             return False
 
     @property
@@ -114,6 +116,7 @@ class 系统托盘控制器(QObject):
             self._托盘.show()
             return True
         except Exception:
+            记录当前异常()
             return False
 
     def 隐藏(self) -> None:
@@ -121,7 +124,7 @@ class 系统托盘控制器(QObject):
             try:
                 self._托盘.hide()
             except Exception:
-                pass
+                记录当前异常()
 
     def 更新运行状态(self, 状态文案: str, 今日摘要: str = "") -> None:
         """同步更新托盘悬浮提示、今日概览状态行及开始/暂停菜单文字。"""

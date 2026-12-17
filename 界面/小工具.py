@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import time
 
 from PySide6.QtCore import Qt, QTimer
@@ -322,6 +323,7 @@ class 今日活动页(QWidget):
         try:
             设置 = self._控制器.数据库.获取设置()
         except Exception:
+            记录当前异常()
             设置 = None
         行们 = []
         for 项 in 进行中:

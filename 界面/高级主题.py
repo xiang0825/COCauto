@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import json
 import math
 from pathlib import Path
@@ -1262,6 +1263,7 @@ def 保存窗口几何(窗口: QWidget, 存储路径: str | Path) -> bool:
         目标.write_text(json.dumps(数据, ensure_ascii=False, indent=2), encoding="utf-8")
         return True
     except Exception:
+        记录当前异常()
         return False
 
 
@@ -1282,6 +1284,7 @@ def 恢复窗口几何(窗口: QWidget, 存储路径: str | Path) -> bool:
         高 = int(数据["height"])
         最大化 = bool(数据.get("maximized", False))
     except Exception:
+        记录当前异常()
         return False
 
     if 宽 <= 0 or 高 <= 0:

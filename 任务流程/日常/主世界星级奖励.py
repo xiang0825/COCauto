@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import re
 import time
 
@@ -34,6 +35,7 @@ def 解析冷却秒(OCR结果) -> tuple[bool, float | None]:
         try:
             文本列表.append(str(项[1]))
         except Exception:
+            记录当前异常()
             continue
     全文 = re.sub(r"\s+", "", "".join(文本列表))
     看到标题 = any(词 in 全文 for 词 in ("胜利之星", "勝利之星", "下次奖励", "下次獎勵"))
@@ -71,7 +73,7 @@ def 记录模式页读数(上下文, OCR结果) -> float | None:
         记录["冷却截止"] = time.time() + 冷却秒
         日常公共.写入任务记录(上下文.数据库, 任务键, 记录)
     except Exception:
-        pass
+        记录当前异常()
     上下文.置脚本状态(
         f"胜利之星奖励：今日已领取，下次奖励倒计时约 {int(冷却秒 // 3600)} 小时"
         f"{int(冷却秒 % 3600 // 60)} 分钟"

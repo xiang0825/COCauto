@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 from 任务流程.基础任务框架 import 任务上下文
 import time
 
@@ -46,6 +47,7 @@ class 战斗结束Mixin:
                 )
             )
         except Exception:
+            记录当前异常()
             return False
 
     @staticmethod
@@ -250,6 +252,7 @@ class 战斗结束Mixin:
                     结果 = False
         except Exception:
             # 首次检测模板暂时未匹配时保守放行；下一次检测仍会重新确认。
+            记录当前异常()
             结果 = True
         上下文._战斗状态缓存时间 = 当前时间
         上下文._战斗状态缓存结果 = 结果

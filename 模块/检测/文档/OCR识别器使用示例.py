@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 import time
 from pathlib import Path
 
@@ -22,6 +23,7 @@ def draw_ocr_results(image_path, result):
     try:
         font = ImageFont.truetype("simhei.ttf", 20)
     except Exception:
+        记录当前异常()
         font = ImageFont.load_default()
 
     for item in result:

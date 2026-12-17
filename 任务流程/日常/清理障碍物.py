@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import re
 import time
 
@@ -285,7 +286,7 @@ def _是夜世界主页(上下文, 图像=None) -> bool:
             世界 = str(getattr(页面, "世界", "") or "")
             return 页名 == "夜世界主页" or (世界 == "夜世界" and 页名 in ("", "夜世界主页"))
         except Exception:
-            pass
+            记录当前异常()
     if 图像 is not None:
         try:
             from 模块.检测.页面分类器 import 分类页面
@@ -293,7 +294,7 @@ def _是夜世界主页(上下文, 图像=None) -> bool:
             页面 = 分类页面(图像)
             return str(getattr(页面, "页面", "") or "") == "夜世界主页"
         except Exception:
-            pass
+            记录当前异常()
     return False
 
 
@@ -320,7 +321,7 @@ def _检查夜世界建筑大师空闲(上下文) -> bool | None:
         if 0 <= 空闲 <= 总数 <= 2 and 总数 > 0:
             return 空闲 > 0
     except Exception:
-        pass
+        记录当前异常()
     return None
 
 
@@ -400,7 +401,7 @@ def _安全取消选中(上下文, *, 允许夜世界: bool = False) -> None:
             上下文.脚本延时(450)
             return
     except Exception:
-        pass
+        记录当前异常()
     关到主页(上下文, 最多=2, 允许夜世界=允许夜世界)
 
 
@@ -421,7 +422,7 @@ def _执行障碍物清理(
         try:
             setattr(上下文, 结果属性名, {"状态": 状态, "原因": 原因, "世界": 世界名, **详情})
         except Exception:
-            pass
+            记录当前异常()
 
     数据库 = getattr(上下文, "数据库", None)
     try:

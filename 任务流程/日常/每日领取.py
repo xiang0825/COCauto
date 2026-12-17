@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import re
 import time
 from pathlib import Path
@@ -87,7 +88,7 @@ def _读(上下文):
         try:
             保活("免费日常：读取页面")
         except Exception:
-            pass
+            记录当前异常()
     图像 = _截图(上下文)
     return 图像, _读文字(上下文, 图像, 全屏)
 
@@ -135,7 +136,7 @@ def 关到主页(上下文, 最多: int = 3, *, 允许夜世界: bool = False) -
                     if getattr(res, "页面", "") == "夜世界主页" or getattr(res, "世界", "") == "夜世界":
                         return True
             except Exception:
-                pass
+                记录当前异常()
         return False
 
     for _ in range(最多):
@@ -153,7 +154,7 @@ def 关到主页(上下文, 最多: int = 3, *, 允许夜世界: bool = False) -
                 if 关闭框 is not None:
                     位置 = (round((关闭框[0] + 关闭框[2]) / 2.0), round((关闭框[1] + 关闭框[3]) / 2.0))
             except Exception:
-                pass
+                记录当前异常()
         if 位置 is None:
             上下文.脚本延时(800)
             continue
@@ -383,6 +384,7 @@ def _通过建造菜单定位部落城堡(上下文):
         if not _是主世界主页(上下文, 图像):
             return None
     except Exception:
+        记录当前异常()
         return None
 
     from 任务流程.建造菜单公共 import 建造菜单助手
@@ -429,7 +431,7 @@ def _通过建造菜单定位部落城堡(上下文):
             if _选中栏(上下文, "部落城堡") is None:
                 助手._公共_关闭建造菜单(上下文, ESC说明="关闭建造菜单(部落城堡定位收尾)")
         except Exception:
-            pass
+            记录当前异常()
 
 
 def _打开部落城堡(上下文):
@@ -624,10 +626,12 @@ def 顺手做一遍(
         try:
             from 模块 import 托管巡检日志 as 巡检
         except Exception:
+            记录当前异常()
             巡检 = None
         try:
             from 模块 import 托管决策脑 as 决策脑
         except Exception:
+            记录当前异常()
             决策脑 = None
     else:
         决策脑 = None
@@ -683,7 +687,7 @@ def 顺手做一遍(
                 try:
                     保活(f"免费日常：{名称}")
                 except Exception:
-                    pass
+                    记录当前异常()
             if 记录巡检:
                 上下文.置脚本状态(f"免费日常：检查 {名称}")
             setattr(上下文, "_最近日常说明", "")
@@ -697,6 +701,7 @@ def 顺手做一遍(
                 try:
                     上下文.置脚本状态 = _拦截状态
                 except Exception:
+                    记录当前异常()
                     原置状态 = None
             try:
                 动作成功 = bool(动作())
@@ -705,7 +710,7 @@ def 顺手做一遍(
                     try:
                         上下文.置脚本状态 = 原置状态
                     except Exception:
-                        pass
+                        记录当前异常()
             详细说明 = str(getattr(上下文, "_最近日常说明", "") or "").strip() or (
                 捕获日志[-1] if 捕获日志 else ""
             )
@@ -722,7 +727,7 @@ def 顺手做一遍(
                             根目录=巡检根目录,
                         )
                     except Exception:
-                        pass
+                        记录当前异常()
                 if 巡检 is not None:
                     巡检.记录巡检事件(
                         上下文, 阶段="日常福利", 任务键=键, 任务名=名称,
@@ -740,7 +745,7 @@ def 顺手做一遍(
                             根目录=巡检根目录,
                         )
                     except Exception:
-                        pass
+                        记录当前异常()
                 if 巡检 is not None:
                     原因文本 = (
                         f"{详细说明}（已记 2h 冷却）"
@@ -758,7 +763,7 @@ def 顺手做一遍(
             try:
                 _记(上下文, 键, 失败间隔秒)
             except Exception:
-                pass
+                记录当前异常()
             if 巡检 is not None:
                 巡检.记录巡检事件(
                     上下文, 阶段="日常福利", 任务键=键, 任务名=名称,
@@ -775,5 +780,6 @@ def 顺手做一遍(
                     )
                 break
         except Exception:
+            记录当前异常()
             break
     return 做成

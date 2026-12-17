@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 from typing import Callable
 
 from PySide6.QtCore import Qt
@@ -341,6 +342,7 @@ def _默认设置():
 
         return 玩家设置()
     except Exception:
+        记录当前异常()
         return None
 
 

@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import time
 
 from 任务流程.日常 import 日常公共
@@ -44,7 +45,7 @@ def _快速上滑(上下文) -> bool:
             执行(["shell", "input", *输入参数, "swipe", str(x1), str(y1), str(x2), str(y2), "350"], timeout=6)
             return True
         except Exception:
-            pass
+            记录当前异常()
     屏幕滑动 = getattr(上下文, "滑动屏幕", None)
     if callable(屏幕滑动):
         屏幕滑动(滑动起点, 滑动终点)
@@ -126,7 +127,7 @@ def 领取成就宝石(上下文) -> bool:
                 try:
                     保活(f"成就领宝石：第{步 + 1}页")
                 except Exception:
-                    pass
+                    记录当前异常()
             上下文.置脚本状态(f"成就领宝石：检查第 {步 + 1}/{最多滑动次数 + 1} 页成就")
             图 = _截图(上下文)
             全字 = _读文字(上下文, 图, (80, 20, 725, 565))

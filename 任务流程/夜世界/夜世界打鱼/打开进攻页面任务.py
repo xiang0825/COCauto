@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 import time
 
 from 任务流程.基础任务框架 import 任务上下文
@@ -21,6 +22,7 @@ class 打开进攻页面(夜世界基础任务):
             结果 = 识别(强制=True)
             return str(getattr(结果, "页面", "") or "")
         except Exception:
+            记录当前异常()
             return ""
 
     def _读取最近护栏页面名称(self) -> str:

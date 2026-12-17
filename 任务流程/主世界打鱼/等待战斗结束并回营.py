@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 import time
 import random
 import re
@@ -74,6 +75,7 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
             except TypeError:
                 复核画面 = 上下文.op.获取屏幕图像cv(*按钮区域)
         except Exception:
+            记录当前异常()
             return False, None, "新帧获取失败"
 
         if 检测游戏登录状态任务._检测断线弹窗(复核画面)[0]:
@@ -84,6 +86,7 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
             try:
                 页面结果 = 获取识别器().识别(复核画面, 战斗中=False)
             except Exception:
+                记录当前异常()
                 return False, 复核画面, "页面复核异常"
             当前页面 = getattr(页面结果, "页面", "未知")
             return (
@@ -99,6 +102,7 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
                 相似度阈值=self.主城图标复核阈值,
             )
         except Exception:
+            记录当前异常()
             return False, 复核画面, "主页模板复核异常"
         return bool(命中), 复核画面, "主世界主页" if 命中 else "未知"
 
@@ -193,6 +197,7 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
                 if 帧标识 is not None and isinstance(有效, bool):
                     return 帧标识, 有效
             except Exception:
+                记录当前异常()
                 return None, False
         return None, False
 
@@ -206,6 +211,7 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
             try:
                 return cls._解析有效帧标识(取标识())
             except Exception:
+                记录当前异常()
                 return None
         return None
 
@@ -228,6 +234,7 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
                 except TypeError:
                     画面 = 上下文.op.获取屏幕图像cv(*按钮区域)
             except Exception:
+                记录当前异常()
                 continue
             if self._画面仍在战斗(上下文, 画面):
                 continue
@@ -254,6 +261,7 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
                 except TypeError:
                     画面 = 上下文.op.获取屏幕图像cv(*按钮区域)
             except Exception:
+                记录当前异常()
                 return False
             if not self._页面确认是结算页(上下文, 画面):
                 return False
@@ -264,12 +272,14 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
                     相似度阈值=self.回营按钮相似度阈值,
                 )
             except Exception:
+                记录当前异常()
                 return False
             if not 命中:
                 # 模板未命中时允许页级视觉定位的回营卡片（与主循环回退一致）
                 try:
                     点 = 上下文._获取点击页面识别器().定位结算回营按钮(画面)
                 except Exception:
+                    记录当前异常()
                     点 = None
                 命中 = 点 is not None
             if not 命中 or abs(int(点[0]) - int(候选点[0])) > 25 or abs(int(点[1]) - int(候选点[1])) > 25:
@@ -300,6 +310,7 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
                 and float(getattr(结果, "可信度", 0.0)) >= self.回营按钮相似度阈值
             )
         except Exception:
+            记录当前异常()
             return False
 
     def _结果页按钮可信(self, 上下文, 屏幕图像) -> bool:
@@ -330,6 +341,7 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
                 )
             )
         except Exception:
+            记录当前异常()
             return False
 
     def _确认无结算回城(self, 上下文, 来源: str, 结果已记录=False) -> bool:
@@ -528,6 +540,7 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
                 结果 = 识别()
             return getattr(结果, "页面", "") in {"战斗结算", "结算"}
         except Exception:
+            记录当前异常()
             return False
 
     def 点击放弃战斗按钮(self, 上下文) -> bool:
@@ -673,6 +686,7 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
         try:
             结果 = 识别()
         except Exception:
+            记录当前异常()
             return False
         if getattr(结果, "页面", "") != "战斗奖励选择":
             return False
@@ -734,7 +748,7 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
                             屏幕图像=屏幕图像 if hasattr(屏幕图像, "shape") else None,
                         )
                     except Exception:
-                        pass
+                        记录当前异常()
                 if not 支持安全停止:
                     # 兼容缺少停止控制的测试/旧调用方，避免不可取消的无限阻塞。
                     break
@@ -1312,6 +1326,7 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
         except Exception:
             # 结果统计不能因为补充 OCR 失败而阻塞回营；整屏 OCR
             # 或实时摧毁率仍然会保留。
+            记录当前异常()
             return ""
 
     def 识别结算帧(self, 屏幕图像):
@@ -1407,6 +1422,7 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
                 中心x = sum(float(点[0]) for 点 in 框) / len(框)
                 中心y = sum(float(点[1]) for 点 in 框) / len(框)
             except Exception:
+                记录当前异常()
                 中心x, 中心y = 0.0, 0.0
             项目.append((中心x, 中心y, 内容))
 
@@ -1778,6 +1794,7 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
                 except Exception:
                     # 重新抓帧失败不能阻断已经确认的回营流程；保留
                     # 首帧的摧毁率/实时值，下一场再继续采集。
+                    记录当前异常()
                     新屏幕图像 = None
                 if isinstance(新屏幕图像, np.ndarray) and 新屏幕图像.size:
                     新OCR结果, 新文本, 新结果, 新摧毁率 = self.识别结算帧(
@@ -2104,7 +2121,7 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
                         摧毁率=摧毁率,
                     )
             except Exception:
-                pass
+                记录当前异常()
             self._本场统计已写入 = True
             try:
                 from 模块.运行节流与复盘 import 低星战局复盘记录器, 规范化战斗世界
@@ -2139,7 +2156,7 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
                     日志回调=getattr(上下文, "置脚本状态", None),
                 )
             except Exception:
-                pass
+                记录当前异常()
             if 是否夜世界:
                 本次星数文本 = f"{星数}★" if 星数 is not None else "待识别"
                 本次摧毁文本 = f"{摧毁率}%" if 摧毁率 is not None else "待识别"
@@ -2189,7 +2206,7 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
                             摧毁率=float(摧毁率),
                         )
                 except Exception:
-                    pass
+                    记录当前异常()
             if getattr(getattr(上下文, "设置", None), "是否自适应调整配兵", False) and 星数 is not None and 摧毁率 is not None:
                 try:
                     from 模块.学习 import 配兵探索
@@ -2210,7 +2227,7 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
                         )
                         配兵探索.保存探索状态(上下文.数据库, 探索态)
                 except Exception:
-                    pass
+                    记录当前异常()
             return bool(
                 结果 in {"胜利", "失败"}
                 and 星数 is not None

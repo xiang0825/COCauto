@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 import time
 
 from 任务流程.基础任务框架 import 基础任务, 任务上下文
@@ -37,6 +38,7 @@ class 收集资源任务(基础任务):
         try:
             return bool(停止事件 is not None and 停止事件.is_set())
         except Exception:
+            记录当前异常()
             return False
 
     def _保活(self, 说明: str) -> None:
@@ -49,7 +51,7 @@ class 收集资源任务(基础任务):
         except TypeError:
             保活(说明)
         except Exception:
-            pass
+            记录当前异常()
 
     def _本轮类别顺序(self) -> tuple:
         """每轮轮换类别起点。
@@ -67,7 +69,7 @@ class 收集资源任务(基础任务):
         try:
             self.上下文._资源收集轮次 = 轮次 + 1
         except Exception:
-            pass
+            记录当前异常()
         起点 = 轮次 % len(类别)
         return 类别[起点:] + 类别[:起点]
 
@@ -146,7 +148,7 @@ class 收集资源任务(基础任务):
                         "未检出类别": list(未检出类别),
                     }
                 except Exception:
-                    pass
+                    记录当前异常()
                 return False
             已点击次数 += 1
             已收集类别.append(类别名称)
@@ -164,7 +166,7 @@ class 收集资源任务(基础任务):
                         安全点(int(空白[0]), int(空白[1]))
                         上下文.脚本延时(300)
             except Exception:
-                pass
+                记录当前异常()
             # 真实日志本身就是心跳：后续断线复核、英雄面板收尾和资源 OCR
             # 在高负载下合计可能超过 40 秒，从这里重新起算超时窗口。
             上下文.置脚本状态(
@@ -185,5 +187,5 @@ class 收集资源任务(基础任务):
                 "耗时秒": round(time.monotonic() - 开始时间, 1),
             }
         except Exception:
-            pass
+            记录当前异常()
         return True

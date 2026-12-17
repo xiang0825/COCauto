@@ -16,6 +16,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import json
 import os
 import platform
@@ -194,7 +195,7 @@ def _提取前后日志窗口(
                 已见.add((ts, 内容))
                 条目.append((ts, f"{时间串} [DB] {内容}"))
     except Exception:
-        pass
+        记录当前异常()
 
     if 数据库目录 is not None and 数据库目录.is_dir():
         from 数据库.日志轮转 import 备份文件名, 列出备份日志
@@ -255,12 +256,14 @@ def 导出问题包(
         设置 = _转字典(数据库.获取设置())
         设置异常 = ""
     except Exception as 异常:
+        记录当前异常()
         设置 = {}
         设置异常 = str(异常)
     try:
         状态 = 数据库.获取最新完整状态().状态数据
         状态 = 状态 if isinstance(状态, dict) else {}
     except Exception as 异常:
+        记录当前异常()
         状态 = {"_读取失败": str(异常)}
     # 已知身份值来自设置和全部状态（含不导出的官方账号数据），用于抹掉日志里的残留。
     脱敏 = 脱敏器(收集身份值(设置, 状态) | 本机身份值())
@@ -345,6 +348,7 @@ def _写入问题包(
                 for 日志 in 历史[-200:]
             ]
         except Exception as 异常:
+            记录当前异常()
             日志行.append(f"读取日志失败：{异常}")
             db日志片段 = []
         写文本(包, "运行时状态.json", json.dumps(状态导出, ensure_ascii=False, indent=2, default=str))
@@ -391,7 +395,7 @@ def _写入问题包(
                     if ok:
                         包.writestr("异常现场/当前截图.png", buf.tobytes())
             except Exception:
-                pass
+                记录当前异常()
 
         for 目录 in 异常留证.列出留证目录(根):
             for 文件 in sorted(目录.iterdir()):

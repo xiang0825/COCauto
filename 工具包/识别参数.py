@@ -16,6 +16,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import json
 import sys
 import threading
@@ -59,7 +60,7 @@ def _记录问题(文本: str) -> None:
     try:
         print(f"[识别参数] {文本}")
     except Exception:
-        pass
+        记录当前异常()
 
 
 def 加载识别参数(名称: str, 路径: str | Path | None = None) -> dict:

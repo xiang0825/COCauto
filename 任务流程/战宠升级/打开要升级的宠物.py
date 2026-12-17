@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 import random
 import time
 
@@ -76,6 +77,7 @@ class 打开要升级的宠物任务(基础任务):
             self.关闭战宠小屋页面()
             return False
         except Exception as e:
+            记录当前异常()
             self.异常处理(e)
             return False
 

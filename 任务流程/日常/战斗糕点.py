@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import time
 
 import cv2
@@ -172,4 +173,4 @@ def 尝试使用战斗糕点(上下文, *, 允许其他零食: bool = False, 资
             try:
                 _收起零食盒(上下文)
             except Exception:
-                pass
+                记录当前异常()

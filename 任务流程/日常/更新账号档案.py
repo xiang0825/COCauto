@@ -13,6 +13,7 @@ Windows 上的模拟器还没实测过；剪贴板没收到数据就记日志跳
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import time
 
 from 任务流程.日常.战斗糕点 import _关掉窗口, _截图, _是主世界主页, _读文字
@@ -120,7 +121,7 @@ def 尝试更新账号档案(上下文) -> bool:
         if 宝石 is not None:
             上下文.最近识别宝石数 = 宝石
     except Exception:
-        pass
+        记录当前异常()
     档 = None
     try:
         上下文.置脚本状态("更新账号档案：读取大本营、建筑、兵种等级")
@@ -131,7 +132,7 @@ def 尝试更新账号档案(上下文) -> bool:
         try:
             _关闭(上下文)
         except Exception:
-            pass
+            记录当前异常()
     if 档 is None:
         return False
     上下文.置脚本状态(f"账号档案已更新：{档.大本营} 本，" + ("；".join(账号档案.空闲提醒(档)) or "没有空闲项"))

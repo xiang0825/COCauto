@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 import logging
 import os
 import threading
@@ -345,7 +346,7 @@ def _模型加载保活(说明: str) -> None:
     try:
         回调(f"YOLO 模型加载：{说明}", 模型加载保活秒)
     except Exception:
-        pass
+        记录当前异常()
 
 
 class 线程安全YOLO检测器(ONNX推理模型):
@@ -426,6 +427,7 @@ class 线程安全YOLO检测器(ONNX推理模型):
         try:
             return "CoreMLExecutionProvider" in onnxruntime.get_available_providers()
         except Exception:
+            记录当前异常()
             return False
 
     @staticmethod
@@ -448,6 +450,7 @@ class 线程安全YOLO检测器(ONNX推理模型):
             目录.mkdir(parents=True, exist_ok=True)
             return str(目录)
         except Exception:
+            记录当前异常()
             return None
 
     @staticmethod
@@ -584,7 +587,7 @@ class 线程安全YOLO检测器(ONNX推理模型):
             try:
                 self._CoreML自检缓存[(self.模型路径, self._模型摘要(self.模型路径))] = (False, 原因)
             except Exception:
-                pass
+                记录当前异常()
         type(self).最近后端说明 = f"YOLO 已回退 CPU（{原因}）"
         _性能.全局计数器.设置附加("YOLO", "后端", "CPU")
         logging.getLogger(__name__).warning(type(self).最近后端说明)
@@ -716,7 +719,7 @@ class 线程安全YOLO检测器(ONNX推理模型):
             try:
                 self._尝试启用CoreML()
             except Exception:
-                pass
+                记录当前异常()
             _模型加载保活("会话重建完成")
             _性能.全局计数器.设置附加("YOLO", "后端", self.执行后端)
         if not self.输入名称:
@@ -736,6 +739,7 @@ class 线程安全YOLO检测器(ONNX推理模型):
             try:
                 原始输出 = 会话.run(self.输出名称, 输入字典)[0]
             except Exception as 异常:
+                记录当前异常()
                 if getattr(self, "执行后端", "CPU") != "CoreML":
                     raise
                 # 会话已被释放（None）不是 CoreML 自身故障，不能污染进程级

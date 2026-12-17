@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 import argparse
 import sys
 import threading
@@ -317,6 +318,7 @@ class 机器人监控中心:
         try:
             允许 = bool(getattr(self.数据库.获取设置(), "非人工停止后自动重启", True))
         except Exception:
+            记录当前异常()
             允许 = False
         if not 允许:
             self.自动重启.记录人工操作()

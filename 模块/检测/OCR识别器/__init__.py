@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 import copy
 import gc
 import hashlib
@@ -137,6 +138,7 @@ class 安全OCR引擎:
                         else:
                             检测器 = None
                     except Exception:
+                        记录当前异常()
                         检测器 = None
             try:
                 返回 = self._原始引擎(*输入参数, **动态参数)

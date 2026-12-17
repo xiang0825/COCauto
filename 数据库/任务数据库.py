@@ -1,4 +1,5 @@
 # ==== 数据库管理 ====
+from 工具包.异常记录 import 记录当前异常
 import json
 from copy import deepcopy
 import math
@@ -1755,6 +1756,7 @@ class 任务数据库:
                 if conn.in_transaction:
                     conn.rollback()
             except Exception:
+                记录当前异常()
                 正常结束 = False
             if 一次性 or not 正常结束:
                 # 出错后不复用这条连接，下次重新打开，避免残留状态。

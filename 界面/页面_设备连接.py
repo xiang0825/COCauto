@@ -1,6 +1,7 @@
 """模拟器连接（MAA 式）：一键检测并连接；手动连接放在“高级”里。"""
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
@@ -300,6 +301,7 @@ class 设备连接页(页面基类):
                 是实体手机=(条目.类型 == "实体手机"),
             )
         except Exception as 异常:
+            记录当前异常()
             提示错误(self, "保存失败", str(异常))
             return
         self._刷新当前连接()
@@ -309,6 +311,7 @@ class 设备连接页(页面基类):
         try:
             服务模块.设置自动检测(self.控制器.数据库, 选中)
         except Exception as 异常:
+            记录当前异常()
             提示错误(self, "保存失败", str(异常))
 
     def _允许实体设备变化(self, 选中):
@@ -329,6 +332,7 @@ class 设备连接页(页面基类):
         try:
             服务模块.设置允许实体设备(self.控制器.数据库, 选中)
         except Exception as 异常:
+            记录当前异常()
             提示错误(self, "保存失败", str(异常))
             self._刷新当前连接()
             return
@@ -425,6 +429,7 @@ class 设备连接页(页面基类):
         try:
             路径 = self._服务.保存(self._表单())
         except Exception as 异常:
+            记录当前异常()
             提示错误(self, "保存失败", str(异常))
             return
         self.adb路径.setText(路径)

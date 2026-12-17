@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 from 任务流程.主世界打鱼.进攻坐标逻辑计算 import 取目标点到可进攻边缘最小距离
 from 任务流程.主世界打鱼.进攻坐标逻辑计算 import 取进攻方向
 from 任务流程.主世界打鱼.进攻坐标逻辑计算 import 右顶点
@@ -185,6 +186,7 @@ class 下兵区域Mixin:
         try:
             上, 下 = 取范围()
         except Exception:
+            记录当前异常()
             return None
         return (int(上), int(下)) if 0 < int(上) < int(下) < 600 else None
 
@@ -760,4 +762,5 @@ class 下兵区域Mixin:
             # 英雄/一次性攻城器械可能没有 xN，灰度变化作为兜底。
             return not self.是否为灰色图片(下兵前图像) and self.是否为灰色图片(下兵后图像)
         except Exception:
+            记录当前异常()
             return False

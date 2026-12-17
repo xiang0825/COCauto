@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import threading
 import time
 from dataclasses import dataclass
@@ -214,6 +215,7 @@ class 应用控制器:
             实例.开始识别玩家数据()
             self._开始时间 = time.time()
         except Exception as 异常:
+            记录当前异常()
             return f"没法开始：{异常}"
         finally:
             self._清理锁.release()
@@ -251,6 +253,7 @@ class 应用控制器:
             实例.开始记录示范()
             self._开始时间 = time.time()
         except Exception as 异常:
+            记录当前异常()
             return f"没法开始：{异常}"
         finally:
             self._清理锁.release()
@@ -320,6 +323,7 @@ class 应用控制器:
         try:
             return bool(主线程 is not None and 主线程.is_alive())
         except Exception:
+            记录当前异常()
             return False
 
     def _记录控制器日志(self, 文本: str) -> None:
@@ -327,7 +331,7 @@ class 应用控制器:
         try:
             self.数据库.记录日志(文本, time.time() + 60)
         except Exception:
-            pass
+            记录当前异常()
 
     def _有机器人在运行(self) -> bool:
         机器人 = self._实例
@@ -398,10 +402,12 @@ class 应用控制器:
         try:
             设置 = self._缓存设置()
         except Exception:
+            记录当前异常()
             设置 = 玩家设置()
         try:
             日志 = self.数据库.读取最后日志()
         except Exception:
+            记录当前异常()
             日志 = None
         return 运行快照(
             状态=self.状态,

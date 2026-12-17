@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 from datetime import datetime
 import json
 import os
@@ -84,6 +85,7 @@ def 格式化时刻(时间戳: float | None) -> str:
     try:
         return datetime.fromtimestamp(float(时间戳)).strftime("%Y-%m-%d %H:%M:%S")
     except Exception:
+        记录当前异常()
         return "未知"
 
 
@@ -203,6 +205,7 @@ def 读取账本(根目录: str | Path | None = None) -> dict[str, Any]:
             数据["已提交升级"] = []
         return 数据
     except Exception:
+        记录当前异常()
         return 默认
 
 
@@ -218,7 +221,7 @@ def 保存账本(账本: dict[str, Any], 根目录: str | Path | None = None) ->
             )
             临时.replace(路径)
     except Exception:
-        pass
+        记录当前异常()
 
 
 def _精简资源(当前资源: dict | None) -> dict[str, int]:
@@ -544,6 +547,7 @@ def 保存巡检截图(
                 try:
                     图 = 获取(0, 0, 800, 600)
                 except Exception:
+                    记录当前异常()
                     图 = None
         if 图 is None or not isinstance(图, np.ndarray) or 图.size == 0:
             return ""
@@ -565,6 +569,7 @@ def 保存巡检截图(
             _清理过期截图(目录)
         return str(保存路径)
     except Exception:
+        记录当前异常()
         return ""
 
 
@@ -630,6 +635,7 @@ def 记录巡检事件(
                     事件["详情"], ensure_ascii=False, separators=(",", ":")
                 )
             except Exception:
+                记录当前异常()
                 详情简串 = ""
         截图简串 = f" | 截图={截图路径}" if 截图路径 else ""
         原因简串 = f" | 原因={事件['原因']}" if 事件["原因"] else ""
@@ -644,7 +650,7 @@ def 记录巡检事件(
             with 摘要路径.open("a", encoding="utf-8") as f:
                 f.write(摘要行)
     except Exception:
-        pass
+        记录当前异常()
 
     try:
         if 上下文 is not None:
@@ -652,7 +658,7 @@ def 记录巡检事件(
             if isinstance(本轮列表, list):
                 本轮列表.append(事件)
     except Exception:
-        pass
+        记录当前异常()
     return 事件
 
 

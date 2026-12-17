@@ -1,4 +1,5 @@
 """兼容任务流程接口的 ADB 截图提供器。"""
+from 工具包.异常记录 import 记录当前异常
 import logging
 
 from 核心.核心异常们 import 图像获取失败
@@ -58,7 +59,7 @@ class ADB屏幕:
             try:
                 设备设置(场景)
             except Exception:
-                pass
+                记录当前异常()
         return self._最短截图间隔秒
 
     def 获取最短截图间隔秒(self) -> float:
@@ -114,7 +115,7 @@ class ADB屏幕:
                 try:
                     日志回调(告警文本)
                 except Exception:
-                    pass
+                    记录当前异常()
         return 告警文本
 
     def 获取屏幕图像cv(self, 左边=0, 顶边=0, 右边=2000, 底边=2000, *, 强制刷新=False):
@@ -169,14 +170,14 @@ class ADB屏幕:
                     try:
                         录像.收图(原图)
                     except Exception:
-                        pass
+                        记录当前异常()
                 新帧回调 = getattr(self, "_新帧回调", None)
                 if callable(新帧回调):
                     # 异常留证的近期帧缓存（自身节流）；失败绝不影响截图。
                     try:
                         新帧回调(原图)
                     except Exception:
-                        pass
+                        记录当前异常()
             设备高度, 设备宽度 = 原图.shape[:2]
             记录尺寸 = getattr(self.设备, "记录截图尺寸", None)
             if callable(记录尺寸):

@@ -22,6 +22,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import json
 import math
 import re
@@ -593,6 +594,7 @@ class 部落竞赛任务(基础任务):
                 引擎 = 获取() if callable(获取) else self.ocr引擎
                 结果["值"] = 引擎(图像)
             except Exception as 异常:  # 识别失败按“没有文字”处理
+                记录当前异常()
                 结果["异常"] = 异常
 
         线程 = threading.Thread(target=识别, name="部落竞赛OCR", daemon=True)
@@ -769,6 +771,7 @@ class 部落竞赛任务(基础任务):
         try:
             结果 = 识别(强制=True)
         except Exception:
+            记录当前异常()
             return False
         if (
             getattr(结果, "页面", "") != "主世界主页"
@@ -791,6 +794,7 @@ class 部落竞赛任务(基础任务):
             记录 = 状态.get(状态键)
             return dict(记录) if isinstance(记录, dict) else {}
         except Exception:
+            记录当前异常()
             return {}
 
     def _写状态(self, 记录: dict) -> None:
@@ -832,6 +836,7 @@ class 部落竞赛任务(基础任务):
             try:
                 说明 = self._跳过说明(记录, 现在, 进攻前)
             except Exception:
+                记录当前异常()
                 说明 = "本轮跳过：未到检查时机"
             self._日志(说明)
             return True
@@ -841,6 +846,7 @@ class 部落竞赛任务(基础任务):
         try:
             日历结果 = 查询活动日历状态("部落竞赛", self._现在(), 日历=self._活动日历)
         except Exception:
+            记录当前异常()
             日历结果 = None
         if 日历结果 is not None and 日历结果.状态 in {"未开始", "已结束"}:
             if 日历结果.状态 == "未开始" and isinstance(日历结果.下次活动, dict):
@@ -961,6 +967,7 @@ class 部落竞赛任务(基础任务):
         try:
             结果 = 识别(强制=True)
         except Exception:
+            记录当前异常()
             return "页面未知"
         页面 = getattr(结果, "页面", "") or "未知"
         世界 = getattr(结果, "世界", None) or "未知"
@@ -973,6 +980,7 @@ class 部落竞赛任务(基础任务):
         try:
             成功 = bool(self._回主世界())
         except Exception as 异常:
+            记录当前异常()
             成功 = False
             原因 = f"切换异常：{异常}"
         if 成功 and self._是主世界主页():
@@ -1456,6 +1464,7 @@ class 部落竞赛任务(基础任务):
         try:
             结果 = 识别(强制=True)
         except Exception:
+            记录当前异常()
             return False
         if getattr(结果, "页面", "") != "活动弹窗":
             return False
@@ -1959,6 +1968,7 @@ class 部落竞赛任务(基础任务):
             import cv2
             hsv = cv2.cvtColor(图像, cv2.COLOR_BGR2HSV)
         except Exception:
+            记录当前异常()
             return False
         dx1, dy1, dx2, dy2 = 规则.get("采样相对卡心", [-30, -45, 30, 5])
         阈值 = float(规则.get("饱和度阈值", 35))
@@ -1997,6 +2007,7 @@ class 部落竞赛任务(基础任务):
             # 排除全黑测试占位图，仅对可见灰色卡片跳过
             return 平均饱和度 < 阈值 and 平均亮度 >= 40.0
         except Exception:
+            记录当前异常()
             return False
 
     def _卡片区指纹(self, 图像):
@@ -2017,6 +2028,7 @@ class 部落竞赛任务(基础任务):
                 return None
             return cv2.resize(灰度, (96, 72), interpolation=cv2.INTER_AREA)
         except Exception:
+            记录当前异常()
             return None
 
     @staticmethod
@@ -2027,6 +2039,7 @@ class 部落竞赛任务(基础任务):
             import cv2
             return float(cv2.absdiff(上页指纹, 本页指纹).mean()) < 3.0
         except Exception:
+            记录当前异常()
             return False
 
     def _切换到页(self, 当前页: int, 目标页: int) -> int:

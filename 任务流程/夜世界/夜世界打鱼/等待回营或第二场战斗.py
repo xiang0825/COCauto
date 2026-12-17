@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 import time
 from 任务流程.基础任务框架 import 任务上下文
 from 任务流程.夜世界.夜世界打鱼 import 下兵
@@ -29,6 +30,7 @@ class 等待回营或第二次战斗(倍速按钮Mixin, 夜世界基础任务):
             try:
                 return 取标识(), bool(查有效())
             except Exception:
+                记录当前异常()
                 return None, False
         return None, False
 
@@ -38,7 +40,7 @@ class 等待回营或第二次战斗(倍速按钮Mixin, 夜世界基础任务):
             try:
                 设置场景(场景)
             except Exception:
-                pass
+                记录当前异常()
 
     def 执行(self) -> bool:
         """执行进入夜世界的主逻辑"""
@@ -191,6 +193,7 @@ class 等待回营或第二次战斗(倍速按钮Mixin, 夜世界基础任务):
             )
             return False
         except Exception as e:
+            记录当前异常()
             self.异常处理(e)
             return False
         finally:
@@ -205,6 +208,7 @@ class 等待回营或第二次战斗(倍速按钮Mixin, 夜世界基础任务):
         try:
             return 识别(), True
         except Exception:
+            记录当前异常()
             return None, True
 
     第二场兵栏确认帧数 = 2
@@ -227,6 +231,7 @@ class 等待回营或第二次战斗(倍速按钮Mixin, 夜世界基础任务):
         try:
             就绪 = bool(下兵._英雄仍未下场(帧)) and bool(下兵.识别彩色兵卡(帧))
         except Exception:
+            记录当前异常()
             就绪 = False
         if not 就绪:
             self._第二场兵栏连续帧 = 0
@@ -257,6 +262,7 @@ class 等待回营或第二次战斗(倍速按钮Mixin, 夜世界基础任务):
         try:
             结果 = 识别(self.第二场倒计时OCR区域) or []
         except Exception:
+            记录当前异常()
             return False
         文字列表 = []
         for 项 in 结果:
@@ -424,6 +430,7 @@ class 等待回营或第二次战斗(倍速按钮Mixin, 夜世界基础任务):
             if callable(星级分数) and float(星级分数(屏幕图像) or 0.0) >= 0.90:
                 return None
         except Exception:
+            记录当前异常()
             return None
 
         模板引擎 = getattr(self, "模板识别", None)
@@ -448,9 +455,9 @@ class 等待回营或第二次战斗(倍速按钮Mixin, 夜世界基础任务):
                     if 是否匹配 and 坐标 is not None and int(坐标[1]) >= 420:
                         return (int(坐标[0]), int(坐标[1]))
                 except Exception:
-                    pass
+                    记录当前异常()
             except Exception:
-                pass
+                记录当前异常()
 
         ocr引擎 = getattr(self, "ocr引擎", None)
         if callable(ocr引擎) and hasattr(屏幕图像, "shape") and len(屏幕图像.shape) >= 2:
@@ -468,6 +475,7 @@ class 等待回营或第二次战斗(倍速按钮Mixin, 夜世界基础任务):
                     返回 = ocr引擎(区域图, use_cls=False)
                     结果 = 返回[0] if isinstance(返回, tuple) else 返回
                 except Exception:
+                    记录当前异常()
                     continue
                 合并文本 = "".join(
                     str(项[1]) for 项 in (结果 or [])
@@ -485,6 +493,7 @@ class 等待回营或第二次战斗(倍速按钮Mixin, 夜世界基础任务):
                     try:
                         点列表 = [(float(p[0]), float(p[1])) for p in 框 if len(p) >= 2]
                     except Exception:
+                        记录当前异常()
                         点列表 = []
                     if 点列表:
                         cx = 左 + int(round(sum(p[0] for p in 点列表) / len(点列表)))

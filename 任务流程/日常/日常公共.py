@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import copy
 import json
 import threading
@@ -112,6 +113,7 @@ def 读取任务记录(数据库,  任务键: str) -> dict:
         记录 = 全部.get(任务键) if isinstance(全部, dict) else None
         return dict(记录) if isinstance(记录, dict) else {}
     except Exception:
+        记录当前异常()
         return {}
 
 
@@ -177,6 +179,7 @@ def 刷新会话冷却(数据库, 任务键列表=None) -> list[str]:
             return []
         新全部 = dict(全部)
     except Exception:
+        记录当前异常()
         return []
 
     目标键 = tuple(默认重开刷新冷却键 if 任务键列表 is None else 任务键列表)
@@ -204,6 +207,7 @@ def 刷新会话冷却(数据库, 任务键列表=None) -> list[str]:
         try:
             数据库.更新状态(记录状态类型, 新全部)
         except Exception:
+            记录当前异常()
             return []
     return 已刷新
 

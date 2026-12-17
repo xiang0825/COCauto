@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import time
 from typing import Any, Callable
 
@@ -99,6 +100,7 @@ def 读取满墙记忆(数据库: Any, 状态键: str = "夜世界满墙记忆")
         记忆 = 数据.get(状态键) if isinstance(数据, dict) else None
         return 记忆 if isinstance(记忆, dict) else None
     except Exception:
+        记录当前异常()
         return None
 
 
@@ -125,7 +127,7 @@ def 写入满墙记忆(
         try:
             更新状态(状态键, 快照)
         except Exception:
-            pass
+            记录当前异常()
     return 快照
 
 
@@ -136,7 +138,7 @@ def 清除满墙记忆(数据库: Any, *, 状态键: str = "夜世界满墙记�
         try:
             更新状态(状态键, {"无墙可升": False, "记录时间": 0.0})
         except Exception:
-            pass
+            记录当前异常()
 
 
 # 复位前允许的页面：只有主/夜世界主页（城墙选中时的底部操作条仍属主页）。
@@ -169,6 +171,7 @@ def 存在建筑选中操作条(上下文, 图像=None) -> bool | None:
         结果 = 获取引擎()(np.ascontiguousarray(图[y1:y2, x1:x2]))
         结果 = 结果[0] if isinstance(结果, tuple) else 结果
     except Exception:
+        记录当前异常()
         return None
     for 项 in 结果 or []:
         if isinstance(项, (list, tuple)) and len(项) >= 2:
@@ -196,6 +199,7 @@ def _取复位新帧(上下文):
         except TypeError:
             return 获取图(0, 0, 800, 600)
     except Exception:
+        记录当前异常()
         return None
 
 
@@ -226,6 +230,7 @@ def _复位前确认主页(上下文, 场景: str, 日志) -> bool:
             try:
                 宝石命中, 宝石详情 = 检测宝石(图像)
             except Exception:
+                记录当前异常()
                 宝石命中 = False
         if 宝石命中:
             # 选墙镜头拉近过渡帧可能单帧误匹配中央宝石模板：先暂缓操作并延时
@@ -237,12 +242,13 @@ def _复位前确认主页(上下文, 场景: str, 日志) -> bool:
                 try:
                     延时函数(复核延时毫秒)
                 except Exception:
-                    pass
+                    记录当前异常()
             复核图像 = _取复位新帧(上下文)
             if 复核图像 is not None:
                 try:
                     复核命中, 复核详情 = 检测宝石(复核图像)
                 except Exception:
+                    记录当前异常()
                     复核命中, 复核详情 = True, 宝石详情
                 if not 复核命中:
                     日志(
@@ -263,7 +269,7 @@ def _复位前确认主页(上下文, 场景: str, 日志) -> bool:
                             except (TypeError, ValueError):
                                 可信度 = 0.0
                     except Exception:
-                        pass
+                        记录当前异常()
                 else:
                     宝石详情 = 复核详情 or 宝石详情
     if 页面 in _复位允许页面 and 可信度 >= _复位主页最低可信度 and not 宝石命中:
@@ -323,7 +329,7 @@ def 选墙后复位视距并取消选中(
             上下文._城墙选中未取消 = True
             return False
     except Exception:
-        pass
+        记录当前异常()
     if not _复位前确认主页(上下文, 场景, 日志):
         上下文._城墙选中未取消 = True
         return False
@@ -370,7 +376,7 @@ def 选墙后复位视距并取消选中(
                 # 护栏在主页会拒绝 ESC（防止退出游戏），这里只是按要求尝试关闭。
                 返回(f"{场景}后取消城墙选中", 已确认可关闭面板=True)
             except Exception:
-                pass
+                记录当前异常()
         # 复核主页：若 ESC 后不再是干净主页，会置页面恢复失败，世界跳转直接拒绝。
         _复位前确认主页(上下文, 场景, 日志)
         日志(f"{场景}后城墙仍可能处于选中状态：世界跳转前会再次尝试取消选中，失败则不点击入口")
@@ -435,6 +441,7 @@ def _查找夜世界二阶段山洞岩空白点(图像) -> tuple[int, int] | Non
                         最佳 = (得分, (x + 12, y + 12))
         return 最佳[1] if 最佳 is not None else None
     except Exception:
+        记录当前异常()
         return None
 
 
@@ -604,8 +611,10 @@ class 建造菜单公共Mixin:
             try:
                 结果 = 识别()
             except Exception:
+                记录当前异常()
                 return None
         except Exception:
+            记录当前异常()
             return None
         页面 = str(getattr(结果, "页面", "") or "")
         if 页面 not in self.建造菜单中断页面:
@@ -687,6 +696,7 @@ class 建造菜单公共Mixin:
         try:
             上一帧ROI = self._提取建造菜单ROI(self._公共_取最新画面兼容(上下文))
         except Exception:
+            记录当前异常()
             return True
         if 上一帧ROI is None:
             return True
@@ -700,6 +710,7 @@ class 建造菜单公共Mixin:
             try:
                 当前帧ROI = self._提取建造菜单ROI(self._公共_取最新画面兼容(上下文))
             except Exception:
+                记录当前异常()
                 return True
             if 当前帧ROI is None:
                 return True
@@ -931,6 +942,7 @@ class 建造菜单公共Mixin:
         try:
             结果 = 读取()
         except Exception:
+            记录当前异常()
             self._公共_关闭建造菜单(上下文)
             return False, []
         if not self._建造菜单任意标签已打开(结果):
@@ -942,7 +954,7 @@ class 建造菜单公共Mixin:
                 if 识别器 is not None and 最新图 is not None and 识别器.定位建造菜单关闭按钮(最新图) is not None:
                     self._公共_关闭建造菜单(上下文, ESC说明="关闭未识别标签的建造菜单")
             except Exception:
-                pass
+                记录当前异常()
             return False, []
         if self._公共_包含危险词(结果):
             self._公共_关闭建造菜单(上下文)
@@ -967,6 +979,7 @@ class 建造菜单公共Mixin:
         try:
             结果 = 读取()
         except Exception:
+            记录当前异常()
             self._公共_关闭建造菜单(上下文)
             return False, []
         if self._公共_包含危险词(结果) or not self._确认建造菜单目标标签(结果, 目标标签):
@@ -1024,6 +1037,7 @@ class 建造菜单公共Mixin:
             if cx >= 740 and cy <= 60:
                 return cx, cy
         except Exception:
+            记录当前异常()
             return None
         return None
 
@@ -1036,6 +1050,7 @@ class 建造菜单公共Mixin:
             try:
                 页面 = 识别(强制=True)
             except Exception:
+                记录当前异常()
                 return ""
             页面名 = str(getattr(页面, "页面", "") or "")
             if 页面名 in {"建造菜单展开", "主世界主页", "夜世界主页"}:
@@ -1052,6 +1067,7 @@ class 建造菜单公共Mixin:
             页面 = 识别(强制=True)
             页面名 = str(getattr(页面, "页面", "") or "")
         except Exception:
+            记录当前异常()
             return ""
         if 页面名 in {"主世界主页", "夜世界主页"}:
             return 页面名
@@ -1061,11 +1077,12 @@ class 建造菜单公共Mixin:
                 try:
                     延时(300)
                 except Exception:
-                    pass
+                    记录当前异常()
             try:
                 页面 = 识别(强制=True)
                 页面名 = str(getattr(页面, "页面", "") or "")
             except Exception:
+                记录当前异常()
                 return ""
             if 页面名 in {"主世界主页", "夜世界主页"}:
                 return 页面名
@@ -1112,7 +1129,7 @@ class 建造菜单公共Mixin:
                     cy = round((关闭框[1] + 关闭框[3]) / 2.0)
                     上下文.点击(cx, cy, 延时=关闭延时, 是否精确点击=True)
             except Exception:
-                pass
+                记录当前异常()
             return
         定位关闭点 = getattr(self, "_定位建造菜单关闭点", None)
         if callable(定位关闭点):
@@ -1214,6 +1231,7 @@ class 建造菜单公共Mixin:
                 最新帧 = self._公共_取最新画面兼容(上下文)
                 最新ROI = self._提取建造菜单ROI(最新帧)
             except Exception:
+                记录当前异常()
                 return 当前条目
             if 最新ROI is None:
                 return 当前条目

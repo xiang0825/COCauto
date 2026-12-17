@@ -1,4 +1,8 @@
 # -*- coding: utf-8 -*-
+if __package__:
+    from 工具包.异常记录 import 记录当前异常
+else:
+    from 异常记录 import 记录当前异常
 import subprocess
 import os
 import sys
@@ -23,6 +27,7 @@ def 获取简洁版本号():
                 stderr=subprocess.DEVNULL, encoding="utf-8"
             ).strip().split("-")[0]
         except Exception:
+            记录当前异常()
             版本号 = "本地版"
     return 版本号
 

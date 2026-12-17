@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import re
 import sqlite3
 import time
@@ -456,13 +457,13 @@ def 落盘过夜早报(
                                 旧分组 = 规范化早报去重分组(旧早报.get("触发原因"))
                                 按分组日期[旧分组] = str(旧早报.get("日期"))
                     except Exception:
-                        pass
+                        记录当前异常()
                 按分组日期[分组] = 结果.日期
                 状态字典["去重分组"] = 分组
                 状态字典["按分组已落盘日期"] = 按分组日期
                 更新状态(早报状态类型, 状态字典)
             except Exception:
-                pass
+                记录当前异常()
     落盘路径: Path | None = None
     try:
         落盘路径 = 保存过夜早报文件(
@@ -471,6 +472,7 @@ def 落盘过夜早报(
             存在时跳过=存在时跳过,
         )
     except Exception:
+        记录当前异常()
         落盘路径 = None
     return 结果, 落盘路径
 

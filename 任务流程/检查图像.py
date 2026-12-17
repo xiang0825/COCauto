@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 from 核心.ADB屏幕 import 检查分辨率比例告警
 from 任务流程.基础任务框架 import 基础任务
 
@@ -23,6 +24,7 @@ class 检查图像任务(基础任务):
             return True
 
         except Exception as e:
+            记录当前异常()
             self.异常处理(e, 是否重启游戏=False)
             return False
 

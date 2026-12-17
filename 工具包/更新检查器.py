@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -58,6 +59,7 @@ def 构建TLS上下文():
 
         return ssl.create_default_context(cafile=certifi.where())
     except Exception:
+        记录当前异常()
         return ssl.create_default_context()
 
 
@@ -197,6 +199,7 @@ def _缓存文件路径() -> Path | None:
             return None
         return Path(根) / "updates" / "release-cache" / "releases.json"
     except Exception:
+        记录当前异常()
         return None
 
 
@@ -209,7 +212,7 @@ def _读取缓存() -> tuple[str, list | None]:
         if isinstance(数据, dict) and isinstance(数据.get("releases"), list):
             return str(数据.get("etag") or ""), 数据["releases"]
     except Exception:
-        pass
+        记录当前异常()
     return "", None
 
 
@@ -224,7 +227,7 @@ def _写入缓存(etag: str, 发布列表: list) -> None:
             encoding="utf-8",
         )
     except Exception:
-        pass
+        记录当前异常()
 
 
 class _不跟随重定向(urllib.request.HTTPRedirectHandler):
@@ -280,6 +283,7 @@ def 获取校验摘要(校验文件地址: str, *, timeout: float = 6.0) -> str:
             if 摘要:
                 return 摘要
         except Exception:
+            记录当前异常()
             continue
     return ""
 
@@ -305,6 +309,7 @@ def 通过网页跳转获取最新发布(*, timeout: float = 6.0, 平台: str | 
         else:
             return None
     except Exception:
+        记录当前异常()
         return None
 
     if "/releases/tag/" not in 跳转地址:
@@ -362,6 +367,7 @@ def 获取最新发布(timeout=4, *, 平台: str | None = None):
             try:
                 新etag = str(getattr(响应, "headers", {}).get("ETag") or "")
             except Exception:
+                记录当前异常()
                 新etag = ""
         解析数据 = json.loads(内容.decode("utf-8"))
         if isinstance(解析数据, list):

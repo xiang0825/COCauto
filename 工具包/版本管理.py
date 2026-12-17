@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 import hashlib
 import os
 import sys
@@ -81,7 +82,7 @@ def 获取本地版本号():
         ).strip()
         return 复杂版本号.split("-")[0]
     except Exception:
-        pass
+        记录当前异常()
 
     if os.path.exists(版本路径):
         with open(版本路径, "r", encoding="utf-8") as f:
@@ -106,6 +107,7 @@ def 获取本地易读版本号():
                 encoding="utf-8"
             ).strip()
         except Exception:
+            记录当前异常()
             原始版本 = "本地版"
 
     匹配 = re.match(r"^(v[\d\.]+)(?:-(\d+)-g([0-9a-f]+))?(-dirty)?$", 原始版本)

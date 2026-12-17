@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import os
 import ctypes
 import ipaddress
@@ -1009,7 +1010,7 @@ class ADB设备操作类:
                 self._运行ADB服务命令("start-server")
             except Exception:
                 # 后续的 devices 查询会给出更准确的最终错误；这里不吞掉查询结果。
-                pass
+                记录当前异常()
             time.sleep(0.35)
 
     @staticmethod
@@ -1113,7 +1114,7 @@ class ADB设备操作类:
                 )
         except Exception:
             # 恢复命令失败时让原始命令的第二次尝试给出最终错误。
-            pass
+            记录当前异常()
         time.sleep(0.35)
 
     def _记录传输失败(self) -> None:
@@ -1169,6 +1170,7 @@ class ADB设备操作类:
         try:
             是实体设备 = self._是实体设备连接()
         except Exception:
+            记录当前异常()
             是实体设备 = True
         if not 是实体设备:
             return
@@ -2741,6 +2743,7 @@ class ADB设备操作类:
             if not self._是实体设备连接():
                 return None
         except Exception:
+            记录当前异常()
             return None
         尺寸 = getattr(self, "_原生屏幕尺寸", None)
         if not 尺寸 or int(尺寸[1]) > int(尺寸[0]):
@@ -2817,7 +2820,7 @@ class ADB设备操作类:
             try:
                 回调(消息)
             except Exception:
-                pass
+                记录当前异常()
 
     def _确保测速字段(self) -> None:
         """兼容通过 ``__new__`` 构造的测试实例，惰性补齐测速/回退字段。"""
@@ -3003,6 +3006,7 @@ class ADB设备操作类:
             尺寸 = getattr(self, "_最近截图尺寸", None) or self.查询屏幕尺寸()
             宽, 高 = int(尺寸[0]), int(尺寸[1])
         except Exception:
+            记录当前异常()
             return None
         if 宽 <= 0 or 高 <= 0:
             return None
@@ -3736,6 +3740,7 @@ class ADB设备操作类:
         try:
             return bool(self._是实体设备连接())
         except Exception:
+            记录当前异常()
             return False
 
     def _原生画面转虚拟16比9(self, 图像):
@@ -4431,6 +4436,7 @@ class ADB设备操作类:
                 输出 = 输出.decode("utf-8", errors="ignore")
             return self.提取触控诊断摘要(输出)
         except Exception as 异常:  # 诊断失败绝不影响主流程
+            记录当前异常()
             return f"触控诊断读取失败：{type(异常).__name__}"
 
     def 重置游戏触控状态(self, 包名: str | None = None) -> tuple[bool, str]:
@@ -4450,6 +4456,7 @@ class ADB设备操作类:
         try:
             当前前台 = str(self.获取当前前台包名(强制刷新=True) or "").strip()
         except Exception as 异常:
+            记录当前异常()
             return False, f"前台包名查询失败，不做触控重置：{异常}"
         if 当前前台 != 目标包名:
             return False, f"游戏不在前台（当前：{当前前台 or '未知'}），不做触控重置"
@@ -4463,6 +4470,7 @@ class ADB设备操作类:
                 if str(self.获取当前前台包名(强制刷新=True) or "").strip() == 目标包名:
                     return True, "已切后台并 am start 拉回前台（未结束进程）"
             except Exception:
+                记录当前异常()
                 continue
         self.打开应用(目标包名)
         return False, "切后台后未能确认游戏回到前台，已再次 am start"
@@ -4479,6 +4487,7 @@ class ADB设备操作类:
         try:
             当前前台 = str(self.获取当前前台包名(强制刷新=True) or "").strip()
         except Exception as 异常:
+            记录当前异常()
             return False, f"前台包名查询失败，跳过 am start：{异常}"
         if not 当前前台:
             return False, "前台包名查询为空，无法确认游戏不在前台，跳过 am start"

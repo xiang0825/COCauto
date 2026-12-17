@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 import ctypes
 import ctypes.wintypes
 import gc
@@ -145,7 +146,7 @@ def _采集进程资源指标() -> dict:
         if kernel32.GetProcessHandleCount(当前进程, ctypes.byref(句柄数)):
             指标["handles"] = int(句柄数.value)
     except Exception:
-        pass
+        记录当前异常()
     return 指标
 
 
@@ -190,6 +191,7 @@ class 自动化机器人:
                 self.记录日志(消息)
             return True
         except Exception:
+            记录当前异常()
             return False
 
     def _获取错误日志路径(self) -> str:
@@ -253,6 +255,7 @@ class 自动化机器人:
                 and 主线程.is_alive()
             )
         except Exception:
+            记录当前异常()
             return False
 
     def 启动(self, 只识别: bool = False, 只看: bool = False):
@@ -494,7 +497,7 @@ class 自动化机器人:
                 try:
                     self.记录日志(f"收到人工停止请求：{新原因}；取消故障自动重启", 300, "警告")
                 except Exception:
-                    pass
+                    记录当前异常()
             return
         self.停止原因 = (停止原因 or "外部停止").strip()
         self._待识别 = False
@@ -503,7 +506,7 @@ class 自动化机器人:
         try:
             self.记录日志(f"收到外部停止请求：{self.停止原因}", 300, "警告")
         except Exception:
-            pass
+            记录当前异常()
         # 等待线程停止,如果未启动则没有主线程属性,加一层判断
         if 等待 and self._旧任务线程仍存活():
             try:
@@ -519,7 +522,7 @@ class 自动化机器人:
                         "警告",
                     )
                 except Exception:
-                    pass
+                    记录当前异常()
 
     @property
     def 设置(self) -> 玩家设置:
@@ -613,7 +616,7 @@ class 自动化机器人:
                 f"{time.strftime('%Y-%m-%d %H:%M:%S')}: {带级别前缀的内容}"
             )
         except Exception:
-            pass
+            记录当前异常()
         self._按需输出性能统计()
 
     # rc180 P0：每 N 分钟把各阶段耗时的滚动窗口统计写一行日志，并同步到过夜看板。
@@ -644,6 +647,7 @@ class 自动化机器人:
                 self._正在输出性能统计 = False
             return True
         except Exception:
+            记录当前异常()
             self._正在输出性能统计 = False
             return False
 
@@ -931,7 +935,7 @@ class 自动化机器人:
         except TypeError:
             保活(说明)
         except Exception:
-            pass
+            记录当前异常()
 
     def _断线时恢复游戏连接(self, 上下文, 检测登录) -> bool:
         """在世界任务开始/采集后发现断线弹窗时先完成游戏内重连。
@@ -1292,6 +1296,7 @@ class 自动化机器人:
                             家乡资源, 当前优先级, 历史峰值, 黑油储存上限
                         )
                     except Exception:
+                        记录当前异常()
                         break
                     if 本批块数 <= 0:
                         break
@@ -1591,6 +1596,7 @@ class 自动化机器人:
                         if 可复查:
                             让出原因 = 复查说明
                 except Exception:
+                    记录当前异常()
                     让出原因 = None
                 if 让出原因 is None and 主世界进攻次数 >= self.托管主世界单批最大场次:
                     让出原因 = f"托管主世界本批已打 {主世界进攻次数} 场，回到循环头复查障碍物/收菜/工人/研究所"
@@ -1676,6 +1682,7 @@ class 自动化机器人:
                         if isinstance(状态数据, dict):
                             记录 = 状态数据.get("部落竞赛检查记录")
                     except Exception:
+                        记录当前异常()
                         记录 = None
                 if (
                     isinstance(记录, dict)
@@ -1772,7 +1779,7 @@ class 自动化机器人:
                 try:
                     return any(键 in self._主世界任务键集合 for 键 in 取顺序(当前设置))
                 except Exception:
-                    pass
+                    记录当前异常()
         return False
 
     def _执行夜世界内政与发育(
@@ -1805,7 +1812,7 @@ class 自动化机器人:
                     "托管决策脑：检测到夜世界升级/研究倒计时已到，立即验收并续下一项！"
                 )
         except Exception:
-            pass
+            记录当前异常()
         任意推进 = False
         发育 = None
         if 开启发育:
@@ -1879,7 +1886,7 @@ class 自动化机器人:
 
                     托管决策脑.记录事项执行("night_lab_research", 研究状态, 研究原因, 根目录=根目录)
                 except Exception:
-                    pass
+                    记录当前异常()
             except Exception as 异常:
                 上下文.置脚本状态(f"夜世界星空实验室研究异常，跳过继续：{异常}")
 
@@ -1910,7 +1917,7 @@ class 自动化机器人:
 
                     托管决策脑.记录事项执行("night_develop_upgrade", 升级状态, 升级原因, 根目录=根目录)
                 except Exception:
-                    pass
+                    记录当前异常()
             except Exception as 异常:
                 上下文.置脚本状态(f"夜世界建筑大师升级异常，跳过继续：{异常}")
 
@@ -1929,6 +1936,7 @@ class 自动化机器人:
                 结果 = 识别()
             页面名 = str(getattr(结果, "页面", "") or "")
         except Exception:
+            记录当前异常()
             return False
         if 页面名 in {"主世界主页", "夜世界主页"}:
             return True
@@ -1952,6 +1960,7 @@ class 自动化机器人:
                 except TypeError:
                     复核 = 识别()
             except Exception:
+                记录当前异常()
                 return False
             return str(getattr(复核, "页面", "") or "") in {"主世界主页", "夜世界主页"}
         if 页面名 == "升级详情弹窗":
@@ -1995,7 +2004,7 @@ class 自动化机器人:
                                 安全点(int(红叉[0]), int(红叉[1]), 延时=900)
                             return True
             except Exception:
-                pass
+                记录当前异常()
         return False
 
     def _执行夜世界刷资源计划(self, 上下文, 检测登录) -> bool:
@@ -2224,7 +2233,7 @@ class 自动化机器人:
                                         or 是否夜世界资源打满(夜世界资源, **满仓判断参数)
                                     )
                         except Exception:
-                            pass
+                            记录当前异常()
                     elif 无可用建筑大师:
                         刷墙结果摘要 = "跳过：无空闲建筑大师"
                         try:
@@ -2233,7 +2242,7 @@ class 自动化机器人:
                                 {"空闲": 0, "总数": 2, "更新时间": time.time()},
                             )
                         except Exception:
-                            pass
+                            记录当前异常()
                     elif 未找到城墙:
                         刷墙结果摘要 = "跳过：无城墙可升（已记入24h满墙记忆）"
                     elif 刷墙结果摘要 == "待命（未达满仓线）":
@@ -2375,6 +2384,7 @@ class 自动化机器人:
 
                             主满, _ = _主满判断(主资源, 阈值比例=90) if isinstance(主资源, dict) else (False, [])
                         except Exception:
+                            记录当前异常()
                             主满 = False
                         if not 主满:
                             上下文._本项请求等待秒 = 1800.0
@@ -2407,6 +2417,7 @@ class 自动化机器人:
                             if 临近完工:
                                 实验室到期原因 = 完工说明
                         except Exception:
+                            记录当前异常()
                             实验室到期原因 = ""
                     if 单边僵持 or 达到场次上限 or 达到时长上限 or 实验室到期原因:
                         上下文._资源计划已打满 = False
@@ -2501,6 +2512,7 @@ class 自动化机器人:
                 if 连续 >= 帧数:
                     return True
         except Exception:
+            记录当前异常()
             return False
         return False
 
@@ -2532,7 +2544,7 @@ class 自动化机器人:
                         if isinstance(剩余秒, (int, float)) and 剩余秒 > 0:
                             return max(最小等待秒, min(最大等待秒, float(剩余秒)))
         except Exception:
-            pass
+            记录当前异常()
         if 满墙记忆生效 or 未找到城墙:
             return 最大等待秒  # 30 分钟
         if 无可用建筑大师:
@@ -2554,7 +2566,7 @@ class 自动化机器人:
             try:
                 节流设置("满仓待机")
             except Exception:
-                pass
+                记录当前异常()
         截止 = _安全待命单调时间() + 总秒
         try:
             while True:
@@ -2568,7 +2580,7 @@ class 自动化机器人:
                     try:
                         保活("夜世界满仓防空跑待机")
                     except Exception:
-                        pass
+                        记录当前异常()
                 if self.停止事件.wait(timeout=min(步长秒, 剩余秒)):
                     return False
         finally:
@@ -2576,7 +2588,7 @@ class 自动化机器人:
                 try:
                     节流设置(原节流场景)
                 except Exception:
-                    pass
+                    记录当前异常()
 
     def _记录夜世界刷墙防空跑状态(
         self,
@@ -2607,7 +2619,7 @@ class 自动化机器人:
                 },
             )
         except Exception:
-            pass
+            记录当前异常()
 
     @staticmethod
     def _取已确认夜世界资源(状态) -> dict | None:
@@ -2909,6 +2921,7 @@ class 自动化机器人:
         try:
             待提醒 = 获取待提醒活动列表(现在, 日历=日历)
         except Exception:
+            记录当前异常()
             return []
         if not 待提醒:
             return []
@@ -2929,6 +2942,7 @@ class 自动化机器人:
                     if isinstance(旧id, str) and 旧id:
                         已提醒集合.add(旧id)
             except Exception:
+                记录当前异常()
                 持久化记录 = None
 
         新提醒列表: list[str] = []
@@ -2953,7 +2967,7 @@ class 自动化机器人:
                 保存记录["已提醒"] = sorted(已提醒集合)
                 日常公共.写入任务记录(数据库, "event_calendar_reminders", 保存记录)
             except Exception:
-                pass
+                记录当前异常()
         return 新提醒列表
 
     def _执行任务计划项(self, 任务键: str, 上下文, 检测登录) -> tuple[bool, bool]:
@@ -3063,6 +3077,7 @@ class 自动化机器人:
             try:
                 设置 = self.数据库.获取设置()
             except Exception:
+                记录当前异常()
                 设置 = None
         if getattr(self, "数据库", None) is not None and 设置 is not None:
             try:
@@ -3079,7 +3094,7 @@ class 自动化机器人:
                         上下文.置脚本状态(f"[排位赛] {原因}，本轮跳过")
                         return True
             except Exception:
-                pass
+                记录当前异常()
 
         if not self._进入并确认主世界(上下文, "排位赛任务"):
             上下文.页面恢复失败 = True
@@ -3121,7 +3136,7 @@ class 自动化机器人:
                 if 值 is not None:
                     return 值
             except Exception:
-                pass
+                记录当前异常()
             return getattr(上下文, "设置", None)
 
         # 托管决策脑：结合刚刚刷新的实时资源与空闲工人数做本轮总决策（满仓先刷墙 / 升级到期优先验收 / 不重复）
@@ -3219,7 +3234,7 @@ class 自动化机器人:
                                     )
                                 continue
                     except Exception:
-                        pass
+                        记录当前异常()
                 if 子键 in {"main_resource", "night_resource"}:
                     下次检查 = float(getattr(上下文, "_外层任务下次检查时间", {}).get(子键, 0.0) or 0.0)
                     剩余 = 下次检查 - time.monotonic()
@@ -3232,6 +3247,7 @@ class 自动化机器人:
 
                                 有待打排位, 排位说明 = 排位状态.托管有待打排位(self.数据库, 设置)
                             except Exception:
+                                记录当前异常()
                                 有待打排位 = False
                         if 有待打排位:
                             上下文.置脚本状态(
@@ -3261,7 +3277,7 @@ class 自动化机器人:
                         轮次=轮次, 需要截图=(not 成功 and not 打满 and 请求等待秒 <= 0.0),
                     )
                 except Exception:
-                    pass
+                    记录当前异常()
                 if (打满 or 请求等待秒 >= 300.0) and 子键 in {"main_resource", "night_resource"}:
                     冷却表 = getattr(上下文, "_外层任务下次检查时间", None)
                     if isinstance(冷却表, dict):
@@ -3335,7 +3351,7 @@ class 自动化机器人:
         try:
             更新家乡资源状态任务(上下文).执行()
         except Exception:
-            pass
+            记录当前异常()
 
         # 上线前先读持久化账本：核对各项距上次做了几小时几分钟、升级/研究时间是否已到
         前置决策: dict = {}
@@ -3357,6 +3373,7 @@ class 自动化机器人:
                 # 有建筑或实验室倒计时到期：立即清零 keep_busy 冷却确保马上验收并续升
                 日常公共.刷新会话冷却(self.数据库, ("keep_busy",))
         except Exception:
+            记录当前异常()
             前置决策 = {}
 
         # ---------- 步骤 1：先检查是否有灌木丛等普通障碍物需要清理 ----------
@@ -3366,6 +3383,7 @@ class 自动化机器人:
                 from 工具包.版本管理 import 获取本地版本号
                 当前版本号 = str(获取本地版本号() or "").strip()
             except Exception:
+                记录当前异常()
                 当前版本号 = ""
             if 当前版本号 and str(清理记录.get("版本") or "") != 当前版本号:
                 # 升级新版本后自动失效旧版遗留的长冷却，立刻扫描清理障碍物
@@ -3410,13 +3428,13 @@ class 自动化机器人:
                             根目录=根目录,
                         )
                     except Exception:
-                        pass
+                        记录当前异常()
                     if not 清障成功:
                         if not 每日领取.关到主页(上下文, 最多=3):
                             try:
                                 上下文.安全返回键()
                             except Exception:
-                                pass
+                                记录当前异常()
                 except Exception as 异常:
                     上下文.置脚本状态(f"托管前置-清理障碍物异常，跳过继续：{异常}")
                     托管巡检日志.记录巡检事件(
@@ -3467,7 +3485,7 @@ class 自动化机器人:
                 try:
                     托管决策脑.记录事项执行("collect_resources", 收集状态, 收集原因, 根目录=根目录)
                 except Exception:
-                    pass
+                    记录当前异常()
                 if not 收集成功:
                     上下文.页面恢复失败 = True
                     return False
@@ -3490,7 +3508,7 @@ class 自动化机器人:
             if 当前资源:
                 托管巡检日志.记录资源快照(当前资源, 根目录=根目录)
         except Exception:
-            pass
+            记录当前异常()
 
         try:
             上下文._进攻前资源已变 = False
@@ -3552,6 +3570,7 @@ class 自动化机器人:
             from 工具包.版本管理 import 获取本地版本号
             当前版本号 = str(获取本地版本号() or "").strip()
         except Exception:
+            记录当前异常()
             当前版本号 = ""
 
         托管模式 = 账号模式.允许托管派工人(
@@ -3575,7 +3594,7 @@ class 自动化机器人:
                         状态="跳过(冷却中)", 原因=f"托管自救退避冷却中（剩余 {int(任务冷却 // 60)} 分钟）",
                     )
                 except Exception:
-                    pass
+                    记录当前异常()
                 日常公共.请求等待(上下文, 任务冷却, "托管自救任务冷却")
                 return True
 
@@ -3597,7 +3616,7 @@ class 自动化机器人:
                         状态="跳过(冷却中)", 原因=原因,
                     )
                 except Exception:
-                    pass
+                    记录当前异常()
             return True
 
         if 托管模式 and 托管守护.需要刷新账号档案(
@@ -3633,7 +3652,7 @@ class 自动化机器人:
                     状态="失败", 原因=原因, 需要截图=True,
                 )
             except Exception:
-                pass
+                记录当前异常()
             if 结果["已冷却"]:
                 上下文.置脚本状态(
                     f"托管自救：keep_busy 连续失败 {结果['失败次数']} 次，退避 {int(结果['冷却秒'] // 60)} 分钟"
@@ -3768,6 +3787,7 @@ class 自动化机器人:
         try:
             return getattr(self.设置, "资源打满后动作", "退出") == "继续下一项"
         except Exception:
+            记录当前异常()
             return False
 
     def _满仓继续打鱼(self, 上下文, 世界: str) -> bool:
@@ -3775,6 +3795,7 @@ class 自动化机器人:
         try:
             动作 = getattr(self.设置, "资源打满后动作", "退出")
         except Exception:
+            记录当前异常()
             动作 = "退出"
         if 动作 != "继续打鱼":
             return False
@@ -3835,6 +3856,7 @@ class 自动化机器人:
         try:
             设置 = self.设置
         except Exception:
+            记录当前异常()
             return None
         令牌 = str(getattr(设置, "官方API令牌", "") or "").strip()
         标签 = str(getattr(设置, "玩家标签", "") or "").strip()
@@ -3858,6 +3880,7 @@ class 自动化机器人:
         try:
             上下文.数据库.更新状态("官方账号数据", 摘要.转为字典())
         except Exception as 异常:
+            记录当前异常()
             _安全控制台打印(f"保存官方账号数据失败：{异常}")
         return 摘要
 
@@ -3903,7 +3926,7 @@ class 自动化机器人:
         try:
             上下文._上次主世界收集时间 = time.monotonic()
         except Exception:
-            pass
+            记录当前异常()
         try:
             return bool(收集矿车任务(上下文).执行())
         except Exception as 异常:
@@ -3937,7 +3960,7 @@ class 自动化机器人:
 
             安装帧缓存(self.op)
         except Exception:
-            pass
+            记录当前异常()
         运行鼠标 = 鼠标控制器(self.设备)
         上下文 = 任务上下文(
             消息队列=self.消息队列,
@@ -3998,7 +4021,7 @@ class 自动化机器人:
                 f"致命={'是' if 记录.get('致命') else '否'}"
             )
         except Exception:
-            pass
+            记录当前异常()
         if (
             记录.get("致命")
             or self.停止事件.is_set()
@@ -4024,6 +4047,7 @@ class 自动化机器人:
             try:
                 结果 = 上下文.识别点击画面(强制=True)
             except Exception:
+                记录当前异常()
                 return False
             if 尝试清零(结果, getattr(上下文, "_点击识别截图", None), 0.75, 2) or not getattr(
                 上下文, "页面恢复失败", False
@@ -4135,6 +4159,7 @@ class 自动化机器人:
                 原始阈值 = getattr(self.设置, "未知页面待命通知秒数", 180)
             待命告警阈值秒 = max(0, int(180 if 原始阈值 is None else 原始阈值))
         except Exception:
+            记录当前异常()
             待命告警阈值秒 = 180
         上次截图失败状态 = 0.0
         上次内存状态 = 0.0
@@ -4239,6 +4264,7 @@ class 自动化机器人:
                 try:
                     预算已恢复, 内存诊断 = 检查预算恢复()
                 except Exception as 异常:
+                    记录当前异常()
                     预算已恢复 = False
                     内存诊断 = f"主机内存预算复核异常：{异常}"
 
@@ -4674,7 +4700,7 @@ class 自动化机器人:
                                 break
                             continue
                 except Exception:
-                    pass
+                    记录当前异常()
             if 页面 == "未知":
                 try:
                     上次强更查 = float(getattr(上下文, "_上次GooglePlay强更检查", 0.0) or 0.0)
@@ -4694,7 +4720,7 @@ class 自动化机器人:
                                 self.停止事件.set()
                                 return False
                 except Exception:
-                    pass
+                    记录当前异常()
             if (
                 not 已触发待命超时告警
                 and 待命告警阈值秒 > 0
@@ -4786,7 +4812,7 @@ class 自动化机器人:
             try:
                 更新状态("过夜运行看板", 快照)
             except Exception:
-                pass
+                记录当前异常()
         return 快照
 
     def _生成并落盘过夜早报(
@@ -4837,7 +4863,7 @@ class 自动化机器人:
                                 已落盘映射[分组键] = 当日
                                 return None, None
                     except Exception:
-                        pass
+                        记录当前异常()
             结果, 路径 = 落盘过夜早报(
                 数据库,
                 窗口小时=窗口小时,
@@ -4850,6 +4876,7 @@ class 自动化机器人:
             已落盘映射[分组键] = 结果.日期
             return 结果, 路径
         except Exception:
+            记录当前异常()
             return None, None
 
     def _检查晨间自动早报(
@@ -4876,6 +4903,7 @@ class 自动化机器人:
             )
             return 结果 is not None
         except Exception:
+            记录当前异常()
             return False
 
     def _安全待命自动恢复窗口上限(self) -> int:
@@ -4996,6 +5024,7 @@ class 自动化机器人:
                 except 主机内存保护暂停请求:
                     raise
                 except Exception as 异常:
+                    记录当前异常()
                     成功, 原因 = False, f"异常：{异常}"
                 成功 = bool(成功)
                 上下文.置脚本状态(f"安全待命超时且云层过渡页卡住：切后台再拉回前台（不结束进程）：{原因}")
@@ -5074,7 +5103,7 @@ class 自动化机器人:
                     每日领取.关到主页(上下文, 最多=2)
                     return False
         except Exception:
-            pass
+            记录当前异常()
 
         世界 = "夜世界" if 待命恢复世界 == "夜世界" else "主世界"
         上下文.置脚本状态(
@@ -5145,13 +5174,13 @@ class 自动化机器人:
                 try:
                     self.记录日志(f"[异常留证] 已保存{类别}现场：{路径}", 300, "警告")
                 except Exception:
-                    pass
+                    记录当前异常()
 
             def 留证提示(消息: str) -> None:
                 try:
                     self.记录日志(f"[异常留证] {消息}", 300, "警告")
                 except Exception:
-                    pass
+                    记录当前异常()
 
             return 异常留证.保存异常现场(
                 类别,
@@ -5164,6 +5193,7 @@ class 自动化机器人:
                 日志回调=留证提示,
             )
         except Exception:
+            记录当前异常()
             return False
 
     def _处理待命超时告警(self, 上下文, 原因: str) -> None:
@@ -5181,7 +5211,7 @@ class 自动化机器人:
             try:
                 self.记录日志(f"待命超时告警处理失败（不影响安全待命）：{异常}", 120, "警告")
             except Exception:
-                pass
+                记录当前异常()
 
     满仓待机保活间隔秒 = 240.0
 
@@ -5514,6 +5544,7 @@ class 自动化机器人:
         try:
             设置 = self.设置
         except Exception:
+            记录当前异常()
             设置 = getattr(上下文, "设置", None)
         if not bool(getattr(设置, "启用自动休息", False)):
             return False
@@ -5549,7 +5580,7 @@ class 自动化机器人:
             try:
                 节流设置("自动休息")
             except Exception:
-                pass
+                记录当前异常()
         上下文._任务计划长时间等待 = True
         上下文._长时等待说明 = "自动休息窗口"
 
@@ -5559,7 +5590,7 @@ class 自动化机器人:
                 释放模型()
                 gc.collect()
             except Exception:
-                pass
+                记录当前异常()
 
         置状态 = getattr(上下文, "置脚本状态", None)
         保活心跳 = getattr(上下文, "保活心跳", None)
@@ -5571,7 +5602,7 @@ class 自动化机器人:
                 except TypeError:
                     置状态(文本)
                 except Exception:
-                    pass
+                    记录当前异常()
 
         上次播报分钟 = 休息分钟
         self._生成并落盘过夜早报(上下文, "进入自动休息窗口", 按日去重=True)
@@ -5594,7 +5625,7 @@ class 自动化机器人:
                     try:
                         保活心跳("自动休息中")
                     except Exception:
-                        pass
+                        记录当前异常()
                 剩余分钟 = max(1, int((剩余秒 + 59.999) // 60))
                 if 剩余分钟 != 上次播报分钟:
                     上次播报分钟 = 剩余分钟
@@ -5610,7 +5641,7 @@ class 自动化机器人:
                 try:
                     节流设置(原节流场景)
                 except Exception:
-                    pass
+                    记录当前异常()
 
         self._自动休息连续工作起始时间 = _自动休息单调时间()
         _写状态(
@@ -5631,7 +5662,7 @@ class 自动化机器人:
                 except TypeError:
                     置状态(文本)
                 except Exception:
-                    pass
+                    记录当前异常()
 
         设备 = getattr(上下文, "设备", None) or getattr(getattr(上下文, "op", None), "设备", None)
         确认在线 = getattr(设备, "确认在线", None)
@@ -5686,6 +5717,7 @@ class 自动化机器人:
                 try:
                     登录任务 = 检测游戏登录状态任务(上下文)
                 except Exception:
+                    记录当前异常()
                     登录任务 = None
             if 登录任务 is not None and callable(getattr(登录任务, "执行", None)):
                 if self._安全待命断线重连(上下文, 登录任务, 1, 2):
@@ -5697,7 +5729,7 @@ class 自动化机器人:
                             )
                             return True
                     except Exception:
-                        pass
+                        记录当前异常()
             上下文.页面恢复失败 = True
             _记录("自动休息结束断线重连后仍未确认安全主页，转入安全复核流程")
             return False
@@ -5841,7 +5873,7 @@ class 自动化机器人:
                                             状态="跳过(满仓冷却)", 原因=冷却文案, 轮次=任务轮次,
                                         )
                                     except Exception:
-                                        pass
+                                        记录当前异常()
                                 continue
                         本轮执行数 += 1
                         上下文.置脚本状态(f"开始任务：{任务名称}")
@@ -5897,7 +5929,7 @@ class 自动化机器人:
                                         状态=本轮状态名, 原因=本轮原因, 轮次=任务轮次,
                                     )
                                 except Exception:
-                                    pass
+                                    记录当前异常()
                             项等待 = float(
                                 getattr(上下文, "_本项请求等待秒", 0.0) or 0.0
                             )
@@ -5948,7 +5980,7 @@ class 自动化机器人:
                                         需要截图=True, 轮次=任务轮次,
                                     )
                                 except Exception:
-                                    pass
+                                    记录当前异常()
                         是否有资源打满 = 是否有资源打满 or 本项资源打满
                         if not 任务结果 and not getattr(上下文, "页面恢复失败", False):
                             上下文.置脚本状态(
@@ -5978,7 +6010,7 @@ class 自动化机器人:
                                 任务名称映射=任务名称表,
                             )
                         except Exception:
-                            pass
+                            记录当前异常()
                     if self.停止事件.is_set():
                         break
                     if 重新开始本轮:
@@ -6055,7 +6087,7 @@ class 自动化机器人:
                             elif 剩余研究秒 is not None and 剩余研究秒 > 0:
                                 等待秒 = min(等待秒, max(30.0, float(剩余研究秒) - 180.0))
                         except Exception:
-                            pass
+                            记录当前异常()
                         仍有活跃打鱼 = any(
                             (键 in 任务顺序 or "account_hosting" in 任务顺序)
                             and float(上下文._外层任务下次检查时间.get(键, 0.0) or 0.0) <= time.monotonic()
@@ -6069,7 +6101,7 @@ class 自动化机器人:
                                     仍有活跃打鱼 = True
                                     等待原因 = "自主学习探索待继续"
                             except Exception:
-                                pass
+                                记录当前异常()
                         if 仍有活跃打鱼:
                             等待秒 = min(等待秒, 15.0)
                             等待原因 = 等待原因 if "自主学习" in 等待原因 else "托管循环衔接下一轮"
@@ -6156,12 +6188,13 @@ class 自动化机器人:
             try:
                 self.记录日志(f"[错误] 机器人初始化失败：{异常}", 300, "错误")
             except Exception:
-                pass
+                记录当前异常()
             _安全控制台打印(f"机器人初始化失败：{异常}")
             try:
                 if getattr(self, "op", None) is not None:
                     self.op.安全清理()
             except Exception as 清理异常:
+                记录当前异常()
                 _安全控制台打印(f"初始化失败后的 ADB 清理失败：{清理异常}")
             return
 
@@ -6204,7 +6237,7 @@ class 自动化机器人:
                         60,
                     )
                 except Exception:
-                    pass
+                    记录当前异常()
             else:
                 self.停止原因 = f"图像获取失败：{e}"
                 上下文.发送死亡通知(f"异常: {str(e)}")
@@ -6270,7 +6303,7 @@ class 自动化机器人:
             if 旧报告 is not None and callable(沿用):
                 沿用(旧报告)
         except Exception:
-            pass
+            记录当前异常()
         屏幕 = ADB屏幕(设备, 日志回调=self.记录日志)
         try:
             from 任务流程.基础任务框架 import 是安全主页结果
@@ -6307,6 +6340,7 @@ class 自动化机器人:
                 首帧类别 = 类别
             return True, 说明
         except Exception as 异常:
+            记录当前异常()
             return False, f"截图/识别失败：{异常}"
         finally:
             try:
@@ -6315,11 +6349,11 @@ class 自动化机器人:
                     self._自动重启复核测速报告 = 报告
                     self._自动重启复核测速序列号 = str(设置.ADB设备序列号)
             except Exception:
-                pass
+                记录当前异常()
             try:
                 屏幕.安全清理()
             except Exception:
-                pass
+                记录当前异常()
 
     人工停止原因 = frozenset({"控制台关闭", "手动终止", "界面停止按钮", "未启动"})
 
@@ -6333,7 +6367,7 @@ class 自动化机器人:
                 return
             self.保存异常现场("异常退出", 原因)
         except Exception:
-            pass
+            记录当前异常()
 
     def 检查超时(self) -> tuple[bool, str]:
         """检查是否超时，返回 (是否超时, 原因)。未超时返回 (False, '')"""

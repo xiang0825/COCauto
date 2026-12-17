@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import ctypes
 import sys
 import threading
@@ -66,11 +67,12 @@ class 全局快捷键:
                         try:
                             self._回调(self.按键表[消息.wParam][0])
                         except Exception:
-                            pass
+                            记录当前异常()
             finally:
                 for 标识 in 已注册:
                     user32.UnregisterHotKey(None, 标识)
         except Exception:
+            记录当前异常()
             for 名称, _ in self.按键表.values():
                 self._注册失败(名称)
 

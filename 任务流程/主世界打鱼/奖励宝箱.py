@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import time
 
 import cv2
@@ -103,6 +104,7 @@ def _保存截图(图像, 步骤: str, *, 目录=None, 最大留图数: int = �
             return True
         return False
     except Exception:
+        记录当前异常()
         return False
 
 
@@ -112,6 +114,7 @@ def _OCR(上下文, 图像) -> list:
     except TypeError:
         返回 = 上下文.获取OCR引擎()(图像)
     except Exception:
+        记录当前异常()
         return []
     结果 = 返回[0] if isinstance(返回, tuple) else 返回
     return [项 for 项 in (结果 or []) if isinstance(项, (list, tuple)) and len(项) >= 2]
@@ -205,6 +208,7 @@ def _确认是奖励领奖页(上下文, 图像) -> tuple[bool, tuple[int, int] 
         try:
             识别器 = 获取识别器()
         except Exception:
+            记录当前异常()
             识别器 = None
     if 识别器 is None:
         from 模块.检测.页面识别器 import 页面识别器
@@ -215,6 +219,7 @@ def _确认是奖励领奖页(上下文, 图像) -> tuple[bool, tuple[int, int] 
         try:
             结果 = 识别方法(画布, 战斗中=False)
         except Exception as 异常:
+            记录当前异常()
             return False, None, f"页面识别异常:{异常}"
         页面名 = str(getattr(结果, "页面", "") or "")
         if 页面名 != "宝箱领奖页":
@@ -226,6 +231,7 @@ def _确认是奖励领奖页(上下文, 图像) -> tuple[bool, tuple[int, int] 
         try:
             候选点 = 定位按钮(画布)
         except Exception as 异常:
+            记录当前异常()
             return False, None, f"继续按钮视觉校验异常:{异常}"
         if 候选点 is None:
             return False, None, "未确认底部居中绿色继续按钮"
@@ -244,7 +250,7 @@ def _记一次开箱(上下文) -> None:
             getattr(上下文, "_主世界胜利之星宝箱次数", 0) or 0
         ) + 1
     except Exception:
-        pass
+        记录当前异常()
 
 
 def 开启奖励宝箱(上下文, 等待出现秒: float = 0.0) -> bool:
@@ -435,6 +441,7 @@ def 开启奖励宝箱(上下文, 等待出现秒: float = 0.0) -> bool:
             try:
                 结果 = 识别(强制=True) if callable(识别) else None
             except Exception:
+                记录当前异常()
                 结果 = None
             if _停止已置位(上下文):
                 return False

@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 from 任务流程.基础任务框架 import 任务上下文
 import time
 
@@ -166,6 +167,7 @@ class 英雄技能Mixin:
                 try:
                     页面 = str(getattr(上下文.识别点击画面(), "页面", "") or "")
                 except Exception:
+                    记录当前异常()
                     return
                 if 页面 in {"战斗结算", "战斗星级奖励", "主世界主页", "断线弹窗"}:
                     return

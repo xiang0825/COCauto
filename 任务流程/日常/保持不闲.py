@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import time
 
 from 任务流程.基础任务框架 import 基础任务
@@ -60,7 +61,7 @@ class 保持不闲任务(基础任务):
                         if 键 in 资源 and 资源[键] is not None
                     }
         except Exception:
-            pass
+            记录当前异常()
         return {}
 
     # ------------------------------------------------------------ 冷却
@@ -103,7 +104,7 @@ class 保持不闲任务(基础任务):
                                 )
                                 return False
                 except Exception:
-                    pass
+                    记录当前异常()
             self.上下文.置脚本状态(f"实验室/工人不闲：冷却中，{int(剩余 // 60)} 分钟后再检查")
             日常公共.请求等待(self.上下文, 剩余, "实验室/工人不闲冷却")
             return True
@@ -127,7 +128,7 @@ class 保持不闲任务(基础任务):
                     # 有空闲工人/实验室因资源不足等待时，最多 15 分钟复查一次（刷资源涨仓后会更早唤醒）
                     间隔秒 = min(间隔秒, 900)
             except Exception:
-                pass
+                记录当前异常()
         记录 = 日常公共.读取任务记录(self.数据库, 任务键)
         记录.update({
             "下次检查时间": time.time() + 间隔秒,
@@ -186,6 +187,7 @@ class 保持不闲任务(基础任务):
             配置 = 计划.get("执行配置") or 账号接管.生成执行配置(计划)
             return 规范目标列表(配置.get(键) or [])
         except Exception:
+            记录当前异常()
             return []
 
     # ------------------------------------------------------------ 研究
@@ -216,7 +218,7 @@ class 保持不闲任务(基础任务):
             self.上下文._最近实验室忙碌信息 = None
             self.上下文._最近研究提交耗时秒 = None
         except Exception:
-            pass
+            记录当前异常()
         自救状态 = self._读托管自救() if 启用自救 else {}
         if 启用自救:
             from 模块 import 托管守护
@@ -243,7 +245,7 @@ class 保持不闲任务(基础任务):
             try:
                 self.上下文._最近实验室忙碌信息 = None
             except Exception:
-                pass
+                记录当前异常()
             if not 面板类(self.上下文).执行():
                 if self._页面不可信():
                     self.本轮研究结果 = {"状态": "失败", "原因": "打开研究面板时页面不可信"}
@@ -494,7 +496,7 @@ class 保持不闲任务(基础任务):
         try:
             self.上下文._最近建筑升级结果 = None
         except Exception:
-            pass
+            记录当前异常()
         结果 = 建筑类(self.上下文, 指定建筑覆盖=优先级, 启用建议覆盖=建议兜底).执行()
         if self._托管自救启用():
             try:
@@ -538,7 +540,7 @@ class 保持不闲任务(基础任务):
                         需要截图=(not 结果), 根目录=根目录,
                     )
             except Exception:
-                pass
+                记录当前异常()
         # 与 building 任务一致：True=已处理或安全跳过，False=页面不可信。
         return bool(结果)
 

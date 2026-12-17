@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import re
 import time
 
@@ -373,7 +374,7 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
             if 0 <= 空闲 <= 总数 <= 2 and 总数 > 0:
                 return int(空闲), int(总数)
         except Exception:
-            pass
+            记录当前异常()
         return None
 
     def _检查建筑大师空闲(self) -> bool | None:
@@ -389,7 +390,7 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
             if 0 <= 空闲 <= 总数 <= 2 and 总数 > 0:
                 return int(空闲), int(总数)
         except Exception:
-            pass
+            记录当前异常()
         return None
 
     def _识别直接升级确认弹窗(self) -> tuple[bool, tuple[int, int] | None, str]:
@@ -408,6 +409,7 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
         try:
             OCR结果 = self.执行OCR识别((0, 0, 800, 600))
         except Exception:
+            记录当前异常()
             return False, None, ""
         if not OCR结果:
             return False, None, ""
@@ -519,6 +521,7 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
             try:
                 结果 = 识别(强制=True)
             except Exception:
+                记录当前异常()
                 break
             页 = str(getattr(结果, "页面", "") or "")
             依据 = str(getattr(结果, "依据", "") or "")
@@ -528,22 +531,22 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
                 try:
                     self._公共_关闭建造菜单(self.上下文, 关闭延时=550, ESC说明=说明)
                 except Exception:
-                    pass
+                    记录当前异常()
                 continue
             # 升级详情弹窗/活动弹窗/未知页面：先关顶层弹窗，绝不提前 return，继续下一轮把底层建造菜单一并收起
             try:
                 关到主页(self.上下文, 最多=2)
             except Exception:
-                pass
+                记录当前异常()
             try:
                 self.上下文.脚本延时(350)
             except Exception:
-                pass
+                记录当前异常()
         # 最终兜底：若仍疑似露出建造菜单，主动再收一次红 X
         try:
             self._公共_关闭建造菜单(self.上下文, 关闭延时=500, ESC说明=f"{说明}(兜底)")
         except Exception:
-            pass
+            记录当前异常()
 
     def _尝试提交目标升级(
         self,
@@ -769,7 +772,7 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
             try:
                 self.上下文._最近夜世界研究结果 = {"状态": 状态, "原因": 原因, **详情}
             except Exception:
-                pass
+                记录当前异常()
 
         模式 = getattr(self.上下文, "账号模式", 账号模式.大号)
         if not 账号模式.允许托管派工人(模式, getattr(self.上下文, "设置", None)):
@@ -813,7 +816,7 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
                                 根目录=getattr(self.上下文, "_托管巡检根目录", None),
                             )
                     except Exception:
-                        pass
+                        记录当前异常()
 
                     实验室状态 = self._查询星空实验室状态()
                     if 实验室状态 is not None and 实验室状态[0] <= 0:
@@ -881,7 +884,7 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
             try:
                 self.上下文._最近夜世界升级结果 = {"状态": 状态, "原因": 原因, **详情}
             except Exception:
-                pass
+                记录当前异常()
 
         模式 = getattr(self.上下文, "账号模式", 账号模式.大号)
         if not 账号模式.允许托管派工人(模式, getattr(self.上下文, "设置", None)):
@@ -899,7 +902,7 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
                     {"空闲": int(初始大师[0]), "总数": int(初始大师[1]), "更新时间": time.time()},
                 )
             except Exception:
-                pass
+                记录当前异常()
         if 初始大师 is not None and 初始大师[0] <= 0:
             日常公共.写入任务记录(self.数据库, 升级任务键, {"下次检查时间": time.time() + 建筑大师忙碌间隔秒})
             msg = f"夜世界发育：建筑大师全部忙碌（{初始大师[0]}/{初始大师[1]}），20 分钟后再查"
@@ -949,7 +952,7 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
                                 根目录=getattr(self.上下文, "_托管巡检根目录", None),
                             )
                     except Exception:
-                        pass
+                        记录当前异常()
 
                     命中 = self._在当前菜单标签查找目标(
                         优先队列,

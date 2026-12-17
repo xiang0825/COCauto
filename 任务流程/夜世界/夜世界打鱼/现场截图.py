@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import os
 import re
 import time
@@ -47,6 +48,7 @@ def 保存夜世界现场截图(
                     except TypeError:
                         屏幕图像 = 取图(0, 0, 800, 600)
                 except Exception:
+                    记录当前异常()
                     屏幕图像 = None
         if 屏幕图像 is None:
             屏幕图像 = getattr(上下文, "_点击识别截图", None)
@@ -71,7 +73,7 @@ def 保存夜世界现场截图(
                 try:
                     上下文._已提示待命容量上限目录 = 已提示集合
                 except Exception:
-                    pass
+                    记录当前异常()
             容量超限, 目录总字节 = 检查目录容量是否超限(
                 目标目录, 有效容量上限MB, 已提示目录集合=已提示集合
             )
@@ -123,4 +125,4 @@ def _记录(上下文, 文本: str) -> None:
         try:
             置状态(文本)
         except Exception:
-            pass
+            记录当前异常()
