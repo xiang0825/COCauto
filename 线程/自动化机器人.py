@@ -3281,6 +3281,7 @@ class 自动化机器人:
                             )
                             if 设置 is not None:
                                 设置.资源打满后动作 = "继续打鱼"
+                            self._满仓动作覆盖 = "继续打鱼"
                         else:
                             上下文.置脚本状态(
                                 f"账号托管跳过满仓冷却中的作业[{子键}]（剩余约{max(1, int(round(剩余 / 60.0)))}分钟）"
@@ -3289,7 +3290,10 @@ class 自动化机器人:
                 任务名 = getattr(任务计划定义映射.get(子键), "名称", 子键)
                 上下文.置脚本状态(f"账号托管自动执行：{任务名}")
                 上下文._本项请求等待秒 = 0.0
-                成功, 打满 = self._执行任务计划项(子键, 上下文, 检测登录)
+                try:
+                    成功, 打满 = self._执行任务计划项(子键, 上下文, 检测登录)
+                finally:
+                    self._满仓动作覆盖 = None
                 请求等待秒 = float(getattr(上下文, "_本项请求等待秒", 0.0) or 0.0)
                 if 子键 in {"main_resource", "night_resource"} and not 打满 and 请求等待秒 <= 0.0:
                     本轮已跑战斗 = True
@@ -3342,7 +3346,11 @@ class 自动化机器人:
                             )
                             if 设置 is not None:
                                 设置.资源打满后动作 = "继续打鱼"
-                            self._执行任务计划项(学习键, 上下文, 检测登录)
+                            self._满仓动作覆盖 = "继续打鱼"
+                            try:
+                                self._执行任务计划项(学习键, 上下文, 检测登录)
+                            finally:
+                                self._满仓动作覆盖 = None
                 except Exception as 异常:
                     上下文.置脚本状态(f"账号托管自主学习检查跳过：{异常}")
         finally:
@@ -3808,10 +3816,22 @@ class 自动化机器人:
                 return False
         return True
 
+    def _满仓动作(self) -> str:
+        """rc262：托管满仓学习试打时临时改成「继续打鱼」。
+
+        以前是改 ``设置`` 对象上的字段，可 ``self.设置`` 每次都从数据库重新读，
+        改了不生效：每 50 秒「主动发起学习试打」一次，又被「满仓跳过打鱼」挡回去，
+        一场没打（12/18 05:14 起空转）。
+        """
+        覆盖 = getattr(self, "_满仓动作覆盖", None)
+        if 覆盖:
+            return str(覆盖)
+        return getattr(self.设置, "资源打满后动作", "退出")
+
     def _满仓继续下一项(self) -> bool:
         """资源打满后动作为“继续下一项”时返回 True，跳过当前满仓打鱼直接推进任务计划。"""
         try:
-            return getattr(self.设置, "资源打满后动作", "退出") == "继续下一项"
+            return self._满仓动作() == "继续下一项"
         except Exception:
             记录当前异常()
             return False
@@ -3819,7 +3839,7 @@ class 自动化机器人:
     def _满仓继续打鱼(self, 上下文, 世界: str) -> bool:
         """资源打满后动作为“继续打鱼”时返回 True，调用方照常发起下一场进攻。"""
         try:
-            动作 = getattr(self.设置, "资源打满后动作", "退出")
+            动作 = self._满仓动作()
         except Exception:
             记录当前异常()
             动作 = "退出"
