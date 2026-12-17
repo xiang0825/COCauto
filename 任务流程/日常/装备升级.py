@@ -67,7 +67,7 @@ def 规划装备升级队列(档: 账号档案.档案 | None) -> list[dict]:
     return [项 for _, 项 in 候选]
 
 
-def _按钮含宝石绿(图像, 点: tuple[int, int]) -> bool:
+def _按钮含宝石绿(图像, 点: tuple[int, int], *, 入口=False) -> bool:
     if 图像 is None or not hasattr(图像, "shape"):
         return False
     h, w = 图像.shape[:2]
@@ -78,6 +78,10 @@ def _按钮含宝石绿(图像, 点: tuple[int, int]) -> bool:
         return False
     块 = cv2.cvtColor(图像[y1:y2, x1:x2], cv2.COLOR_BGR2HSV)
     绿 = (块[:, :, 0] >= 42) & (块[:, :, 0] <= 84) & (块[:, :, 1] >= 120) & (块[:, :, 2] >= 135)
+    if 入口:
+        # 菜单上散布着绿色背景像素。按连通区域检查图标，升级确认仍按全部绿色像素拦截。
+        _, _, 统计, _ = cv2.connectedComponentsWithStats(绿.astype("uint8"))
+        return any(面积 >= 24 for 面积 in 统计[1:, cv2.CC_STAT_AREA])
     return int(绿.sum()) >= 55
 
 
@@ -104,7 +108,7 @@ def 入口安全(图像, 文字们, 点):
         if abs(x-点[0]) <= 75 and abs(y-点[1]) <= 45:
             if any(词 in 文.lower() for 词 in _禁点词 if 词 not in ("装备", "裝備")):
                 return False
-    return not _按钮含宝石绿(图像, 点)
+    return not _按钮含宝石绿(图像, 点, 入口=True)
 
 
 def 可升级箭头(图):
