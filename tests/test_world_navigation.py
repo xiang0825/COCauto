@@ -564,9 +564,10 @@ class 世界跳转测试(unittest.TestCase):
         finally:
             模块.time.time = 原时间函数
 
+        # rc265：同一处点了不转场就记成误认、不再点，改拖地图找（以前直接放弃）。
         上下文.点击.assert_called_once_with(188, 562)
-        任务.滑动屏幕.assert_not_called()
-        self.assertTrue(any("连续点击后仍未转场" in c.args[0] for c in 上下文.置脚本状态.call_args_list))
+        任务.滑动屏幕.assert_called()
+        self.assertTrue(any("当成误认" in c.args[0] for c in 上下文.置脚本状态.call_args_list))
 
     def test_世界入口点击被输入层拒绝时停止转场(self):
         模块 = importlib.import_module("任务流程.世界跳转.进入世界基类")
