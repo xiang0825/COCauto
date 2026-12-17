@@ -66,3 +66,32 @@ def test_部落城堡读花了也点开看():
     候选 = [y for y, _ in 行们 if (not 领._进行中行名字(ocr, y)) or 领._像部落城堡(领._进行中行名字(ocr, y))]
     assert 93 in [round(y) for y in 候选]
     assert 60 not in [round(y) for y in 候选] and 124 not in [round(y) for y in 候选]
+
+
+def test_实机部落城堡升级中_两排按钮也认得出标题和宝库():
+    import os
+
+    import cv2
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from 任务流程.基础任务框架 import 任务上下文
+
+    图 = cv2.imread(os.path.join(os.path.dirname(__file__), "fixtures", "rc246", "部落城堡升级中_选中两排按钮.png"))
+    上下文 = 任务上下文.__new__(任务上下文)
+    上下文.op = SimpleNamespace(获取屏幕图像cv=lambda *a, **k: 图)
+    with patch.object(领, "_截图", lambda _上下文: 图):
+        文字们 = 领._选中栏(上下文, "部落城堡")
+    assert 文字们 is not None
+    assert 领.找按钮(文字们, "宝库", 领.选中栏按钮区域) is not None
+
+
+def test_找到部落城堡后先收起抽屉再确认():
+    from unittest.mock import Mock, patch
+
+    助手 = Mock()
+    上下文 = Mock()
+    with patch.object(领, "_选中栏", return_value=[("部落城堡（7级）", (289, 348)), ("宝库", (260, 559))]):
+        结果 = 领._收起抽屉后确认部落城堡(上下文, 助手)
+    助手._公共_关闭建造菜单.assert_called_once()
+    assert 结果 is not None
