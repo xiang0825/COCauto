@@ -25,3 +25,23 @@ def test_真正的宝石按钮照拦():
     assert 菜单._公共_包含危险词(装备页 + [_项("使用宝石", 660, 500)]) is not None
     assert 菜单._公共_包含危险词([_项("宝石", 660, 300)]) is not None
     assert 菜单._公共_包含危险词([_项("狂暴宝石", 400, 300)]) is not None   # 不在名字栏
+
+
+def test_实机装备升级窗_确认按钮认得出():
+    import os
+    from types import SimpleNamespace
+
+    import cv2
+
+    from 任务流程.基础任务框架 import 任务上下文
+    from 任务流程.日常 import 装备升级 as 装
+    from 任务流程.日常.战斗糕点 import _读文字
+
+    图 = cv2.imread(os.path.join(os.path.dirname(__file__), "fixtures", "rc246", "装备升级窗_治疗胡须.png"))
+    上下文 = 任务上下文.__new__(任务上下文)
+    上下文.op = SimpleNamespace(获取屏幕图像cv=lambda *a, **k: 图)
+    字 = _读文字(上下文, 图, 装.窗口区域)
+    按钮, 说明 = 装.查找安全装备升级按钮(图, 字, "治疗胡须")
+    assert 按钮 is not None, 说明
+    assert 560 <= 按钮[0] <= 690 and 490 <= 按钮[1] <= 545
+    assert 装.查找安全装备升级按钮(图, 字, "巨型手套")[0] is None   # 不是目标装备不点
