@@ -64,3 +64,13 @@ def test_暂停启动不唤醒():
     生命周期.绑定会话(人, NS())
     生命.绑定线程.assert_called_once()
     生命.保持唤醒.assert_not_called()
+
+def test_冷却不缩短已有等待():
+    ctx = NS(任务计划等待秒=2100)
+    生命周期.安排满仓等待(ctx, 0, 5)
+    assert ctx.任务计划等待秒 == 2100
+    ctx.任务计划等待秒 = 1
+    生命周期.安排满仓等待(ctx, 1, 300)
+    assert ctx.任务计划等待秒 == 1
+    生命周期.安排满仓等待(ctx, 0, 5000)
+    assert ctx.任务计划等待秒 == 1800
