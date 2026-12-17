@@ -174,6 +174,14 @@ class 建造菜单与升级恢复测试(unittest.TestCase):
             ["event", "main_star_bonus", "ranked_battle", "main_resource", "night_star_bonus", "night_resource"],
         )
 
+        # 12/17 实机设置：主任务列表只勾托管，主世界/夜世界/都城三组都没勾。托管照样要替它们打仗
+        # （rc239~rc242 因为看了整组开关，一场仗都没打）。
+        假设置.已停用任务组 = ["main", "night", "capital"]
+        执行过.clear()
+        self.assertTrue(机器人._执行账号托管任务(ctx, object(), 3))
+        self.assertIn("main_resource", 执行过)
+        self.assertIn("night_resource", 执行过)
+
         假设置.是否自动打排位赛 = False
         假设置.是否刷主世界 = False
         执行过.clear()

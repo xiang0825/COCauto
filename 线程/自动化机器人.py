@@ -3169,11 +3169,13 @@ class 自动化机器人:
             return not getattr(上下文, "页面恢复失败", False)
 
         # 若用户只勾选了「账号托管」，外层未启用主/夜世界作业，则由托管自动全包接管，绝不空转！
-        from 数据库.任务数据库 import 任务计划是否启用
+        from 数据库.任务数据库 import 任务开关已打开
         设置 = _取当前设置()
         托管全包顺序 = [
             键 for 键 in ("event", "main_star_bonus", "ranked_battle", "main_resource", "night_star_bonus", "night_resource")
-            if 键 not in 外层启用 and 任务计划是否启用(设置, 键)
+            # 只看各项自己的开关；整组没勾正是要托管接手的情况。rc239~rc242 用了会看整组的
+            # 任务计划是否启用，只勾托管时一项都不打，12/17 13:45 起一场仗都没打。
+            if 键 not in 外层启用 and 任务开关已打开(设置, 键)
         ]
         if not 托管全包顺序:
             return True
@@ -3292,7 +3294,7 @@ class 自动化机器人:
                                 允许学习 = False
                         if (允许学习 and getattr(设置, "自动试打法", False)
                                 and getattr(设置, "是否自适应调整配兵", False)
-                                and 任务计划是否启用(设置, 学习键)):
+                                and 任务开关已打开(设置, 学习键)):
                             上下文.置脚本状态(
                                 f"账号托管自主学习：主/夜世界均满仓但仍有未完成探索（{学习任务['摘要']}），主动发起学习试打！"
                             )
