@@ -21,7 +21,10 @@ from 工具包.商店安全词 import 匹配真钱价格
 
 图片库 = Path(__file__).resolve().parents[2] / "img"
 全屏 = (0, 0, 800, 600)
-选中栏区域 = (150, 380, 690, 520)
+# rc253：正在升级的建筑选中后按钮排两行（第二行标签 y≈550），以前只读到 520，
+# 部落城堡升级时「宝库」按钮在第二行，读不到。
+选中栏区域 = (150, 380, 690, 575)
+选中栏按钮区域 = (150, 440, 680, 575)
 入口阈值 = {"铸造推车": 0.62, "商人帐篷": 0.66, "部落城堡": 0.66, "帮手小屋": 0.66}
 入口落点 = {"铸造推车": (13, 18), "商人帐篷": (11, 17), "部落城堡": (17, 12), "帮手小屋": (14, 14)}
 失败间隔秒 = 2 * 3600
@@ -372,6 +375,62 @@ def _选中栏(上下文, 名称: str):
     return 文字们 if any(名称 in 文 and 380 <= 点[1] <= 425 for 文, 点 in 文字们) else None
 
 
+def _进行中行(结果) -> list[tuple[float, bool]]:
+    """抽屉「建议升级」上面那几行（正在升级的）：返回 [(行中心 y, 名字读出来没有)]。
+
+    进行中的行是绿色进度条，白字压在条上，OCR 常常整行读不出来
+    （12/18 实机：部落城堡那一行一个字都没读到）。行的位置靠右边的剩余时间对齐。
+    """
+    分界 = None
+    右边 = []
+    左边 = []
+    for 项 in 结果 or []:
+        if not isinstance(项, (list, tuple)) or len(项) < 2:
+            continue
+        文本 = str(项[1] or "").replace(" ", "")
+        try:
+            框 = 项[0]
+            cx = (min(p[0] for p in 框) + max(p[0] for p in 框)) / 2
+            cy = (min(p[1] for p in 框) + max(p[1] for p in 框)) / 2
+        except (TypeError, ValueError, IndexError):
+            continue
+        if any(词 in 文本 for 词 in ("建议升级", "建議升級", "其他升级", "其他升級")):
+            分界 = cy if 分界 is None else min(分界, cy)
+        elif cx >= 735:
+            右边.append(cy)
+        elif 595 <= cx <= 720:
+            左边.append(cy)
+    if 分界 is None:
+        return []
+    行们: list[float] = []
+    for y in sorted(右边):
+        if 45 <= y < 分界 - 12 and all(abs(y - 已) > 14 for 已 in 行们):
+            行们.append(y)
+    return [(y, any(abs(y - 左) <= 12 for 左 in 左边)) for y in 行们]
+
+
+def _建造菜单还开着(助手, 上下文) -> bool:
+    try:
+        return bool(助手._建造菜单任意标签已打开(助手._公共_识别建造菜单(上下文)))
+    except Exception:
+        return False
+
+
+def _试点进行中未读出名字的行(上下文, 助手, 结果):
+    """部落城堡正在升级时只在「进行中」里，名字又读不出来：点那一行看底栏是不是部落城堡。"""
+    候选 = [y for y, 有名字 in _进行中行(结果) if not 有名字]
+    for y in 候选[:2]:
+        上下文.置脚本状态(f"宝库：建造菜单「进行中」第 y={int(y)} 行名字没读出来，点开看看是不是部落城堡")
+        if not 助手._公共_点击建造菜单安全点(上下文, 640, int(y), 延时=900):
+            return None
+        文字们 = _选中栏(上下文, "部落城堡")
+        if 文字们 is not None:
+            return 文字们
+        if not _建造菜单还开着(助手, 上下文):
+            return None
+    return None
+
+
 def _通过建造菜单定位部落城堡(上下文):
     """模板未匹配时（如跨本数外观不同），通过右侧建造菜单“建筑和英雄”列表安全定位部落城堡。"""
     if not callable(getattr(上下文, "点击", None)):
@@ -423,6 +482,13 @@ def _通过建造菜单定位部落城堡(上下文):
                         return 文字们
                     助手._公共_关闭建造菜单(上下文, ESC说明="收起建造菜单复核部落城堡")
                     return _选中栏(上下文, "部落城堡")
+            if 翻页 == 0:
+                文字们 = _试点进行中未读出名字的行(上下文, 助手, 结果)
+                if 文字们 is not None:
+                    return 文字们
+                if 文字们 is None and _选中栏(上下文, "部落城堡") is None and not _建造菜单还开着(助手, 上下文):
+                    # 点过进行中的行，抽屉已经收起，不再往下翻。
+                    return None
         return None
     finally:
         try:
@@ -490,7 +556,7 @@ def 收宝库(上下文, 现有: dict, 上限: dict) -> bool:
         上下文.置脚本状态(说明)
         setattr(上下文, "_最近日常说明", 说明)
         return False
-    按钮 = 找按钮(文字们 or [], "宝库", (150, 480, 680, 515))
+    按钮 = 找按钮(文字们 or [], "宝库", 选中栏按钮区域)
     if 按钮 is None:
         说明 = "宝库：已选中部落城堡但底部未出现「宝库」按钮（可能正在升级）"
         上下文.置脚本状态(说明)
