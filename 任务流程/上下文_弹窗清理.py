@@ -422,32 +422,21 @@ class 弹窗清理Mixin:
             高, 宽 = 屏幕图像.shape[:2]
             if 高 < 300 or 宽 < 500 or len(屏幕图像.shape) < 3:
                 return None
-            OCR返回 = self.获取OCR引擎()(屏幕图像)
-            OCR结果 = OCR返回[0] if isinstance(OCR返回, tuple) else OCR返回
-            文本 = "".join(
-                self._规范升级弹窗OCR文本(项[1])
-                for 项 in (OCR结果 or [])
-                if isinstance(项, (list, tuple)) and len(项) > 1
-            )
-            有取消 = "取消" in 文本
-            有立即完成 = any(词 in 文本 for 词 in (
-                "立即完成", "立即完成", "加速建筑", "加速建筑工人",
-            ))
-            if not (有取消 and 有立即完成):
-                return None
 
-            hsv = cv2.cvtColor(屏幕图像, cv2.COLOR_BGR2HSV)
+            # 先做右上角红色关闭 X 轻量视觉预检（仅 76×120 区域），
+            # 找不到红 X 直接退出，避免在普通主页反复运行 600×800 全图 OCR。
+            x起点, x终点 = int(宽 * 0.90), int(宽 * 0.995)
+            y终点 = int(高 * 0.20)
+            右上图 = 屏幕图像[:y终点, x起点:x终点]
+            if 右上图.size == 0:
+                return None
+            hsv = cv2.cvtColor(右上图, cv2.COLOR_BGR2HSV)
             色相 = hsv[:, :, 0]
-            红色遮罩 = (
+            区域 = (
                 ((色相 <= 15) | (色相 >= 165))
                 & (hsv[:, :, 1] >= 70)
                 & (hsv[:, :, 2] >= 60)
             ).astype("uint8")
-            x起点, x终点 = int(宽 * 0.90), int(宽 * 0.995)
-            y终点 = int(高 * 0.20)
-            区域 = 红色遮罩[:y终点, x起点:x终点]
-            if 区域.size == 0:
-                return None
             区域 = cv2.morphologyEx(
                 区域,
                 cv2.MORPH_CLOSE,
@@ -469,6 +458,20 @@ class 弹窗清理Mixin:
                     continue
                 候选.append((面积, 中心x, 中心y))
             if not 候选:
+                return None
+
+            OCR返回 = self.获取OCR引擎()(屏幕图像)
+            OCR结果 = OCR返回[0] if isinstance(OCR返回, tuple) else OCR返回
+            文本 = "".join(
+                self._规范升级弹窗OCR文本(项[1])
+                for 项 in (OCR结果 or [])
+                if isinstance(项, (list, tuple)) and len(项) > 1
+            )
+            有取消 = "取消" in 文本
+            有立即完成 = any(词 in 文本 for 词 in (
+                "立即完成", "立即完成", "加速建筑", "加速建筑工人",
+            ))
+            if not (有取消 and 有立即完成):
                 return None
             _, 中心x, 中心y = max(候选, key=lambda 项: 项[0])
             return (
@@ -727,6 +730,16 @@ class 弹窗清理Mixin:
                 # 不能因为诊断器异常直接发送关闭点击。
                 return False
 
+            # 先做轻量关闭点预检：普通主页没有任何活动/建筑关闭点时直接退出，
+            # 避免每次检查都对 600×800 主页跑全图英雄详情 OCR。
+            关闭点 = self._检测主世界活动弹窗关闭点(屏幕图像)
+            关闭说明 = "主世界活动/奖励弹窗"
+            if 关闭点 is None:
+                关闭点 = self._检测主世界建筑详情关闭点(屏幕图像)
+                关闭说明 = "主世界建筑详情面板"
+            if 关闭点 is None:
+                return False
+
             # 英雄详情页会同时露出主页 HUD、普通升级结构和红色 X。
             # 它必须留给英雄升级任务处理，不能被主世界通用清理器关掉。
             if self._当前画面是英雄升级详情(屏幕图像):
@@ -734,13 +747,6 @@ class 弹窗清理Mixin:
                     "检测到英雄升级详情，交由英雄任务继续处理；"
                     "主世界护栏不关闭、不点击立即完成或宝石"
                 )
-                return False
-            关闭点 = self._检测主世界活动弹窗关闭点(屏幕图像)
-            关闭说明 = "主世界活动/奖励弹窗"
-            if 关闭点 is None:
-                关闭点 = self._检测主世界建筑详情关闭点(屏幕图像)
-                关闭说明 = "主世界建筑详情面板"
-            if 关闭点 is None:
                 return False
 
             # 英雄详情的 X 关闭后，测试服会短暂保留英雄殿堂列表。该
@@ -1934,6 +1940,8 @@ class 弹窗清理Mixin:
                 except TypeError:
                     屏幕图像 = self.op.获取屏幕图像cv(0, 0, 800, 600)
             关闭点 = self._检测升级详情弹窗关闭点(屏幕图像)
+            if 关闭点 is None:
+                return False
             # 英雄详情与普通建筑详情共用右上角 X，但英雄页必须由英雄任务
             # 的专用收尾逻辑关闭；否则在选择英雄后会被这里提前关闭。
             if not 允许关英雄详情 and self._当前画面是英雄升级详情(屏幕图像):
@@ -1945,9 +1953,6 @@ class 弹窗清理Mixin:
         except Exception as 异常:
             self.置脚本状态(f"升级详情弹窗预检失败，未发送输入：{异常}")
             self.页面恢复失败 = True
-            return False
-
-        if 关闭点 is None:
             return False
 
         def 有升级详情标题(图像) -> bool:

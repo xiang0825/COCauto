@@ -356,12 +356,18 @@ class 兵栏配兵Mixin:
                 项["数量"] = 1
         return 临时结果
 
-    def _识别槽位文本(self, 格子图像: np.ndarray) -> str:
-        """分别识别数量区和等级区，避免 x117 与等级9合并成 x1179。"""
+    def _识别槽位文本(self, 格子图像: np.ndarray, 仅数量区: bool = False) -> str:
+        """分别识别数量区和等级区，避免 x117 与等级9合并成 x1179。
+
+        当仅需读取兵量或上半区已明确识别到 ``xN`` 时，跳过下半区 OCR，
+        直接省去一半槽位文字识别调用。
+        """
         try:
             上方结果, _ = self.ocr引擎(格子图像[:42, :], use_cls=False)
-            下方结果, _ = self.ocr引擎(格子图像[42:, :], use_cls=False)
             上方文本 = "".join(str(项[1]) for 项 in (上方结果 or []))
+            if 仅数量区 or self._槽位文本含xN(f"{上方文本}|"):
+                return f"{上方文本}|"
+            下方结果, _ = self.ocr引擎(格子图像[42:, :], use_cls=False)
             下方文本 = "".join(str(项[1]) for 项 in (下方结果 or []))
             return f"{上方文本}|{下方文本}"
         except Exception:
@@ -416,7 +422,10 @@ class 兵栏配兵Mixin:
         try:
             左, 上, 右, 下 = [int(值) for 值 in 区域]
             图像 = self._获取屏幕图像(上下文, 左, 上, 右, 下, 强制刷新=True)
-            文本 = self._识别槽位文本(图像)
+            try:
+                文本 = self._识别槽位文本(图像, 仅数量区=True)
+            except TypeError:
+                文本 = self._识别槽位文本(图像)
             上方文本 = 文本.partition("|")[0]
             上方文本 = (
                 上方文本.replace("X", "x")

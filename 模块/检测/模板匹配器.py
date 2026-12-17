@@ -119,17 +119,17 @@ class 模板匹配引擎:
     def _安全加载模板(self, 模板相对路径: str) -> Optional[np.ndarray]:
         """带LRU缓存的模板加载方法"""
         完整路径 = self.图片库路径 / 模板相对路径.strip()
+        路径键 = str(完整路径)
+
+        # 优先命中内存缓存，避免热路径反复触发文件系统 stat()。
+        with self.缓存锁:
+            if 路径键 in self.模板缓存:
+                self.模板缓存.move_to_end(路径键)
+                return self.模板缓存[路径键]
 
         # 检查文件是否存在
         if not 完整路径.exists():
             return None
-
-        # 尝试从缓存获取
-        with self.缓存锁:
-            if str(完整路径) in self.模板缓存:
-                # 更新缓存顺序
-                self.模板缓存.move_to_end(str(完整路径))
-                return self.模板缓存[str(完整路径)]
 
         # 缓存未命中时加载
         try:

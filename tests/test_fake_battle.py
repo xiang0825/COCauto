@@ -126,7 +126,7 @@ def test_真实下兵中插入奖励后能选卡继续(tmp_path, monkeypatch):
     if not 成功 and 设备.操作记录:
         最后 = 设备.操作记录[-1]
         if 最后["画面"] == "战中奖励" and 最后["动作"] == "拒绝触控":
-            pytest.xfail("闪电投放后奖励页出现，下一次普通输入仍落在奖励页；进攻_法术.py 归 Claude")
+            pytest.xfail(f"闪电投放后奖励页出现，下一次普通输入{最后['坐标']}仍落在奖励页；进攻_法术.py 归 Claude")
     if not 成功:
         print("回放末尾操作", 设备.操作记录[-12:])
         print("回放末尾状态", [str(项.args[0]) for 项 in 上下文.置脚本状态.call_args_list[-15:]])

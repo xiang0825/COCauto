@@ -80,7 +80,7 @@ class 安全OCR引擎:
         self._原始引擎 = RapidOCR(配置文件路径, **配置参数)  # 真正的OCR引擎
         self._最近重置时间 = 0.0
         self._重置冷却秒数 = 20.0
-        self._ROI缓存上限 = 16
+        self._ROI缓存上限 = 64
         self._ROI缓存: OrderedDict = OrderedDict()
 
     @staticmethod
@@ -110,7 +110,7 @@ class 安全OCR引擎:
             # __getattr__ 代理到原始引擎上。
             if "_ROI缓存" not in self.__dict__:
                 self._ROI缓存 = OrderedDict()
-                self._ROI缓存上限 = 16
+                self._ROI缓存上限 = 64
             缓存键 = self._计算ROI缓存键(输入参数, 动态参数)
             if 缓存键 is not None and 缓存键 in self._ROI缓存:
                 self._ROI缓存.move_to_end(缓存键)
