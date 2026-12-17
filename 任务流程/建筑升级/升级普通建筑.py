@@ -3,7 +3,7 @@ import cv2
 import numpy as np
 
 from 任务流程.基础任务框架 import 任务上下文, 基础任务
-from 任务流程.建筑升级.升级安全识别 import 定位安全升级按钮
+from 任务流程.建筑升级.升级安全识别 import 定位安全升级按钮, 费用数字发红
 
 class 升级按钮定位失败错误(Exception):
     """当英雄不可升级时抛出的异常"""
@@ -325,6 +325,8 @@ class 升级普通建筑任务(基础任务):
                 ))
                 if 红占比 >= 0.12:
                     continue
+            if 费用数字发红(hsv, 项列表, bx1, by1, bx2, by2):
+                continue
             按钮内词 = [
                 o文 for ox1, oy1, ox2, oy2, ocx, ocy, o文 in 项列表
                 if (bx1 - 12) <= ocx <= (bx2 + 12) and (by1 - 8) <= ocy <= (by2 + 8)

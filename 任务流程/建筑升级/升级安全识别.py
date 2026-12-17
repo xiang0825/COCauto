@@ -145,3 +145,37 @@ def 定位安全升级按钮(
         return None
 
     return round(按钮中心[0]), round(按钮中心[1])
+
+
+def 费用数字发红(hsv, 项列表, bx1, by1, bx2, by2, 阈值: float = 0.15) -> bool:
+    """看绿色确认钮里最上面那个价格（现价）的 OCR 框本身红不红。
+
+    rc248：以前把整条 128×52 的费用带一起算红色比例，红字价格只占
+    其中一小块（实机约 0.05），永远到不了 0.12，资源不够也照点，结果
+    弹出「缺少资源，用宝石补足」（12/18 00:13 研究飞龙差 475 万圣水）。
+    只看现价的字框：红字约 0.30，白字 0；下面那行划线原价约 0.09，不看。
+    ``项列表`` 元素为 (x1, y1, x2, y2, cx, cy, 文)，坐标与 ``hsv`` 同一画布。
+    """
+    现价 = None
+    for 项 in 项列表 or ():
+        try:
+            x1, y1, x2, y2, cx, cy, 文 = 项
+        except (TypeError, ValueError):
+            continue
+        if not ((bx1 - 12) <= cx <= (bx2 + 12) and (by1 - 8) <= cy <= (by2 + 8)):
+            continue
+        if len(re.sub(r"\D", "", str(文))) < 3:
+            continue
+        if 现价 is None or cy < 现价[5]:
+            现价 = 项
+    if 现价 is None:
+        return False
+    x1, y1, x2, y2 = (int(round(值)) for 值 in 现价[:4])
+    框 = hsv[max(0, y1):max(0, y2) + 1, max(0, x1):max(0, x2) + 1]
+    if getattr(框, "size", 0) == 0:
+        return False
+    红 = (
+        ((框[:, :, 0] <= 10) | (框[:, :, 0] >= 170))
+        & (框[:, :, 1] >= 130) & (框[:, :, 2] >= 130)
+    )
+    return float(红.mean()) >= 阈值
