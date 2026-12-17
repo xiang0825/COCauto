@@ -165,3 +165,16 @@ def test_每日奖励面板领完后能认出并点红叉关掉():
     assert 任务._处理每日登录奖励弹窗(上下文, 图) == "已处理"
     x, y = 上下文.点击已确认安全按钮.call_args.args[:2]
     assert 650 <= x <= 700 and 65 <= y <= 110      # 右上角红叉，不点任何「已领取」或面板内按钮
+
+
+def test_免费日常每读一页都续心跳():
+    """12/17 17:48：铸造活动 74 秒没续心跳，被当成卡死停机。"""
+    from unittest.mock import patch
+
+    from 任务流程.日常 import 每日领取
+
+    上下文 = SimpleNamespace(保活心跳=Mock())
+    with patch.object(每日领取, "_截图", return_value=None), patch.object(每日领取, "_读文字", return_value=[]):
+        每日领取._读(上下文)
+        每日领取._读(上下文)
+    assert 上下文.保活心跳.call_count == 2
