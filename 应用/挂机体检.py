@@ -180,10 +180,85 @@ def _分析(事件, 结束, 档案时间):
     }
 
 
-def 统计(日志, *, 结束, 档案时间=None):
+_提交 = re.compile(r"^(?:战斗结果[：:]|已完成建筑升级|城墙升级(?:确认)?已提交|实验室不闲：已提交研究|已提交研究|英雄升级已提交|建筑升级已提交)")
+_数字 = re.compile(r"\d+(?:[.,]\d+)*")
+
+
+def _归类(文):
+    if any(词 in 文 for 词 in ("#", "玩家", "部落", "对手", "账号", "标签", "昵称", "名字", "路径", "/Users/")):
+        return "含身份或路径的日志"
+    return _数字.sub("", 文).strip()[:55]
+
+
+def _检查空转(日志, 阈值):
+    """按可见活动计时，不把关机、日志缺口、人工暂停或安全待命算作空转。"""
+    空转, 反复 = [], []
+    起点 = 上次 = None
+    暂停 = False
+    次数 = Counter()
+    尝试 = {}
+
+    def 收尾(止):
+        nonlocal 起点
+        if 起点 is not None and 止 - 起点 >= 阈值 and 次数:
+            空转.append({"开始": 起点, "结束": 止, "秒数": round(止-起点, 2), "高频": 次数.most_common(3)})
+        起点 = None
+        次数.clear()
+
+    def 结束尝试(名):
+        首, 末, 数 = 尝试.pop(名)
+        if 末 - 首 >= 阈值 and 数 >= 3:
+            反复.append({"名称": 名, "开始": 首, "结束": 末, "秒数": round(末-首, 2), "次数": 数})
+
+    for ts, 消息, 事件 in 日志:
+        文 = 消息.removeprefix("[警告] ").removeprefix("[错误] ")
+        类型 = 事件[0] if 事件 else None
+        新会话 = 文.startswith("开始运行任务计划")
+        if 上次 is not None and (ts - 上次 > 阈值 or 新会话):
+            收尾(上次)
+            for 目标 in list(尝试):
+                结束尝试(目标)
+        上次 = ts
+        if 文.startswith(("城墙升级已提交", "城墙升级确认已提交")) and "刷墙" in 尝试:
+            结束尝试("刷墙")
+        if 文.startswith("开始刷一块墙"):
+            名 = "刷墙"
+        elif 文.startswith("安全待命自动关闭残余面板") and "建造菜单" in 文:
+            名 = "关闭建造菜单"
+        else:
+            名 = None
+        if 名:
+            if 名 in 尝试 and ts - 尝试[名][1] > 600:
+                结束尝试(名)
+            首, _, 数 = 尝试.get(名, (ts, ts, 0))
+            尝试[名] = 首, ts, 数 + 1
+        if 类型 == "启动" or 文.startswith("已继续"):
+            暂停 = False
+        elif 类型 in ("人工", "停机") or 文.startswith(("任务已进入安全待命", "进入安全待命", "安全待命仍在运行")):
+            暂停 = True
+        if 暂停 or _提交.match(文):
+            收尾(ts)
+            if not 暂停:
+                起点 = ts
+            continue
+        if 起点 is None:
+            起点 = ts
+        if 类型 != "启动":
+            次数[_归类(文)] += 1
+    if 上次 is not None:
+        收尾(上次)
+    for 名 in list(尝试):
+        结束尝试(名)
+    return 空转, 反复
+
+
+def 统计(日志, *, 结束, 档案时间=None, 空转分钟=30):
     """已按时间排序的 (时间戳, 消息) 序列，不需要数据库。"""
-    事件 = ((ts, *项) for ts, 文 in 日志 if (项 := _事件(文)))
-    return _分析(事件, 结束, 档案时间)
+    记录 = [(ts, 文, _事件(文)) for ts, 文 in 日志 if ts <= 结束]
+    事件 = ((ts, *项) for ts, _, 项 in 记录 if 项)
+    结果 = _分析(事件, 结束, 档案时间)
+    结果["空转"], 结果["反复失败"] = _检查空转(记录, 空转分钟 * 60)
+    return 结果
 
 
 def _读行(路径):
@@ -200,8 +275,8 @@ def _读行(路径):
         return
 
 
-def 读取体检(数据库, 开始, 结束, 档案路径=None):
-    """仅读取时间范围内的流程标记。按时间、日志编号和事件去重，兼容重复导出。"""
+def 读取体检(数据库, 开始, 结束, 档案路径=None, *, 空转分钟=30):
+    """仅读取时间范围内的日志。按时间、日志编号和事件去重，兼容重复导出。"""
     from 数据库.任务数据库 import 任务数据库
 
     文件 = getattr(数据库, "文件路径", 数据库)
@@ -217,8 +292,8 @@ def 读取体检(数据库, 开始, 结束, 档案路径=None):
             ts, 编号 = float(ts), int(编号 or 0)
         except (ValueError, TypeError, OverflowError):
             return
-        if 开始 <= ts < 结束 and isinstance(文, str) and (项 := _事件(文)):
-            标记.append((ts, 编号, *项))
+        if 开始 <= ts < 结束 and isinstance(文, str):
+            标记.append((ts, 编号, 文))
 
     if 文件.is_file():
         with closing(sqlite3.connect(文件.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)) as 库:
@@ -234,15 +309,23 @@ def 读取体检(数据库, 开始, 结束, 档案路径=None):
     时间 = None
     if 档案.is_file():
         时间 = [项["时间"] for 项 in _读行(档案) if isinstance(项.get("时间"), (int, float))]
-    事件 = ((ts, 类型, 值) for i, (ts, _, 类型, 值) in enumerate(标记) if not i or 标记[i - 1] != 标记[i])
-    return _分析(事件, 结束, 时间)
+    日志 = ((ts, 文) for i, (ts, _, 文) in enumerate(标记) if not i or 标记[i-1] != 标记[i])
+    return 统计(日志, 结束=结束, 档案时间=时间, 空转分钟=空转分钟)
 
 
 def 摘要(结果):
     星 = 结果["平均星"]
     星文字 = f"平均 {星:.2f} 星" if 星 is not None else "暂无星数"
-    return (f"打了 {结果['场次']} 场，{星文字}，意外停机 {len(结果['停机'])} 次，"
+    文本 = (f"打了 {结果['场次']} 场，{星文字}，意外停机 {len(结果['停机'])} 次，"
             f"等待 {结果['停机秒数'] / 60:.1f} 分钟")
+
+
+    for 项 in 结果.get("空转", []) + 结果.get("反复失败", []):
+        类 = "空转" if "高频" in 项 else f"反复{项['名称']} {项['次数']} 次"
+        文本 += f"\n{类} {时间文字(项['开始'])} 至 {时间文字(项['结束'])}，{项['秒数']/60:.1f} 分钟"
+        if "高频" in 项:
+            文本 += "，高频日志 " + "、".join(f"{文}（{数}次）" for 文, 数 in 项["高频"])
+    return 文本
 
 
 def 报告文字(结果):
