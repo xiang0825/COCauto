@@ -317,7 +317,7 @@ def _推荐出战编组(档: 账号档案.档案, 现在: float) -> list[dict]:
     return 编组
 
 
-def _排序工人目标(档: 账号档案.档案, 阵容决策: dict, 漏建可建: list[dict], 现在: float) -> tuple[list[str], list[str], list[str]]:
+def _排序工人目标(档: 账号档案.档案, 阵容决策: dict, 漏建可建: list[dict], 现在: float) -> tuple[list[str], list[str], list[str]]:  # noqa: ARG001  # 保留推荐策略接口参数
     """产出 (核心建筑优先列表, 英雄挂王优先列表, 合并建筑/常规目标)。"""
     圣水空军 = _是圣水空军主力(阵容决策)
     可升建筑 = [
@@ -407,7 +407,7 @@ def _工人分工建议(总工人: int, 建筑序: list[str], 英雄序: list[st
 
 
 def _补齐升级候选(
-    档: 账号档案.档案,
+    档: 账号档案.档案,  # noqa: ARG001  # 保留推荐策略接口参数
     漏建: list[dict],
     建议表: dict[str, list[升级建议.建议]],
     建筑资料: dict,

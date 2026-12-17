@@ -149,7 +149,10 @@ class 建造菜单与升级恢复测试(unittest.TestCase):
         机器人 = 自动化机器人.__new__(自动化机器人)
         机器人.停止事件 = SimpleNamespace(is_set=lambda: False)
         机器人.数据库 = None
-        假设置 = SimpleNamespace(满仓自动顺手刷墙=False, 夜世界满仓自动刷墙=False, 资源打满后动作="退出")
+        from 数据库.任务数据库 import 玩家设置
+        from 应用.任务计划 import 启用账号托管全量默认开关
+        假设置 = 玩家设置()
+        启用账号托管全量默认开关(假设置)
         机器人._执行托管前置内政 = Mock(return_value=True)
         执行过: list[str] = []
 
@@ -170,6 +173,13 @@ class 建造菜单与升级恢复测试(unittest.TestCase):
             执行过,
             ["event", "main_star_bonus", "ranked_battle", "main_resource", "night_star_bonus", "night_resource"],
         )
+
+        假设置.是否自动打排位赛 = False
+        假设置.是否刷主世界 = False
+        执行过.clear()
+        self.assertTrue(机器人._执行账号托管任务(ctx, object(), 2))
+        self.assertNotIn("ranked_battle", 执行过)
+        self.assertNotIn("main_resource", 执行过)
 
     def test_开启账号托管一键全开全部托管与自主学习开关且满仓主动发起学习试打(self):
         from 数据库.任务数据库 import 玩家设置
@@ -1443,9 +1453,7 @@ class Uma风格ADB强化测试(unittest.TestCase):
             self.assertIsNotNone(点)
             self.assertTrue(150 <= 点[0] <= 440 and 18 <= 点[1] <= 80)
 
-    def test_rc230_Windows修复_远程主机上报与受保护自动排位赛(self):
-        import json
-        import socket
+    def test_rc230_Windows修复_受保护自动排位赛(self):
         import tempfile
         from pathlib import Path
         from unittest.mock import Mock
@@ -1458,7 +1466,6 @@ class Uma风格ADB强化测试(unittest.TestCase):
         from 任务流程.主世界打鱼 import 排位状态
         from 任务流程.主世界打鱼.打开进攻页面 import 打开进攻页面任务
         from 任务流程.主世界打鱼.搜索敌人 import 搜索目标敌人任务
-        from 模块 import 远程上报
         from 线程.自动化机器人 import 自动化机器人
 
         # 1) Google Play 强制更新识别（暗黑底 + 英文/中文强更关键词；亮色正常画面不误报）
@@ -1520,63 +1527,7 @@ class Uma风格ADB强化测试(unittest.TestCase):
         self.assertFalse(自动化机器人._清理已知残余面板回主页(危险弹窗ctx))
         危险弹窗ctx.点击已确认安全按钮.assert_not_called()
 
-        # 4) 远程主机接收服务 + 脱敏自动上报端到端测试
-        with tempfile.TemporaryDirectory() as 临时目录:
-            主机目录 = Path(临时目录) / "host"
-            客户目录 = Path(临时目录) / "client"
-            异常目录 = 客户目录 / "异常现场" / "20261215_150000_心跳超时"
-            异常目录.mkdir(parents=True, exist_ok=True)
-            (异常目录 / "摘要.txt").write_text(
-                "路径 C:\\Users\\demo\\AppData\\Local\\COCauto\\x.log IP 192.168.1.99",
-                encoding="utf-8",
-            )
-            cv2.imwrite(str(异常目录 / "当前.jpg"), 弹窗图)
-            (客户目录 / "托管巡检").mkdir(parents=True, exist_ok=True)
-            (客户目录 / "托管巡检" / "巡检摘要.log").write_text("巡检正常行1\n", encoding="utf-8")
-            (客户目录 / "托管巡检" / "托管档案账本.json").write_text('{"最近决策":{"摘要":"测试"}}', encoding="utf-8")
-
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-                s.bind(("127.0.0.1", 0))
-                自由端口 = s.getsockname()[1]
-
-            ok_srv, msg_srv = 远程上报.启动主机接收服务(
-                端口=自由端口, 密钥="rc230-token", 保存根目录=主机目录
-            )
-            try:
-                self.assertTrue(ok_srv, msg_srv)
-                地址 = f"http://127.0.0.1:{自由端口}"
-                # 密钥错误必须 401 拒绝
-                self.assertFalse(远程上报.测试主机连接(地址, "wrong-token")[0])
-                # 密钥正确连通
-                self.assertTrue(远程上报.测试主机连接(地址, "rc230-token")[0])
-
-                载荷 = 远程上报.构造上报载荷(
-                    类别="心跳超时",
-                    原因="测试超时",
-                    设备名="win-pc-01",
-                    附带截图=True,
-                    当前图像=弹窗图,
-                    摘要文本=(异常目录 / "摘要.txt").read_text(encoding="utf-8"),
-                    根目录=客户目录,
-                )
-                self.assertNotIn("demo", 载荷.get("摘要文本", ""))
-                self.assertTrue(bool(载荷.get("截图_b64")))
-
-                ok_up, msg_up = 远程上报.上报至主机(地址, 载荷, 密钥="rc230-token", 超时秒=5.0)
-                self.assertTrue(ok_up, msg_up)
-                总览 = 主机目录 / "远程上报" / "远程上报总览.log"
-                self.assertTrue(总览.is_file())
-                self.assertIn("win-pc-01", 总览.read_text(encoding="utf-8"))
-                保存目录们 = list((主机目录 / "远程上报" / "win-pc-01").iterdir())
-                self.assertEqual(len(保存目录们), 1)
-                self.assertTrue((保存目录们[0] / "当前.jpg").is_file())
-                self.assertTrue((保存目录们[0] / "元信息.json").is_file())
-                元信息 = json.loads((保存目录们[0] / "元信息.json").read_text(encoding="utf-8"))
-                self.assertEqual(元信息["类别"], "心跳超时")
-            finally:
-                远程上报.停止主机接收服务()
-
-        # 5) 实机大号排位赛：解析“搜索对手 + 0/12 / 12/12”、默认关闭、开启守门、连续 2 场 0 星熔断、满兵100%与禁止跳过
+        # 4) 实机大号排位赛：解析“搜索对手 + 0/12 / 12/12”、默认关闭、开启守门、连续 2 场 0 星熔断、满兵100%与禁止跳过
         实机排位ocr = [
             ("排位战", (347, 387)),
             ("搜索对手", (349, 437)),
@@ -1665,8 +1616,7 @@ class Uma风格ADB强化测试(unittest.TestCase):
         self.assertTrue(搜敌.执行())
         搜敌.点击下一个按钮.assert_not_called()
 
-    def test_rc231_排位确认弹窗_托管排位接入与手机级零配置局域网自动发现(self):
-        import socket
+    def test_rc231_排位确认弹窗_托管排位接入(self):
         import tempfile
         from pathlib import Path
         from unittest.mock import Mock
@@ -1678,7 +1628,6 @@ class Uma风格ADB强化测试(unittest.TestCase):
         from 任务流程.主世界打鱼.打开进攻页面 import 打开进攻页面任务
         from 任务流程.主世界打鱼.进攻 import 进攻任务
         from 任务流程.日常 import 日常公共
-        from 模块 import 远程上报
 
         # 1) 排位二次确认弹窗（兼容 CoC 艺术字体把“进攻！”读成“进政！”），含宝石词严格拦截
         假图 = np.full((600, 800, 3), 40, dtype=np.uint8)
@@ -1694,7 +1643,12 @@ class Uma风格ADB强化测试(unittest.TestCase):
             点击已确认安全按钮=lambda x, y, 延时=100: (点击点.append((x, y)), True)[1],
             置脚本状态=Mock(),
         )
+        self.assertFalse(打开进攻页面任务._检测并确认排位进攻弹窗(弹窗ctx, 假图))
+        弹窗ctx._排位核验 = time.monotonic() - 30
+        self.assertFalse(打开进攻页面任务._检测并确认排位进攻弹窗(弹窗ctx, 假图))
+        弹窗ctx._排位核验 = time.monotonic()
         self.assertTrue(打开进攻页面任务._检测并确认排位进攻弹窗(弹窗ctx, 假图))
+        self.assertFalse(打开进攻页面任务._检测并确认排位进攻弹窗(弹窗ctx, 假图))
         self.assertEqual(点击点, [(475, 401)])
 
         危险弹窗ocr = lambda _img: ([
@@ -1707,6 +1661,7 @@ class Uma风格ADB强化测试(unittest.TestCase):
             点击已确认安全按钮=Mock(return_value=True),
             置脚本状态=Mock(),
         )
+        危险ctx._排位核验 = time.monotonic()
         self.assertFalse(打开进攻页面任务._检测并确认排位进攻弹窗(危险ctx, 假图))
         危险ctx.点击已确认安全按钮.assert_not_called()
 
@@ -1720,8 +1675,6 @@ class Uma风格ADB强化测试(unittest.TestCase):
         with tempfile.TemporaryDirectory() as 临时目录:
             库 = 任务数据库(文件路径=str(Path(临时目录) / "host_ranked.db"))
             设置 = 库.获取设置()
-            self.assertTrue(设置.是否自动发现局域网主机)
-            self.assertTrue(设置.是否开启远程上报)
             启用账号托管全量默认开关(设置)
             self.assertTrue(设置.是否自动报名排位赛)
             self.assertTrue(设置.是否自动打排位赛)
@@ -1734,58 +1687,6 @@ class Uma风格ADB强化测试(unittest.TestCase):
             熔断后, 熔断原因 = 排位状态.托管有待打排位(库, 设置)
             self.assertFalse(熔断后)
             self.assertIn("0 星", 熔断原因)
-
-        # 4) 手机级零配置局域网 UDP 自动发现 + 默认内置配对密钥 + 主机不自传
-        with tempfile.TemporaryDirectory() as 临时目录:
-            主机目录 = Path(临时目录) / "host"
-            客户目录 = Path(临时目录) / "client"
-            (客户目录 / "托管巡检").mkdir(parents=True, exist_ok=True)
-            (客户目录 / "托管巡检" / "巡检摘要.log").write_text("巡检第1轮正常\n", encoding="utf-8")
-            (客户目录 / "托管巡检" / "托管档案账本.json").write_text('{"最近决策":{"摘要":"排位中"}}', encoding="utf-8")
-
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s_http:
-                s_http.bind(("127.0.0.1", 0))
-                http端口 = s_http.getsockname()[1]
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s_udp:
-                s_udp.bind(("127.0.0.1", 0))
-                udp端口 = s_udp.getsockname()[1]
-
-            ok_srv, msg_srv = 远程上报.启动主机接收服务(
-                端口=http端口,
-                密钥="",
-                保存根目录=主机目录,
-                启用局域网发现=True,
-                发现端口=udp端口,
-            )
-            try:
-                self.assertTrue(ok_srv, msg_srv)
-                # 本机作为主机且未填外部地址时，不会自己上报给自己
-                自传设置 = SimpleNamespace(
-                    是否开启远程上报=True,
-                    是否自动发现局域网主机=True,
-                    远程上报地址="",
-                    远程上报密钥="",
-                )
-                self.assertFalse(远程上报.异步上报至主机(自传设置, "定期巡检", "防自传检查"))
-
-                # 分机免配置 UDP 自动发现主机并用内置默认密钥直连回传
-                发现 = 远程上报.自动发现局域网主机(
-                    超时秒=1.5,
-                    发现端口=udp端口,
-                    广播地址列表=("127.0.0.1",),
-                )
-                self.assertIsNotNone(发现)
-                self.assertEqual(发现["port"], http端口)
-                本机直连 = f"http://127.0.0.1:{http端口}"
-                self.assertTrue(远程上报.测试主机连接(本机直连, 远程上报.默认内置配对密钥)[0])
-                载荷 = 远程上报.构造上报载荷(
-                    "定期巡检", "零配置同步测试", 设备名="win-auto", 附带截图=False, 根目录=客户目录
-                )
-                ok_up, msg_up = 远程上报.上报至主机(本机直连, 载荷, 密钥=远程上报.默认内置配对密钥)
-                self.assertTrue(ok_up, msg_up)
-                self.assertTrue((主机目录 / "远程上报" / "远程上报总览.log").is_file())
-            finally:
-                远程上报.停止主机接收服务()
 
     def test_rc233_独立排位赛任务项_12场已打完识别与开箱回主页不空等10分钟(self):
         import time

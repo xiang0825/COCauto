@@ -933,7 +933,7 @@ class 辅助函数测试(unittest.TestCase):
             ["wall", "event", "main_star_bonus", "main_resource"],
         )
         self.assertEqual(规范化任务计划顺序(["night_resource"])[0], "night_resource")
-        self.assertEqual(玩家设置().任务计划顺序[:3], ["event", "main_star_bonus", "main_resource"])
+        self.assertEqual(玩家设置().任务计划顺序[:4], ["event", "main_star_bonus", "ranked_battle", "main_resource"])
         self.assertFalse(玩家设置().是否部落竞赛接任务)
         self.assertEqual(玩家设置().部落竞赛个人积分上限, 0)
         self.assertEqual(玩家设置(部落竞赛任务白名单=["掠夺黑油", "瞎写"]).部落竞赛任务白名单, ["掠夺黑油"])

@@ -154,7 +154,7 @@ def 定位或下载Windows更新脚本(
 
 
 def 启动Windows脚本自更新(
-    发布: 版本发布 | None = None,
+    发布: 版本发布 | None = None,  # noqa: ARG001  # 兼容按版本传入的更新回调
     *,
     当前进程PID: int | None = None,
     当前可执行路径: str | Path | None = None,

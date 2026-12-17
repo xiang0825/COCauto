@@ -631,8 +631,11 @@ class 启动资源基线测试(unittest.TestCase):
     def test_本会话首读与复读一致即接受新基线(self):
         任务, 上下文 = self._构造(False)
         self.assertTrue(任务.执行())
-        上下文.数据库.更新状态.assert_called_once()
-        self.assertEqual(上下文.数据库.更新状态.call_args.args[1]["金币"], 15_000_000)
+        调用 = 上下文.数据库.更新状态.call_args_list
+        资源, = [次.args[1] for 次 in 调用 if 次.args[0] == "家乡资源"]
+        峰值, = [次.args[1] for 次 in 调用 if 次.args[0] == "家乡资源历史峰值"]
+        self.assertEqual(峰值, {币: 资源[币] for 币 in ("金币", "圣水")})
+        self.assertEqual(资源["金币"], 15_000_000)
         self.assertTrue(上下文._本会话资源基线已确认)
         self.assertFalse(上下文._资源待校准)
 

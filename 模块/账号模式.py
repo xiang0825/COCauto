@@ -30,5 +30,5 @@ def 可以花宝石(模式: str, 用途: str) -> bool:
     return 模式 == 新手号 and 用途 in 宝石许可用途
 
 
-def 可以花真钱(模式: str) -> bool:
+def 可以花真钱(模式: str) -> bool:  # noqa: ARG001  # 所有模式均拒绝真钱消费
     return False

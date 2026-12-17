@@ -9,12 +9,12 @@ import numpy as np
 from 任务流程.基础任务框架 import 任务上下文, 基础任务
 from 任务流程.建造菜单公共 import 建造菜单公共Mixin
 from 任务流程.更新主世界账号资源状态 import 更新家乡资源状态任务
-from 模块.检测.OCR识别器 import 安全OCR引擎
-from 模块.检测.YOLO检测器 import 线程安全YOLO检测器
-from 模块.检测.模板匹配器 import 模板匹配引擎
-from 数据库.任务数据库 import 任务数据库, 玩家设置
+from 数据库.任务数据库 import 玩家设置
 
 
+from 模块.检测.OCR识别器 import 安全OCR引擎 as 安全OCR引擎  # noqa: F401  # 兼容旧模块导入路径
+from 模块.检测.YOLO检测器 import 线程安全YOLO检测器 as 线程安全YOLO检测器  # noqa: F401  # 兼容旧模块导入路径
+from 模块.检测.模板匹配器 import 模板匹配引擎 as 模板匹配引擎  # noqa: F401  # 兼容旧模块导入路径
 class 资源不足错误(Exception):
     def __init__(self, 错误信息):
         super().__init__(错误信息)
@@ -35,6 +35,8 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
     墙体搜索最大轮数 = 5
     墙体搜索超时秒 = 75
     墙体点击后等待毫秒 = 350
+    # 批量刷墙里连续这么多轮一块都没刷成就停下这一批（2026-12-16 夜里空转 325 轮）。
+    批量刷墙最多连续空转 = 3
     墙体关键词 = ("城墙", "城牆", "围墙", "围牆", "wall", "walls")
     # 选中墙后标题“城墙（N级）”所在的横条。整块面板 OCR 时这个描边字体
     # 常被漏掉“城墙”二字（实机只读出“（18级】”），单独识别这一条就稳定。
@@ -151,6 +153,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             已升级块数 = 0
             上下文._本次顺手刷墙成功块数 = 0
             上下文._本批禁用选择整行 = False
+            连续空转 = 0
             for _ in range(500):
                 if 上下文.停止事件.is_set():
                     break
@@ -171,6 +174,13 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                 if not self.刷一次墙():
                     if getattr(上下文, "_本批刚刚禁用选择整行", False) and not getattr(上下文, "页面恢复失败", False):
                         上下文._本批刚刚禁用选择整行 = False
+                        连续空转 += 1
+                        if 连续空转 >= self.批量刷墙最多连续空转:
+                            # 兜底：无论什么原因，连续几轮一块都没刷成就停，不能整晚空转。
+                            上下文.置脚本状态(
+                                f"批量刷墙：连续 {连续空转} 轮没有刷成一块，本批停止（已升级 {已升级块数} 块）"
+                            )
+                            break
                         上下文.置脚本状态("批量刷墙：已切换为逐块升级，继续消耗剩余资源刷墙")
                         continue
                     if getattr(上下文, "刷墙需要资源", False):
@@ -183,6 +193,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                     上下文.置脚本状态("本次刷墙未完成升级，结束本轮墙体扫描")
                     break
                 已升级块数 += 1
+                连续空转 = 0
                 上下文._最近存在合法消耗 = True
                 上下文._本次顺手刷墙成功块数 = 已升级块数
                 if 目标上限 is not None and 已升级块数 >= 目标上限:
@@ -273,6 +284,14 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             return False
         if getattr(上下文, "刷墙需要资源", False) or getattr(上下文, "页面恢复失败", False):
             return False
+        # 翻建造菜单时偶尔会点开英雄等升级详情（12/17 09:36），不关掉的话地图扫描的
+        # 每一下都会被拦，菜单也留在屏幕上。刷墙时没有英雄任务，红叉可以直接关。
+        关闭误开 = getattr(上下文, "关闭误开的窗口", None)
+        if callable(关闭误开):
+            try:
+                关闭误开("刷墙前收起误开的详情窗", 允许关英雄详情=True)
+            except Exception:
+                pass
 
         # 旧实现只 OCR “城墙”文字，但文字只有在点击墙段后才会出现，
         # 因此永远没有第一步。现在先用边缘/颜色生成墙段候选，再用
@@ -532,10 +551,16 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         if not isinstance(屏幕图像, np.ndarray) or 屏幕图像.ndim != 3:
             return None
         高度, 宽度 = 屏幕图像.shape[:2]
-        if 高度 < 400 or 宽度 < 700:
+        if 高度 < 400 or 宽度 < 700 or 屏幕图像.shape[2] != 3 or 屏幕图像.dtype != np.uint8:
+            return None
+        # 黑白帧、淡入、遮罩和缺乏地图细节的加载页不能作为关闭面板的依据。
+        采样 = 屏幕图像[80:390:4, 110:700:4]
+        if 采样.std() < 12 or np.mean(采样.max(axis=2) > 100) < 0.08:
             return None
         hsv图像 = cv2.cvtColor(屏幕图像, cv2.COLOR_BGR2HSV)
         灰度 = cv2.cvtColor(屏幕图像, cv2.COLOR_BGR2GRAY)
+        if 灰度[85:390:4, 110:700:4].std() < 12:
+            return None
         绿色 = (
             (hsv图像[:, :, 0] >= 28) & (hsv图像[:, :, 0] <= 92)
             & (hsv图像[:, :, 1] >= 65) & (hsv图像[:, :, 2] >= 65)
@@ -587,6 +612,9 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             return (最佳[1], 最佳[2])
 
         # 第 3 档：雪地/特殊主题的极平坦空地（非建筑、非文字、极低梯度）
+        地图 = 灰度[85:390, 110:700]
+        if 地图.std() < 15 or np.mean(地图 < 35) > 0.45:
+            return None
         边缘 = cv2.Canny(灰度, 50, 120)
         for y in range(105, 366, 10):
             for x in range(135, 650, 10):
@@ -594,7 +622,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                     continue
                 块 = 灰度[y - 13:y + 13, x - 13:x + 13]
                 纹理 = float(块.std())
-                if 纹理 > 9.0:
+                if 纹理 > 9.0 or not 90 <= 块.mean() <= 245:
                     continue
                 边密度 = float(边缘[y - 13:y + 13, x - 13:x + 13].mean())
                 if 边密度 > 8.0:
@@ -934,73 +962,8 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
 
     @staticmethod
     def _检测断线弹窗(屏幕图像: np.ndarray) -> tuple[bool, tuple[int, int]]:
-        """模板失效时识别测试服断线弹窗，并返回文字按钮的点击中心。
-
-        不能只看绿色按钮：战斗结算页底部也有绿色“回营”按钮，
-        会导致把正常结算页误判为断线。这里先找中央近似均匀的深色
-        弹窗主体，再确认标题、正文和左对齐操作文字三段白色文字。
-        """
-        if not isinstance(屏幕图像, np.ndarray) or 屏幕图像.ndim != 3:
-            return False, (0, 0)
-        高度, 宽度 = 屏幕图像.shape[:2]
-        if 高度 < 300 or 宽度 < 400:
-            return False, (0, 0)
-        参考点 = 屏幕图像[高度 // 2, 宽度 // 2].astype(np.int16)
-        差异 = np.max(
-            np.abs(屏幕图像.astype(np.int16) - 参考点), axis=2
-        )
-        区域左, 区域上 = int(宽度 * 0.08), int(高度 * 0.16)
-        区域右, 区域下 = int(宽度 * 0.92), int(高度 * 0.86)
-        近似面板 = (差异[区域上:区域下, 区域左:区域右] <= 3).astype(np.uint8) * 255
-        近似面板 = cv2.morphologyEx(
-            近似面板, cv2.MORPH_CLOSE, np.ones((3, 3), dtype=np.uint8)
-        )
-        轮廓列表, _ = cv2.findContours(
-            近似面板, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
-        )
-        灰度 = cv2.cvtColor(屏幕图像, cv2.COLOR_BGR2GRAY)
-        for 轮廓 in sorted(轮廓列表, key=cv2.contourArea, reverse=True):
-            x, y, w, h = cv2.boundingRect(轮廓)
-            x += 区域左
-            y += 区域上
-            面积 = cv2.contourArea(轮廓)
-            if not (
-                面积 >= 宽度 * 高度 * 0.15
-                and 宽度 * 0.42 <= w <= 宽度 * 0.75
-                and 高度 * 0.25 <= h <= 高度 * 0.55
-                and 宽度 * 0.14 <= x <= 宽度 * 0.30
-                and 高度 * 0.22 <= y <= 高度 * 0.45
-            ):
-                continue
-            面板灰度 = 灰度[y:y + h, x:x + w]
-            if 面板灰度.size == 0:
-                continue
-            def 亮像素(上比例, 下比例, 左比例=0.04, 右比例=0.92):
-                上边 = max(0, min(h - 1, int(h * 上比例)))
-                下边 = max(上边 + 1, min(h, int(h * 下比例)))
-                左边 = max(0, min(w - 1, int(w * 左比例)))
-                右边 = max(左边 + 1, min(w, int(w * 右比例)))
-                return 面板灰度[上边:下边, 左边:右边] > 120
-
-            标题像素 = 亮像素(0.10, 0.35)
-            正文像素 = 亮像素(0.35, 0.72)
-            操作像素 = 亮像素(0.72, 0.95, 0.04, 0.58)
-            if (
-                int(np.count_nonzero(标题像素)) < 180
-                or int(np.count_nonzero(正文像素)) < 120
-                or int(np.count_nonzero(操作像素)) < 120
-            ):
-                continue
-            操作y1, 操作y2 = int(h * 0.72), int(h * 0.95)
-            操作x1, 操作x2 = int(w * 0.04), int(w * 0.58)
-            ys, xs = np.where(面板灰度[操作y1:操作y2, 操作x1:操作x2] > 120)
-            if len(xs) == 0:
-                continue
-            return True, (
-                x + 操作x1 + int((xs.min() + xs.max()) / 2),
-                y + 操作y1 + int((ys.min() + ys.max()) / 2),
-            )
-        return False, (0, 0)
+        from 模块.检测.公共图像判断 import 检测断线弹窗
+        return 检测断线弹窗(屏幕图像, 登录=False)
 
     @staticmethod
     def _选择面板明显变化(点击前画面: np.ndarray, 点击后画面: np.ndarray) -> bool:
@@ -2160,10 +2123,13 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             self._安全关闭已确认面板(上下文)
             return False
         最终ocr = ocr结果
+        之前已停用整行 = bool(getattr(上下文, "_本批禁用选择整行", False))
         行ocr = self._尝试选择整行升级(上下文, ocr结果, 墙体状态, 当前金币, 当前圣水)
         if 行ocr is not None:
             最终ocr = 行ocr
-        elif getattr(上下文, "_本批禁用选择整行", False):
+        elif not 之前已停用整行 and getattr(上下文, "_本批禁用选择整行", False):
+            # 只有这一次刚点过「选择整行」才需要关掉重选；本批早已停用整行时直接逐块升级。
+            # 2026-12-16 23:00 起这里每块都关面板重来，10 小时转了 325 轮一块没刷。
             # 刚点过“选择整行”但整行费用偏高：安全取消选中并标记立即继续逐块升级（绝不因回退就整批停刷）
             上下文._本批刚刚禁用选择整行 = True
             self._安全关闭已确认面板(上下文)
@@ -2774,38 +2740,8 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
 
         return False
 
-    @staticmethod
-    def 是否包含指定颜色_HSV(图像: np.ndarray, 目标RGB: tuple,
-                             色差H=10, 色差S=100, 色差V=100,
-                             最少像素数=1000, 是否可视化=False) -> bool:
-
-        "H (色相),S (饱和度),V (亮度)表示这三者的偏移的容忍程度"
-
-        # 将图像转换为 HSV
-        hsv图像 = cv2.cvtColor(图像, cv2.COLOR_BGR2HSV)
-
-        # RGB → HSV（先转 BGR 再转 HSV）
-        目标色_BGR = np.uint8([[list(reversed(目标RGB))]])  # RGB -> BGR
-        目标色_HSV = cv2.cvtColor(目标色_BGR, cv2.COLOR_BGR2HSV)[0][0]
-        h, s, v = map(int, 目标色_HSV)  # ⚠️ 转成 int 防止溢出
-
-        # 定义 HSV 范围上下限
-        下限 = np.array([max(0, h - 色差H), max(0, s - 色差S), max(0, v - 色差V)])
-        上限 = np.array([min(179, h + 色差H), min(255, s + 色差S), min(255, v + 色差V)])
-
-        # 掩码提取
-        掩码 = cv2.inRange(hsv图像, 下限, 上限)
-        匹配像素数 = cv2.countNonZero(掩码)
-
-        #print(f"目标HSV: {目标色_HSV}  匹配像素数: {匹配像素数}")
-
-        if 是否可视化:
-            cv2.imshow("原图", 图像)
-            cv2.imshow("匹配掩码", 掩码)
-            cv2.waitKey(0)
-            cv2.destroyAllWindows()
-
-        return 匹配像素数 >= 最少像素数
+    from 模块.检测.公共图像判断 import 是否包含指定颜色_HSV as _颜色判断
+    是否包含指定颜色_HSV = staticmethod(_颜色判断)
 
     def 检查升级条件(self, 上下文, x1, y1, x2, y2) -> bool:
         """检查资源是否足够"""

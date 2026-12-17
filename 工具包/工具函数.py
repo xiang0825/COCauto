@@ -4,8 +4,6 @@ import unicodedata
 
 import cv2
 
-import os
-import subprocess
 
 _夜世界大厅资源上限 = {
     # 建筑大师大厅自带金币/圣水容量 + 当前大厅可建造的两个储存罐容量。

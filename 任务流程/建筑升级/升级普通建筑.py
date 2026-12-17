@@ -8,7 +8,7 @@ from 任务流程.建筑升级.升级安全识别 import 定位安全升级按�
 class 升级按钮定位失败错误(Exception):
     """当英雄不可升级时抛出的异常"""
     def __init__(self):
-        super().__init__(f"升级按钮定位失败")
+        super().__init__("升级按钮定位失败")
         # self.英雄名称 = 英雄名称
 
     # def __str__(self):
@@ -82,7 +82,7 @@ class 升级普通建筑任务(基础任务):
                     self.安全跳过 = True
                     self._安全关闭当前建筑面板()
                     return False
-                self.上下文.置脚本状态(f"定位到升级按钮")
+                self.上下文.置脚本状态("定位到升级按钮")
 
                 # 第一次点击只会进入升级/详情操作区，不能据此判定已经升级。
                 x, y = OCR升级坐标
@@ -751,7 +751,6 @@ def _定位升级区间(
 
     return 起始索引, 结束索引
 
-import re
 
 
 def 看起来像建筑(文本: str) -> bool:

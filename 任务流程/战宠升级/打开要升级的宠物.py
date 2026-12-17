@@ -1,8 +1,6 @@
 import random
 import time
 
-import cv2
-import numpy as np
 
 from 任务流程.基础任务框架 import 基础任务, 任务上下文
 from 任务流程.战宠升级.图像算法 import 从内部点获取黑框坐标, 是否包含指定颜色_HSV

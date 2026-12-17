@@ -5,14 +5,14 @@ import unicodedata
 import cv2
 
 from 任务流程.世界跳转.新版界面坐标 import 主世界资源栏OCR区域, 锚定
-from 任务流程.基础任务框架 import 任务上下文, 基础任务
-from 模块.检测.OCR识别器 import 安全OCR引擎
-from 模块.检测.YOLO检测器 import 线程安全YOLO检测器
-from 模块.检测.模板匹配器 import 模板匹配引擎
+from 任务流程.基础任务框架 import 基础任务
 import random
 from 工具包.工具函数 import 单行资源识别, 估计资源数字位数, _裁剪资源数字区域
 
 
+from 模块.检测.OCR识别器 import 安全OCR引擎 as 安全OCR引擎  # noqa: F401  # 兼容旧模块导入路径
+from 模块.检测.YOLO检测器 import 线程安全YOLO检测器 as 线程安全YOLO检测器  # noqa: F401  # 兼容旧模块导入路径
+from 模块.检测.模板匹配器 import 模板匹配引擎 as 模板匹配引擎  # noqa: F401  # 兼容旧模块导入路径
 def 黑油读数位数可信(黑油图, 读数) -> bool:
     """黑油行像素估计位数与 OCR 读数位数一致（且至少 4 位）才可信。
 

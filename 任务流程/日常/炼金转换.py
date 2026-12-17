@@ -11,7 +11,6 @@ from __future__ import annotations
 import time
 
 import cv2
-import numpy as np
 
 from 任务流程.日常 import 日常公共
 from 任务流程.日常.每日领取 import 找入口

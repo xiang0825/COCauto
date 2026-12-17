@@ -8,7 +8,7 @@ from 模块.ADB设备操作类 import ADB错误, ADB设备操作类
 _LOGGER = logging.getLogger(__name__)
 
 
-def 检查分辨率比例告警(宽度: int, 高度: int, 允许误差比例: float = 0.05) -> str | None:
+def 检查分辨率比例告警(宽度: int, 高度: int, 允许误差比例: float = 0.05) -> str | None:  # noqa: ARG001  # 旧分辨率检查接口
     """返回分辨率提示；已验证配置（任意 16:9、800×600 参考尺寸）返回 None。
 
     坐标与模板主要在 16:9 拉伸画布上校准，任意尺寸的 16:9 与 1280×720
@@ -152,6 +152,7 @@ class ADB屏幕:
                     self._原始截图缓存时间 = 0.0
                     raise
                 self.截图中断 = False
+                self.最近截图耗时秒 = time.perf_counter() - 截图开始
                 _性能.记录("截图", (time.perf_counter() - 截图开始) * 1000.0)
                 # rc180 P3：新帧到达，整屏参考帧缓存随之失效。
                 self._参考帧缓存 = None

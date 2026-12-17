@@ -1,7 +1,6 @@
 import time
 
 from 任务流程.基础任务框架 import 基础任务, 任务上下文
-from 工具包.工具函数 import 显示图像
 from 模块.画面几何 import 点在主页HUD内, 点在区域内, 锚点区域
 
 # 点击采集器后，CoC 会在底部中央弹出“信息/提速/提速所有同类/升级/收集”

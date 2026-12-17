@@ -39,7 +39,10 @@ jobs:
 
       - name: 安装依赖
         run: |
-          python -m pip install -r requirements.txt pytest==9.2.0 pytest-xdist==3.9.0
+          python -m pip install -r requirements.txt pytest==9.2.0 pytest-xdist==3.9.0 ruff==0.17.7
+
+      - name: 静态检查
+        run: python -m ruff check --select F821,F841,E9 --exclude tests --exclude 模块/检测/OCR识别器/rapidocr_onnxruntime --exclude 模块/检测/YOLO检测器 .
 
       - name: 全量测试
         run: python -m pytest -q -p no:cacheprovider -n 4 tests
@@ -58,17 +61,19 @@ jobs:
         env:
           COC_SELFTEST_NO_DEVICE: "1"
         run: |
-          $report = Join-Path $env:RUNNER_TEMP "selftest.txt"
           $exe = (Resolve-Path dist/部落冲突/部落冲突.exe).Path
-          $p = Start-Process -FilePath $exe -ArgumentList "--自检", $report -PassThru
-          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "自检 3 分钟没结束" }
-          Get-Content $report -Encoding utf8
-          if ($p.ExitCode -ne 0) { throw "自检未通过" }
+          python scripts/verify_offline_package.py $exe --report "$env:RUNNER_TEMP/acceptance.json"
+          if ($LASTEXITCODE -ne 0) { throw "隔离自检失败" }
           Write-Host "--- 正常打开界面 25 秒"
           $g = Start-Process -FilePath $exe -PassThru
           Start-Sleep -Seconds 25
           if ($g.HasExited) { throw "界面打开后自己退出了，退出码 $($g.ExitCode)" }
-          Stop-Process -Id $g.Id -Force
+          $g.Refresh()
+          if (-not $g.CloseMainWindow() -or -not $g.WaitForExit(30000)) {
+            if (-not $g.HasExited) { $g.Kill() }
+            throw "主窗口未能正常关闭"
+          }
+          if ($g.ExitCode -ne 0) { throw "关闭失败，退出码 $($g.ExitCode)" }
           Start-Sleep -Seconds 2
           # 试运行产生的数据库、日志不能进发布包
           Get-ChildItem dist/部落冲突 | Where-Object { $_.Name -notin "部落冲突.exe", "_internal" } |

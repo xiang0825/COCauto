@@ -12,10 +12,6 @@ from 核心.核心异常们 import 图像获取失败
 from 任务流程.基础任务框架 import 基础任务, 任务上下文
 from 模块 import 性能计数器 as _性能
 from 模块.学习 import 战斗时间线
-from 任务流程.主世界打鱼.战斗学习规则 import (
-    战斗记录可用于策略学习,
-    统计连续低表现次数,
-)
 from 任务流程.主世界打鱼.进攻坐标逻辑计算 import (
     取进攻方向,
     坐标,
@@ -24,8 +20,6 @@ from 任务流程.主世界打鱼.进攻坐标逻辑计算 import (
     下顶点,
     左顶点,
     取可下兵坐标点,
-    取目标点到可进攻边缘最小距离,
-    判断目标点到可进攻边缘距离是否小于设定值,
 )
 from 模块.检测.模板匹配器 import 模板匹配引擎
 from 任务流程.主世界打鱼.进攻_英雄技能 import 英雄技能Mixin
@@ -2404,38 +2398,8 @@ class 进攻任务(英雄技能Mixin, 法术Mixin, 兵栏配兵Mixin, 战斗结�
         战斗时间线.记(上下文, "记投放", "法术_" + Path(str(法术路径)).stem.removeprefix("法术_"))
         return True
 
-    @staticmethod
-    def 是否包含指定颜色_HSV(图像: np.ndarray, 目标RGB: tuple,
-                             色差H=10, 色差S=100, 色差V=100,
-                             最少像素数=1000, 是否可视化=False) -> bool:
-
-        "H (色相),S (饱和度),V (亮度)表示这三者的偏移的容忍程度"
-
-        # 将图像转换为 HSV
-        hsv图像 = cv2.cvtColor(图像, cv2.COLOR_BGR2HSV)
-
-        # RGB → HSV（先转 BGR 再转 HSV）
-        目标色_BGR = np.uint8([[list(reversed(目标RGB))]])  # RGB -> BGR
-        目标色_HSV = cv2.cvtColor(目标色_BGR, cv2.COLOR_BGR2HSV)[0][0]
-        h, s, v = map(int, 目标色_HSV)  # ⚠️ 转成 int 防止溢出
-
-        # 定义 HSV 范围上下限
-        下限 = np.array([max(0, h - 色差H), max(0, s - 色差S), max(0, v - 色差V)])
-        上限 = np.array([min(179, h + 色差H), min(255, s + 色差S), min(255, v + 色差V)])
-
-        # 掩码提取
-        掩码 = cv2.inRange(hsv图像, 下限, 上限)
-        匹配像素数 = cv2.countNonZero(掩码)
-
-        #print(f"目标HSV: {目标色_HSV}  匹配像素数: {匹配像素数}")
-
-        if 是否可视化:
-            cv2.imshow("原图", 图像)
-            cv2.imshow("匹配掩码", 掩码)
-            cv2.waitKey(0)
-            cv2.destroyAllWindows()
-
-        return 匹配像素数 >= 最少像素数
+    from 模块.检测.公共图像判断 import 是否包含指定颜色_HSV as _颜色判断
+    是否包含指定颜色_HSV = staticmethod(_颜色判断)
 
     @staticmethod
     def 判断点是否被白框包裹(点坐标, 白框列表):

@@ -276,6 +276,109 @@ class 主窗口测试(unittest.TestCase):
         self.assertNotEqual(
             self.数据库.获取设置().欲进攻资源建筑靠近地图边缘最小比例, 5,
         )
+        self.assertTrue(计划.有未保存修改)
+        self.assertTrue(页.有未保存修改)
+        with mock.patch.object(self.窗口.控制器, "启动") as 启动, mock.patch.object(self.窗口.控制器, "开始或继续") as 继续:
+            self.窗口._主按钮点击()
+            self.窗口._处理热键("F1")
+            启动.assert_not_called()
+            继续.assert_not_called()
+        self.assertIsNone(self.窗口.打开方案())
+        计划.选择任务("wall")
+        self.assertEqual(计划._当前页键, "main")
+        self.assertEqual(计划._编辑器["欲进攻的最小资源"].text(), "abc")
+        with mock.patch("界面.高级设置.确认", return_value=True) as 放弃:
+            设置窗.close()
+            放弃.assert_called_once()
+        计划.载入()
+
+    def test_排位暂停显示并可取消和确认解除(self):
+        from 任务流程.主世界打鱼 import 排位状态
+        ctx = SimpleNamespace(数据库=self.数据库)
+        for _ in range(2):
+            排位状态.记录排位战果(ctx, 0, 10)
+        with mock.patch.object(self.窗口, "_记录操作") as 记录:
+            for _ in range(2):
+                self.窗口._今日下次计算 = 0
+                self.窗口._刷新今日条()
+            记录.assert_called_once()
+        按钮 = self.窗口.排位暂停按钮
+        self.assertFalse(按钮.isHidden())
+        self.assertIn("0 星", 按钮.toolTip())
+        with mock.patch("界面.主窗口.确认", side_effect=[False, True]):
+            按钮.click()
+            self.assertFalse(按钮.isHidden())
+            按钮.click()
+            self.assertTrue(按钮.isHidden())
+
+    def test_排位独立开关保存重载与调度一致(self):
+        from 数据库.任务数据库 import 任务计划是否启用
+        计划 = self.运行页.计划
+        self.assertFalse(任务计划是否启用(计划.设置, "ranked_battle"))
+        for 开 in (True, False):
+            计划.选择任务("ranked_battle")
+            计划.子开关["ranked_battle"].setChecked(开)
+            self.assertTrue(计划.保存())
+            计划.载入()
+            self.assertEqual(计划.子开关["ranked_battle"].isChecked(), 开)
+            self.assertEqual(任务计划是否启用(self.数据库.获取设置(), "ranked_battle"), 开)
+
+    def test_有档案切换后重开并保留本人设置(self):
+        设置窗 = self._打开高级页("adv_hosting")
+        计划 = self.运行页.计划
+        配置 = {"执行配置": {"不闲建筑优先级": ["研究所"], "是否自动打排位赛": True}}
+        with mock.patch("界面.任务计划组件.确认", return_value=True), mock.patch(
+            "模块.账号档案.读取最新", return_value=object()
+        ), mock.patch("模块.账号接管.生成接管计划", return_value=配置):
+            self.assertIsNone(计划.切换托管(True))
+            计划.载入()
+            self.assertEqual(计划.设置.不闲建筑优先级, ["研究所"])
+            # 高级设置仍显示进入托管以前的旧值，只允许提交实际编辑项。
+            页 = 设置窗.页面["adv_hosting"]
+            页.表单.编辑器["资源打满后动作"].setCurrentText("待机")
+            self.assertTrue(页.保存())
+            self.assertTrue(self.数据库.获取设置().是否开启账号托管)
+            self.assertIsNone(计划.切换托管(False))
+            计划.载入()
+            self.assertEqual(计划.设置.不闲建筑优先级, [])
+            self.assertEqual(计划.设置.资源打满后动作, "待机")
+            self.assertFalse(计划.设置.是否自动打排位赛)
+
+    def test_数据库失败后计时结束仍阻止启动直到重试成功(self):
+        计划 = self.运行页.计划
+        计划.选择任务("main_resource")
+        计划.子开关["main_resource"].setChecked(True)
+        with mock.patch.object(self.控制器, "保存任务设置", side_effect=OSError("只读")):
+            self.窗口._主按钮点击()
+            self.assertFalse(计划.保存计时.isActive())
+            self.assertTrue(计划.有未保存修改)
+            self.窗口._处理热键("F1")
+            self.监控中心.启动机器人.assert_not_called()
+        self.窗口._主按钮点击()
+        self.监控中心.启动机器人.assert_called_once()
+        self.assertFalse(计划.有未保存修改)
+
+    def test_托管切换拒绝或失败不显示成功(self):
+        计划 = self.运行页.计划
+        设置窗 = self._打开高级页("adv_hosting")
+        with mock.patch("界面.任务计划组件.确认", return_value=False):
+            设置窗._一键开启托管()
+        self.assertFalse(计划.设置.是否开启账号托管)
+        with mock.patch("界面.任务计划组件.确认", return_value=True), mock.patch(
+            "界面.高级设置.提示信息"
+        ) as 成功, mock.patch("界面.高级设置.提示错误") as 失败:
+            设置窗._一键开启托管()
+            self.assertTrue(self.数据库.获取设置().是否开启账号托管)
+            with mock.patch.object(self.控制器, "保存任务设置", side_effect=OSError("只读")):
+                设置窗._一键切回大号()
+            self.assertEqual(成功.call_count, 1)
+            失败.assert_called_once()
+            self.assertEqual(计划.设置.账号模式, "新手号")
+            self.assertEqual(self.数据库.获取设置().账号模式, "新手号")
+            设置窗._一键切回大号()
+            self.assertEqual(成功.call_count, 2)
+            self.assertEqual(self.数据库.获取设置().账号模式, "大号")
+            self.assertFalse(self.数据库.获取设置().是否自动打排位赛)
 
     def test_官方账号数据页可填写保存且令牌遮挡(self):
         from PySide6.QtWidgets import QLineEdit
@@ -408,7 +511,8 @@ class 主窗口测试(unittest.TestCase):
         计划.子开关["wall"].setChecked(True)
         计划.保存()
         设置 = self.数据库.获取设置()
-        self.assertEqual(设置.已停用任务组, [])
+        self.assertEqual(设置.已停用任务组, ["hosting"])
+        self.assertFalse(设置.是否开启账号托管)
         self.assertTrue(设置.开启刷墙)
         self.assertIn("1/", 计划.任务列表.item(计划.任务列表.currentRow()).text())
 
@@ -785,7 +889,9 @@ class 主窗口测试(unittest.TestCase):
         编辑器.setText("100")
         self.assertFalse(页.保存())
         self.assertEqual(self.数据库.获取设置().内存保护提交额度阈值MB, 2048)
-        设置窗.close()
+        with mock.patch("界面.高级设置.确认", return_value=True) as 放弃:
+            设置窗.close()
+            放弃.assert_called_once()
         self.窗口._高级设置 = None
         设置窗 = self._打开高级页("adv_general")
         self.assertEqual(设置窗.页面["adv_general"].表单.编辑器["内存保护提交额度阈值MB"].text(), "2048")

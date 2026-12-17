@@ -7,7 +7,6 @@
 """
 from __future__ import annotations
 
-import json
 import re
 import sqlite3
 import time
@@ -17,7 +16,6 @@ from pathlib import Path
 from typing import Any
 
 from 应用.战报服务 import 战报服务, 夜世界战绩汇总, _解析JSON字典
-from 数据库 import 今日统计
 from 数据库.任务数据库 import 任务数据库
 from 工具包.运行路径 import 解析数据子路径
 

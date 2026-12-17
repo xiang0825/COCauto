@@ -1,13 +1,9 @@
-from 任务流程.基础任务框架 import 任务上下文, 基础任务
+from 任务流程.基础任务框架 import 基础任务
 from 工具包.工具函数 import (
-    显示图像,
     单行资源识别,
     估计资源行位数,
     夜世界单项资源合理上限,
 )
-from 模块.检测.OCR识别器 import 安全OCR引擎
-from 模块.检测.YOLO检测器 import 线程安全YOLO检测器
-from 模块.检测.模板匹配器 import 模板匹配引擎
 
 资源字段 = ("金币", "圣水")
 
@@ -22,6 +18,9 @@ from 模块.检测.模板匹配器 import 模板匹配引擎
 超峰值比例 = 1.05
 
 
+from 模块.检测.OCR识别器 import 安全OCR引擎 as 安全OCR引擎  # noqa: F401  # 兼容旧模块导入路径
+from 模块.检测.YOLO检测器 import 线程安全YOLO检测器 as 线程安全YOLO检测器  # noqa: F401  # 兼容旧模块导入路径
+from 模块.检测.模板匹配器 import 模板匹配引擎 as 模板匹配引擎  # noqa: F401  # 兼容旧模块导入路径
 class 更新夜世界资源状态任务(基础任务):
     """识别夜世界资源，并更新数据库"""
 

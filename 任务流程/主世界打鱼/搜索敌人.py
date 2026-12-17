@@ -2,7 +2,6 @@ import hashlib
 import math
 import time
 from collections import Counter
-from pathlib import Path
 
 import cv2
 import numpy as np
@@ -17,10 +16,7 @@ from 任务流程.主世界打鱼.进攻坐标逻辑计算 import (
     取目标点到可进攻边缘最小距离,
     判断目标点到可进攻边缘距离是否小于设定值,
 )
-from 工具包.工具函数 import 打印运行耗时, 单行资源识别, 估计资源数字位数
-from 模块.检测.OCR识别器 import 安全OCR引擎
-from 模块.检测.YOLO检测器 import 线程安全YOLO检测器
-from 模块.检测.模板匹配器 import 模板匹配引擎
+from 工具包.工具函数 import 打印运行耗时, 估计资源数字位数
 from 任务流程.主世界打鱼.搜索页面识别 import 搜索页面识别器
 from 模块.检测.页面识别器 import 页面识别器 as _页面识别器
 from 任务流程.主世界打鱼.战斗学习规则 import (
@@ -34,6 +30,8 @@ from 任务流程.主世界打鱼.战斗学习规则 import (
 敌方资源行纵向分界 = ((0, 35), (35, 68), (68, 123))
 
 
+from 模块.检测.OCR识别器 import 安全OCR引擎 as 安全OCR引擎  # noqa: F401  # 兼容旧模块导入路径
+from 模块.检测.模板匹配器 import 模板匹配引擎 as 模板匹配引擎  # noqa: F401  # 兼容旧模块导入路径
 class 搜索目标敌人任务(基础任务):
     """必须在找鱼的界面调用,也就是界面包含了敌人的村庄以及下一个按钮.自动搜索并评估敌人资源,和资源建筑位置，符合条件时返回"""
 

@@ -164,8 +164,11 @@ class 资源状态测试(unittest.TestCase):
 
         self.assertTrue(任务.执行())
 
-        上下文.数据库.更新状态.assert_called_once()
-        写入资源 = 上下文.数据库.更新状态.call_args.args[1]
+        调用 = 上下文.数据库.更新状态.call_args_list
+        资源, = [次.args[1] for 次 in 调用 if 次.args[0] == "家乡资源"]
+        峰值, = [次.args[1] for 次 in 调用 if 次.args[0] == "家乡资源历史峰值"]
+        self.assertEqual(峰值, {币: 资源[币] for 币 in ("金币", "圣水")})
+        写入资源 = 资源
         self.assertEqual(写入资源["金币"], 原资源["金币"])
         self.assertTrue(上下文._最近资源识别成功)
         状态文本 = [调用.args[0] for 调用 in 上下文.置脚本状态.call_args_list]
@@ -257,7 +260,11 @@ class 资源状态测试(unittest.TestCase):
 
         self.assertTrue(任务.执行())
 
-        写入资源 = 上下文.数据库.更新状态.call_args.args[1]
+        调用 = 上下文.数据库.更新状态.call_args_list
+        资源, = [次.args[1] for 次 in 调用 if 次.args[0] == "家乡资源"]
+        峰值, = [次.args[1] for 次 in 调用 if 次.args[0] == "家乡资源历史峰值"]
+        self.assertEqual(峰值, {币: 资源[币] for 币 in ("金币", "圣水")})
+        写入资源 = 资源
         self.assertEqual(写入资源["金币"], 原资源["金币"])
         self.assertEqual(写入资源["圣水"], 原资源["圣水"])
         self.assertEqual(写入资源["黑油"], 同时少读["黑油"])
@@ -288,7 +295,11 @@ class 资源状态测试(unittest.TestCase):
 
         self.assertTrue(任务.执行())
 
-        写入资源 = 上下文.数据库.更新状态.call_args.args[1]
+        调用 = 上下文.数据库.更新状态.call_args_list
+        资源, = [次.args[1] for 次 in 调用 if 次.args[0] == "家乡资源"]
+        峰值, = [次.args[1] for 次 in 调用 if 次.args[0] == "家乡资源历史峰值"]
+        self.assertEqual(峰值, {币: 资源[币] for 币 in ("金币", "圣水")})
+        写入资源 = 资源
         self.assertEqual(写入资源["金币"], 原资源["金币"])
         self.assertEqual(写入资源["圣水"], 原资源["圣水"])
         self.assertEqual(写入资源["黑油"], 错误读数["黑油"])
@@ -350,7 +361,11 @@ class 资源状态测试(unittest.TestCase):
 
         self.assertTrue(任务.执行())
 
-        写入资源 = 上下文.数据库.更新状态.call_args.args[1]
+        调用 = 上下文.数据库.更新状态.call_args_list
+        资源, = [次.args[1] for 次 in 调用 if 次.args[0] == "家乡资源"]
+        峰值, = [次.args[1] for 次 in 调用 if 次.args[0] == "家乡资源历史峰值"]
+        self.assertEqual(峰值, {币: 资源[币] for 币 in ("金币", "圣水")})
+        写入资源 = 资源
         self.assertEqual(写入资源["金币"], 原资源["金币"])
         self.assertEqual(写入资源["圣水"], 新读数["圣水"])
         self.assertEqual(写入资源["黑油"], 新读数["黑油"])
@@ -892,6 +907,17 @@ class 无消耗负跳变防护测试(unittest.TestCase):
         ))
         return 上下文, 任务
 
+    def test_历史峰值不下降且忽略异常高值(self):
+        for 金币 in (16_000_000, 36_000_000):
+            with self.subTest(金币=金币):
+                数据 = {"金币": 金币, "圣水": 21_000_000, "黑油": 180_000, "识别成功": True}
+                ctx, 任务 = self._构造上下文与任务(数据.copy(), [数据.copy(), 数据.copy()])
+                ctx.数据库.获取最新完整状态.return_value.状态数据["家乡资源历史峰值"] = {
+                    "金币": 20_000_000, "圣水": 19_000_000,
+                }
+                self.assertTrue(任务.执行())
+                ctx.数据库.更新状态.assert_any_call("家乡资源历史峰值", {"金币": 20_000_000, "圣水": 21_000_000})
+
     def test_无消耗记录大幅负跳变触发复读并标记待校准且不写库(self):
         原资源 = {"金币": 20_000_000, "圣水": 20_000_000, "黑油": 200_000, "识别成功": True}
         无消耗负跳 = {"金币": 15_000_000, "圣水": 20_100_000, "黑油": 201_000, "识别成功": True}
@@ -916,8 +942,11 @@ class 无消耗负跳变防护测试(unittest.TestCase):
         )
 
         self.assertTrue(任务.执行())
-        上下文.数据库.更新状态.assert_called_once()
-        写入资源 = 上下文.数据库.更新状态.call_args.args[1]
+        调用 = 上下文.数据库.更新状态.call_args_list
+        资源, = [次.args[1] for 次 in 调用 if 次.args[0] == "家乡资源"]
+        峰值, = [次.args[1] for 次 in 调用 if 次.args[0] == "家乡资源历史峰值"]
+        self.assertEqual(峰值, {币: 资源[币] for 币 in ("金币", "圣水")})
+        写入资源 = 资源
         self.assertEqual(写入资源["金币"], 15_000_000)
         self.assertFalse(上下文._最近存在合法消耗)
         self.assertFalse(上下文._资源待校准)

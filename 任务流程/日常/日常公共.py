@@ -116,13 +116,13 @@ def 读取任务记录(数据库,  任务键: str) -> dict:
 
 
 def 写入任务记录(数据库,  任务键: str, 记录: dict) -> None:
-    try:
-        完整 = 数据库.获取最新完整状态()
-        数据 = getattr(完整, "状态数据", None) or {}
-        全部 = 数据.get(记录状态类型) if isinstance(数据, dict) else None
-        全部 = dict(全部) if isinstance(全部, dict) else {}
-    except Exception:
-        全部 = {}
+    # 读取失败不能将其余任务（包括排位暂停历史）替换为空。
+    完整 = 数据库.获取最新完整状态()
+    数据 = getattr(完整, "状态数据", None) or {}
+    已有 = 数据.get(记录状态类型, {})
+    if not isinstance(已有, dict):
+        raise ValueError("日常任务记录损坏，已停止写入")
+    全部 = dict(已有)
     全部[任务键] = dict(记录)
     数据库.更新状态(记录状态类型, 全部)
 

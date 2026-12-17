@@ -1,5 +1,6 @@
 # ==== 数据库管理 ====
 import json
+from copy import deepcopy
 import math
 import os
 import sqlite3
@@ -9,6 +10,18 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields
 from typing import List, Dict, Any, Iterable, Optional
+
+def 解析开关(键, 值):
+    if isinstance(值, bool):
+        return 值
+    if type(值) in (int, str):
+        文本 = str(值).strip().lower()
+        if 文本 in ("true", "1"):
+            return True
+        if 文本 in ("false", "0"):
+            return False
+    raise ValueError(f"{键} 只接受 true、false、1 或 0")
+
 
 @dataclass
 class 任务日志:
@@ -205,8 +218,13 @@ def 任务计划是否启用(设置, 任务键: str) -> bool:
     return bool(值 if 定义.类型 != "list" else (值 or []))
 
 
+class _设置快照:
+    # 不进入 dataclass 字段、vars、预设或问题包。
+    __slots__ = ("_原始字段",)
+
+
 @dataclass
-class 玩家设置:
+class 玩家设置(_设置快照):
     ADB路径: str = field(
         default="",
         metadata={"显示名称": "ADB 路径", "描述": "模拟器自带 adb.exe 的路径；留空则自动查找", "UI类型": "hidden"}
@@ -559,6 +577,7 @@ class 玩家设置:
         default_factory=list,
         metadata={"显示名称": "已停用的任务组", "描述": "主界面大任务的总开关（子任务勾选保留）", "UI类型": "hidden"},
     )
+    托管原值: dict = field(default_factory=dict, metadata={"UI类型": "hidden"})
     是否开启账号托管: bool = field(
         default=False,
         metadata={
@@ -602,41 +621,8 @@ class 玩家设置:
     )
     排位赛每日最多场次: int = field(
         default=12,
-        metadata={"显示名称": "排位赛每轮最多出击", "描述": "单轮/单日排位出击上限（防止异常重复）", "UI类型": "int", "最小值": 1, "最大值": 30},
+        metadata={"显示名称": "排位赛每日最多出击", "描述": "按本地日期累计已结算场次，跨轮保留，次日重新计数", "UI类型": "int", "最小值": 1, "最大值": 30},
     )
-    是否开启远程上报: bool = field(
-        default=True,
-        metadata={"显示名称": "自动回传异常与巡检日志到主机", "描述": "异常退出/心跳超时/待命告警及每30分钟自动将脱敏巡检日志与截图回传到主机", "UI类型": "bool"},
-    )
-    是否自动发现局域网主机: bool = field(
-        default=True,
-        metadata={"显示名称": "手机级零配置局域网自动发现主机", "描述": "开启后 Mac 自动监听接收、Windows 自动局域网发现并回传，全程无需手填 IP/密钥", "UI类型": "bool"},
-    )
-    远程上报地址: str = field(
-        default="",
-        metadata={"显示名称": "主机接收地址", "描述": "主机局域网或 Tailscale 地址，如 http://192.168.1.10:18765", "UI类型": "text"},
-    )
-    远程上报密钥: str = field(
-        default="",
-        metadata={"显示名称": "配对密钥", "描述": "主机与远程设备两边填相同的密钥（可防局域网误访问）", "UI类型": "secret"},
-    )
-    远程上报设备名: str = field(
-        default="",
-        metadata={"显示名称": "本机设备名", "描述": "留空自动使用计算机名（用于区分多台挂机电脑）", "UI类型": "text"},
-    )
-    远程上报附带截图: bool = field(
-        default=True,
-        metadata={"显示名称": "回传时附带异常现场截图", "描述": "同时回传压缩后的现场截图便于主机远程排查", "UI类型": "bool"},
-    )
-    是否开启主机接收服务: bool = field(
-        default=False,
-        metadata={"显示名称": "本机作为主机接收远程上报", "描述": "开启后本机在后台监听局域网/Tailscale 上报并保存到 远程上报/ 目录", "UI类型": "bool"},
-    )
-    主机接收端口: int = field(
-        default=18765,
-        metadata={"显示名称": "主机接收端口", "描述": "默认 18765（局域网或 Tailscale 防火墙放行该端口即可）", "UI类型": "int", "最小值": 1024, "最大值": 65535},
-    )
-
     是否捐都城金币: bool = field(
         default=False,
         metadata={"显示名称": "捐都城金币", "描述": "把都城金币捐到都城（需实机校准）", "UI类型": "bool"},
@@ -727,7 +713,7 @@ class 玩家设置:
     )
 
     官方API令牌: str = field(
-        default="",
+        default="", repr=False,
         metadata={
             "显示名称": "官方 API Token",
             "描述": "developer.clashofclans.com 创建的 Key（需绑定本机公网 IP）；留空则不使用官方数据",
@@ -1365,42 +1351,15 @@ class 玩家设置:
         ]
         self.部落竞赛检查间隔分钟 = max(10, min(240, self._安全整型(self.部落竞赛检查间隔分钟, 30)))
         self.部落竞赛个人积分上限 = max(0, self._安全整型(self.部落竞赛个人积分上限, 0))
-        self.是否自动使用战斗糕点 = bool(self.是否自动使用战斗糕点)
-        self.是否每天读活动列表 = bool(self.是否每天读活动列表)
-        self.是否自动炼金转换 = bool(self.是否自动炼金转换)
-        for 名 in (
-            "是否自动铸造活动",
-            "是否自动领商人免费货品",
-            "是否自动收宝库",
-            "是否自动请求增援",
-            "是否自动清理障碍物",
-            "是否自动领成就宝石",
-            "是否自动指派免费帮手",
-            "是否自动使用其他零食",
-            "是否自动升级英雄装备",
-            "是否夜世界自动发育",
-            "是否自动领战令免费奖励",
-            "是否自适应调整配兵",
-        ):
-            setattr(self, 名, bool(getattr(self, 名)))
+        # 数据库、内存对象与表单共用布尔解析，字符串 "false" 不授予权限。
+        for 项 in fields(self):
+            if 项.type is bool:
+                值 = getattr(self, 项.name)
+                if not isinstance(值, bool):
+                    setattr(self, 项.name, 解析开关(项.name, 值))
         if self.清外围模式 not in {"轮流对比", "每场都清", "不清"}:
             self.清外围模式 = "不清"
-        self.满仓自动顺手刷墙 = bool(self.满仓自动顺手刷墙)
-        self.夜世界满仓自动刷墙 = bool(self.夜世界满仓自动刷墙)
-        self.夜世界满仓防空跑 = bool(self.夜世界满仓防空跑)
-        self.启用自动休息 = bool(self.启用自动休息)
-        self.是否开启账号托管 = bool(getattr(self, "是否开启账号托管", False))
-        self.是否自动报名排位赛 = bool(getattr(self, "是否自动报名排位赛", False))
-        self.是否自动打排位赛 = bool(getattr(self, "是否自动打排位赛", False))
         self.排位赛每日最多场次 = max(1, min(30, int(getattr(self, "排位赛每日最多场次", 12) or 12)))
-        self.是否开启远程上报 = bool(getattr(self, "是否开启远程上报", True))
-        self.是否自动发现局域网主机 = bool(getattr(self, "是否自动发现局域网主机", True))
-        self.远程上报地址 = str(getattr(self, "远程上报地址", "") or "").strip()
-        self.远程上报密钥 = str(getattr(self, "远程上报密钥", "") or "").strip()
-        self.远程上报设备名 = str(getattr(self, "远程上报设备名", "") or "").strip()
-        self.远程上报附带截图 = bool(getattr(self, "远程上报附带截图", True))
-        self.是否开启主机接收服务 = bool(getattr(self, "是否开启主机接收服务", False))
-        self.主机接收端口 = max(1024, min(65535, int(getattr(self, "主机接收端口", 18765) or 18765)))
         原始模式 = str(getattr(self, "账号模式", "大号") or "大号").strip()
         if 原始模式 not in {"大号", "新手号"}:
             # 非法/损坏配置必须严格回退到大号安全模式，绝不误解锁托管
@@ -1559,7 +1518,7 @@ class 任务数据库:
     """集成化数据库管理（单账号）。"""
 
     @staticmethod
-    def _规范化玩家设置JSON(设置JSON: dict) -> dict:
+    def _规范化玩家设置JSON(设置JSON: dict, *, 读取旧库=False) -> dict:
         """把历史/临时配置清洗成当前 ``玩家设置`` 可接受的字段。
 
         旧版本曾使用 ``是否刷墙``，当前字段已经统一为 ``开启刷墙``。
@@ -1569,11 +1528,42 @@ class 任务数据库:
         """
         if not isinstance(设置JSON, dict):
             return {}
-        当前字段 = {项.name for 项 in fields(玩家设置)}
-        规范化 = {键: 值 for 键, 值 in 设置JSON.items() if 键 in 当前字段}
-        if "是否刷墙" in 设置JSON:
-            规范化["开启刷墙"] = bool(设置JSON["是否刷墙"])
-        return 规范化
+        数据 = dict(设置JSON)
+        if "是否刷墙" in 数据:
+            数据.setdefault("开启刷墙", 数据.pop("是否刷墙"))
+        结果 = {}
+        for 项 in fields(玩家设置):
+            键 = 项.name
+            if 键 not in 数据:
+                continue
+            值 = 数据[键]
+            if 项.type is bool:
+                值 = 解析开关(键, 值)
+            elif 项.type in (int, float):
+                if 读取旧库 and isinstance(值, bool):
+                    # 旧版数据库误存的数值型布尔字段，沿用默认值，不将 True 当作 1。
+                    continue
+                if isinstance(值, bool) or not isinstance(值, (int, float, str)):
+                    raise ValueError(f"{键} 必须是数字")
+                try:
+                    if 项.type is int and isinstance(值, float) and not 值.is_integer():
+                        raise ValueError
+                    值 = 项.type(值)
+                    if not math.isfinite(值):
+                        raise ValueError
+                except (ValueError, OverflowError):
+                    raise ValueError(f"{键} 数字无效") from None
+                if not 项.metadata.get("最小值", 0) <= 值 <= 项.metadata.get("最大值", 2**63-1):
+                    raise ValueError(f"{键} 超出允许范围")
+            elif 项.type in (List[str], list):
+                if not isinstance(值, list) or not all(isinstance(x, str) for x in 值):
+                    raise ValueError(f"{键} 必须是文字列表")
+            elif 项.type is str and not isinstance(值, str):
+                raise ValueError(f"{键} 必须是文字")
+            elif 项.type is dict and not isinstance(值, dict):
+                raise ValueError(f"{键} 必须是对象")
+            结果[键] = 值
+        return 结果
 
     @staticmethod
     def 默认数据库路径():
@@ -1628,6 +1618,9 @@ class 任务数据库:
 
     def __init__(self, 文件路径=None):
         self.文件路径 = 文件路径 or self.默认数据库路径()
+        self._设置事务 = threading.local()
+        self._临时字段 = {}
+        self.设置版本 = 0
         self._初始化表结构()
         self._执行数据迁移()
 
@@ -1929,22 +1922,77 @@ class 任务数据库:
         return [任务日志(*行) for 行 in 结果列表]
 
     # ==== 设置管理 ====
-    def 保存设置(self, 设置: 玩家设置):
-        """保存玩家设置（只有一份）。"""
-        设置JSON = self._规范化玩家设置JSON(dict(getattr(设置, "__dict__", {})))
+    @contextmanager
+    def 设置事务(self):
+        """策略、方案、撤销共用写事务。嵌套调用不提前提交。"""
+        状态 = self._设置事务
+        if getattr(状态, "连接", None) is not None:
+            yield 状态.连接
+            return
         with self._获取连接() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            状态.连接 = conn
+            状态.待刷新 = []
+            try:
+                yield conn
+                conn.commit()
+                if 状态.待刷新:
+                    self.设置版本 += 1
+                for 对象, 值 in 状态.待刷新:
+                    vars(对象).update(deepcopy(值))
+                    对象._原始字段 = 值
+            finally:
+                状态.连接 = None
+                状态.待刷新 = []
+
+    @contextmanager
+    def 设置读取连接(self):
+        conn = getattr(self._设置事务, "连接", None)
+        if conn is not None:
+            yield conn
+        else:
+            with self._获取连接() as conn:
+                yield conn
+
+    def _取持久设置(self, conn):
+        行 = conn.execute("SELECT 设置JSON FROM 机器人设置 LIMIT 1").fetchone()
+        数据 = json.loads(行[0]) if 行 else {}
+        if not isinstance(数据, dict):
+            raise ValueError("机器人设置损坏，已取消写入")
+        return 玩家设置(**self._规范化玩家设置JSON(数据, 读取旧库=True))
+
+    def 设置临时覆盖(self, 参数):
+        self._临时字段 = deepcopy(self._规范化玩家设置JSON(参数))
+        self.设置版本 += 1
+
+    def 保存设置(self, 设置: 玩家设置, *, 仅字段=None):
+        """只合并读取后变动的字段。新建的完整设置对象仍支持初始化数据库。"""
+        数据 = self._规范化玩家设置JSON(vars(设置))
+        原始 = getattr(设置, "_原始字段", None)
+        with self.设置事务() as conn:
+            最新 = vars(self._取持久设置(conn))
+            for 键, 值 in 数据.items():
+                if 键 in self._临时字段 or (仅字段 is not None and 键 not in 仅字段):
+                    continue
+                if 原始 is not None:
+                    if 值 == 原始[键]:
+                        continue
+                    if 最新[键] != 原始[键] and 最新[键] != 值:
+                        raise ValueError(f"设置「{键}」已被其他操作修改，请重新载入后再保存")
+                最新[键] = 值
+            持久 = vars(玩家设置(**最新))
             conn.execute("DELETE FROM 机器人设置")
-            conn.execute("INSERT INTO 机器人设置 (设置JSON) VALUES (?)", (json.dumps(设置JSON),))
-            conn.commit()
+            conn.execute("INSERT INTO 机器人设置 (设置JSON) VALUES (?)", (json.dumps(持久),))
+            生效 = vars(玩家设置(**{**持久, **self._临时字段}))
+            self._设置事务.待刷新.append((设置, deepcopy(生效)))
 
     def 获取设置(self) -> 玩家设置:
-        """读取玩家设置；还没保存过时返回默认设置。"""
-        with self._获取连接() as conn:
-            结果 = conn.execute("SELECT 设置JSON FROM 机器人设置 LIMIT 1").fetchone()
-        if not 结果:
-            return 玩家设置()
-        原始设置 = json.loads(结果[0])
-        return 玩家设置(**self._规范化玩家设置JSON(原始设置))
+        with self.设置读取连接() as conn:
+            设置 = self._取持久设置(conn)
+        if self._临时字段:
+            设置 = 玩家设置(**{**vars(设置), **deepcopy(self._临时字段)})
+        设置._原始字段 = deepcopy(vars(设置))
+        return 设置
 
     def 已有设置(self) -> bool:
         with self._获取连接() as conn:
@@ -2006,19 +2054,14 @@ class 任务数据库:
 
     def 获取最新完整状态(self) -> 运行时状态:
         """合并所有类型的最新状态"""
-        完整状态 = {}
-        状态类型列表 = self.获取所有状态类型()
+        # 单条语句在同一个 SQLite 快照中读取各类型最新行，避免逐类型查询。
         with self._获取连接() as conn:
-            for 类型 in 状态类型列表:
-                结果 = conn.execute("""
-                    SELECT 状态值
-                    FROM 运行时状态
-                    WHERE 状态类型 = ?
-                    ORDER BY 记录ID DESC
-                    LIMIT 1
-                """, (类型,)).fetchone()
-                if 结果:
-                    完整状态[类型] = json.loads(结果[0])
+            行集 = conn.execute("""
+                SELECT 状态类型, 状态值 FROM 运行时状态
+                WHERE 记录ID IN (SELECT MAX(记录ID) FROM 运行时状态 GROUP BY 状态类型)
+                ORDER BY 状态类型
+            """).fetchall()
+        完整状态 = {类型: json.loads(值) for 类型, 值 in 行集}
         return 运行时状态(记录时间=time.time(), 状态数据=完整状态)
 
     def 获取近期家乡资源峰值(self, *, 条数: int = 500) -> dict:

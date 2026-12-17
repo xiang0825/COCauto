@@ -89,6 +89,9 @@ $expectedExeHash = (Get-FileHash -LiteralPath $sourceExe -Algorithm SHA256).Hash
 $expectedInternalManifest = @(Get-DirectoryManifest -Directory $sourceInternal)
 $expectedInternalFileCount = $expectedInternalManifest.Count
 # 实际发布包 _internal 约 470–520 个文件（rc123–rc127）；低于 300 才视为复制未完成。
+& $pythonExe -m ruff check --select "F821,F841,E9" --exclude tests --exclude "模块/检测/OCR识别器/rapidocr_onnxruntime" --exclude "模块/检测/YOLO检测器" $脚本目录
+if ($LASTEXITCODE -ne 0) { throw "发布失败，Ruff 缺失或静态检查未通过" }
+
 if ($expectedInternalFileCount -lt 300) {
     throw "发布包校验失败：_internal 文件数只有 $expectedInternalFileCount，疑似仍在复制或构建不完整"
 }

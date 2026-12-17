@@ -6,9 +6,9 @@ import numpy as np
 
 from 任务流程.基础任务框架 import 基础任务, 任务上下文
 from 工具包.工具函数 import 生成贝塞尔轨迹
-from 模块.检测.模板匹配器 import 模板匹配引擎
 from 任务流程.世界跳转.世界识别器 import 世界识别器
 
+from 模块.检测.模板匹配器 import 模板匹配引擎 as 模板匹配引擎  # noqa: F401  # 兼容旧模块导入路径
 @dataclass
 class 滑动配置:
     起点: tuple[int, int]
@@ -1011,7 +1011,6 @@ class 进入世界任务基类(基础任务):
             return False, (0, 0), 0.0
         try:
             import cv2
-            from 模块.画面几何 import 区域与主页HUD重叠
 
             # 原尺度优先，未达阈值才按几何尺度回退；阈值不降。
             命中, 分数, 中心, _, (sx, sy), 命中框 = 匹配(
@@ -1123,7 +1122,6 @@ class 进入世界任务基类(基础任务):
             return False, (0, 0), 0.0
         try:
             import cv2
-            from 模块.画面几何 import 区域与主页HUD重叠
 
             if 屏幕图像.shape[1] != 800 or 屏幕图像.shape[0] != 600:
                 屏幕图像 = cv2.resize(

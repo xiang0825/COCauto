@@ -9,7 +9,8 @@
 """
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer
+from copy import deepcopy
+from PySide6.QtCore import Qt, QTimer, QSignalBlocker
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QAbstractItemView, QFrame, QListWidget, QListWidgetItem, QMenu, QPushButton,
@@ -21,7 +22,7 @@ from 数据库.任务数据库 import (
     任务组定义列表, 任务组定义映射, 任务组顺序, 子任务所属组, 子任务短名, 按组展开顺序,
 )
 from 界面.参数表单 import 参数表单
-from 界面.组件 import 卡片, 标签, 横排
+from 界面.组件 import 确认, 卡片, 标签, 横排
 
 _键角色 = Qt.UserRole + 1
 _名称角色 = Qt.UserRole + 2
@@ -41,6 +42,7 @@ class 任务计划组件:
         self.上下文 = 上下文
         self._打开高级设置 = 打开高级设置
         self._设置 = None
+        self._未保存 = False
         self._当前页键 = "main"
         self._载入中 = False
         self._运行任务键 = None
@@ -123,7 +125,9 @@ class 任务计划组件:
     def 载入(self):
         self._载入中 = True
         try:
-            self._设置 = self.控制器.获取设置()
+            self._设置 = deepcopy(self.控制器.获取设置())
+            self._未保存 = False
+            self.保存计时.stop()
             self._重建任务列表()
             self._显示参数页(self._当前页键)
             self.状态.setText("修改会自动保存")
@@ -154,7 +158,7 @@ class 任务计划组件:
         while self.任务列表.count() < len(组键们):
             self.任务列表.addItem(QListWidgetItem())
         for 行, 组键 in enumerate(组键们):
-            self._填任务项(行, 组键, 组键 not in 停用)
+            self._填任务项(行, 组键, 组键 not in 停用 and (组键 != "hosting" or self._设置.是否开启账号托管))
             if 组键 == 当前键:
                 self.任务列表.setCurrentRow(行)
         self.任务列表.blockSignals(False)
@@ -228,7 +232,7 @@ class 任务计划组件:
 
     @property
     def 有未保存修改(self) -> bool:
-        return self.保存计时.isActive()
+        return self._未保存 or self.保存计时.isActive()
 
     # ------------------------------------------------------------ 交互
     def 选择任务(self, 键: str) -> bool:
@@ -246,8 +250,10 @@ class 任务计划组件:
         键 = 当前.data(_键角色)
         if 键 == self._当前页键 and self.子开关:
             return
-        if self.保存计时.isActive():
-            self.保存()
+        if self.有未保存修改 and not self.保存():
+            with QSignalBlocker(self.任务列表):
+                self.选择任务(self._当前页键)
+            return
         self._显示参数页(键)
 
     def _任务勾选变化(self, 项: QListWidgetItem):
@@ -255,17 +261,11 @@ class 任务计划组件:
             return
         组键 = 项.data(_键角色)
         勾选 = 项.checkState() == Qt.Checked
-        # 单子任务组“账号托管”：左侧勾选直接一键开启（自动全开全套托管与自主学习开关）/关闭托管
         if 组键 == "hosting" and self._设置 is not None:
-            计划.设置任务开关(self._设置, "account_hosting", 勾选)
-            self._载入中 = True
-            try:
-                if self._当前页键 == "hosting":
-                    self._显示参数页("hosting")
-                else:
-                    self._刷新组名称()
-            finally:
-                self._载入中 = False
+            with QSignalBlocker(self.任务列表):
+                项.setCheckState(Qt.Checked if self._设置.是否开启账号托管 else Qt.Unchecked)
+            self.切换托管(勾选)
+            return
         self._安排保存("任务开关已修改")
 
     def _右键菜单(self, 位置):
@@ -278,9 +278,13 @@ class 任务计划组件:
         菜单.exec(self.任务列表.viewport().mapToGlobal(位置))
 
     def _全部勾选(self, 勾选: bool):
+        if not 勾选 and self._设置.是否开启账号托管 and self.切换托管(False):
+            return
         self._载入中 = True
         for 行 in range(self.任务列表.count()):
-            self.任务列表.item(行).setCheckState(Qt.Checked if 勾选 else Qt.Unchecked)
+            项 = self.任务列表.item(行)
+            if 项.data(_键角色) != "hosting":
+                项.setCheckState(Qt.Checked if 勾选 else Qt.Unchecked)
         self._载入中 = False
         self._安排保存("已全选" if 勾选 else "已清空")
 
@@ -342,7 +346,12 @@ class 任务计划组件:
             开关.setFont(字体)
             开关.setToolTip(定义.说明)
             块布局.addWidget(开关)
-            说明 = 标签(定义.说明, "弱", 换行=True)
+            原因 = 计划.任务不可用原因(子)
+            if 原因:
+                开关.setEnabled(False)
+                开关.setToolTip(原因)
+                开关.setText(f"{子任务短名.get(子, 定义.名称)}（不可用）")
+            说明 = 标签(f"{原因}，暂不执行。" if 原因 else 定义.说明, "弱", 换行=True)
             块布局.addWidget(说明)
             页 = 计划.主界面参数表.get(子)
             表单 = 参数表单(self._安排保存, 多选列数=1)
@@ -359,15 +368,10 @@ class 任务计划组件:
         self._刷新运行标记()
 
     def _子任务切换(self, 键: str, 开: bool):
-        if 键 == "account_hosting" and 开 and self._设置 is not None:
-            计划.启用账号托管全量默认开关(self._设置)
-            self._载入中 = True
-            try:
-                self._显示参数页("hosting")
-                self._刷新组名称()
-            finally:
-                self._载入中 = False
-            self._安排保存("已一键开启账号托管全部默认能力")
+        if 键 == "account_hosting" and self._设置 is not None:
+            with QSignalBlocker(self.子开关[键]):
+                self.子开关[键].setChecked(self._设置.是否开启账号托管)
+            self.切换托管(开)
             return
         表单 = self.子表单.get(键)
         if 表单 is not None:
@@ -383,6 +387,7 @@ class 任务计划组件:
         if self._载入中 or self._设置 is None:
             return
         self.状态.setText((说明 + "，" if 说明 else "") + "正在保存…")
+        self._未保存 = True
         self.保存计时.start()
 
     def _写入任务列表(self, 设置):
@@ -397,17 +402,32 @@ class 任务计划组件:
         if 组顺序:
             设置.任务计划顺序 = 按组展开顺序(组顺序)
         设置.已停用任务组 = 停用
-        if "hosting" in 停用:
-            设置.是否开启账号托管 = False
-            设置.账号模式 = "大号"
-        elif bool(getattr(设置, "是否开启账号托管", False)):
-            设置.账号模式 = "新手号"
+
+    def 切换托管(self, 开):
+        if self.设置.是否开启账号托管 == 开:
+            return None
+        def 修改(设置):
+            计划.设置任务开关(设置, "account_hosting", 开)
+        错误 = self.保存外部修改(修改)
+        self.状态.setText(错误 or "模式已保存，运行中的任务请停止后重新开始")
+        return 错误
+
+    def _确认模式(self, 新):
+        if 新.是否开启账号托管 == self._设置.是否开启账号托管:
+            return True
+        差异 = "、".join(f"{名}→{值}" for 名, 值 in vars(新).items()
+                     if 名 not in ("托管原值", "已停用任务组") and getattr(self._设置, 名, None) != 值)
+        说明 = "将切为新手号，允许工人升级、自动报名和排位出击。大号请取消。" if 新.是否开启账号托管 else (
+            "将恢复托管前的选择。" if self._设置.托管原值 else
+            "旧版配置没有托管前记录，将关闭下列托管开关，请核对后重新选择。")
+        return 确认(self.任务列表, "确认切换账号模式", 说明 + "运行中须停止后重新开始。\n" + 差异)
 
     def 保存(self) -> bool:
         self.保存计时.stop()
         if self._设置 is None:
             return False
-        设置 = self._设置
+        self._未保存 = True
+        设置 = deepcopy(self._设置)
         try:
             for 子, 表单 in self.子表单.items():
                 if 表单.页 is not None and 表单.页.字段:
@@ -415,6 +435,8 @@ class 任务计划组件:
             for 子, 开关 in self.子开关.items():
                 定义 = 计划.任务计划定义映射[子]
                 # list/string 子任务的“开”由目标决定；关掉时清空目标。
+                if 子.startswith("capital_") and 计划.任务不可用原因(子):
+                    continue
                 if 定义.类型 == "bool" or not 开关.isChecked():
                     计划.设置任务开关(设置, 子, 开关.isChecked())
             self._写入任务列表(设置)
@@ -426,6 +448,8 @@ class 任务计划组件:
             self.状态.setText(f"保存失败：{异常}")
             self.上下文.记录操作(f"任务设置保存失败：{异常}")
             return False
+        self._设置 = 设置
+        self._未保存 = False
         self.状态.setText("✓ 已自动保存")
         self.上下文.记录操作("任务设置已保存")
         self._同步启用状态()
@@ -434,19 +458,26 @@ class 任务计划组件:
         return True
 
     def 保存外部修改(self, 修改) -> str | None:
-        """高级设置窗口用：在同一个设置对象上应用 ``修改(设置)`` 并保存，失败返回原因。"""
+        """在副本上提交高级设置，失败或取消时不替换已保存对象。"""
         if self._设置 is None:
             return "设置尚未载入"
-        if self.保存计时.isActive():
-            self.保存()
+        if self.有未保存修改 and not self.保存():
+            return self.状态.text()
         try:
-            修改(self._设置)
-            self.控制器.保存任务设置(self._设置)
+            新 = deepcopy(self._设置)
+            修改(新)
+            if 新.是否开启账号托管 and not self._设置.是否开启账号托管:
+                计划.补充托管优先级(新)
+            if not self._确认模式(新):
+                return "已取消模式切换"
+            self.控制器.保存任务设置(新)
+            self._设置 = 新
         except ValueError as 异常:
             return str(异常)
         except Exception as 异常:
             self.上下文.记录操作(f"高级设置保存失败：{异常}")
             return f"保存失败：{异常}"
+        self._重建任务列表()
         self.上下文.记录操作("高级设置已保存")
         # 主界面表单可能显示同一字段（如资源打满后动作），重新渲染保持一致。
         self._载入中 = True

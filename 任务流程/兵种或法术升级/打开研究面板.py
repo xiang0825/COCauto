@@ -61,7 +61,6 @@ class 打开研究面板任务(基础任务):
         if op is None or not callable(getattr(op, "获取屏幕图像cv", None)):
             return "回退"
         from 任务流程.世界跳转.新版界面坐标 import 建造菜单军队升级计数区域, 锚定
-        from 任务流程.建造菜单公共 import 建造菜单公共Mixin
 
         菜单助手 = getattr(self, "_建造菜单助手", None)
         if 菜单助手 is None:

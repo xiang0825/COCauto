@@ -484,7 +484,6 @@ def 读取金水进度条占比(
     """
     try:
         import cv2
-        import numpy as np
     except Exception:
         return {}
     if 图像 is None or not hasattr(图像, "shape") or getattr(图像, "ndim", 0) != 3:

@@ -130,7 +130,7 @@ def _万(数值: float) -> str:
     return f"{数值:.0f}"
 
 
-def _对比(今, 昨, 格式=lambda 值: str(值), 越大越好: bool = True) -> tuple[str, str]:
+def _对比(今, 昨, 格式=lambda 值: str(值), 越大越好: bool = True) -> tuple[str, str]:  # noqa: ARG001  # 好坏由曲线调用方判定
     """返回 (今日文本, 与昨日对比文本)。"""
     if 今 is None:
         return "—", ""
@@ -518,7 +518,9 @@ class 预设窗口(QDialog):
         名称 = self.当前方案名
         if not 名称 or self.忙:
             return
-        self._应用前()
+        if self._应用前() is False:
+            self.状态.setText("请先修正未保存的设置")
+            return
 
         def 完成(结果):
             self.状态.setText(f"已切换到「{名称}」，修改 {len(结果.变更项)} 项；可随时撤销")
@@ -530,7 +532,9 @@ class 预设窗口(QDialog):
     def _撤销(self):
         if self.忙:
             return
-        self._应用前()
+        if self._应用前() is False:
+            self.状态.setText("请先修正未保存的设置")
+            return
 
         def 完成(结果):
             self.状态.setText(结果.说明)
@@ -554,13 +558,19 @@ class 预设窗口(QDialog):
     def 保存当前为方案(self, 名称: str):
         if self.忙:
             return
-        self._应用前()
+        if self._应用前() is False:
+            self.状态.setText("请先修正未保存的设置")
+            return
 
         def 完成(_方案):
             self.状态.setText(f"已保存方案「{名称}」")
             self.载入(名称)
 
-        self._后台(lambda: self.服务.保存当前为预设(名称), 完成,
+        from 界面.组件 import 确认
+        覆盖 = any(self.列表.item(i).text() == 名称 for i in range(self.列表.count()))
+        if 覆盖 and not 确认(self, "同名方案", f"确认覆盖「{名称}」？取消后原方案保持不变。"):
+            return
+        self._后台(lambda: self.服务.保存当前为预设(名称, 覆盖=覆盖), 完成,
                  lambda 信息: self.状态.setText(f"保存失败：{信息}"))
 
     def _导入(self):
@@ -589,7 +599,7 @@ class 预设窗口(QDialog):
         self._后台(读取, 完成, lambda 信息: self.状态.setText(f"导入失败：{信息}"))
 
     def _导入名称(self, 文本: str, 路径: str) -> str:
-        """内置方案不能被导入覆盖；同名或无名时改成「名称（导入）」。"""
+        """缺省取文件名。服务在写事务内统一判断同名并另存。"""
         import json
         from pathlib import Path
 
@@ -599,8 +609,7 @@ class 预设窗口(QDialog):
         except ValueError:
             名称 = ""
         名称 = 名称 or Path(路径).stem or "导入方案"
-        内置 = {方案.名称 for 方案 in self.服务.获取内置预设列表()}
-        return f"{名称}（导入）" if 名称 in 内置 else 名称
+        return 名称
 
     def _导出(self):
         if self.忙:

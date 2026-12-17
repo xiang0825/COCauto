@@ -73,10 +73,13 @@ class _参数页(QWidget):
         外层.addWidget(滚动)
 
     def 载入(self):
+        self._未保存 = False
+        self._计时.stop()
         self._载入中 = True
         try:
             if self._计划.设置 is not None:
                 self.表单.显示(self.页, self._计划.设置)
+                self._已保存表单 = self.表单.表单值()
                 self._已载入刷墙值 = {
                     名: self.表单.编辑器[名].isChecked()
                     for 名 in 共享刷墙字段 if 名 in self.表单.编辑器
@@ -94,23 +97,39 @@ class _参数页(QWidget):
             with QSignalBlocker(开关):
                 开关.setChecked(新值)
             self._已载入刷墙值[名] = 新值
+            self._已保存表单[名] = 新值
         self.表单.刷新修改标记()
 
     def _安排保存(self):
         if self._载入中:
             return
         self.状态.setText("正在保存…")
+        self._未保存 = True
         self._计时.start()
 
     @property
     def 有未保存修改(self) -> bool:
-        return self._计时.isActive()
+        return getattr(self, "_未保存", False) or self._计时.isActive()
 
     def 保存(self) -> bool:
         self._计时.stop()
-        值 = self.表单.表单值()
-        错误 = self._计划.保存外部修改(lambda 设置: 计划.应用参数(设置, self.键, 值))
+        当前表单 = self.表单.表单值()
+        # 主窗口和高级设置可同时打开。不要把未编辑的旧值覆盖回新模式。
+        值 = {名: 值 for 名, 值 in 当前表单.items() if 值 != self._已保存表单.get(名)}
+        切换 = "账号模式" in 值 and 值["账号模式"] != self._计划.设置.账号模式
+        def 修改(设置):
+            if 切换:
+                计划.应用参数(设置, self.键, {"账号模式": 值["账号模式"]})
+            计划.应用参数(设置, self.键, 值)
+
+        错误 = self._计划.保存外部修改(修改)
+        if 切换 and (not 错误 or 错误 == "已取消模式切换"):
+            self.载入()
+            self.window()._刷新托管页横幅()
+        else:
+            self._未保存 = bool(错误)
         if not 错误:
+            self._已保存表单 = self.表单.表单值()
             self._已载入刷墙值 = {
                 名: self.表单.编辑器[名].isChecked()
                 for 名 in 共享刷墙字段 if 名 in self.表单.编辑器
@@ -122,11 +141,17 @@ class _参数页(QWidget):
         默认 = 玩家设置()
 
         def 修改(设置):
+            if self.键 == "adv_hosting" and 设置.是否开启账号托管:
+                计划.关闭托管(设置)
+                return
             for 字段 in self.页.字段:
                 setattr(设置, 字段.字段, getattr(默认, 字段.字段))
 
         错误 = self._计划.保存外部修改(修改)
-        self.载入()
+        if not 错误:
+            self.载入()
+            if self.键 == "adv_hosting":
+                self.window()._刷新托管页横幅()
         self.状态.setText(f"未恢复：{错误}" if 错误 else "已恢复默认")
 
 
@@ -253,62 +278,33 @@ class 高级设置窗口(QDialog):
             self.托管状态提示.setText(
                 "当前状态：已开启【24小时账号托管模式（新手号）】—— 自动派工人/研究、免费日常、清障碍、领战令与自适应配兵。"
             )
-            self.一键托管按钮.setText("重新同步账号识别方案")
+            self.一键托管按钮.setText("账号托管已开启")
+            self.一键托管按钮.setEnabled(False)
             self.切回大号按钮.setEnabled(True)
         else:
             self.托管状态提示.setText(
                 "当前状态：未开启托管【大号安全模式】—— 严格锁死工人、升王与宝石，绝不自动升级或花宝石。"
             )
             self.一键托管按钮.setText("一键开启 24h 账号托管")
+            self.一键托管按钮.setEnabled(True)
             self.切回大号按钮.setEnabled(False)
 
-    def _一键开启托管(self):
-        设置 = self._计划.设置
-        if 设置 is None:
+    def _切换模式(self, 开):
+        if self._计划.设置 is None or not self.保存全部():
             return
-        if not 确认(
-            self,
-            "确认开启 24 小时账号托管",
-            "开启后将把当前实例切换为【24小时账号托管（新手号）】模式：\n"
-            "• 允许自动派工人升级建筑与英雄、自动研究、满仓转下一项；\n"
-            "• 自动开启免费日常（清灌木丛/成就宝石/帮手指派/战令免费轨/夜世界发育/自适应配兵）；\n"
-            "• 绝不花真钱。如当前是大号请点取消！",
-            按钮文字="确认开启托管",
-        ):
+        错误 = self._计划.切换托管(开)
+        if 错误:
+            if 错误 != "已取消模式切换":
+                提示错误(self, "账号模式未保存", 错误)
             return
-        from 模块 import 账号接管, 账号档案, 账号模式
-
-        档 = 账号档案.读取最新()
-        if 档 is not None:
-            计划表 = 账号接管.生成接管计划(档, 模式=账号模式.新手号)
-            账号接管.应用方案到设置(设置, 计划表)
-        else:
-            设置.账号模式 = 账号模式.新手号
-            设置.资源打满后动作 = "继续下一项"
-            设置.是否保持实验室工人不闲 = True
-            设置.非人工停止后自动重启 = True
-            设置.启用自动休息 = True
-            for 键 in (
-                "是否自动清理障碍物", "是否自动领成就宝石", "是否自动指派免费帮手",
-                "是否自动使用其他零食", "是否自动升级英雄装备", "是否夜世界自动发育",
-                "是否自动领战令免费奖励", "是否自适应调整配兵",
-            ):
-                if hasattr(设置, 键):
-                    setattr(设置, 键, True)
-        self._计划.保存外部修改("已开启 24 小时账号托管模式")
         self.载入()
-        提示信息(self, "账号托管已开启", "已切换为【24小时账号托管模式】并保存；若正在运行，请停止后重新点「开始」使其生效。")
+        提示信息(self, "账号模式已保存", "若任务正在运行，请停止后重新开始，新模式才会生效。")
+
+    def _一键开启托管(self):
+        self._切换模式(True)
 
     def _一键切回大号(self):
-        设置 = self._计划.设置
-        if 设置 is None:
-            return
-        from 模块 import 账号模式
-
-        设置.账号模式 = 账号模式.大号
-        self._计划.保存外部修改("已切回大号安全模式")
-        self.载入()
-        提示信息(self, "已切回大号安全模式", "已恢复【大号安全模式】（不派工人、不升王、不花宝石）。")
+        self._切换模式(False)
 
     def _搜索(self, 文本: str):
         """按参数名/说明过滤；没有匹配的页在导航里隐藏，自动跳到第一个有匹配的页。"""
@@ -382,13 +378,23 @@ class 高级设置窗口(QDialog):
 
         def 修改(设置):
             设置.服务器 = 名称 or "国际服"
-        self._计划.保存外部修改(修改)
+        错误 = self._计划.保存外部修改(修改)
+        if 错误:
+            with QSignalBlocker(self.服务器):
+                self.服务器.setCurrentText(self._计划.设置.服务器)
+            提示错误(self, "服务器未保存", 错误)
 
     def 保存全部(self):
         for 页 in self.页面.values():
             if isinstance(页, _参数页) and 页.有未保存修改:
-                页.保存()
+                if not 页.保存():
+                    self.打开页(页.键)
+                    return False
+        return True
 
     def done(self, 结果):
-        self.保存全部()
+        if not self.保存全部():
+            if not 确认(self, "仍有未保存的修改", "放弃未保存的修改并关闭？"):
+                return
+            self.载入()
         super().done(结果)

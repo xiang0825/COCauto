@@ -844,6 +844,9 @@ class ADB设备操作类:
 
     def 执行(self, 参数: Iterable[str], *, timeout: float = 10, binary: bool = False):
         参数 = list(参数)
+        是输入 = 参数[:1] == ["shell"] and any(
+            "input " in str(x) or x == "input" or "sendevent " in str(x) for x in 参数[1:]
+        )
         self._拒绝危险结束命令(参数)
         self._拒绝实体设备系统设置命令(参数)
         self._ADB调用总次数 = int(getattr(self, "_ADB调用总次数", 0)) + 1
@@ -869,6 +872,8 @@ class ADB设备操作类:
                     startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
                     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
                 try:
+                    if 是输入:
+                        self._检查输入许可()
                     结果 = self._运行ADB命令(
                         命令,
                         timeout,
@@ -2642,8 +2647,18 @@ class ADB设备操作类:
             return
         self.执行(self._设备shell脚本参数(脚本), timeout=timeout)
 
+    def _检查输入许可(self):
+        检查 = getattr(self, "检查会话输入", None)
+        if callable(检查):
+            检查()
+        停止 = getattr(self, "停止事件", None)
+        继续 = getattr(self, "继续事件", None)
+        if (停止 is not None and 停止.is_set()) or (继续 is not None and not 继续.is_set()):
+            raise ADB错误("当前任务已暂停或停止，取消设备输入")
+
     def _验证输入前台(self) -> None:
         """拒绝把触控/按键发给启动器或其他 Android 应用。"""
+        self._检查输入许可()
         目标包名 = str(getattr(self, "_目标包名", "") or "")
         if not 目标包名:
             return
@@ -3846,11 +3861,16 @@ class ADB设备操作类:
         间隔命令 = f"; sleep {间隔毫秒 / 1000:.3f}" if 间隔毫秒 else ""
         显示参数 = " ".join(self._输入显示参数())
         输入前缀 = f"input {显示参数} " if 显示参数 else "input "
-        脚本 = "; ".join(
-            f"{输入前缀}tap {x} {y}{间隔命令 if 序号 < len(点位) - 1 else ''}"
-            for 序号, (x, y) in enumerate(点位)
-        )
-        self.执行(self._设备shell脚本参数(脚本), timeout=max(8, len(点位) * 2))
+        # 绑定任务时每次只提交一个点。暂停不能撤回已交给系统的 shell 脚本。
+        批量 = 1 if getattr(self, "继续事件", None) is not None else len(点位)
+        for 起 in range(0, len(点位), 批量):
+            批 = 点位[起:起 + 批量]
+            脚本 = "; ".join(
+                f"{输入前缀}tap {x} {y}{间隔命令 if 起 + 序号 < len(点位) - 1 else ''}"
+                for 序号, (x, y) in enumerate(批)
+            )
+            self._检查输入许可()
+            self.执行(self._设备shell脚本参数(脚本), timeout=max(8, len(批) * 2))
         return True
 
     def 长按触控(self, x: int, y: int, 时长毫秒: int = 220) -> bool:

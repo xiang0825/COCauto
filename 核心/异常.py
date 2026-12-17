@@ -101,3 +101,6 @@ def 是否禁止自动恢复(异常: BaseException | str | None) -> bool:
             return True
         return False
     return 文本命中安全锁(异常)
+
+class 暂停后重新识别(BaseException):
+    """退出已计算坐标的任务栈，防止局部 except Exception 继续使用旧帧。"""

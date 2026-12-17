@@ -11,6 +11,10 @@ if command -v uvx >/dev/null 2>&1; then
 elif command -v ruff >/dev/null 2>&1; then
     RUFF=(ruff)
 else
+    if [[ "${1:-}" == "--发布" ]]; then
+        echo "发布失败，缺少 Ruff 或 uvx" >&2
+        exit 1
+    fi
     echo "⚠ 没找到 uvx 或 ruff，跳过静态检查（装 uv：brew install uv）" >&2
     exit 0
 fi

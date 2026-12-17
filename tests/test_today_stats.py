@@ -78,7 +78,9 @@ class 主界面参数分层测试(unittest.TestCase):
         主 = {字段.字段 for 页 in 计划.主界面参数表.values() for 字段 in 页.字段}
         高 = {字段.字段 for 页 in 计划.高级参数表.values() for 字段 in 页.字段}
         全部 = {字段.字段 for 字段 in 计划.所有参数字段()}
-        self.assertEqual(全部 - 主 - 高, set())
+        动态开关 = {项.开关字段 for 项 in 计划.任务计划定义列表 if 项.键 in 计划.主界面参数表 and 项.类型 == "bool"}
+        self.assertEqual(全部 - 主 - 高 - 动态开关, set())
+        self.assertEqual(计划.任务计划定义映射["ranked_battle"].开关字段, "是否自动打排位赛")
         self.assertEqual(set(计划.主界面参数表), {行.键 for 行 in 计划.任务行列表(计划.玩家设置())})
 
     def test_数据库里可调的设置都有界面入口(self):
@@ -95,6 +97,7 @@ class 主界面参数分层测试(unittest.TestCase):
                   # 日常任务（事项 #45）的开关同样在任务列表里勾选。
                   "是否夜世界星星奖励", "是否主世界星级奖励", "是否捐都城金币", "是否都城突袭出击", "是否保持实验室工人不闲",
                   "是否开启账号托管"}
+        另有入口.update(项.开关字段 for 项 in 计划.任务计划定义列表 if 项.键 in 计划.主界面参数表 and 项.类型 == "bool")
         缺少 = {
             字段.name for 字段 in fields(玩家设置)
             if 字段.metadata.get("UI类型") != "hidden" and 字段.name not in 已覆盖 | 另有入口

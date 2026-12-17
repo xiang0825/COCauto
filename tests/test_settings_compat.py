@@ -42,7 +42,8 @@ class 玩家设置兼容测试(unittest.TestCase):
             数据库.保存设置(设置)
 
             重新加载 = 数据库.获取设置()
-            self.assertTrue(重新加载.开启刷墙)
+            # 新旧键同时存在时优先明确保存的新键，防止过期旧字段重新开启刷墙。
+            self.assertFalse(重新加载.开启刷墙)
             self.assertFalse(hasattr(重新加载, "维护临时标记"))
 
             连接 = sqlite3.connect(数据库.文件路径)

@@ -45,6 +45,15 @@ from 任务流程.日常 import 日常公共
 }
 
 
+def 资源缺项(参数):
+    if not 日常公共.已校准(参数):
+        return "资源/日常/都城.json 尚未实机校准（calibrated=false）"
+    路径 = str(参数.get("都城金币图标模板") or "").strip()
+    if not 路径 or 日常公共.读取图片(路径) is None:
+        return "未配置或找不到都城金币图标模板"
+    return ""
+
+
 def 读取参数() -> dict:
     return 日常公共.加载日常参数("都城", 默认参数)
 
@@ -100,16 +109,10 @@ class 都城捐金币任务(都城导航):
         self.已捐献 = False
 
     def 可以运行(self) -> bool:
-        if not 日常公共.已校准(self.参数):
-            self.日志(
-                "资源/日常/都城.json 尚未实机校准（calibrated=false），拒绝运行；"
-                "请先截都城页/捐献弹窗校准坐标后再开启"
-            )
-            日常公共.请求等待(self.上下文, 3600, "都城未校准")
-            return False
-        if not str(self.参数.get("都城金币图标模板") or "").strip() or self._金币模板() is None:
-            self.日志("未配置或找不到都城金币图标模板，无法确认只用都城金币，拒绝运行")
-            日常公共.请求等待(self.上下文, 3600, "都城金币模板缺失")
+        原因 = 资源缺项(self.参数)
+        if 原因:
+            self.日志(f"{原因}，拒绝运行")
+            日常公共.请求等待(self.上下文, 3600, 原因)
             return False
         记录 = 日常公共.今日记录(self.数据库, 任务键)
         剩余 = 日常公共.冷却剩余秒(记录)

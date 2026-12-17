@@ -1,7 +1,6 @@
 import time
 import random
 import re
-from pathlib import Path
 
 import cv2
 import numpy as np
@@ -9,14 +8,13 @@ import numpy as np
 from 工具包.工具函数 import OCR区域近似不变
 from 任务流程.主世界打鱼 import 奖励宝箱
 from 任务流程.倍速按钮 import 倍速按钮Mixin
-from 任务流程.基础任务框架 import 基础任务, 任务上下文
+from 任务流程.基础任务框架 import 基础任务
 from 任务流程.检测游戏登录状态 import 检测游戏登录状态任务
 from 任务流程.主世界打鱼.战斗学习规则 import (
     战斗记录可用于策略学习,
     统计连续低表现次数,
 )
 from 模块.学习 import 战斗时间线
-from 模块.检测.模板匹配器 import 模板匹配引擎
 
 
 # 夜世界学习：兵卡用完率低于该值视为“兵卡未放完”（rc169 F4）。
@@ -24,6 +22,7 @@ from 模块.检测.模板匹配器 import 模板匹配引擎
 _夜世界兵卡用完率门槛 = 80.0
 
 
+from 模块.检测.模板匹配器 import 模板匹配引擎 as 模板匹配引擎  # noqa: F401  # 兼容旧模块导入路径
 class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
 
     # 实机 1280x720 画面归一化到 800x600 后，“回营”按钮模板的稳定

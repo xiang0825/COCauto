@@ -4,8 +4,6 @@
 """
 from __future__ import annotations
 
-import os
-import sys
 import time
 import webbrowser
 
@@ -13,7 +11,7 @@ from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QProgressBar, QPushButton,
-    QSizePolicy, QVBoxLayout, QWidget,
+    QVBoxLayout, QWidget,
 )
 
 from 应用.控制器 import 应用控制器, 状态已停止, 状态暂停中, 状态运行中
@@ -109,11 +107,12 @@ class _数据项(QWidget):
 class 主窗口(QMainWindow):
     窗口标题 = "城控 · 部落冲突控制台"
 
-    def __init__(self, 控制器: 应用控制器, 日志队列, 版本号: str):
+    def __init__(self, 控制器: 应用控制器, 日志队列, 版本号: str, *, 自检设置=None):
         super().__init__()
         self.控制器 = 控制器
         self.版本号 = 版本号
-        self._设置 = 界面设置()
+        self._离线自检 = 自检设置 is not None
+        self._设置 = 自检设置 if self._离线自检 else 界面设置()
         self._配色 = 按名称取配色(str(self._设置.value("主题v2", 默认主题名)))
         self._悬浮窗 = None
         self._高级设置 = None
@@ -157,7 +156,8 @@ class 主窗口(QMainWindow):
         self._热键信号.按下.connect(self._处理热键)
         self._热键信号.注册失败.connect(self._启用窗口内热键)
         self._热键 = 全局快捷键(self._热键信号.按下.emit, self._热键信号.注册失败.emit)
-        self._热键.启动()
+        if not self._离线自检:
+            self._热键.启动()
 
         # 系统托盘默认关闭：关窗即退出。勾选「最小化到托盘」后才创建托盘图标。
         self.托盘 = None
@@ -287,6 +287,10 @@ class 主窗口(QMainWindow):
         布局 = QHBoxLayout(外)
         布局.setContentsMargins(16, 7, 16, 0)
         布局.setSpacing(8)
+        self.排位暂停按钮 = QPushButton("排位已暂停")
+        self.排位暂停按钮.hide()
+        self.排位暂停按钮.clicked.connect(self._解除排位暂停)
+        布局.addWidget(self.排位暂停按钮)
         self.今日文字 = 省略标签("")
         self.今日文字.setObjectName("数据名")
         布局.addWidget(self.今日文字, 1)
@@ -317,6 +321,32 @@ class 主窗口(QMainWindow):
         from 模块 import 今日活动
 
         self.今日文字.设置文本("📅 " + 今日活动.一句话(*self.今日活动()))
+        from 任务流程.主世界打鱼 import 排位状态
+        from 任务流程.日常 import 日常公共
+        记录 = 日常公共.读取任务记录(self.控制器.数据库, 排位状态.任务键)
+        原因 = 排位状态.熔断信息(记录)
+        self.排位暂停按钮.setVisible(bool(原因))
+        self.排位暂停按钮.setToolTip(原因 + "。停止任务后点击解除，保留当日场次和历史。")
+        if 原因 and getattr(self, "_排位暂停原因", "") != 原因:
+            self._记录操作(原因)
+        self._排位暂停原因 = 原因
+
+    def _解除排位暂停(self):
+        from 任务流程.主世界打鱼 import 排位状态
+        if self.控制器.状态 != 状态已停止:
+            提示信息(self, "排位暂停", "请先停止正在运行的任务。")
+            return
+        if not 确认(self, "确认解除排位暂停", self._排位暂停原因 + "。解除后仍受每日上限与军队检查限制，是否继续？"):
+            return
+        if self.控制器.状态 != 状态已停止:
+            return
+        try:
+            if 排位状态.人工解除熔断(self.控制器.数据库):
+                self._记录操作("已人工解除排位暂停，历史和今日场次已保留")
+            self._今日下次计算 = 0
+            self._刷新今日条()
+        except Exception as 错误:
+            提示错误(self, "解除失败", str(错误))
 
     def _构建更新提示条(self) -> QWidget:
         """MAA 风格主窗口顶部更新提示条：发现新版本即展示一键自动更新，无需翻设置或开网页。"""
@@ -382,40 +412,16 @@ class 主窗口(QMainWindow):
         try:
             self.控制器.准备()
         except Exception as 异常:
+            if self._离线自检:
+                raise
             提示错误(self, "配置加载错误", str(异常))
         self.运行页.载入()
         self._同步历史()
-        self._同步远程接收服务()
         self._每秒刷新()
-        QTimer.singleShot(1500, lambda: self._检查更新(手动=False))
-        QTimer.singleShot(4000, self._清理过期更新缓存)
-
-    def _同步远程接收服务(self):
-        """按设置启动或停止本机远程上报接收服务。
-
-        参考手机 App 零配置体验：在 macOS 主机上开启「局域网自动发现主机」（默认开启）
-        即自动监听接收端口 + UDP 局域网发现应答，Windows 挂机端开箱即自动回传，无需手填 IP/密钥。
-        """
-        if os.environ.get("PYTEST_CURRENT_TEST"):
+        if self._离线自检:
             return
-        try:
-            from 模块 import 远程上报
-
-            设置 = self.控制器.数据库.获取设置()
-            自动主机 = sys.platform == "darwin" and bool(
-                getattr(设置, "是否自动发现局域网主机", True)
-            )
-            if getattr(设置, "是否开启主机接收服务", False) or 自动主机:
-                ok, 说明 = 远程上报.启动主机接收服务(
-                    端口=int(getattr(设置, "主机接收端口", 18765) or 18765),
-                    密钥=str(getattr(设置, "远程上报密钥", "") or ""),
-                    启用局域网发现=bool(getattr(设置, "是否自动发现局域网主机", True)),
-                )
-                self._记录操作(说明 if ok else f"远程接收服务失败：{说明}")
-            else:
-                远程上报.停止主机接收服务()
-        except Exception:
-            pass
+        QTimer.singleShot(1500, self, lambda: self._检查更新(手动=False))
+        QTimer.singleShot(4000, self._清理过期更新缓存)
 
     def _清理过期更新缓存(self):
         try:
@@ -449,6 +455,9 @@ class 主窗口(QMainWindow):
                 托盘开关=(lambda: self.最小化到托盘, self.设置最小化到托盘),
             )
             self._高级设置.finished.connect(self._高级设置关闭)
+        if self._高级设置.isVisible():
+            if not self._高级设置.保存全部():
+                return
         self._高级设置.载入()
         if 页键:
             self._高级设置.打开页(页键)
@@ -497,13 +506,14 @@ class 主窗口(QMainWindow):
     def 打开方案(self):
         from 界面.方案A部件 import 预设窗口
 
+        if not self._保存未提交设置():
+            return
         if self._方案窗 is None:
             self._方案窗 = 预设窗口(
                 self.控制器.数据库,
                 self._保存未提交设置, self._方案已应用, self,
             )
         else:
-            self._保存未提交设置()
             self._方案窗.开始会话()
         self._方案窗.show()
         self._方案窗.raise_()
@@ -519,7 +529,6 @@ class 主窗口(QMainWindow):
 
     def _高级设置关闭(self, _结果=None):
         self.控制器.设置已变更()
-        self._同步远程接收服务()
         if not self.运行页.计划.有未保存修改:
             self.运行页.计划.载入()
 
@@ -529,7 +538,10 @@ class 主窗口(QMainWindow):
         self.状态.设置(状态)
         self.主按钮.setText({状态运行中: "暂停", 状态暂停中: "继续"}.get(状态, "开始"))
         self.主按钮.setToolTip("F2：暂停（游戏倒计时不会暂停）" if 状态 == 状态运行中 else "F1：开始或继续")
-        self.停止按钮.setEnabled(状态 in (状态运行中, 状态暂停中))
+        复核 = self.控制器.待重启提示() if 状态 == 状态已停止 else ""
+        self.停止按钮.setText("取消重启" if 复核 else "停止")
+        self.停止按钮.setToolTip(复核 or "停止任务")
+        self.停止按钮.setEnabled(bool(复核) or 状态 in (状态运行中, 状态暂停中))
         self.指示灯.设置状态({状态运行中: "运行中", 状态暂停中: "暂停中"}.get(状态, "待机"))
         self.光条.设置状态(状态)
         self._刷新图标(状态)
@@ -553,10 +565,9 @@ class 主窗口(QMainWindow):
 
     def _保存未提交设置(self):
         计划 = self.运行页.计划
-        if 计划.有未保存修改:
-            计划.保存()
-        if self._高级设置 is not None:
-            self._高级设置.保存全部()
+        if 计划.有未保存修改 and not 计划.保存():
+            return False
+        return self._高级设置 is None or self._高级设置.保存全部()
 
     def _主按钮点击(self):
         try:
@@ -565,10 +576,13 @@ class 主窗口(QMainWindow):
                 if self.控制器.仅暂停():
                     self._记录操作("暂停")
             elif 状态 == 状态暂停中:
+                if not self._保存未提交设置():
+                    return
                 self.控制器.继续()
                 self._记录操作("继续")
             else:
-                self._保存未提交设置()
+                if not self._保存未提交设置():
+                    return
                 self.控制器.启动()
                 self._记录操作("开始")
         except Exception as 异常:
@@ -588,7 +602,8 @@ class 主窗口(QMainWindow):
     def _处理热键(self, 按键: str):
         try:
             if 按键 == "F1":
-                self._保存未提交设置()
+                if not self._保存未提交设置():
+                    return
                 if self.控制器.开始或继续():
                     self._记录操作("F1：开始／继续")
             elif 按键 == "F2" and self.控制器.仅暂停():
@@ -610,7 +625,7 @@ class 主窗口(QMainWindow):
                            else (f"{快照.设备序列号}（未确认）" if 快照.设备序列号 else "模拟器未连接"))
         self._刷新托管徽章(快照.状态)
         if 快照.状态 == 状态已停止:
-            原因 = 快照.停止原因
+            原因 = self.控制器.待重启提示() or 快照.停止原因
             # 窄窗口（800 宽）只剩约 150px，提示要短到放得下。
             文本 = ("F1 开始" if 原因 in ("", "未启动")
                   else f"已停止：{原因}")
@@ -1129,8 +1144,8 @@ class 主窗口(QMainWindow):
 
     def _隐藏到托盘(self):
         self._设置.setValue("窗口几何", self.saveGeometry())
-        self._保存未提交设置()
-        self.hide()
+        if self._保存未提交设置():
+            self.hide()
 
     def 退出程序(self):
         """托盘“退出程序”：走正常关闭流程（运行中会确认）。"""
@@ -1187,9 +1202,15 @@ class 主窗口(QMainWindow):
         ):
             事件.ignore()
             return
+        if not self._保存未提交设置():
+            if not 确认(self, "仍有未保存的修改", "放弃未保存的修改并退出？"):
+                事件.ignore()
+                return
+            self.运行页.计划.保存计时.stop()
+            if self._高级设置 is not None:
+                self._高级设置.载入()
         self._关闭中 = True
         self._设置.setValue("窗口几何", self.saveGeometry())
-        self._保存未提交设置()
         for 计时 in (self._刷新计时, self._日志计时, self._历史计时):
             计时.stop()
         self._热键.关闭()
@@ -1204,11 +1225,5 @@ class 主窗口(QMainWindow):
             if 窗 is not None:
                 窗.close()
         self.控制器.关闭()
-        try:
-            from 模块 import 远程上报
-
-            远程上报.停止主机接收服务()
-        except Exception:
-            pass
         事件.accept()
         退出应用()

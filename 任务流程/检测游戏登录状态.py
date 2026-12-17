@@ -795,6 +795,13 @@ class 检测游戏登录状态任务(基础任务):
     """等待游戏进入时返回"""
     def 执行(self, 首次登录:bool=True, *, 仅恢复连接: bool = False) -> bool:
         """等待游戏进入时返回；登录/重连成功后清除“城墙选中未取消”标记。"""
+        if getattr(self.上下文, "_单独识别", False):
+            for _ in range(2):
+                页 = self.上下文.识别点击画面(强制=True)
+                if getattr(页, "页面", "") != "主世界主页" or not self._可信主世界页(页):
+                    self.上下文.置脚本状态("仅识别玩家数据，请先回到主世界主页")
+                    return False
+            return True
         self._稳定检查重来次数 = 0
         结果 = self._执行登录检测(首次登录, 仅恢复连接=仅恢复连接)
         if 结果 is True:
@@ -1695,86 +1702,8 @@ class 检测游戏登录状态任务(基础任务):
 
     @staticmethod
     def _检测断线弹窗(屏幕图像: np.ndarray) -> tuple[bool, tuple[int, int]]:
-        """模板失效时识别测试服断线弹窗，并返回文字按钮的点击中心。
-
-        不能只看绿色按钮：战斗结算页底部也有绿色“回营”按钮，
-        会导致把正常结算页误判为断线。这里先找中央近似均匀的深色
-        弹窗主体，再确认标题、正文和左对齐操作文字三段白色文字。
-        """
-        if not isinstance(屏幕图像, np.ndarray) or 屏幕图像.ndim != 3:
-            return False, (0, 0)
-        高度, 宽度 = 屏幕图像.shape[:2]
-        if 高度 < 300 or 宽度 < 400:
-            return False, (0, 0)
-        from 模块.检测.页面识别器 import 页面识别器, 断线面板最小面积比例
-        if 页面识别器._断线弹窗分数(屏幕图像, 多按钮=True) >= 0.90:
-            return False, (0, 0)
-        # 取屏幕中心的弹窗底色作为参考，允许渲染/缩放造成的小幅色差。
-        参考点 = 屏幕图像[高度 // 2, 宽度 // 2].astype(np.int16)
-        差异 = np.max(
-            np.abs(屏幕图像.astype(np.int16) - 参考点), axis=2
-        )
-        区域左, 区域上 = int(宽度 * 0.08), int(高度 * 0.16)
-        区域右, 区域下 = int(宽度 * 0.92), int(高度 * 0.86)
-        近似面板 = (差异[区域上:区域下, 区域左:区域右] <= 3).astype(np.uint8) * 255
-        近似面板 = cv2.morphologyEx(
-            近似面板, cv2.MORPH_CLOSE, np.ones((3, 3), dtype=np.uint8)
-        )
-        轮廓列表, _ = cv2.findContours(
-            近似面板, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
-        )
-        灰度 = cv2.cvtColor(屏幕图像, cv2.COLOR_BGR2GRAY)
-        for 轮廓 in sorted(轮廓列表, key=cv2.contourArea, reverse=True):
-            x, y, w, h = cv2.boundingRect(轮廓)
-            x += 区域左
-            y += 区域上
-            面积 = cv2.contourArea(轮廓)
-            # 部分国际服/测试服使用右锚定的断线面板，不能只接受
-            # 旧版居中面板，否则“重新登入游戏”会被识别为未知页面。
-            居中面板 = 宽度 * 0.14 <= x <= 宽度 * 0.30
-            右锚面板 = (
-                宽度 * 0.32 <= x <= 宽度 * 0.48
-                and x + w >= 宽度 * 0.88
-            )
-            if not (
-                面积 >= 宽度 * 高度 * 断线面板最小面积比例
-                and 宽度 * 0.42 <= w <= 宽度 * 0.75
-                and 高度 * 0.25 <= h <= 高度 * 0.55
-                and (居中面板 or 右锚面板)
-                and 高度 * 0.22 <= y <= 高度 * 0.45
-            ):
-                continue
-            # 断线弹窗固定有标题、正文、操作文字三段；操作文字在
-            # 面板左侧，正好区别于底部居中的“回营”按钮。
-            面板灰度 = 灰度[y:y + h, x:x + w]
-            if 面板灰度.size == 0:
-                continue
-            def 亮像素(上比例, 下比例, 左比例=0.04, 右比例=0.92):
-                上边 = max(0, min(h - 1, int(h * 上比例)))
-                下边 = max(上边 + 1, min(h, int(h * 下比例)))
-                左边 = max(0, min(w - 1, int(w * 左比例)))
-                右边 = max(左边 + 1, min(w, int(w * 右比例)))
-                return 面板灰度[上边:下边, 左边:右边] > 120
-
-            标题像素 = 亮像素(0.10, 0.35)
-            正文像素 = 亮像素(0.35, 0.72)
-            操作像素 = 亮像素(0.72, 0.95, 0.04, 0.58)
-            if (
-                int(np.count_nonzero(标题像素)) < 180
-                or int(np.count_nonzero(正文像素)) < 120
-                or int(np.count_nonzero(操作像素)) < 120
-            ):
-                continue
-            操作y1, 操作y2 = int(h * 0.72), int(h * 0.95)
-            操作x1, 操作x2 = int(w * 0.04), int(w * 0.58)
-            ys, xs = np.where(面板灰度[操作y1:操作y2, 操作x1:操作x2] > 120)
-            if len(xs) == 0:
-                continue
-            return True, (
-                x + 操作x1 + int((xs.min() + xs.max()) / 2),
-                y + 操作y1 + int((ys.min() + ys.max()) / 2),
-            )
-        return False, (0, 0)
+        from 模块.检测.公共图像判断 import 检测断线弹窗
+        return 检测断线弹窗(屏幕图像, 登录=True)
 
 
 

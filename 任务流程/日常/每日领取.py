@@ -16,7 +16,7 @@ import cv2
 import numpy as np
 
 from 任务流程.日常 import 日常公共
-from 任务流程.日常.战斗糕点 import _关掉窗口, _截图, _是主世界主页, _读文字
+from 任务流程.日常.战斗糕点 import _截图, _是主世界主页, _读文字
 from 工具包.商店安全词 import 匹配真钱价格
 
 图片库 = Path(__file__).resolve().parents[2] / "img"
@@ -28,6 +28,7 @@ from 工具包.商店安全词 import 匹配真钱价格
 
 
 # ---------------------------------------------------------------- 公共
+from 任务流程.日常.战斗糕点 import _关掉窗口 as _关掉窗口  # noqa: F401  # 兼容旧模块导入路径
 def 找入口(图像, 名称: str) -> tuple[int, int] | None:
     """在主页里找入口图标；返回可点的位置。"""
     文件 = 图片库 / "主页入口" / f"{名称}.png"
@@ -681,10 +682,10 @@ def 顺手做一遍(
             原置状态 = getattr(上下文, "置脚本状态", None)
             捕获日志: list[str] = []
             if callable(原置状态):
-                def _拦截状态(文, *a, **kw):
+                def _拦截状态(文, *a, _日志=捕获日志, _转发=原置状态, **kw):
                     if isinstance(文, str) and 文.strip():
-                        捕获日志.append(文.strip())
-                    return 原置状态(文, *a, **kw)
+                        _日志.append(文.strip())
+                    return _转发(文, *a, **kw)
                 try:
                     上下文.置脚本状态 = _拦截状态
                 except Exception:

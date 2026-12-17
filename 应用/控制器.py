@@ -126,10 +126,12 @@ class 应用控制器:
 
     def 保存任务设置(self, 设置: 玩家设置) -> None:
         """界面保存任务参数用：连接字段沿用库里的最新值，其余按传入对象保存。"""
-        try:
-            库中 = self.数据库.获取设置()
-        except Exception:
-            库中 = None
+        if isinstance(self.数据库, 任务数据库):
+            设置.__post_init__()
+            self.数据库.保存设置(设置, 仅字段=vars(设置).keys() - set(self.连接字段))
+            self.设置已变更()
+            return
+        库中 = self.数据库.获取设置()
         if 库中 is not None:
             for 字段 in self.连接字段:
                 if hasattr(库中, 字段):
@@ -149,9 +151,11 @@ class 应用控制器:
 
     def _缓存设置(self, 最长秒: float = 3.0) -> 玩家设置:
         现在 = time.monotonic()
-        if self._设置缓存 and 现在 - self._设置缓存[0] < 最长秒:
+        版本 = getattr(self.数据库, "设置版本", None)
+        if self._设置缓存 and getattr(self, "_缓存版本", None) == 版本 and 现在 - self._设置缓存[0] < 最长秒:
             return self._设置缓存[1]
         设置 = self.数据库.获取设置()
+        self._缓存版本 = 版本
         self._设置缓存 = (现在, 设置)
         return 设置
 
@@ -262,11 +266,23 @@ class 应用控制器:
             return
         实例.继续()
 
+    def 待重启提示(self):
+        策略 = getattr(self.监控中心, "自动重启", None)
+        实例 = self._实例
+        if 实例 is None or not 策略 or getattr(实例, "_取消重启", False):
+            return ""
+        return 策略.待重启提示(getattr(实例, "主线程", None))
+
     def 停止(self, 原因: str = "界面停止按钮") -> threading.Thread | None:
         """在后台线程中停止并等待任务线程退出，界面不会卡住。"""
         实例 = self._实例
         if 实例 is None:
             return None
+        # 在新线程排队前撤回意图，阻止同时完成的主页复核启动旧会话。
+        实例._取消重启 = True
+        策略 = getattr(self.监控中心, "自动重启", None)
+        if 策略 is not None:
+            策略.记录人工操作()
         线程 = threading.Thread(
             target=实例.停止, args=(原因,), name="停止任务", daemon=True,
         )

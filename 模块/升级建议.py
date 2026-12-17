@@ -76,7 +76,7 @@ def _战宠(档, 现在: float) -> list[建议]:
                "推荐给出战的王带" if 知识库.程序名(项.名称) in 在用 else "暂时用不到") for 项 in 可升]
 
 
-def _装备(档, 现在: float) -> list[建议]:
+def _装备(档, 现在: float) -> list[建议]:  # noqa: ARG001  # 各类建议共用时间参数
     有 = {知识库.程序名(项.名称): 项 for 项 in 档.某类("装备")}
     结果 = []
     for 王 in (项.名称 for 项 in sorted(档.某类("英雄"), key=lambda 项: -项.等级)):

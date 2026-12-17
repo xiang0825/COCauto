@@ -1,5 +1,5 @@
 from 核心.ADB屏幕 import 检查分辨率比例告警
-from 任务流程.基础任务框架 import 基础任务, 任务上下文
+from 任务流程.基础任务框架 import 基础任务
 
 
 class 检查图像任务(基础任务):

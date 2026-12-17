@@ -1,4 +1,4 @@
-from 任务流程.基础任务框架 import 基础任务, 任务上下文
+from 任务流程.基础任务框架 import 基础任务
 
 
 class 模拟器等待超时错误(Exception):

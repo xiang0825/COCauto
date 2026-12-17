@@ -65,9 +65,9 @@ def _叠加红色放弃按钮(图: np.ndarray) -> np.ndarray:
     return 输出
 
 
-def _纯草地图像() -> np.ndarray:
-    # 均匀纯绿草地（HSV: H≈60, S≈180, V≈180）
-    return np.full((600, 800, 3), (55, 180, 55), dtype=np.uint8)
+def _带空地的城墙选中页() -> np.ndarray:
+    # 使用有地图细节的选墙画面，整帧纯色不构成可点击的地图证据。
+    return cv2.imread(str(Path(__file__).parent / "fixtures" / "wall_selected_panel.png"))
 
 
 class 项目1_登录结算页排除中央教程测试(unittest.TestCase):
@@ -388,7 +388,7 @@ class 项目6a_主世界批量刷墙第2块前轻量收起选中栏测试(unitte
             置脚本状态=Mock(),
             脚本延时=Mock(),
             点击=Mock(return_value=True),
-            op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=_纯草地图像())),
+            op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=_带空地的城墙选中页())),
             _最近资源识别成功=True,
             _城墙选中未取消=True,
         )
@@ -409,6 +409,9 @@ class 项目6a_主世界批量刷墙第2块前轻量收起选中栏测试(unitte
 
         # 第 1 块后点击纯草地收起选中栏，未调用耗时的完整拉远，且标记待批末复位
         ctx.点击.assert_called_once()
+        x, y = ctx.点击.call_args.args[:2]
+        b, g, r = ctx.op.获取屏幕图像cv.return_value[y, x]
+        self.assertGreater(g, max(b, r))
         任务._建造菜单选墙后复位视距.assert_not_called()
         self.assertFalse(ctx._城墙选中未取消)
         self.assertTrue(任务._待复位视距)

@@ -1,7 +1,6 @@
 
 
 import gc
-import importlib
 import os
 import queue
 import random
@@ -41,6 +40,11 @@ _OCR创建锁 = threading.Lock()
 
 
 
+from 工具包.商店安全词 import _规范文本 as _规范商店危险文本  # noqa: F401  # 兼容旧模块导入路径
+from 工具包.商店安全词 import 匹配商店付费危险词 as 匹配商店付费危险词  # noqa: F401  # 兼容旧模块导入路径
+from 工具包.商店安全词 import 匹配领奖页危险词 as 匹配领奖页危险词  # noqa: F401  # 兼容旧模块导入路径
+from 工具包.商店安全词 import 商店付费危险词_规范 as 商店付费危险词_规范  # noqa: F401  # 兼容旧模块导入路径
+from 工具包.商店安全词 import 是否右侧常驻商店HUD项 as 是否右侧常驻商店HUD项  # noqa: F401  # 兼容旧模块导入路径
 @dataclass
 class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
     奖励候选输入挂起上限秒 = 3.0
@@ -2529,8 +2533,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
 
     def 输入前安全检查(self) -> bool:
         """供原始鼠标路径使用；返回 True 表示必须阻断本次输入。"""
-        停止事件 = getattr(self, "停止事件", None)
-        if 停止事件 is not None and 停止事件.is_set():
+        if not 任务上下文._现在允许输入(self):
             return True
         if getattr(self, "_内存保护已触发", False):
             return True
@@ -2556,6 +2559,15 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         if 结果 is not None and getattr(结果, "页面", "") == "建造菜单展开":
             if getattr(self, "_建造菜单内安全点击中", False):
                 return False
+            return not self._建造菜单展开放行当前点击()
+        # 只认到一帧的建造菜单（两帧确认还没完成）：只放行同一帧重新定位到的右上角红叉。
+        # 2026-12-17 09:37 起，关菜单前总是先拍第一帧，点的时候永远“还没确认”，
+        # 红叉被拦了约 900 次，挂机卡了 3 个多小时。
+        if (
+            结果 is not None
+            and getattr(结果, "页面", "") == "未知"
+            and any("建造菜单展开候选" in str(项) for 项 in (getattr(结果, "依据", ()) or ()))
+        ):
             return not self._建造菜单展开放行当前点击()
         # 城墙任务已经通过 OCR 定位到二次确认按钮时，确认点击拥有更高
         # 优先级。升级确认页的几何特征与普通“升级详情”面板相同；如果
@@ -3326,6 +3338,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
 
             if not self.继续事件.is_set():
                 self.等待暂停恢复(轮询秒=0.25)
+                任务上下文._现在允许输入(self)
                 上次心跳时间 = time.monotonic()
                 continue
 
@@ -3459,7 +3472,19 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             if 等待秒数 > 0:
                 self.停止事件.wait(timeout=等待秒数)
 
+    def _现在允许输入(self):
+        停止 = getattr(self, "停止事件", None)
+        继续 = getattr(self, "继续事件", None)
+        if 停止 is not None and 停止.is_set():
+            return False
+        检查 = getattr(self, "检查会话输入", None)
+        if callable(检查):
+            检查()
+        return 继续 is None or 继续.is_set()
+
     def 点击(self,x,y,延时=None,是否精确点击=False,允许菜单内点击=False):
+        if not 任务上下文._现在允许输入(self):
+            return False
         停止事件 = getattr(self, "停止事件", None)
         if 停止事件 is not None and 停止事件.is_set():
             return False
@@ -3539,7 +3564,11 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         if 停止事件 is not None and 停止事件.is_set():
             return False
 
+        if not 任务上下文._现在允许输入(self):
+            return False
         self.鼠标.移动到(x, y)
+        if not 任务上下文._现在允许输入(self):
+            return False
         点击成功 = self.鼠标.左键点击()
         if 点击成功 is False:
             self.置脚本状态(f"点击护栏：输入适配器拒绝点击({x},{y})")
@@ -3618,6 +3647,8 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         if self.鼠标 is None:
             self.置脚本状态("恢复按钮点击失败：鼠标控制器未初始化")
             return False
+        if not 任务上下文._现在允许输入(self):
+            return False
         原子点击 = getattr(self.鼠标, "点击已确认坐标", None)
         if callable(原子点击):
             结果 = 原子点击(int(x), int(y))
@@ -3632,6 +3663,8 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                     if hasattr(self.鼠标, "_安全点击检查回调"):
                         self.鼠标._安全点击检查回调 = None
                     self.鼠标.移动到(int(x), int(y))
+                    if not 任务上下文._现在允许输入(self):
+                        return False
                     结果 = self.鼠标.左键点击()
                 finally:
                     if hasattr(self.鼠标, "_安全点击检查回调"):
@@ -3904,12 +3937,7 @@ class 基础任务(ABC):
 
 
 from 工具包.商店安全词 import (
-    _规范文本 as _规范商店危险文本,
-    匹配商店付费危险词,
-    匹配领奖页危险词,
-    商店付费危险词_规范,
     领奖页商店危险词_规范,
-    是否右侧常驻商店HUD项,
 )
 
 任务上下文.宝箱领奖危险词 = tuple(dict.fromkeys(任务上下文.宝箱领奖危险词 + 领奖页商店危险词_规范))

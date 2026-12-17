@@ -23,7 +23,8 @@ from 数据库.任务数据库 import (
     任务计划定义映射,
 )
 from 模块.ADB设备操作类 import ADB设备操作类
-from 核心.异常 import 主机内存保护暂停请求
+from 核心 import 任务生命周期 as 生命周期
+from 核心.异常 import 主机内存保护暂停请求, 暂停后重新识别
 from 核心.核心异常们 import 图像获取失败
 
 
@@ -269,6 +270,8 @@ class 自动化机器人:
                 # 停止事件已置位但旧线程仍在收尾：绝不能 clear 共享停止事件，
                 # 否则旧线程会丢失停止信号并与新线程并发操作同一设备。
                 raise RuntimeError("上一轮任务线程仍在停止中，请等待其完全退出后再开始；若长时间（超过约1分钟）仍显示“停止中”，说明上一轮卡在设备调用里，请重启本程序")
+            if not getattr(self, "_复核启动中", False):
+                self._取消重启 = False
             self._启动_已加锁(只识别, 只看)
         finally:
             启停锁.release()
@@ -322,7 +325,10 @@ class 自动化机器人:
             设置.ADB设备序列号 = 设备.序列号
             if not getattr(设备, "疑似实体设备", False):
                 设置.ADB已确认模拟器 = True
-            self.数据库.保存设置(设置)
+            if isinstance(self.数据库, 任务数据库):
+                self.数据库.保存设置(设置, 仅字段={"ADB路径", "ADB设备序列号", "ADB已确认模拟器"})
+            else:
+                self.数据库.保存设置(设置)
             设备标签 = "实体手机" if getattr(设备, "疑似实体设备", False) else "模拟器"
             self.数据库.记录日志(
                 f"ADB 自动绑定{设备标签}：{设备.序列号}；前台 CoC 包名已确认",
@@ -340,6 +346,8 @@ class 自动化机器人:
             "开始识别玩家数据" if 只识别 else "开始记录你手动打的战斗，程序不会点任何东西" if 只看 else "开始运行任务计划",
             time.time() + 60,
         )
+        if getattr(self, "_取消重启", False):
+            raise RuntimeError("启动已被人工取消")
         self._最近心跳续期 = None
         if self.停止事件.is_set():
             self.停止原因 = ""
@@ -402,6 +410,14 @@ class 自动化机器人:
         from 任务流程.日常 import 更新账号档案, 读取活动
 
         成功 = 更新账号档案.尝试更新账号档案(上下文)
+        if getattr(上下文, "_单独识别", False):
+            if not 成功 or getattr(上下文, "页面恢复失败", False):
+                上下文.置脚本状态("账号识别未完成，跳过活动页")
+                return False
+            页 = 上下文.识别点击画面(强制=True)
+            if getattr(页, "页面", "") != "主世界主页" or not 检测游戏登录状态任务._可信主世界页(页):
+                上下文.置脚本状态("未确认返回主页，跳过活动页")
+                return False
         try:
             读取活动.读取(上下文)
         except Exception as 异常:
@@ -413,6 +429,7 @@ class 自动化机器人:
         """标记暂停状态"""
         _安全控制台打印("已暂停")
         self.继续事件.clear()
+        self._暂停代数 = getattr(self, "_暂停代数", 0) + 1
 
     def 继续(self):
         """清除暂停状态"""
@@ -430,6 +447,8 @@ class 自动化机器人:
         注意：此方法由监控中心调用，用于外部强制停止。
         如果是任务异常导致的停止，线程会自己设置停止事件并退出。
         """
+        if 停止原因 in ("界面停止按钮", "手动终止", "控制台关闭", ""):
+            self._取消重启 = True
         # 窗口关闭和主入口的 finally 都会尝试清理同一实例；保留最初
         # 的停止原因，避免后续“控制台关闭”覆盖界面停止或真实异常。
         启停锁 = getattr(self, "_启停锁", None)
@@ -446,12 +465,12 @@ class 自动化机器人:
             return
         self.停止原因 = (停止原因 or "外部停止").strip()
         self._待识别 = False
+        self.停止事件.set()
+        self.继续()
         try:
             self.记录日志(f"收到外部停止请求：{self.停止原因}", 300, "警告")
         except Exception:
             pass
-        self.停止事件.set()
-        self.继续()  # 唤醒可能已经暂停的线程
         # 等待线程停止,如果未启动则没有主线程属性,加一层判断
         if 等待 and self._旧任务线程仍存活():
             try:
@@ -1102,8 +1121,8 @@ class 自动化机器人:
                             配兵设置.阵容预设 = 目标阵容
                             try:
                                 上下文.数据库.保存设置(配兵设置)
-                            except Exception:
-                                pass
+                            except Exception as 错误:
+                                生命周期.报告失败(self, "保存配兵设置", 错误)
                         # 每场战斗前都输出一行自主学习状态，让用户直观看到当前正在试打/收敛哪套阵容
                         上下文.置脚本状态(
                             f"自主学习[{选中.get('阶段', '探索')}]：{选中['原因']}（自动试打法={'开' if getattr(配兵设置, '自动试打法', False) else '关'}）"
@@ -1880,12 +1899,32 @@ class 自动化机器人:
 
             上下文.置脚本状态(f"切世界前检测到残留{页面名}，自动安全关闭回主页")
             return bool(打开进攻页面任务._关闭军队配置页回主页(上下文))
-        if 页面名 == "建造菜单展开":
+        依据 = tuple(getattr(结果, "依据", ()) or ())
+        if 页面名 == "建造菜单展开" or (
+            页面名 == "未知" and any("建造菜单展开候选" in str(项) for 项 in 依据)
+        ):
             from 任务流程.建造菜单公共 import 建造菜单助手
 
             上下文.置脚本状态("切世界前检测到残留建造菜单展开，自动安全关闭回主页")
             建造菜单助手(上下文)._公共_关闭建造菜单(上下文, ESC说明="切世界前关闭残留建造菜单")
-            return True
+            # 只有真的回到主页才算关掉；以前不管关没关都返回 True，待命里每 13 秒重来一次。
+            try:
+                try:
+                    复核 = 识别(强制=True)
+                except TypeError:
+                    复核 = 识别()
+            except Exception:
+                return False
+            return str(getattr(复核, "页面", "") or "") in {"主世界主页", "夜世界主页"}
+        if 页面名 == "升级详情弹窗":
+            关闭误开 = getattr(上下文, "关闭误开的窗口", None)
+            if callable(关闭误开):
+                try:
+                    # 切世界前和待命收尾时没有英雄任务在跑，误开的英雄详情也一起关。
+                    if 关闭误开("切世界前关闭残留详情窗", 允许关英雄详情=True):
+                        return True
+                except Exception:
+                    pass
         if 页面名 in {"活动弹窗", "升级详情弹窗", "多按钮弹窗", "未知"}:
             # 兜底关闭残留的普通建筑/陷阱“信息”详情窗（如 隐形弹簧（5级），页面识别器常归为 活动弹窗，
             # 右上角有大红叉且无宝石/购买/商店按钮），避免反复卡死在待命页。
@@ -3074,27 +3113,17 @@ class 自动化机器人:
 
             if isinstance(家乡资源, dict):
                 达标, 满仓明细 = 金水是否达到刷墙阈值(家乡资源, 阈值比例=90, 历史峰值=历史峰值)
-                if 达标 or 决策.get("优先刷墙"):
+                if (达标 or 决策.get("优先刷墙")) and getattr(原设置, "满仓自动顺手刷墙", False):
                     上下文.置脚本状态(
                         f"托管决策脑：识别到主世界资源已满（{'、'.join(满仓明细 or 决策.get('满仓明细') or [])}），立即优先刷墙！"
                     )
-                    原满仓刷墙 = bool(getattr(原设置, "满仓自动顺手刷墙", False)) if 原设置 is not None else False
-                    原墙上限 = getattr(原设置, "单次顺手刷墙上限", 0) if 原设置 is not None else 0
-                    if 原设置 is not None:
-                        原设置.满仓自动顺手刷墙 = True
-                        原设置.单次顺手刷墙上限 = 0
-                    try:
-                        刷墙结果 = bool(尝试满仓顺手刷墙(self, 上下文, 家乡资源, 历史峰值))
-                        托管决策脑.记录事项执行(
-                            "main_wall",
-                            "成功" if 刷墙结果 else "跳过",
-                            f"满仓优先刷墙({'已消耗溢出资源' if 刷墙结果 else '本轮未提交城墙'})",
-                            根目录=根目录,
-                        )
-                    finally:
-                        if 原设置 is not None:
-                            原设置.满仓自动顺手刷墙 = 原满仓刷墙
-                            原设置.单次顺手刷墙上限 = 原墙上限
+                    刷墙结果 = bool(尝试满仓顺手刷墙(self, 上下文, 家乡资源, 历史峰值))
+                    托管决策脑.记录事项执行(
+                        "main_wall",
+                        "成功" if 刷墙结果 else "跳过",
+                        f"满仓优先刷墙({'已消耗溢出资源' if 刷墙结果 else '本轮未提交城墙'})",
+                        根目录=根目录,
+                    )
         except Exception as 异常:
             上下文.置脚本状态(f"账号托管满仓刷墙检查跳过：{异常}")
 
@@ -3102,9 +3131,11 @@ class 自动化机器人:
             return not getattr(上下文, "页面恢复失败", False)
 
         # 若用户只勾选了「账号托管」，外层未启用主/夜世界作业，则由托管自动全包接管，绝不空转！
+        from 数据库.任务数据库 import 任务计划是否启用
+        设置 = _取当前设置()
         托管全包顺序 = [
             键 for 键 in ("event", "main_star_bonus", "ranked_battle", "main_resource", "night_star_bonus", "night_resource")
-            if 键 not in 外层启用
+            if 键 not in 外层启用 and 任务计划是否启用(设置, 键)
         ]
         if not 托管全包顺序:
             return True
@@ -3112,18 +3143,8 @@ class 自动化机器人:
         上下文.置脚本状态(
             "账号托管全包接管作业：" + " → ".join(托管全包顺序)
         )
-        设置 = _取当前设置()
-        原满仓刷墙 = bool(getattr(设置, "满仓自动顺手刷墙", False)) if 设置 is not None else False
-        原夜墙 = bool(getattr(设置, "夜世界满仓自动刷墙", False)) if 设置 is not None else False
-        原墙上限 = getattr(设置, "单次顺手刷墙上限", 0) if 设置 is not None else 0
-        原满仓动作 = getattr(设置, "资源打满后动作", "继续下一项") if 设置 is not None else "继续下一项"
+        原满仓动作 = getattr(设置, "资源打满后动作", "继续下一项")
         try:
-            if 设置 is not None:
-                设置.满仓自动顺手刷墙 = True
-                设置.夜世界满仓自动刷墙 = True
-                # 24h 托管下不设刷墙块数上限（有资源就刷到不够为止），且满仓一律自动切下一项绝不原地空刷！
-                设置.单次顺手刷墙上限 = 0
-                设置.资源打满后动作 = "继续下一项"
             本轮已跑战斗 = False
             for 子键 in 托管全包顺序:
                 if 已停止() or getattr(上下文, "页面恢复失败", False):
@@ -3231,23 +3252,19 @@ class 自动化机器人:
                             主满, _ = _主满判断(主资, 阈值比例=90) if isinstance(主资, dict) else (False, [])
                             if not 主满:
                                 允许学习 = False
-                        if 允许学习:
+                        if (允许学习 and getattr(设置, "自动试打法", False)
+                                and getattr(设置, "是否自适应调整配兵", False)
+                                and 任务计划是否启用(设置, 学习键)):
                             上下文.置脚本状态(
                                 f"账号托管自主学习：主/夜世界均满仓但仍有未完成探索（{学习任务['摘要']}），主动发起学习试打！"
                             )
                             if 设置 is not None:
                                 设置.资源打满后动作 = "继续打鱼"
-                                设置.是否自适应调整配兵 = True
-                                设置.自动试打法 = True
-                                设置.是否试战统计胜率 = True
                             self._执行任务计划项(学习键, 上下文, 检测登录)
                 except Exception as 异常:
                     上下文.置脚本状态(f"账号托管自主学习检查跳过：{异常}")
         finally:
             if 设置 is not None:
-                设置.满仓自动顺手刷墙 = 原满仓刷墙
-                设置.夜世界满仓自动刷墙 = 原夜墙
-                设置.单次顺手刷墙上限 = 原墙上限
                 设置.资源打满后动作 = 原满仓动作
         return not getattr(上下文, "页面恢复失败", False)
 
@@ -3550,19 +3567,13 @@ class 自动化机器人:
             if self._日常任务前确认主世界(上下文, 检测登录, "托管定期刷新账号档案前"):
                 from 任务流程.日常 import 更新账号档案
 
-                已刷新 = False
                 try:
-                    已刷新 = bool(更新账号档案.尝试更新账号档案(上下文))
+                    更新账号档案.尝试更新账号档案(上下文)
                 except Exception as 异常:
                     上下文.置脚本状态(f"托管定期刷新账号档案异常，继续本轮：{异常}")
                 记录 = 日常公共.读取任务记录(self.数据库, 不闲任务键)
                 记录["上次账号刷新时间"] = time.time()
                 日常公共.写入任务记录(self.数据库, 不闲任务键, 记录)
-                if 已刷新:
-                    try:
-                        self.数据库.保存设置(上下文.设置)
-                    except Exception:
-                        pass
 
         def _记托管失败(原因: str) -> None:
             if not 托管模式:
@@ -3878,6 +3889,8 @@ class 自动化机器人:
         self.设备.设置目标包名(设置.部落冲突包名)
         # 冷启动等待横竖屏稳定时可被停止请求及时打断。
         self.设备.停止事件 = self.停止事件
+        self.设备.继续事件 = self.继续事件
+        self.设备.检查会话输入 = self._检查会话输入
         self.op = ADB屏幕(self.设备, 日志回调=self.记录日志)
         try:
             from 应用.异常留证 import 安装帧缓存
@@ -3912,7 +3925,7 @@ class 自动化机器人:
         # 双击源码入口或从未配置 UTF-8 的控制台启动时，stdout 可能仍是
         # cp1252。设置内容包含中文，不能让辅助日志的编码异常杀死任务线程。
         try:
-            _安全控制台打印("本次运行时的设置为" + self.设置.__str__())
+            _安全控制台打印(f"本次运行模式：{getattr(设置, '账号模式', '大号')}")
         except (UnicodeEncodeError, OSError, ValueError):
             pass
         return 设置, 上下文
@@ -5093,19 +5106,6 @@ class 自动化机器人:
                     self.记录日志(f"[异常留证] 已保存{类别}现场：{路径}", 300, "警告")
                 except Exception:
                     pass
-                try:
-                    from 模块 import 远程上报
-
-                    远程上报.异步上报至主机(
-                        数据库.获取设置(),
-                        类别,
-                        原因,
-                        当前图像=当前图像,
-                        摘要文本="\n".join(日志摘要()),
-                        日志回调=lambda m: self.记录日志(m, 300, "信息"),
-                    )
-                except Exception:
-                    pass
 
             def 留证提示(消息: str) -> None:
                 try:
@@ -5666,45 +5666,11 @@ class 自动化机器人:
         上下文.页面恢复失败 = True
         return False
 
-    def _任务流程(self):
-        """主任务逻辑；初始化失败也必须留下可诊断的停止状态。"""
-        上下文 = None
-        try:
-            设置, 上下文 = self._初始化任务上下文()
-            self._当前上下文 = 上下文
-        except Exception as 异常:
-            # 单独识别失败时不能留下“初始化失败”，否则自动重启会去跑整个任务计划。
-            self.停止原因 = (
-                self.识别结束原因 if getattr(self, "_只识别", False)
-                else self.示范结束原因 if getattr(self, "_只看", False)
-                else f"初始化失败：{异常}"
-            )
-            self.停止事件.set()
-            try:
-                self.记录日志(f"[错误] 机器人初始化失败：{异常}", 300, "错误")
-            except Exception:
-                pass
-            _安全控制台打印(f"机器人初始化失败：{异常}")
-            try:
-                if getattr(self, "op", None) is not None:
-                    self.op.安全清理()
-            except Exception as 清理异常:
-                _安全控制台打印(f"初始化失败后的 ADB 清理失败：{清理异常}")
-            return
+    def _检查会话输入(self):
+        生命周期.检查输入(self)
 
-        try:
-            防休眠 = self._获取防休眠控制器()
-            绑定 = getattr(防休眠, "绑定线程", None)
-            if callable(绑定):
-                绑定()
-            上下文._防休眠控制器 = 防休眠
-            继续事件 = getattr(self, "继续事件", None)
-            停止事件 = getattr(self, "停止事件", None)
-            if (继续事件 is None or 继续事件.is_set()) and not (
-                停止事件 is not None and 停止事件.is_set()
-            ):
-                防休眠.保持唤醒()
-
+    def _执行会话(self, 上下文):
+        if not self.停止事件.is_set():
             if getattr(self, "_只看", False):
                 from 模块.学习 import 示范
 
@@ -5715,10 +5681,12 @@ class 自动化机器人:
 
 
             阶段日志 = getattr(上下文, "置脚本状态", None) or (lambda *_参数, **_关键字: None)
-            阶段日志("开始任务：启动游戏")
-            if not 启动模拟器任务(上下文).执行():
-                return
-            阶段日志("完成任务：启动游戏")
+            if not getattr(上下文, "_启动检查完成", False):
+                阶段日志("开始任务：启动游戏")
+                if not 启动模拟器任务(上下文).执行():
+                    return
+                上下文._启动检查完成 = True
+                阶段日志("完成任务：启动游戏")
 
             # 截图与输入始终使用同一个明确选定的 ADB 序列号。
 
@@ -5734,29 +5702,19 @@ class 自动化机器人:
                 except Exception as 异常:
                     上下文.置脚本状态(f"[警告] 启动 OCR 后台预热失败：{异常}")
 
+            上下文._单独识别 = getattr(self, "_只识别", False)
             if not 检测登录.执行():
+                return
+            if getattr(self, "_只识别", False):
+                if getattr(上下文, "_启动时已有战斗", False):
+                    阶段日志("单独识别不接管战斗，请回到主世界主页后再试")
+                    return
+                self._识别玩家数据(上下文)
                 return
             if not self._接管启动时战斗(上下文, 检测登录):
                 return
-            if getattr(self, "_只识别", False):
-                if self._进入并确认主世界(上下文, "识别玩家数据"):
-                    self._识别玩家数据(上下文)
-                return
 
             设置 = self.设置
-            # 开启了账号托管时自动补齐全部托管与自主学习默认开关（兼容旧库遗留的旧上限/关开关）
-            if getattr(设置, "是否开启账号托管", False) or getattr(设置, "账号模式", "大号") == "新手号":
-                try:
-                    from 应用.任务计划 import 启用账号托管全量默认开关
-
-                    已补齐 = 启用账号托管全量默认开关(设置)
-                    if 已补齐:
-                        self.数据库.保存设置(设置)
-                        上下文.置脚本状态(
-                            f"账号托管已自动开启全部全自动与自主学习开关（共补齐 {len(已补齐)} 项：无上限刷墙/清障/自主配兵探索/自动试打法/星级与竞赛）"
-                        )
-                except Exception as 异常:
-                    上下文.置脚本状态(f"账号托管补齐默认开关跳过：{异常}")
             # 每次重开任务自动刷新清障/日常/托管冷却：确保先实际运行一次后再开启冷却，不被上次遗留冷却挡住
             try:
                 from 任务流程.日常 import 日常公共
@@ -5787,12 +5745,8 @@ class 自动化机器人:
                 while not self.停止事件.is_set():
                     是否有资源打满 = False
                     重新开始本轮 = False
-                    上下文._本轮已完成任务键 = set()
-                    上下文._内层让出外层调度 = False
                     任务轮次 += 1
-                    上下文._当前任务轮次 = 任务轮次
-                    上下文._本轮巡检事件 = []
-                    上下文._本轮托管前置已完成保持不闲 = False
+                    生命周期.准备轮次(上下文, 任务轮次)
                     托管模式本轮 = self._是否托管模式(上下文)
                     本轮任务状态映射: dict[str, dict] = {}
                     任务名称表 = {
@@ -5805,14 +5759,6 @@ class 自动化机器人:
                         上下文.置脚本状态(
                             f"第{任务轮次}轮任务计划开始：上一轮未达到结束条件，继续执行"
                         )
-                    # 每一轮都从可恢复状态开始；页面确认失败仍由下面的
-                    # 安全分支终止，不能靠循环掩盖真实异常。
-                    上下文.页面恢复失败 = False
-                    # 默认保留原有的 5 秒轮询；冷却型任务可以在本轮内请求
-                    # 更长等待，避免每 5 秒重复截图/OCR。
-                    上下文.任务计划等待秒 = 5.0
-                    上下文._任务计划等待原因 = "常规轮询"
-
                     # 24h 托管模式每轮先按顺序执行：清理障碍物 → 收金矿/免费日常 → 工人升级 → 研究所升级与计时
                     # 若任务计划中已包含 account_hosting 任务项，则由任务计划按用户排序直接执行，避免同轮重复跑两次。
                     if 托管模式本轮 and "account_hosting" not in 任务顺序 and not self.停止事件.is_set():
@@ -6113,17 +6059,6 @@ class 自动化机器人:
                     self._更新过夜运行看板(上下文)
                     self._检查晨间自动早报(上下文)
                     try:
-                        from 模块 import 远程上报
-
-                        当前轮 = int(getattr(上下文, "_当前任务轮次", 0) or 0)
-                        远程上报.定期同步巡检至主机(
-                            设置,
-                            原因=f"第 {当前轮} 轮巡检同步",
-                            日志回调=self.记录日志,
-                        )
-                    except Exception:
-                        pass
-                    try:
                         if 是防空跑等待:
                             self._防空跑满仓待机等待(上下文, 等待秒)
                         else:
@@ -6163,6 +6098,57 @@ class 自动化机器人:
                 self.停止原因 = "任务触发停止事件，请查看最后日志"
             self.停止事件.set()  # 标志目前线程已经停止了,以免监控中心一直启动
 
+    def _任务流程(self):
+        """主任务逻辑；初始化失败也必须留下可诊断的停止状态。"""
+        上下文 = None
+        try:
+            设置, 上下文 = self._初始化任务上下文()
+            self._当前上下文 = 上下文
+            上下文.检查会话输入 = self._检查会话输入
+        except Exception as 异常:
+            # 单独识别失败时不能留下“初始化失败”，否则自动重启会去跑整个任务计划。
+            self.停止原因 = (
+                self.识别结束原因 if getattr(self, "_只识别", False)
+                else self.示范结束原因 if getattr(self, "_只看", False)
+                else f"初始化失败：{异常}"
+            )
+            self.停止事件.set()
+            try:
+                self.记录日志(f"[错误] 机器人初始化失败：{异常}", 300, "错误")
+            except Exception:
+                pass
+            _安全控制台打印(f"机器人初始化失败：{异常}")
+            try:
+                if getattr(self, "op", None) is not None:
+                    self.op.安全清理()
+            except Exception as 清理异常:
+                _安全控制台打印(f"初始化失败后的 ADB 清理失败：{清理异常}")
+            return
+
+        try:
+            防休眠 = self._获取防休眠控制器()
+            绑定 = getattr(防休眠, "绑定线程", None)
+            if callable(绑定):
+                绑定()
+            上下文._防休眠控制器 = 防休眠
+            继续事件 = getattr(self, "继续事件", None)
+            停止事件 = getattr(self, "停止事件", None)
+            if (继续事件 is None or 继续事件.is_set()) and not (
+                停止事件 is not None and 停止事件.is_set()
+            ):
+                防休眠.保持唤醒()
+
+            while not self.停止事件.is_set():
+                try:
+                    if 继续事件 is not None and not 继续事件.is_set():
+                        上下文.等待暂停恢复()
+                    if self.停止事件.is_set():
+                        return
+                    self._输入代数 = getattr(self, "_暂停代数", 0)
+                    return self._执行会话(上下文)
+                except 暂停后重新识别:
+                    上下文.置脚本状态("已丢弃暂停前的操作，继续后将重新识别页面")
+                    生命周期.丢弃旧帧(上下文)
         except 图像获取失败 as e:
             已请求停止 = self.停止事件.is_set() and bool(self.停止原因)
             if 已请求停止:
@@ -6202,42 +6188,7 @@ class 自动化机器人:
             self._写入未处理异常日志(诊断信息)
             self.停止事件.set()
         finally:
-            try:
-                防休眠 = self._获取防休眠控制器()
-                防休眠.允许休眠()
-                解绑 = getattr(防休眠, "解除绑定线程", None)
-                if callable(解绑):
-                    解绑()
-            except Exception:
-                pass
-            # 早期检查直接 return、截图异常和任务分支主动退出都必须把
-            # 线程状态收敛为“已停止”；保留已有的外部停止或异常原因。
-            if getattr(self, "_只识别", False):
-                # 不管成没成，都不能被当成“打鱼中途出错”而自动重启任务计划。
-                self.停止原因 = self.识别结束原因
-            elif getattr(self, "_只看", False):
-                self.停止原因 = self.示范结束原因
-            if not self.停止原因:
-                self.停止原因 = "任务流程提前结束，请查看最后日志"
-            self.停止事件.set()
-            if not (getattr(self, "_只识别", False) or getattr(self, "_只看", False)):
-                self._异常退出留证(上下文)
-            if 上下文 is not None:
-                try:
-                    上下文.释放识别模型()
-                except Exception as e:
-                    _安全控制台打印(f"释放识别模型失败: {e}")
-                try:
-                    上下文.op.安全清理()
-                except Exception as e:
-                    _安全控制台打印(f"ADB 屏幕清理失败: {e}")
-            elif getattr(self, "op", None) is not None:
-                try:
-                    self.op.安全清理()
-                except Exception as e:
-                    _安全控制台打印(f"初始化阶段 ADB 屏幕清理失败: {e}")
-            # rc180：停止后不再持有任务上下文（性能看板只在运行中引用它）。
-            self._当前上下文 = None
+            生命周期.结束会话(self, 上下文)
 
     def _取复核可沿用测速报告(self, 序列号: str):
         """同一设备序列号的最近截图测速报告：机器人线程设备优先，其次上次复核。"""

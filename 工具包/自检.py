@@ -125,9 +125,87 @@ def 运行自检(报告路径: str) -> int:
             窗口 = 小工具窗口()
             窗口.show()
             应用.processEvents()
-            return f"{len(窗口.页面)} 个小工具页"
+            页数 = len(窗口.页面)
+            窗口.close()
+            return f"{页数} 个小工具页"
 
         记("界面", 界面)
+
+        def 离线升级():
+            import importlib.util
+            import json
+            import tempfile
+            import zipfile
+            from pathlib import Path
+            import numpy as np
+            from 数据库.任务数据库 import 任务数据库
+            from 应用.预设服务 import 预设服务, 方案预设
+            from 应用.异常留证 import 写入异常现场
+            from 应用.问题包 import 导出问题包
+
+            if importlib.util.find_spec("模块.远程上报") is not None:
+                raise RuntimeError("包内残留已移除的回传模块")
+            with tempfile.TemporaryDirectory() as 目录:
+                根 = Path(目录)
+                库 = 任务数据库(str(根 / "upgrade.db"))
+                try:
+                    旧 = {"是否刷墙": False, "是否开启远程上报": True, "远程上报密钥": "offline-fixture"}
+                    with 库._获取连接() as conn:
+                        conn.execute("INSERT INTO 机器人设置 (设置JSON) VALUES (?)", (json.dumps(旧),))
+                        conn.commit()
+                    服务 = 预设服务(库)
+                    if "offline-fixture" in 服务.导出当前配置JSON():
+                        raise ValueError("旧凭据仍在方案中")
+                    服务.应用预设(方案预设("临时", "", {"开启刷墙": True}))
+                    if not 库.获取设置().开启刷墙 or not 服务.回退预设().成功 or 库.获取设置().开启刷墙:
+                        raise ValueError("配置切换或撤销异常")
+                    现场 = 写入异常现场("自检", "离线", "临时留证", 当前图像=np.zeros((80, 80, 3), np.uint8), 根目录=根)
+                    if not 现场 or not (现场 / "当前.jpg").is_file():
+                        raise ValueError("本地异常留证失败")
+                    with zipfile.ZipFile(导出问题包(库, 根目录=根)) as 包:
+                        if 包.testzip() or any(x.endswith(".jpg") for x in 包.namelist()):
+                            raise ValueError("问题包损坏或默认带有截图")
+                finally:
+                    库.关闭本线程连接()
+            return "旧设置、方案切换和撤销、本地留证、手动问题包、回传模块移除"
+
+        记("临时库升级", 离线升级)
+
+        def 主窗启停():
+            import tempfile
+            from pathlib import Path
+            from PySide6.QtCore import QSettings
+            from PySide6.QtWidgets import QApplication
+            from 主入口 import 机器人监控中心
+            from 应用.控制器 import 应用控制器
+            from 数据库.任务数据库 import 任务数据库
+            from 界面.主窗口 import 主窗口
+
+            应用 = QApplication.instance() or QApplication([])
+            with tempfile.TemporaryDirectory() as 临时:
+                根 = Path(临时)
+                库 = 任务数据库(str(根 / "ui.db"))
+                中心 = 机器人监控中心(数据库=库)
+                try:
+                    偏好 = QSettings(str(根 / "ui.ini"), QSettings.IniFormat)
+                    窗口 = 主窗口(应用控制器(中心), 中心.日志队列, 版本(), 自检设置=偏好)
+                    窗口.载入()
+                    窗口.show()
+                    应用.processEvents()
+                    if not 窗口.isVisible() or 窗口.运行页.计划.设置 is None:
+                        raise RuntimeError("主窗口未载入任务设置")
+                    if not 窗口.close():
+                        raise RuntimeError("主窗口拒绝关闭")
+                    应用.processEvents()
+                    if 窗口.isVisible() or 中心.监控线程.is_alive():
+                        raise RuntimeError("主窗口或监控线程没有退出")
+                    偏好.sync()
+                finally:
+                    中心.关闭()
+                    库.关闭本线程连接()
+            return "主窗口已载入、显示、正常关闭，监控线程已退出"
+
+        记("主窗启停", 主窗启停)
 
         def 随包资源():
             from pathlib import Path

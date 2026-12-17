@@ -76,6 +76,21 @@ from 任务流程.活动 import 活动日历 as 活动日历模块
 }
 
 
+def 资源缺项(参数):
+    if not 日常公共.已校准(参数):
+        return "资源/日常/都城突袭.json 尚未实机校准（calibrated=false）"
+    for 名称 in ("兵种栏格子", "下兵点"):
+        点集 = 参数.get(名称)
+        if not isinstance(点集, (list, tuple)) or not 点集:
+            return f"{名称}未配置"
+        for 点 in 点集:
+            if not (isinstance(点, (list, tuple)) and len(点) == 2
+                    and all(type(v) is int for v in 点)
+                    and 0 <= 点[0] < 800 and 0 <= 点[1] < 600):
+                return f"{名称}坐标无效"
+    return ""
+
+
 def 读取参数() -> dict:
     return 日常公共.加载日常参数("都城突袭", 默认参数)
 
@@ -188,16 +203,10 @@ class 都城突袭任务(都城导航):
 
     # ------------------------------------------------------------ 前置
     def 可以运行(self) -> bool:
-        if not 日常公共.已校准(self.参数):
-            self.日志(
-                "资源/日常/都城突袭.json 尚未实机校准（calibrated=false），拒绝运行；"
-                "请先截都城页/突袭页/战斗页校准坐标后再开启"
-            )
-            日常公共.请求等待(self.上下文, 3600, "都城突袭未校准")
-            return False
-        if not self.参数.get("兵种栏格子") or not self.参数.get("下兵点"):
-            self.日志("兵种栏格子或下兵点未配置，拒绝运行")
-            日常公共.请求等待(self.上下文, 3600, "都城突袭下兵点未配置")
+        原因 = 资源缺项(self.参数)
+        if 原因:
+            self.日志(f"{原因}，拒绝运行")
+            日常公共.请求等待(self.上下文, 3600, 原因)
             return False
         if not 是否突袭周末(self.现在, self.参数):
             剩余 = 距突袭周末开始秒(self.现在, self.参数)

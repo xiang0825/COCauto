@@ -9,6 +9,8 @@
 """
 from __future__ import annotations
 
+import math
+
 from 模块.学习 import 打法库, 选择器
 from 模块.学习.评估 import 排位杯数, 现在的打法
 
@@ -148,12 +150,20 @@ def 选择排位打法(
     return 基准, 默认报告
 
 
+def 排位历史检查(最近排位星数):
+    星们 = [int(星) for 星 in (最近排位星数 or ()) if 星 is not None]
+    if len(星们) >= 连续零星停手数 and all(星 == 0 for 星 in 星们[-连续零星停手数:]):
+        return {"可开打": False, "需要提醒用户": True,
+                "原因": [f"排位已连续 {连续零星停手数} 场 0 星，暂停排位并通知用户"]}
+    return {"可开打": True, "需要提醒用户": False, "原因": []}
+
+
 def 排位开打前检查(
     *,
     军队满: bool,
     可用王数: int,
     要求王数: int = 排位要求王数,
-    援军已到: bool = True,
+    援军已到: bool | None = None,
     截图耗时秒: float | None = None,
     最慢截图秒: float = 最慢正常截图秒,
     最近排位星数=(),
@@ -161,17 +171,20 @@ def 排位开打前检查(
     """每场排位开打前的红线核对：少一样就等，连输两场 0 星就停下来通知用户。"""
     原因: list[str] = []
     需要提醒用户 = False
-    if not 军队满:
+    if 军队满 is not True:
         原因.append("军队还没满编，等造完再打")
-    if int(可用王数) < int(要求王数):
+    if type(可用王数) is not int:
+        原因.append("无法确认可用英雄数")
+    elif 可用王数 < 要求王数:
         原因.append(f"可用英雄不足（当前 {int(可用王数)}/{int(要求王数)} 个王）")
-    if not 援军已到:
+    if 援军已到 is not True:
         原因.append("部落援军还没到齐")
-    if 截图耗时秒 is not None and float(截图耗时秒) > float(最慢截图秒):
+    if 截图耗时秒 is None or not math.isfinite(截图耗时秒) or 截图耗时秒 <= 0:
+        原因.append("截图耗时未知")
+    elif 截图耗时秒 > 最慢截图秒:
         原因.append(f"模拟器截图过慢（{float(截图耗时秒):.2f} 秒 > {float(最慢截图秒):.1f} 秒），请先重启 BlueStacks")
         需要提醒用户 = True
-    星们 = [int(星) for 星 in (最近排位星数 or ()) if 星 is not None]
-    if len(星们) >= 连续零星停手数 and all(星 == 0 for 星 in 星们[-连续零星停手数:]):
-        原因.append(f"排位已连续 {连续零星停手数} 场 0 星，暂停排位并通知用户")
-        需要提醒用户 = True
+    历史 = 排位历史检查(最近排位星数)
+    原因.extend(历史["原因"])
+    需要提醒用户 |= 历史["需要提醒用户"]
     return {"可开打": not 原因, "需要提醒用户": 需要提醒用户, "原因": 原因}

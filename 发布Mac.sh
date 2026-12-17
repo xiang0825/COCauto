@@ -15,7 +15,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")" && pwd)"
-PYTHON="${COC_MAC_PYTHON:-/Users/xiang/orca/workspaces/coc_robot/conger/.venv/bin/python}"
+PYTHON="${COC_MAC_PYTHON:-/Users/xiang/Documents/codex.task/coc/.venv-coc/bin/python}"
 APP="/Applications/COCauto.app"
 ROLLBACK_DIR="${HOME}/Library/Application Support/COCauto/回滚"
 BUILD_ROOT="${COC_MAC_BUILD_ROOT:-${TMPDIR:-/tmp}/cocauto-build}"
@@ -147,10 +147,8 @@ if [[ ${DO_RELEASE} -eq 1 ]]; then
     [[ -z "$(release_tag "${VER}")" ]] || die "${VER} 已经有标签了，换一个版本号"
 fi
 
-if [[ ${DO_TEST} -eq 1 ]]; then
-    step "静态检查"
-    bash scripts/静态检查.sh || die "静态检查没通过，先修上面列出的问题"
-fi
+step "静态检查"
+bash scripts/静态检查.sh --发布 || die "静态检查没通过，先修上面列出的问题"
 
 step "版本号 → ${VER}"
 printf '%s' "${VER}" > 版本号.txt

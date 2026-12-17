@@ -20,3 +20,15 @@ def _隔离进程级截图测速缓存():
     ADB设备操作类.清空进程级截图测速缓存()
     yield
     ADB设备操作类.清空进程级截图测速缓存()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _隔离并行测试的用户目录(tmp_path_factory):
+    """并行的 macOS 测试进程不能同时编译或清理同一份 CoreML 缓存。"""
+    import sys
+    if sys.platform != "darwin" or "PYTEST_XDIST_WORKER" not in os.environ:
+        yield
+        return
+    with pytest.MonkeyPatch.context() as 环境:
+        环境.setenv("HOME", str(tmp_path_factory.mktemp("worker-home")))
+        yield

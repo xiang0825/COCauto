@@ -153,7 +153,6 @@ def test_停着时单独读一次_没勾任务也能读_读完就停且不会自
     monkeypatch.setattr(机器人模块.ADB设备操作类, "解析ADB路径", lambda *_a, **_k: "adb")
     上下文 = SimpleNamespace(置脚本状态=lambda *_a: None, 释放识别模型=lambda: None, op=SimpleNamespace(安全清理=lambda: None))
     monkeypatch.setattr(机器人, "_初始化任务上下文", lambda: (None, 上下文))
-    monkeypatch.setattr(机器人, "_接管启动时战斗", lambda *_: True)
     monkeypatch.setattr(机器人, "_进入并确认主世界", lambda *_a, **_k: True)
     monkeypatch.setattr(机器人, "_识别玩家数据", lambda _c: 做了.append("识别"))
     monkeypatch.setattr(机器人, "_执行任务计划项", lambda *_: pytest.fail("不该跑任务计划"))
@@ -221,3 +220,27 @@ def test_识别顺序_活动页出错不影响玩家数据(机器人, monkeypatc
     monkeypatch.setattr(读取活动, "读取", mock.Mock(side_effect=RuntimeError("坏了")))
     日志 = []
     assert 机器人._识别玩家数据(SimpleNamespace(置脚本状态=日志.append)) and 日志[-1] == "玩家数据识别完成"
+
+@pytest.mark.parametrize("页面", ["主世界主页", "战斗倒计时", "战斗中", "战斗结算", "未知"])
+def test_单独识别仅在主页读取(页面, 机器人, monkeypatch):
+    c = SimpleNamespace(
+        置脚本状态=mock.Mock(), 数据库=机器人.数据库, 获取模板识别器=mock.Mock(),
+        识别点击画面=mock.Mock(return_value=SimpleNamespace(页面=页面, 可信度=.95, 世界="主世界")),
+        _启动时已有战斗=页面.startswith("战斗"), _启动时战斗需要部署=True,
+        点击=mock.Mock(), 点击已确认安全按钮=mock.Mock(),
+    )
+    for 名 in ("启动模拟器任务", "检查图像任务"):
+        monkeypatch.setattr(机器人模块, 名, lambda ctx: SimpleNamespace(执行=lambda: True))
+    机器人.停止事件.clear()
+    机器人._只识别 = True
+    机器人._进入并确认主世界 = mock.Mock(return_value=True)
+    机器人._识别玩家数据 = mock.Mock()
+    with mock.patch("任务流程.主世界打鱼.进攻.进攻任务") as 进攻, mock.patch(
+        "任务流程.主世界打鱼.等待战斗结束并回营.等待战斗结束并回营任务"
+    ) as 回营:
+        机器人._执行会话(c)
+        进攻.assert_not_called()
+        回营.assert_not_called()
+    assert 机器人._识别玩家数据.call_count == int(页面 == "主世界主页")
+    c.点击.assert_not_called()
+    c.点击已确认安全按钮.assert_not_called()
