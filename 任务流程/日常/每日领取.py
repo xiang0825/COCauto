@@ -385,6 +385,7 @@ def _进行中行(结果) -> list[tuple[float, bool]]:
     分界 = None
     右边: list[float] = []
     左边: list[float] = []
+    左边文字: dict[float, str] = {}
     for 项 in 结果 or []:
         if not isinstance(项, (list, tuple)) or len(项) < 2:
             continue
@@ -401,6 +402,7 @@ def _进行中行(结果) -> list[tuple[float, bool]]:
             右边.append(cy)
         elif 595 <= cx <= 720:
             左边.append(cy)
+            左边文字[cy] = 文本
     if 分界 is None:
         return []
     已知: list[float] = []
@@ -420,6 +422,24 @@ def _进行中行(结果) -> list[tuple[float, bool]]:
     return [(y, any(abs(y - 左) <= 12 for 左 in 左边)) for y in 行们]
 
 
+def _进行中行名字(结果, y: float) -> str:
+    for 项 in 结果 or []:
+        try:
+            框 = 项[0]
+            cx = (min(p[0] for p in 框) + max(p[0] for p in 框)) / 2
+            cy = (min(p[1] for p in 框) + max(p[1] for p in 框)) / 2
+        except (TypeError, ValueError, IndexError):
+            continue
+        if 595 <= cx <= 720 and abs(cy - y) <= 12:
+            return str(项[1] or "").replace(" ", "")
+    return ""
+
+
+def _像部落城堡(名字: str) -> bool:
+    """进度条上的白字常读花（如「部落城莹」「韶落城堡」），4 个字对上 2 个就算可疑。"""
+    return sum(1 for 字 in "部落城堡" if 字 in 名字) >= 2
+
+
 def _建造菜单还开着(助手, 上下文) -> bool:
     try:
         return bool(助手._建造菜单任意标签已打开(助手._公共_识别建造菜单(上下文)))
@@ -430,18 +450,23 @@ def _建造菜单还开着(助手, 上下文) -> bool:
 def _试点进行中未读出名字的行(上下文, 助手, 结果):
     """部落城堡正在升级时只在「进行中」里，名字又读不出来：点那一行看底栏是不是部落城堡。"""
     行们 = _进行中行(结果)
-    if not any(not 有名字 for _, 有名字 in 行们):
+    if not any(not 有名字 or _像部落城堡(_进行中行名字(结果, y)) for y, 有名字 in 行们):
         # 刚打开抽屉的那一帧可能还在滑入动画里，位置对不上；稍等重读一次。
         延时 = getattr(上下文, "脚本延时", None)
         if callable(延时):
             延时(500)
         try:
-            行们 = _进行中行(助手._公共_识别建造菜单(上下文)) or 行们
+            新结果 = 助手._公共_识别建造菜单(上下文)
+            新行们 = _进行中行(新结果)
+            if 新行们:
+                结果, 行们 = 新结果, 新行们
         except Exception:
             pass
-    候选 = [y for y, 有名字 in 行们 if not 有名字]
+    名字们 = [_进行中行名字(结果, y) for y, _ in 行们]
+    候选 = [y for (y, _), 名字 in zip(行们, 名字们) if not 名字 or _像部落城堡(名字)]
     上下文.置脚本状态(
-        f"宝库：建造菜单「进行中」{len(行们)} 行，名字没读出来的 {len(候选)} 行"
+        f"宝库：建造菜单「进行中」{len(行们)} 行（{'、'.join(名字 or '?' for 名字 in 名字们)}），"
+        f"要点开看的 {len(候选)} 行"
         + (f"（y={'、'.join(str(int(y)) for y in 候选)}）" if 候选 else "")
     )
     for y in 候选[:2]:

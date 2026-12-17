@@ -50,3 +50,19 @@ def test_那一行名字和时间都没读到也能按行距补出来():
     assert len(行们) == 5
     候选 = [y for y, 有名字 in 行们 if not 有名字]
     assert len(候选) == 1 and 88 <= 候选[0] <= 98
+
+
+def test_部落城堡读花了也点开看():
+    assert 领._像部落城堡("部落城莹")
+    assert 领._像部落城堡("韶落城堡")
+    assert not 领._像部落城堡("暗黑法木")
+    assert not 领._像部落城堡("战宠小豆")
+    ocr = [(_框(cx, cy), 文, 0.9) for cx, cy, 文 in [
+        (610, 60, "大海护者"), (764, 60, "5小6"), (610, 93, "部落城莹"), (764, 93, "6时"),
+        (616, 124, "暗黑法木"), (772, 124, "G37"), (695, 216, "建议升级"),
+    ]]
+    行们 = 领._进行中行(ocr)
+    assert 领._进行中行名字(ocr, 93) == "部落城莹"
+    候选 = [y for y, _ in 行们 if (not 领._进行中行名字(ocr, y)) or 领._像部落城堡(领._进行中行名字(ocr, y))]
+    assert 93 in [round(y) for y in 候选]
+    assert 60 not in [round(y) for y in 候选] and 124 not in [round(y) for y in 候选]
