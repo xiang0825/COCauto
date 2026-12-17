@@ -483,6 +483,8 @@ class 主窗口(QMainWindow):
             主 = dict(数据.get("家乡资源") or {})
             夜 = dict(数据.get("夜世界资源") or {})
             档案 = dict(数据.get("储罐容量档案") or {}) if isinstance(数据.get("储罐容量档案"), dict) else {}
+            if 数据.get("装备矿石"):
+                主["装备矿石"] = 数据["装备矿石"]
             if 夜:
                 主["夜世界资源"] = 夜
             if 档案:
