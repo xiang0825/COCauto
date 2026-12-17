@@ -26,7 +26,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from 任务流程.日常 import 日常公共
-from 任务流程.日常.都城捐金币 import 都城导航
+from 任务流程.日常.都城捐金币 import 都城导航, 有效都城坐标
 from 任务流程.活动 import 活动日历 as 活动日历模块
 
 任务键 = "capital_raid"
@@ -85,10 +85,11 @@ def 资源缺项(参数):
         if not isinstance(点集, (list, tuple)) or not 点集:
             return f"{名称}未配置"
         for 点 in 点集:
-            if not (isinstance(点, (list, tuple)) and len(点) == 2
-                    and all(type(v) is int for v in 点)
-                    and 0 <= 点[0] < 800 and 0 <= 点[1] < 600):
+            if not 有效都城坐标(点):
                 return f"{名称}坐标无效"
+    for 名称 in ("都城入口", "退出突袭页点"):
+        if not 有效都城坐标(参数.get(名称)):
+            return f"{名称}坐标未配置或无效"
     return ""
 
 

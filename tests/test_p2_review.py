@@ -22,6 +22,9 @@ def test_都城按有效资源判断(monkeypatch):
     assert "下兵点" in 任务不可用原因("capital_raid")
     参数["下兵点"] = [[22, 40]]
     monkeypatch.setattr(都城捐金币.日常公共, "读取图片", lambda path: object())
+    for 键 in ("capital_donate", "capital_raid"):
+        assert "都城入口" in 任务不可用原因(键)
+    参数.update(都城入口=[70, 350], 捐献目标点=[420, 250], 关闭捐献弹窗点=[40, 270], 退出突袭页点=[730, 40])
     assert not 任务不可用原因("capital_donate")
     assert not 任务不可用原因("capital_raid")
 
