@@ -90,7 +90,9 @@ def _执行(上下文) -> bool:
 
 def 尝试转换(上下文, 资源: dict, 峰值: dict) -> bool:
     """黑油快满且金币装得下时换一次；失败只记日志，不影响进攻。"""
-    上限 = int(getattr(getattr(上下文, "设置", None), "黑油储存上限", 0) or 0)
+    from 模块.运行节流与复盘 import 主世界黑油上限
+
+    上限 = 主世界黑油上限(getattr(上下文, "数据库", None), int(getattr(getattr(上下文, "设置", None), "黑油储存上限", 0) or 0))
     成功 = False
     try:
         if not 现在该换(资源, 峰值, 上限) or 日常公共.冷却剩余秒(日常公共.读取任务记录(上下文.数据库, 任务键)) > 0:
