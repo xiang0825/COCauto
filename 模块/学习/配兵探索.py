@@ -201,6 +201,108 @@ def _世界节点(状态: dict, 世界: str) -> dict:
     return 节点
 
 
+def 按实际兵种认阵容(签名: str, 候选: list[str] | None = None) -> str | None:
+    """按本场兵栏里真实的兵种和人口占比，认出用的是哪套预设；对不上返回 None。
+
+    rc250：以前只按「选了哪套」记战绩。选中的那套配不出来（缺卡片模板、配兵失败、
+    跳过重配）时，游戏里还是上一套军队，战绩却记到新选的那套上。12/14~12/17
+    这台 16 本号：档案里纯飞龙闪电实打 23 场均星 1.04，学习里却是 0.58；巨人法师
+    地面一场没真打过，学习里有 15 场。
+    """
+    import re
+
+    from 任务流程.军队配置 import 兵种资料
+
+    兵: dict[str, int] = {}
+    for 段 in str(签名 or "").split("+"):
+        段 = 段.strip()
+        m = re.fullmatch(r"(.+?)x(\d+)", 段)
+        名, 数 = (m.group(1), int(m.group(2))) if m else (段, 1)
+        if 名 in 兵种资料.兵种映射 and 兵种资料.人口(名) > 0 and 数 > 0:
+            兵[名] = 兵.get(名, 0) + 数
+    if not 兵:
+        return None
+    总 = sum(数 * 兵种资料.人口(名) for 名, 数 in 兵.items())
+    实际 = {名: 数 * 兵种资料.人口(名) / 总 for 名, 数 in 兵.items()}
+    名单 = list(候选) if 候选 else [预.名称 for 预 in 阵容预设.预设列表]
+    最好: tuple[float, str] | None = None
+    for 名 in 名单:
+        预 = 阵容预设.预设映射.get(名)
+        if 预 is None:
+            continue
+        权重 = {兵名: float(值) for 兵名, 值 in 预.兵种权重.items() if float(值) > 0}
+        if set(权重) != set(实际):
+            continue
+        合计 = sum(权重.values())
+        差 = sum(abs(实际[兵名] - 权重[兵名] / 合计) for 兵名 in 权重)
+        if 最好 is None or 差 < 最好[0]:
+            最好 = (差, 名)
+    # 两兵种时 0.2 相当于人口占比差 10 个百分点（配兵取整会差几个百分点）。
+    return 最好[1] if 最好 is not None and 最好[0] <= 0.2 else None
+
+
+配不出冷却秒 = 3 * 24 * 3600
+
+
+def 记录配不出(状态: dict, 世界: str, 阵容名: str, 现在: float | None = None) -> int:
+    """选中的阵容这场没配出来（实际是别的军队），累计次数；返回累计后的次数。"""
+    节点 = _世界节点(状态, 世界)
+    表 = 节点.get("配不出")
+    if not isinstance(表, dict):
+        表 = 节点["配不出"] = {}
+    旧 = 表.get(阵容名) if isinstance(表.get(阵容名), dict) else {}
+    次数 = int(旧.get("次数", 0) or 0) + 1
+    表[阵容名] = {"次数": 次数, "时间": time.time() if 现在 is None else float(现在)}
+    return 次数
+
+
+def 配不出的阵容(状态: dict, 世界: str, 现在: float | None = None) -> set[str]:
+    """连续 2 次以上没配出来、且 3 天内的阵容：先不选（版本更新补了模板后会自己恢复）。"""
+    节点 = 状态.get(世界) if isinstance(状态.get(世界), dict) else {}
+    表 = 节点.get("配不出") if isinstance(节点.get("配不出"), dict) else {}
+    现在 = time.time() if 现在 is None else float(现在)
+    return {
+        名 for 名, 项 in 表.items()
+        if isinstance(项, dict) and int(项.get("次数", 0) or 0) >= 2
+        and 现在 - float(项.get("时间", 0) or 0) < 配不出冷却秒
+    }
+
+
+def 记录本场阵容战果(
+    数据库,
+    世界: str,
+    选中阵容: str,
+    实际签名: str | None,
+    *,
+    星数: int,
+    摧毁率: float,
+) -> str:
+    """读出探索状态、记一场、存回去；返回要写进日志的说明（没有就是空串）。
+
+    ``实际签名`` 为 None 表示不核对（夜世界）；空串表示兵栏没认出来，这场不记。
+    """
+    探索态 = 读取探索状态(数据库)
+    记入, 说明 = str(选中阵容 or ""), ""
+    if 实际签名 is not None:
+        实际 = 按实际兵种认阵容(实际签名)
+        if 实际 is None:
+            记入 = ""
+            说明 = (
+                f"自主学习：本场军队（{实际签名 or '没认出'}）对不上任何一套阵容，这场不记入阵容比较"
+            )
+        elif 实际 != 记入:
+            次数 = 记录配不出(探索态, 世界, 记入)
+            说明 = (
+                f"自主学习：选的是【{记入}】，实际打的是【{实际}】，战绩记到【{实际}】"
+                f"（【{记入}】已 {次数} 次没配出来，2 次起先换别的）"
+            )
+            记入 = 实际
+    if 记入:
+        记录阵容战果(探索态, 世界, 记入, 星数=星数, 摧毁率=摧毁率)
+    保存探索状态(数据库, 探索态)
+    return 说明
+
+
 def 记录阵容战果(
     状态: dict,
     世界: str,
@@ -249,6 +351,9 @@ def 选择当前阵容(
 ) -> dict:
     """决定下一场应使用的配兵：未试完的依次试打，试完后自动锁定最高胜率，退化时再探索。"""
     候选 = [str(名).strip() for 名 in (候选列表 or ()) if str(名).strip()]
+    配不出 = 配不出的阵容(状态, 世界)
+    if 配不出 and any(名 not in 配不出 for 名 in 候选):
+        候选 = [名 for 名 in 候选 if 名 not in 配不出]
     if not 候选:
         return {"世界": 世界, "阵容名": "", "阶段": "无候选", "原因": "没有可用候选阵容", "排行": []}
 

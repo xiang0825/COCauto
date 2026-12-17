@@ -252,6 +252,32 @@ def 读取卡片模板(名称: str) -> list[np.ndarray] | None:
     return _模板缓存[名称] or None
 
 
+_遮罩缓存: dict[tuple[int, int], np.ndarray] = {}
+
+
+def _等级角标遮罩(高: int, 宽: int) -> np.ndarray:
+    """卡片左下角的等级数字随账号变化，比对时不看这块。"""
+    键 = (高, 宽)
+    if 键 not in _遮罩缓存:
+        遮罩 = np.full((高, 宽), 255, dtype=np.uint8)
+        遮罩[int(高 * 0.63):, : int(宽 * 0.42) + 1] = 0
+        _遮罩缓存[键] = 遮罩
+    return _遮罩缓存[键]
+
+
+def _有等级角标(卡片灰度: np.ndarray) -> bool:
+    """没解锁的卡没有等级角标，那块是一片平的灰（标准差 12~17）；有角标的 ≥ 44。
+
+    遮掉角标比对后，没解锁的根蔓骑士、雷霆泰坦也能比到 0.9 以上，要靠这一条排除。
+    满级的金色角标在灰卡页上是亮的，所以看起伏不看明暗。
+    """
+    高, 宽 = 卡片灰度.shape[:2]
+    if 高 == 0 or 宽 == 0:
+        return False
+    角 = 卡片灰度[int(高 * 0.63):, : int(宽 * 0.42) + 1]
+    return 角.size > 0 and float(角.std()) >= 30.0
+
+
 def 查找兵种卡片(图像, 名称: str) -> tuple[tuple[int, int], float] | None:
     """在列表区域里找该单位完整可见的卡片，返回 (点击点=头像中心, 分数)。"""
     模板列表 = 读取卡片模板(名称)
@@ -264,12 +290,18 @@ def 查找兵种卡片(图像, 名称: str) -> tuple[tuple[int, int], float] | N
         高, 宽 = 模板.shape
         if 高 > 灰.shape[0] or 宽 > 灰.shape[1]:
             continue
-        结果 = cv2.matchTemplate(灰, 模板, cv2.TM_CCOEFF_NORMED)
+        # rc251：遮掉左下角的等级角标再比。模板是高等级号截的（法师 12 级），
+        # 16 本号的法师 6 级、弓箭手 11 级，角标数字不同，分数只有 0.81~0.82，
+        # 过不了 0.85，配不出「巨人法师地面」。遮掉后对的卡 0.93~0.99，错的不超过 0.76。
+        结果 = cv2.matchTemplate(灰, 模板, cv2.TM_CCOEFF_NORMED, mask=_等级角标遮罩(高, 宽))
+        结果 = np.nan_to_num(结果, nan=-1.0, posinf=-1.0, neginf=-1.0)
         # 只接受整张卡在画面内的位置：左右各留出卡片边框宽度。
         结果[:, :8] = -1
         结果[:, max(0, 结果.shape[1] - 24):] = -1
         _, 分数, _, (x, y) = cv2.minMaxLoc(结果)
-        if 分数 >= 卡片匹配阈值 and (最佳 is None or 分数 > 最佳[1]):
+        if 分数 < 卡片匹配阈值 or not _有等级角标(灰[y:y + 高, x:x + 宽]):
+            continue
+        if 最佳 is None or 分数 > 最佳[1]:
             最佳 = ((x + x1 + 宽 // 2, y + y1 + 高 // 2), float(分数))
     return 最佳
 

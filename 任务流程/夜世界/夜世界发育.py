@@ -23,7 +23,7 @@ from 任务流程.世界跳转.新版界面坐标 import (
     锚定,
 )
 from 任务流程.基础任务框架 import 基础任务
-from 任务流程.建筑升级.升级安全识别 import 定位安全升级按钮
+from 任务流程.建筑升级.升级安全识别 import 定位安全升级按钮, 费用数字发红
 from 任务流程.建筑升级.更新工人状态 import 更新工人状态任务
 from 任务流程.建造菜单公共 import 建造菜单公共Mixin
 from 任务流程.日常 import 日常公共
@@ -498,6 +498,8 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
                 ))
                 if 红占比 >= 0.12:
                     continue
+            if 费用数字发红(hsv, 项列表, bx1, by1, bx2, by2):
+                continue
             按钮内词 = [
                 o文 for _ox1, _oy1, _ox2, _oy2, ocx, ocy, o文 in 项列表
                 if (bx1 - 12) <= ocx <= (bx2 + 12) and (by1 - 8) <= ocy <= (by2 + 8)
