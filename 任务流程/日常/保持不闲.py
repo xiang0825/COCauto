@@ -80,6 +80,9 @@ class 保持不闲任务(基础任务):
                     可复查, 复查说明 = 托管巡检日志.检查资源不足是否可复查(
                         self._当前资源快照(), 根目录=根目录
                     )
+                    if 可复查 and not self._资源不足项现在能动(根目录):
+                        # rc252：工人全忙、实验室在研究时，资源涨了也升不了，不必提前唤醒。
+                        可复查 = False
                     if 可复查:
                         self.上下文.置脚本状态(f"实验室/工人不闲（资源增长唤醒）：{复查说明}")
                         return False
@@ -108,6 +111,33 @@ class 保持不闲任务(基础任务):
             日常公共.请求等待(self.上下文, 剩余, "实验室/工人不闲冷却")
             return True
         return False
+
+    def _资源不足项现在能动(self, 根目录) -> bool:
+        """资源不足的待升项里，至少有一项现在有工人或实验室可用。"""
+        try:
+            from 模块 import 托管巡检日志
+
+            账本 = 托管巡检日志.读取账本(根目录)
+            不足表 = 账本.get("资源不足记录") or {}
+            状态数据 = {}
+            if self.数据库 is not None and hasattr(self.数据库, "获取最新完整状态"):
+                状态数据 = getattr(self.数据库.获取最新完整状态(), "状态数据", None) or {}
+            工人态 = 状态数据.get("工人状态") if isinstance(状态数据, dict) else None
+            有工人 = not isinstance(工人态, dict) or int(工人态.get("空闲工人", 1) or 0) > 0
+            追踪 = 账本.get("实验室追踪") or {}
+            实验室忙 = (
+                追踪.get("状态") == "研究中"
+                and float(追踪.get("预计完成时间戳") or 0.0) > time.time()
+            )
+            for 条目 in 不足表.values():
+                类别 = str((条目 or {}).get("类别") or "")
+                if 类别 == "研究" and not 实验室忙:
+                    return True
+                if 类别 != "研究" and 有工人:
+                    return True
+            return False
+        except Exception:
+            return True
 
     def 记录完成(self) -> None:
         间隔分钟 = int(getattr(self.上下文.设置, "不闲检查间隔分钟", 60) or 60)
@@ -411,8 +441,10 @@ class 保持不闲任务(基础任务):
             return None
         if 研究类 is None:
             from 任务流程.兵种或法术升级.建造菜单研究 import 主世界建造菜单研究任务 as 研究类
+        研究任务 = None
         try:
-            状态, 目标, 说明 = 研究类(self.上下文).研究(目标列表)
+            研究任务 = 研究类(self.上下文)
+            状态, 目标, 说明 = 研究任务.研究(目标列表)
         except Exception as 异常:
             self.上下文.置脚本状态(f"实验室不闲：新版军队升级页研究出错，改走旧流程（{异常}）")
             return None
@@ -427,7 +459,10 @@ class 保持不闲任务(基础任务):
             self.上下文.置脚本状态(f"实验室不闲：{说明}")
             self.本轮研究结果 = {"状态": "进行中等待", "原因": 说明}
             if 启用自救:
-                托管巡检日志.记录实验室研究中(剩余秒=None, 根目录=根目录)
+                剩余秒 = getattr(研究任务, "最近研究剩余秒", None)
+                if 剩余秒:
+                    self.本轮研究结果["原因"] = f"{说明}，约 {int(剩余秒) // 60} 分钟后完成"
+                托管巡检日志.记录实验室研究中(剩余秒=剩余秒, 根目录=根目录)
                 托管巡检日志.记录巡检事件(
                     self.上下文, 阶段="托管内政", 任务键="lab_upgrade", 任务名="研究所检查与升级",
                     状态="进行中等待", 原因=说明, 详情=self.本轮研究结果, 根目录=根目录,

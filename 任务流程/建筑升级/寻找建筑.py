@@ -589,9 +589,29 @@ class 寻找建筑(夜世界基础任务):
                         return 序
             return len(英雄列表)
 
+        # rc252：抽屉最上面「进行中」那几行是正在升级的（只有进度条和剩余时间），
+        # 点了不会出升级窗。12/18 01:40 选了正在升级的大守护者，抽屉没关进了待命。
+        分界y = None
+        for 项 in ocr结果 or ():
+            if not isinstance(项, (list, tuple)) or len(项) < 2:
+                continue
+            if any(词 in str(项[1]) for 词 in ("建议升级", "建議升級", "其他升级", "其他升級")):
+                try:
+                    中心y = sum(float(点[1]) for 点 in 项[0]) / len(项[0])
+                except (TypeError, ValueError, ZeroDivisionError, IndexError):
+                    continue
+                分界y = 中心y if 分界y is None else min(分界y, 中心y)
+
         for 识别项 in sorted(ocr结果, key=优先级):
             if not isinstance(识别项, (list, tuple)) or len(识别项) < 2:
                 continue
+            if 分界y is not None:
+                try:
+                    项y = sum(float(点[1]) for 点 in 识别项[0]) / len(识别项[0])
+                except (TypeError, ValueError, ZeroDivisionError, IndexError):
+                    项y = None
+                if 项y is not None and 项y < 分界y:
+                    continue
             文本 = str(识别项[1])
             目标 = next(
                 (
