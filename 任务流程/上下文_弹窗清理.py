@@ -443,6 +443,13 @@ class 弹窗清理Mixin:
                 cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3)),
             )
             _, _, 统计, 重心 = cv2.connectedComponentsWithStats(区域, 8)
+            # rc246：真关闭钮是红底白叉。只看红色时，熔岩墙、圣诞装饰这类
+            # 红色小块也会过关；正在升级的建筑选中后底部恰好有「取消/立即
+            # 完成」，于是把 (727,92)/(769,50) 的资源栏当成 X 去点，弹出的
+            # 资源提示框盖住黑油数字，读成 2500。实机真 X 框内白色 78~185
+            # 像素，假候选为 0。
+            灰度 = cv2.cvtColor(屏幕图像, cv2.COLOR_BGR2GRAY)
+            全图hsv = None
             候选 = []
             for 序号 in range(1, len(统计)):
                 x, y, 方宽, 方高, 面积 = [int(值) for 值 in 统计[序号]]
@@ -455,6 +462,15 @@ class 弹窗清理Mixin:
                     and 4 <= 方高 <= 高 * 0.12
                     and 面积 >= 8
                 ):
+                    continue
+                if 全图hsv is None:
+                    全图hsv = cv2.cvtColor(屏幕图像, cv2.COLOR_BGR2HSV)
+                左x = x起点 + x
+                白色X = (
+                    (全图hsv[y:y + 方高, 左x:左x + 方宽, 1] < 110)
+                    & (灰度[y:y + 方高, 左x:左x + 方宽] > 175)
+                )
+                if int(np.count_nonzero(白色X)) < max(10, int(方宽 * 方高 * 0.02)):
                     continue
                 候选.append((面积, 中心x, 中心y))
             if not 候选:

@@ -346,6 +346,59 @@ class 升级英雄任务(夜世界基础任务):
             self.异常处理(e)
             return False
 
+    @staticmethod
+    def _是建造菜单展开(页面结果) -> bool:
+        页面 = str(getattr(页面结果, "页面", "") or "")
+        if 页面 == "建造菜单展开":
+            return True
+        依据 = tuple(getattr(页面结果, "依据", ()) or ())
+        return 页面 == "未知" and any("建造菜单展开候选" in str(项) for 项 in 依据)
+
+    def _收起剩下的建造菜单(self) -> bool:
+        """从「建筑和英雄」抽屉点英雄进详情，关掉详情后抽屉还在：点抽屉红叉收起。
+
+        rc246：12/17 19:00~19:08 每次都在这里判「未回主页」进安全待命，
+        连续 3 次，每次白等一分多钟。抽屉的红叉是已确认的安全按钮。
+        """
+        from 任务流程.建造菜单公共 import 建造菜单助手
+
+        self.上下文.置脚本状态("英雄详情已关，右侧建造菜单还开着，点红叉收起")
+        try:
+            建造菜单助手(self)._公共_关闭建造菜单(
+                self.上下文, ESC说明="英雄详情关闭后收起建造菜单"
+            )
+        except Exception as 异常:
+            self.上下文.页面恢复失败 = True
+            self.上下文.置脚本状态(f"收起建造菜单失败：{异常}")
+            return False
+        识别页面 = getattr(self.上下文, "识别点击画面", None)
+        if not callable(识别页面):
+            self.上下文.页面恢复失败 = True
+            return False
+        结果 = None
+        for 次 in range(3):
+            if 次:
+                self.上下文.脚本延时(500)
+            try:
+                try:
+                    结果 = 识别页面(强制=True)
+                except TypeError:
+                    结果 = 识别页面()
+            except Exception:
+                结果 = None
+            if (
+                getattr(结果, "页面", "") == "主世界主页"
+                and getattr(结果, "世界", "") == "主世界"
+            ):
+                self.上下文.页面恢复失败 = False
+                self.上下文.置脚本状态("建造菜单已收起，回到主世界主页")
+                return True
+        self.上下文.页面恢复失败 = True
+        self.上下文.置脚本状态(
+            f"收起建造菜单后仍不在主页（{getattr(结果, '页面', '未知')}），禁止继续点击"
+        )
+        return False
+
     def 关闭英雄升级页面(self):
         """安全关闭英雄升级界面，禁止使用返回键退出游戏。"""
         关闭升级面板 = getattr(self.上下文, "关闭升级详情弹窗", None)
@@ -447,6 +500,8 @@ class 升级英雄任务(夜世界基础任务):
                                     f"英雄殿堂关闭后主页复核失败：{异常}"
                                 )
                                 return False
+                            if self._是建造菜单展开(页面结果):
+                                return self._收起剩下的建造菜单()
                             if not (
                                 getattr(页面结果, "页面", "") == "主世界主页"
                                 and getattr(页面结果, "世界", "") == "主世界"
