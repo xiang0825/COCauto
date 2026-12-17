@@ -793,14 +793,17 @@ class 建造菜单公共Mixin:
         for 项 in (ocr结果 or []):
             if not isinstance(项, (list, tuple)) or len(项) < 2:
                 continue
-            文本 = str(项[1] or "").replace(" ", "").strip()
+            # 「升」常被读成「开」（rc206 刷墙「开级」、12/17「军队开级」），先还原再比。
+            文本 = str(项[1] or "").replace(" ", "").strip().replace("开级", "升级").replace("開級", "升級")
             if not 文本:
                 continue
             全部文本.append(文本)
             try:
                 框 = 项[0]
                 ys = [float(点[1]) for 点 in 框]
-                if ys and (min(ys) + max(ys)) / 2.0 <= 60.0:
+                # 页名在第一行（实测 y≈20）；列表小标题「建议升级/其他升级」在 y≈54 以下，
+                # 它和「建筑升级」重合 3 个字，混进来会把「军队升级」页认成「建筑和英雄」。
+                if ys and (min(ys) + max(ys)) / 2.0 <= 40.0:
                     顶部文本.append(文本)
             except (TypeError, ValueError, IndexError):
                 顶部文本.append(文本)
