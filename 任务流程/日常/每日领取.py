@@ -379,11 +379,12 @@ def _进行中行(结果) -> list[tuple[float, bool]]:
     """抽屉「建议升级」上面那几行（正在升级的）：返回 [(行中心 y, 名字读出来没有)]。
 
     进行中的行是绿色进度条，白字压在条上，OCR 常常整行读不出来
-    （12/18 实机：部落城堡那一行一个字都没读到）。行的位置靠右边的剩余时间对齐。
+    （12/18 实机：部落城堡那一行名字和剩余时间都可能一个字没读到）。
+    行距固定（800×600 下约 32.5），按读到的行把中间漏掉的行补出来。
     """
     分界 = None
-    右边 = []
-    左边 = []
+    右边: list[float] = []
+    左边: list[float] = []
     for 项 in 结果 or []:
         if not isinstance(项, (list, tuple)) or len(项) < 2:
             continue
@@ -402,10 +403,20 @@ def _进行中行(结果) -> list[tuple[float, bool]]:
             左边.append(cy)
     if 分界 is None:
         return []
+    已知: list[float] = []
+    for y in sorted(右边 + 左边):
+        if 45 <= y < 分界 - 12 and all(abs(y - 已) > 12 for 已 in 已知):
+            已知.append(y)
+    if not 已知:
+        return []
+    间距们 = [b - a for a, b in zip(已知, 已知[1:]) if 25 <= b - a <= 40]
+    行距 = sorted(间距们)[len(间距们) // 2] if 间距们 else 32.5
     行们: list[float] = []
-    for y in sorted(右边):
-        if 45 <= y < 分界 - 12 and all(abs(y - 已) > 14 for 已 in 行们):
-            行们.append(y)
+    y = 已知[0]
+    while y < 分界 - 12:
+        贴近 = [已 for 已 in 已知 if abs(已 - y) <= 10]
+        行们.append(贴近[0] if 贴近 else y)
+        y = (贴近[0] if 贴近 else y) + 行距
     return [(y, any(abs(y - 左) <= 12 for 左 in 左边)) for y in 行们]
 
 
