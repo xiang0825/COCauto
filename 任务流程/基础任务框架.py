@@ -2403,6 +2403,9 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         当前时间 = time.monotonic()
         上次时间 = float(getattr(self, "_点击识别截图时间", 0.0))
         上次截图 = getattr(self, "_点击识别截图", None)
+        帧标识 = getattr(self.op, "获取帧标识", None)
+        def 来源():
+            return id(self.op), 帧标识() if callable(帧标识) else None
         战斗中 = bool(getattr(self, "_战斗中", False))
         if getattr(self, "_运行节流场景", "活跃") == "低频":
             缓存窗口秒 = float(getattr(self, "_低频点击缓存秒", 1.60) or 1.60)
@@ -2413,6 +2416,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         if (
             not 强制
             and 上次截图 is not None
+            and getattr(self, "_点击截图来源", None) == 来源()
             and 当前时间 - 上次时间 <= 缓存窗口秒
         ):
             return 上次截图
@@ -2424,6 +2428,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             强制刷新=bool(强制 and not 战斗中),
         )
         self._点击识别截图 = 屏幕图像
+        self._点击截图来源 = 来源()
         # 按截图完成时刻计时：慢截图设备（实体手机约 1.4 秒）否则每次点击都
         # 重新截全屏；模拟器截图很快，行为基本不变。
         self._点击识别截图时间 = time.monotonic()

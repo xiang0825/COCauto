@@ -68,8 +68,16 @@ class ADB屏幕:
     def 获取当前节流场景(self) -> str:
         return str(getattr(self, "_当前节流场景", "活跃"))
 
+    def _检查帧来源(self):
+        来源 = (id(self.设备), getattr(self.设备, "设备序列号", None))
+        if 来源 != getattr(self, "_帧来源", None):
+            self._原始截图缓存 = self._参考帧缓存 = None
+            self._原始截图缓存时间 = 0.0
+            self._帧来源 = 来源
+
     def 获取帧标识(self) -> tuple[int, float] | None:
         """返回当前缓存帧的版本号与采集时间戳，用于上层避免同帧重复匹配/OCR。"""
+        self._检查帧来源()
         帧序号 = int(getattr(self, "_帧序号", 0) or 0)
         缓存时间 = float(getattr(self, "_原始截图缓存时间", 0.0) or 0.0)
         if 帧序号 <= 0 and 缓存时间 <= 0.0:
@@ -78,6 +86,7 @@ class ADB屏幕:
 
     def 缓存帧仍有效(self) -> bool:
         """当前缓存帧是否仍在最短截图间隔内，无需重新拉取新帧。"""
+        self._检查帧来源()
         if getattr(self, "_原始截图缓存", None) is None:
             return False
         缓存时间 = float(getattr(self, "_原始截图缓存时间", 0.0) or 0.0)
@@ -123,6 +132,7 @@ class ADB屏幕:
             import cv2
 
             # 任务模板和检测区域使用逻辑画布；设备截图可以是任意尺寸。
+            self._检查帧来源()
             参考宽度 = self.设备.参考宽度
             参考高度 = self.设备.参考高度
             if int(右边) >= 2000 or int(底边) >= 2000:

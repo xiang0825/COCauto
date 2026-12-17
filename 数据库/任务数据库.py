@@ -1983,12 +1983,13 @@ class 任务数据库:
             with self._获取连接() as conn:
                 yield conn
 
-    def _取持久设置(self, conn):
+    def _取持久设置(self, conn, *, 附原文=False):
         行 = conn.execute("SELECT 设置JSON FROM 机器人设置 LIMIT 1").fetchone()
         数据 = json.loads(行[0]) if 行 else {}
         if not isinstance(数据, dict):
             raise ValueError("机器人设置损坏，已取消写入")
-        return 玩家设置(**self._规范化玩家设置JSON(数据, 读取旧库=True))
+        设置 = 玩家设置(**self._规范化玩家设置JSON(数据, 读取旧库=True))
+        return (设置, 行[0] if 行 else None) if 附原文 else 设置
 
     def 设置临时覆盖(self, 参数):
         self._临时字段 = deepcopy(self._规范化玩家设置JSON(参数))
@@ -1999,7 +2000,8 @@ class 任务数据库:
         数据 = self._规范化玩家设置JSON(vars(设置))
         原始 = getattr(设置, "_原始字段", None)
         with self.设置事务() as conn:
-            最新 = vars(self._取持久设置(conn))
+            当前, 原文 = self._取持久设置(conn, 附原文=True)
+            最新 = vars(当前)
             for 键, 值 in 数据.items():
                 if 键 in self._临时字段 or (仅字段 is not None and 键 not in 仅字段):
                     continue
@@ -2010,8 +2012,11 @@ class 任务数据库:
                         raise ValueError(f"设置「{键}」已被其他操作修改，请重新载入后再保存")
                 最新[键] = 值
             持久 = vars(玩家设置(**最新))
-            conn.execute("DELETE FROM 机器人设置")
-            conn.execute("INSERT INTO 机器人设置 (设置JSON) VALUES (?)", (json.dumps(持久),))
+            # 先检查并发冲突，再跳过字节完全一致的写入；仍刷新调用者的字段快照。
+            新文 = json.dumps(持久)
+            if 新文 != 原文:
+                conn.execute("DELETE FROM 机器人设置")
+                conn.execute("INSERT INTO 机器人设置 (设置JSON) VALUES (?)", (新文,))
             生效 = vars(玩家设置(**{**持久, **self._临时字段}))
             self._设置事务.待刷新.append((设置, deepcopy(生效)))
 
@@ -2087,7 +2092,18 @@ class 任务数据库:
         with self._获取连接() as conn:
             行集 = conn.execute("""
                 SELECT 状态类型, 状态值 FROM 运行时状态
-                WHERE 记录ID IN (SELECT MAX(记录ID) FROM 运行时状态 GROUP BY 状态类型)
+                WHERE 记录ID IN (
+                    -- 沿 (状态类型, 记录ID DESC) 索引跳到下一类型，避免逐行扫描历史。
+                    WITH RECURSIVE 类型表(类型) AS (
+                        SELECT MIN(状态类型) FROM 运行时状态
+                        UNION ALL
+                        SELECT (SELECT MIN(状态类型) FROM 运行时状态 WHERE 状态类型 > 类型)
+                        FROM 类型表 WHERE 类型 IS NOT NULL
+                    )
+                    SELECT (SELECT 记录ID FROM 运行时状态 WHERE 状态类型 = 类型
+                            ORDER BY 记录ID DESC LIMIT 1)
+                    FROM 类型表 WHERE 类型 IS NOT NULL
+                )
                 ORDER BY 状态类型
             """).fetchall()
         完整状态 = {类型: json.loads(值) for 类型, 值 in 行集}
