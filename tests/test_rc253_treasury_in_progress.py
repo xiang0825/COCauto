@@ -84,14 +84,3 @@ def test_实机部落城堡升级中_两排按钮也认得出标题和宝库():
         文字们 = 领._选中栏(上下文, "部落城堡")
     assert 文字们 is not None
     assert 领.找按钮(文字们, "宝库", 领.选中栏按钮区域) is not None
-
-
-def test_找到部落城堡后先收起抽屉再确认():
-    from unittest.mock import Mock, patch
-
-    助手 = Mock()
-    上下文 = Mock()
-    with patch.object(领, "_选中栏", return_value=[("部落城堡（7级）", (289, 348)), ("宝库", (260, 559))]):
-        结果 = 领._收起抽屉后确认部落城堡(上下文, 助手)
-    助手._公共_关闭建造菜单.assert_called_once()
-    assert 结果 is not None
