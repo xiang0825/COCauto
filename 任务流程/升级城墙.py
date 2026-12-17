@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 import random
 import time
 import math
@@ -144,6 +145,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             return False
         except Exception as e:
 
+            记录当前异常()
             self.异常处理(e)
             return False
 
@@ -170,7 +172,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                             )
                             break
                     except Exception:
-                        pass
+                        记录当前异常()
                 上下文._本批刚刚禁用选择整行 = False
                 if not self.刷一次墙():
                     if getattr(上下文, "_本批刚刚禁用选择整行", False) and not getattr(上下文, "页面恢复失败", False):
@@ -295,7 +297,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             try:
                 关闭误开("刷墙前收起误开的详情窗", 允许关英雄详情=True)
             except Exception:
-                pass
+                记录当前异常()
 
         # 旧实现只 OCR “城墙”文字，但文字只有在点击墙段后才会出现，
         # 因此永远没有第一步。现在先用边缘/颜色生成墙段候选，再用
@@ -526,6 +528,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             except TypeError:
                 页面结果 = 识别函数()
         except Exception:
+            记录当前异常()
             return False
         if not (
             getattr(页面结果, "页面", "") == "主世界主页"
@@ -640,6 +643,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         try:
             图像 = 上下文.op.获取屏幕图像cv(0, 0, 800, 600)
         except Exception:
+            记录当前异常()
             return None
         return self.查找空白草地(图像)
 
@@ -861,7 +865,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                     },
                 )
             except Exception:
-                pass
+                记录当前异常()
 
         已变更 = False
         if 数据库 is not None and callable(getattr(数据库, "获取设置", None)):
@@ -881,7 +885,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                         上下文设置.刷墙起始金币 = 最低金
                         上下文设置.刷墙起始圣水 = 最低水
             except Exception:
-                pass
+                记录当前异常()
 
         if 已变更 and callable(getattr(上下文, "置脚本状态", None)):
             等级文 = f"（{等级}级）" if 等级 else ""
@@ -944,7 +948,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                     )
                     return True
             except Exception:
-                pass
+                记录当前异常()
             上下文.置脚本状态(
                 f"未到达刷墙要求,设定的条件为金币达到{刷墙起始金币},或圣水达到{刷墙起始圣水}"
             )
@@ -1063,6 +1067,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         try:
             结果, _ = self.ocr引擎(np.ascontiguousarray(屏幕图像[上:下, 左:右]))
         except Exception:
+            记录当前异常()
             return []
         恢复 = []
         for 项 in 结果 or []:
@@ -1265,7 +1270,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             )
         except Exception:
             # 状态记录失败不应阻断实际升级。
-            pass
+            记录当前异常()
 
     def 执行最低等级墙(self, 上下文, 墙体记录) -> bool:
         """重新选中最低等级墙段，二次确认后只点击一次升级入口。"""
@@ -1379,7 +1384,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         except Exception:
             # 状态持久化失败不能回滚游戏内已经确认的提交，也不能触发
             # 第二次点击；下一轮扫描会重新从画面确认墙体等级。
-            pass
+            记录当前异常()
         if 旧等级 is None:
             上下文.置脚本状态(
                 f"城墙升级已提交：位置{x},{y}，升级前等级未知；下一轮用OCR复核"
@@ -1921,6 +1926,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                 except TypeError:
                     当前帧 = 取图(220, 420, 680, 565)
             except Exception:
+                记录当前异常()
                 return True
             if not isinstance(当前帧, np.ndarray) or 当前帧.size == 0:
                 return True
@@ -1939,7 +1945,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                 try:
                     延时(间隔毫秒)
                 except Exception:
-                    pass
+                    记录当前异常()
         return False
 
     def _核验OCR回退资源按钮(
@@ -1962,6 +1968,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             try:
                 rx1, ry1, rx2, ry2 = self.解析OCR坐标(识别项[0])
             except Exception:
+                记录当前异常()
                 continue
             if abs(((rx1 + rx2) // 2) - cx) <= 70 and 380 <= ((ry1 + ry2) // 2) <= 550:
                 return False, (0, 0), "命中城墙戒指禁区"
@@ -1974,6 +1981,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         try:
             全图 = 取图(0, 0, 800, 600)
         except Exception:
+            记录当前异常()
             全图 = None
         if not isinstance(全图, np.ndarray) or 全图.ndim < 3 or 全图.shape[0] < 520 or 全图.shape[1] < 660:
             return False, (0, 0), "截图无效"
@@ -2001,7 +2009,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                     )
                     return True, 修正点, f"图标复核({float(分数):.2f})"
             except Exception:
-                pass
+                记录当前异常()
 
         # 2b. 资源色块核验（金币=黄/金，圣水=紫/品红）
         hsv = cv2.cvtColor(卡片图, cv2.COLOR_BGR2HSV)
@@ -2063,6 +2071,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             try:
                 x1, y1, x2, y2 = self.解析OCR坐标(识别项[0])
             except Exception:
+                记录当前异常()
                 continue
             cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
             if 240 <= cx <= 420 and 465 <= cy <= 535:
@@ -2108,7 +2117,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             try:
                 标记过渡("选墙镜头拉近", 时长秒=2.0)
             except Exception:
-                pass
+                记录当前异常()
         上下文.脚本延时(self.墙体点击后等待毫秒)
         self._等待底部操作条稳定(上下文)
         if not self._候选点击后确认主世界(上下文):
@@ -2212,6 +2221,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             try:
                 x1, y1, x2, y2 = self.解析OCR坐标(识别项[0])
             except Exception:
+                记录当前异常()
                 continue
             # 实机 800×600 城墙面板的费用文字上沿通常在 420～428；
             # 旧的 430 下限会漏掉真实的 10,000,000/5,000,000 费用。
@@ -2472,6 +2482,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             try:
                 x1, y1, x2, y2 = self.解析OCR坐标(识别项[0])
             except Exception:
+                记录当前异常()
                 continue
             if 430 <= y1 <= 540 and x2 > 500:
                 return ((x1 + x2) // 2, (y1 + y2) // 2)
@@ -2507,6 +2518,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             try:
                 x1, y1, x2, y2 = self.解析OCR坐标(识别项[0])
             except Exception:
+                记录当前异常()
                 continue
             if x1 < 480 or y1 < 500 or y2 > 570:
                 continue
@@ -2555,6 +2567,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             try:
                 x1, y1, x2, y2 = self.解析OCR坐标(识别项[0])
             except Exception:
+                记录当前异常()
                 continue
             cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
             if 420 <= cx <= 560 and 345 <= cy <= 445:
@@ -2624,7 +2637,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                 try:
                     保存现场("城墙升级确认页证据不足")
                 except Exception:
-                    pass
+                    记录当前异常()
             上下文.置脚本状态(
                 "城墙升级确认页证据不足，未确认二次确认框或已提交；"
                 "已留存现场截图并保留当前画面，停止本轮"

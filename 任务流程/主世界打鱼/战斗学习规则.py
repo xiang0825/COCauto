@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 def 战斗记录可用于策略学习(战斗记录) -> bool:
     """根据有效标记和投兵数量判断策略样本，并兼容缺少投兵字段的旧记录。"""
     if not isinstance(战斗记录, dict):
@@ -50,6 +51,7 @@ def 统计连续低表现次数(近期记录, 记录有效判断=None) -> int:
                 if not 记录有效判断(记录):
                     break
             except Exception:
+                记录当前异常()
                 break
 
         结果 = 记录.get("结果")

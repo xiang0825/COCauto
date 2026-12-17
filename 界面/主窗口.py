@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import time
 import webbrowser
 
@@ -346,6 +347,7 @@ class 主窗口(QMainWindow):
             self._今日下次计算 = 0
             self._刷新今日条()
         except Exception as 错误:
+            记录当前异常()
             提示错误(self, "解除失败", str(错误))
 
     def _构建更新提示条(self) -> QWidget:
@@ -412,6 +414,7 @@ class 主窗口(QMainWindow):
         try:
             self.控制器.准备()
         except Exception as 异常:
+            记录当前异常()
             if self._离线自检:
                 raise
             提示错误(self, "配置加载错误", str(异常))
@@ -483,12 +486,15 @@ class 主窗口(QMainWindow):
             主 = dict(数据.get("家乡资源") or {})
             夜 = dict(数据.get("夜世界资源") or {})
             档案 = dict(数据.get("储罐容量档案") or {}) if isinstance(数据.get("储罐容量档案"), dict) else {}
+            if 数据.get("装备矿石"):
+                主["装备矿石"] = 数据["装备矿石"]
             if 夜:
                 主["夜世界资源"] = 夜
             if 档案:
                 主["储罐容量档案"] = 档案
             return 主
         except Exception:
+            记录当前异常()
             return {}
 
     def 打开战报(self):
@@ -586,6 +592,7 @@ class 主窗口(QMainWindow):
                 self.控制器.启动()
                 self._记录操作("开始")
         except Exception as 异常:
+            记录当前异常()
             提示错误(self, "无法开始", str(异常))
         self._刷新运行控制()
 
@@ -647,6 +654,7 @@ class 主窗口(QMainWindow):
             try:
                 设置 = self.控制器.数据库.获取设置()
             except Exception:
+                记录当前异常()
                 设置 = None
         模式 = getattr(设置, "账号模式", "大号") if 设置 is not None else "大号"
         from 数据库.任务数据库 import 任务计划是否启用
@@ -683,6 +691,7 @@ class 主窗口(QMainWindow):
         try:
             概况 = self.控制器.今日概况()
         except Exception:
+            记录当前异常()
             return
         今日 = 概况.今日
         self.数据项["场次"].值.setText(str(今日.场次))
@@ -743,6 +752,7 @@ class 主窗口(QMainWindow):
         try:
             今日 = self.控制器.今日概况().今日
         except Exception:
+            记录当前异常()
             return ""
         if not 今日.场次:
             return "今日暂无战绩"
@@ -800,6 +810,7 @@ class 主窗口(QMainWindow):
             try:
                 self._空闲文字 = 账号档案.提醒文字(账号档案.读取最新())
             except Exception:
+                记录当前异常()
                 self._空闲文字 = ""
         return "" if self._空闲文字 == self._空闲已读 else self._空闲文字
 
@@ -977,7 +988,7 @@ class 主窗口(QMainWindow):
             if getattr(self.控制器, "状态", "") in ("运行中", "暂停中"):
                 self.控制器.停止()
         except Exception:
-            pass
+            记录当前异常()
 
         进度框 = QProgressDialog("正在准备 Windows 自动更新窗口…", "", 0, 0, self)
         进度框.setWindowTitle(f"更新至 {发布.版本}")
@@ -1099,10 +1110,11 @@ class 主窗口(QMainWindow):
                 if getattr(self.控制器, "状态", "") in ("运行中", "暂停中"):
                     self.控制器.停止()
             except Exception:
-                pass
+                记录当前异常()
             try:
                 启动后台替换并重启(载荷路径)
             except Exception as 异常:
+                记录当前异常()
                 提示错误(self, "启动更新失败", f"无法启动后台更新助手：{异常}\n\n可前往发布页手动下载。")
                 return
             app = QApplication.instance()

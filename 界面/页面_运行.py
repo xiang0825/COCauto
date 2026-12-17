@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import sys
 
 from PySide6.QtCore import Qt
@@ -65,6 +66,7 @@ def 格式化过夜早报摘要(早报数据: dict | None) -> str:
 
         return 格式化早报摘要行(早报数据)
     except Exception:
+        记录当前异常()
         return "过夜早报：暂无记录"
 
 
@@ -115,6 +117,7 @@ def 格式化托管账本摘要(档案: dict | None = None) -> tuple[str, str]:
                     )
         return 单行, "\n".join(详情行)
     except Exception:
+        记录当前异常()
         return "托管账本：暂无记录", ""
 
 
@@ -177,6 +180,7 @@ class 运行页(页面基类):
             self.现场图 = 现场图索引()
             self.视图.现场图查找 = self.现场图.查找
         except Exception:
+            记录当前异常()
             self.现场图 = None
         self.视图.请求现场图.connect(self.打开现场图)
         self._现场图数量 = 0
@@ -255,7 +259,7 @@ class 运行页(页面基类):
                 self.托管账本标签.setText(账本文)
                 self.托管账本标签.setToolTip(账本提示)
         except Exception:
-            pass
+            记录当前异常()
 
     def 打开托管巡检目录(self):
         """在系统文件管理器中打开 24 小时托管账本与巡检截图目录。"""
@@ -267,7 +271,7 @@ class 运行页(页面基类):
             目录 = 托管巡检日志.巡检目录(创建=True)
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(目录)))
         except Exception:
-            pass
+            记录当前异常()
 
     def 定时刷新(self):
         if self.现场图 is not None:

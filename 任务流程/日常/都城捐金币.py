@@ -45,12 +45,21 @@ from 任务流程.日常 import 日常公共
 }
 
 
+def 有效都城坐标(点):
+    return (isinstance(点, (list, tuple)) and len(点) == 2
+            and all(type(v) is int for v in 点) and tuple(点) != (0, 0)
+            and 0 <= 点[0] < 800 and 0 <= 点[1] < 600)
+
+
 def 资源缺项(参数):
     if not 日常公共.已校准(参数):
         return "资源/日常/都城.json 尚未实机校准（calibrated=false）"
     路径 = str(参数.get("都城金币图标模板") or "").strip()
     if not 路径 or 日常公共.读取图片(路径) is None:
         return "未配置或找不到都城金币图标模板"
+    for 名称 in ("都城入口", "捐献目标点", "关闭捐献弹窗点"):
+        if not 有效都城坐标(参数.get(名称)):
+            return f"{名称}坐标未配置或无效"
     return ""
 
 

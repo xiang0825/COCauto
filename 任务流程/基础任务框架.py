@@ -1,5 +1,6 @@
 
 
+from 工具包.异常记录 import 记录当前异常
 import gc
 import os
 import queue
@@ -177,6 +178,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             文件 = _os.path.basename(帧.f_code.co_filename)
             return f"{文件}:{帧.f_lineno} {帧.f_code.co_name}"
         except Exception:
+            记录当前异常()
             return ""
 
     def _最近状态文本(self) -> str:
@@ -192,6 +194,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         try:
             设置对象 = self.设置
         except Exception:
+            记录当前异常()
             设置对象 = None
         self._锁定账号模式 = _账号模式.当前模式(设置对象)
         self.宝石花费记录: list[dict] = []
@@ -212,7 +215,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                         if any(词 in 文本串 for 词 in 上下文._致命页面恢复失败关键词):
                             记录["致命"] = True
             except Exception:
-                pass
+                记录当前异常()
             return 原始(文本, *参数, **关键字)
 
         置脚本状态._rc182_状态包装 = True
@@ -282,7 +285,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                     f"（原来源={原来源}，原原因={原原因}）"
                 )
             except Exception:
-                pass
+                记录当前异常()
         return True
 
     def 尝试在确认安全主页时清零页面恢复失败(
@@ -310,6 +313,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             try:
                 结果 = self.识别点击画面(强制=True)
             except Exception:
+                记录当前异常()
                 结果 = None
         世界 = 是安全主页结果(
             结果,
@@ -333,6 +337,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                         self._页面恢复安全主页连帧 = 0
                         return False
                 except Exception:
+                    记录当前异常()
                     self._页面恢复安全主页连帧 = 0
                     return False
 
@@ -463,7 +468,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             try:
                 self.置脚本状态(文本)
             except Exception:
-                pass
+                记录当前异常()
 
         def 预热() -> None:
             开始 = time.monotonic()
@@ -496,7 +501,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                     lambda 说明, 超时秒, _保活=保活: _保活(说明, 超时秒=超时秒)
                 )
         except Exception:
-            pass
+            记录当前异常()
         检测器 = getattr(self, "_共享YOLO检测器", None)
         if 检测器 is None:
             # 与 OCR 一样，检测器只在实际执行目标检测任务时载入。
@@ -513,7 +518,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                     try:
                         日志(f"[性能] {说明}")
                     except Exception:
-                        pass
+                        记录当前异常()
         self.标记模型使用("YOLO")
         return 检测器
 
@@ -597,6 +602,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             )
             return 白色 | 红色
         except Exception:
+            记录当前异常()
             return None
 
     def 局部OCR(self, 区域) -> list:
@@ -648,7 +654,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             if callable(确认):
                 确认()
         except Exception:
-            pass
+            记录当前异常()
         self._奖励候选输入挂起开始时间 = None
         self._奖励候选输入挂起日志 = False
         if not self.点击已确认安全按钮(*选中.点击坐标, 延时=300):
@@ -665,6 +671,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             try:
                 结果 = self.识别点击画面()
             except Exception:
+                记录当前异常()
                 结果 = None
             页面 = getattr(结果, "页面", "") if 结果 is not None else ""
             if 页面 and 页面 not in {"战斗奖励选择", "战斗奖励候选超时", "战斗过渡"}:
@@ -676,6 +683,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         try:
             复核 = self.局部OCR(奖励.标题区域)
         except Exception:
+            记录当前异常()
             复核 = None
         if 复核 is not None and not 奖励.标题确认(复核, 奖励.标题区域[:2]):
             self._战斗奖励弹窗已确认 = False
@@ -779,7 +787,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             )
         except Exception:
             # 单元测试/兼容上下文可能没有日志回调；状态清理仍必须完成。
-            pass
+            记录当前异常()
 
     @staticmethod
     def 是否内存异常(异常: Exception | str) -> bool:
@@ -809,6 +817,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         try:
             预算健康, 诊断 = self.op.检查主机内存预算(强制刷新=True)
         except Exception as 异常:
+            记录当前异常()
             预算健康 = False
             诊断 = f"主机内存预算复核失败：{异常}"
 
@@ -853,7 +862,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             try:
                 self.停止事件.set()
             except Exception:
-                pass
+                记录当前异常()
         self.置脚本状态(
             f"[资源保护] {来源}检测到内存异常：{异常}；"
             "已释放OCR/YOLO与截图缓存，停止所有后续截图和点击；"
@@ -955,6 +964,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                 )
             return False, orb原因 or "未检测到明显缩小"
         except Exception as 异常:
+            记录当前异常()
             return False, f"视觉验证异常：{异常}"
 
     # 最远视距外围地形判定（800×600 逻辑坐标；排除四周 HUD）。
@@ -1145,6 +1155,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             )
             return bool(命中), 详情
         except Exception as 异常:
+            记录当前异常()
             return False, f"外围地形判定异常：{异常}"
 
     @classmethod
@@ -1172,6 +1183,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             if 窗口 is not None and "左上" in 窗口 and 缩图 is not None:
                 灰度图 = cv2.cvtColor(缩图, cv2.COLOR_BGR2GRAY)
         except Exception:
+            记录当前异常()
             return None
         搜索列表 = [("上", 0.98), ("右", 0.98), ("上", 0.93), ("右", 0.93)]
         if 窗口 is not None and "左上" in 窗口:
@@ -1258,6 +1270,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             相关 = float(cv2.matchTemplate(中央(缩放前图像), 中央(缩放后图像), cv2.TM_CCOEFF_NORMED)[0, 0])
             return 相关 >= cls.最远视距无变化最低相关, 相关
         except Exception:
+            记录当前异常()
             return False, 0.0
 
     def _当前帧已达最远视距(self, 屏幕图像) -> bool:
@@ -1276,6 +1289,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             )
             return bool(是否匹配)
         except Exception:
+            记录当前异常()
             return False
 
     最远视距缓存有效秒 = 45.0
@@ -1308,6 +1322,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         try:
             无变化, 相关 = self.评估拉远前后画面无变化(上次帧, 当前帧)
         except Exception:
+            记录当前异常()
             return False, 0.0
         return bool(无变化 and 相关 >= 0.92), float(相关)
 
@@ -1335,6 +1350,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             if 命中更新 and 命中商店:
                 return "检测到 Google Play 强制更新提示（Clash of Clans needs an update），请先在模拟器中点击 Update 更新游戏客户端！"
         except Exception:
+            记录当前异常()
             return None
         return None
 
@@ -1366,6 +1382,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             except TypeError:
                 return 获取截图(0, 0, 800, 600)
             except Exception:
+                记录当前异常()
                 return None
 
         总尝试 = max(1, 1 + int(最大重试次数))
@@ -1380,7 +1397,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                 try:
                     保活(f"拉远视距：第{第几次}/{总尝试}次双指缩放")
                 except Exception:
-                    pass
+                    记录当前异常()
             缩放前 = 上次缩放后 if 上次缩放后 is not None else 取新帧()
             上次缩放后 = None
             if 连续 and (缩放前 is None or not self._允许连续缩放()):
@@ -1403,7 +1420,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                 try:
                     保活(f"拉远视距：第{第几次}/{总尝试}次缩放后复核")
                 except Exception:
-                    pass
+                    记录当前异常()
             if not 执行结果:
                 最后原因 = "设备缩放返回False"
                 continue
@@ -1412,7 +1429,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                 try:
                     延时(400 if 连续 else 600)
                 except Exception:
-                    pass
+                    记录当前异常()
             缩放后 = 取新帧()
             if 缩放后 is None:
                 最后原因 = "缩放后截帧失败"
@@ -1531,6 +1548,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             except TypeError:
                 return 获取截图(0, 0, 800, 600)
         except Exception:
+            记录当前异常()
             return None
 
     def _视距自检已达最远(self, 图像, 刚捏合过: bool = False) -> tuple[bool, str]:
@@ -1567,6 +1585,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             except TypeError:
                 结果 = 识别()
         except Exception:
+            记录当前异常()
             return False
         return (
             getattr(结果, "页面", "") == "主世界主页"
@@ -1628,7 +1647,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             try:
                 self.置脚本状态(f"[视距自检] 触控诊断（重置前，只读）：{诊断()}")
             except Exception:
-                pass
+                记录当前异常()
         self._主页视距触控重置时间 = time.perf_counter()
         self._主页视距触控重置次数 = 已重置次数 + 1
         self.置脚本状态(
@@ -1638,6 +1657,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         try:
             已重置, 原因 = 重置()
         except Exception as 异常:
+            记录当前异常()
             已重置, 原因 = False, f"异常：{异常}"
         self.置脚本状态(f"[视距自检] 触控重置：{原因}")
         if not 已重置:
@@ -1659,7 +1679,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             try:
                 self.置脚本状态(f"[视距自检] 触控诊断（重置后仍无效，只读）：{诊断()}")
             except Exception:
-                pass
+                记录当前异常()
         self._记录触控重置结果(已达最远, 详情)
         return 已达最远
 
@@ -1697,6 +1717,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         try:
             return 重置()
         except Exception as 异常:
+            记录当前异常()
             return False, f"异常：{异常}"
 
     def _视距自检确认安全主页(self, 期望世界: str | None = None) -> bool:
@@ -1709,6 +1730,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             except TypeError:
                 结果 = 识别()
         except Exception:
+            记录当前异常()
             return False
         页面 = str(getattr(结果, "页面", "") or "")
         世界 = str(getattr(结果, "世界", "") or "")
@@ -1794,6 +1816,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                 设置 = self.数据库.获取设置()
                 目标包名 = str(getattr(设置, "部落冲突包名", "") or "").strip()
             except Exception:
+                记录当前异常()
                 目标包名 = ""
         if not 目标包名:
             self.置脚本状态("安全拉起游戏应用不可用：未配置目标游戏包名")
@@ -1836,7 +1859,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             try:
                 延时(3000)
             except Exception:
-                pass
+                记录当前异常()
         # 游戏重新拉起后不会保留建筑选中状态。
         from 任务流程.建造菜单公共 import 清除城墙选中标记
 
@@ -1863,6 +1886,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             try:
                 结果 = 识别(强制=True)
             except Exception:
+                记录当前异常()
                 return False
 
         页面 = str(getattr(结果, "页面", "") or "")
@@ -1886,6 +1910,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             try:
                 return bool(缩放(次数=1))
             except Exception:
+                记录当前异常()
                 return False
         return False
 
@@ -1910,7 +1935,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                 if getattr(页面结果, "页面", "") == "战斗结算":
                     return None
         except Exception:
-            pass
+            记录当前异常()
         try:
             高, 宽 = 屏幕图像.shape[:2]
             if 高 < 120 or 宽 < 240:
@@ -1962,6 +1987,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                     except (TypeError, ValueError, IndexError):
                         continue
         except Exception as 异常:
+            记录当前异常()
             if self.是否内存异常(异常):
                 self.触发内存保护("中央提示OCR", 异常)
             return None
@@ -2143,6 +2169,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                 if isinstance(项, (list, tuple)) and len(项) > 1
             )
         except Exception as 异常:
+            记录当前异常()
             if self.是否内存异常(异常):
                 self.触发内存保护("剧情引导OCR", 异常)
             return False
@@ -2169,6 +2196,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                 屏幕图像 = self._剧情引导新帧()
             候选 = 识别剧情引导(屏幕图像)
         except Exception:
+            记录当前异常()
             return False
         if not 候选:
             return False
@@ -2200,6 +2228,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             复核图像 = self._剧情引导新帧()
             复核 = 识别剧情引导(复核图像)
         except Exception:
+            记录当前异常()
             return False
         if (
             not 复核
@@ -2374,6 +2403,9 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         当前时间 = time.monotonic()
         上次时间 = float(getattr(self, "_点击识别截图时间", 0.0))
         上次截图 = getattr(self, "_点击识别截图", None)
+        帧标识 = getattr(self.op, "获取帧标识", None)
+        def 来源():
+            return id(self.op), 帧标识() if callable(帧标识) else None
         战斗中 = bool(getattr(self, "_战斗中", False))
         if getattr(self, "_运行节流场景", "活跃") == "低频":
             缓存窗口秒 = float(getattr(self, "_低频点击缓存秒", 1.60) or 1.60)
@@ -2384,6 +2416,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         if (
             not 强制
             and 上次截图 is not None
+            and getattr(self, "_点击截图来源", None) == 来源()
             and 当前时间 - 上次时间 <= 缓存窗口秒
         ):
             return 上次截图
@@ -2395,6 +2428,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             强制刷新=bool(强制 and not 战斗中),
         )
         self._点击识别截图 = 屏幕图像
+        self._点击截图来源 = 来源()
         # 按截图完成时刻计时：慢截图设备（实体手机约 1.4 秒）否则每次点击都
         # 重新截全屏；模拟器截图很快，行为基本不变。
         self._点击识别截图时间 = time.monotonic()
@@ -2450,6 +2484,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                 ),
             )
         except Exception as 异常:
+            记录当前异常()
             if self.是否内存异常(异常):
                 self.触发内存保护("战后奖励OCR", 异常)
             self._战后奖励OCR缓存候选 = None
@@ -2574,7 +2609,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         try:
             self.停止事件.set()
         except Exception:
-            pass
+            记录当前异常()
         return True
 
     def 输入前安全检查(self) -> bool:
@@ -2698,6 +2733,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                 try:
                     当前帧 = self._获取点击识别截图(强制=False)
                 except Exception:
+                    记录当前异常()
                     当前帧 = None
             if 当前帧 is not None:
                 from 任务流程.主世界打鱼 import 奖励宝箱
@@ -2772,7 +2808,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                 try:
                     self.停止事件.set()
                 except Exception:
-                    pass
+                    记录当前异常()
             return True
         # 升级详情面板会把主世界入口遮住，但不一定命中宝石/商店模板。
         # 只有在轻量页面识别已经判为未知时才运行这个几何预检，避免
@@ -2810,6 +2846,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                     and self._检测主世界活动弹窗关闭点(当前帧)
                 )
             except Exception:
+                记录当前异常()
                 活动关闭点 = None
             if 活动关闭点:
                 if self.清理主世界活动弹窗(当前帧):
@@ -2833,6 +2870,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                     and self._检测升级详情弹窗关闭点(当前帧) is not None
                 )
             except Exception:
+                记录当前异常()
                 有升级面板候选 = False
             if 有升级面板候选:
                 if self.关闭升级详情弹窗(当前帧):
@@ -2926,6 +2964,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             self._点击识别截图时间 = 0.0
             return True
         except Exception as 异常:
+            记录当前异常()
             if self.是否内存异常(异常):
                 self.触发内存保护("官方评分提示", 异常)
             return False
@@ -2998,6 +3037,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             if not self.尝试选择战斗奖励():
                 return False
         except Exception:
+            记录当前异常()
             return False
         finally:
             self._正在超时前选奖励 = False
@@ -3016,7 +3056,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         try:
             self.停止事件.set()
         except Exception:
-            pass
+            记录当前异常()
         return True
 
     def _过期结算缓存已回到主页(self) -> bool:
@@ -3033,6 +3073,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         try:
             新结果 = self.识别点击画面(强制=True)
         except Exception:
+            记录当前异常()
             return False
         页面 = str(getattr(新结果, "页面", "") or "") if 新结果 is not None else ""
         try:
@@ -3090,6 +3131,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                     try:
                         屏幕图像 = 取图(0, 0, 800, 600)
                     except Exception:
+                        记录当前异常()
                         屏幕图像 = None
 
         if 屏幕图像 is not None and hasattr(屏幕图像, "shape"):
@@ -3158,7 +3200,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                 try:
                     self.置脚本状态(f"待命现场截图保存失败（不影响继续待命）：{异常}")
                 except Exception:
-                    pass
+                    记录当前异常()
 
         try:
             self.置脚本状态(
@@ -3166,7 +3208,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                 + (f"；已保存现场截图至 {保存路径}" if 保存路径 else "")
             )
         except Exception:
-            pass
+            记录当前异常()
 
         队列 = getattr(self, "消息队列", None)
         入队 = getattr(队列, "put_nowait", None)
@@ -3178,7 +3220,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                     "截图路径": str(保存路径) if 保存路径 else "",
                 })
             except Exception:
-                pass
+                记录当前异常()
 
         return 保存路径
 
@@ -3284,6 +3326,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                 if 停止事件.is_set():
                     return False
             except Exception:
+                记录当前异常()
                 return False
         续期回调 = getattr(self, "续期心跳", None)
         if not callable(续期回调):
@@ -3477,6 +3520,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                             ) in {"主世界主页", "夜世界主页"}
                         except Exception:
                             # 页级复核失败时不猜测，不向未知画面发送输入。
+                            记录当前异常()
                             允许处理中央提示 = False
                     if 允许处理中央提示:
                         self.清理中央游戏提示(
@@ -3935,7 +3979,7 @@ class 基础任务(ABC):
                     if float(分数) >= float(相似度阈值):
                         是否匹配, x, y = True, int(多x), int(多y)
                 except Exception:
-                    pass
+                    记录当前异常()
 
         # 注意坐标需要加上区域偏移量
         if 是否匹配:
@@ -3951,7 +3995,7 @@ class 基础任务(ABC):
         try:
             self.上下文._会话OCR总次数 = int(getattr(self.上下文, "_会话OCR总次数", 0) or 0) + 1
         except Exception:
-            pass
+            记录当前异常()
         try:
             x1, y1, x2, y2 = 区域
             屏幕图像 = self.上下文.op.获取屏幕图像cv(x1, y1, x2, y2)
@@ -3979,7 +4023,7 @@ class 基础任务(ABC):
             try:
                 self.上下文._会话OCR失败次数 = int(getattr(self.上下文, "_会话OCR失败次数", 0) or 0) + 1
             except Exception:
-                pass
+                记录当前异常()
             if self.上下文.是否内存异常(e):
                 self.上下文.触发内存保护("OCR", e)
             self.上下文.置脚本状态(f"OCR识别失败: {str(e)}")

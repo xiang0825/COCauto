@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import time
 from typing import Any
 
@@ -683,6 +684,7 @@ class 弹窗清理Mixin:
             try:
                 结果 = self._获取点击页面识别器().识别(画面, 战斗中=False)
             except Exception:
+                记录当前异常()
                 return False
             if getattr(结果, "世界", "") == "夜世界" or getattr(结果, "页面", "") in {
                 "夜世界主页", "断线弹窗", "战斗中", "战斗结算",
@@ -744,6 +746,7 @@ class 弹窗清理Mixin:
             except Exception:
                 # 页面识别器不可用时继续使用下面的专用 OCR/几何复核；
                 # 不能因为诊断器异常直接发送关闭点击。
+                记录当前异常()
                 return False
 
             # 先做轻量关闭点预检：普通主页没有任何活动/建筑关闭点时直接退出，
@@ -795,6 +798,7 @@ class 弹窗清理Mixin:
             try:
                 英雄文本 = 识别英雄殿堂文字(屏幕图像)
             except Exception:
+                记录当前异常()
                 英雄文本 = ""
             # 底层英雄建筑详情卡也会显示“英雄殿堂[等级]”，但没有
             # “建议升级/可使用”列表段；必须命中列表特征才允许再次点
@@ -1456,7 +1460,7 @@ class 弹窗清理Mixin:
                     if getattr(页面结果, "页面", "") == "战斗星级奖励":
                         return False
                 except Exception:
-                    pass
+                    记录当前异常()
 
             检查宝石 = getattr(self, "_匹配中央宝石危险模板", None)
             if callable(检查宝石):
@@ -1832,6 +1836,7 @@ class 弹窗清理Mixin:
                     新画面 = self.op.获取屏幕图像cv(0, 0, 800, 600)
                 结果 = self._获取点击页面识别器().识别(新画面, 战斗中=False)
             except Exception:
+                记录当前异常()
                 continue
             if getattr(结果, "页面", "") == "夜世界主页":
                 self.置脚本状态("圣水车弹窗已关闭，已确认回到夜世界主页")
@@ -1893,6 +1898,7 @@ class 弹窗清理Mixin:
                 try:
                     复核 = 识别器.识别(抓帧(), 战斗中=True)
                 except Exception:
+                    记录当前异常()
                     continue
                 复核页面 = str(getattr(复核, "页面", "") or "")
                 if 复核页面 == "战斗中":
@@ -1993,6 +1999,7 @@ class 弹窗清理Mixin:
                 except TypeError:
                     页面结果 = self._获取点击页面识别器().识别(图像)
             except Exception:
+                记录当前异常()
                 return False
             if (
                 getattr(页面结果, "页面", "") == "升级详情弹窗"
@@ -2078,6 +2085,7 @@ class 弹窗清理Mixin:
                             self, ESC说明="关闭升级详情后的建造菜单"
                         )
                     except Exception:
+                        记录当前异常()
                         self.点击已确认安全按钮(786, 18, 延时=350)
                     self._点击识别截图 = None
                     self._点击识别截图时间 = 0.0
@@ -2129,6 +2137,7 @@ class 弹窗清理Mixin:
             try:
                 页面结果 = self.识别点击画面(强制=True)
             except Exception:
+                记录当前异常()
                 页面结果 = None
             是英雄详情 = self._当前画面是英雄升级详情(屏幕图像)
             if not 是英雄详情:

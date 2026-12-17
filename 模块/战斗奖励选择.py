@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import re
 from dataclasses import dataclass, field
 from typing import Any, Iterable
@@ -73,6 +74,7 @@ def _OCR项(项: Any) -> tuple[float, float, str] | None:
         ys = [float(点[1]) for 点 in 框]
         return sum(xs) / len(xs), sum(ys) / len(ys), str(文本)
     except Exception:
+        记录当前异常()
         return None
 
 

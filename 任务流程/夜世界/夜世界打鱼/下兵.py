@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 from 模块 import 性能计数器 as _性能
 from 任务流程.基础任务框架 import 任务上下文
 from 任务流程.夜世界.夜世界打鱼.夜世界基础任务类 import 夜世界基础任务
@@ -22,6 +23,7 @@ def 停止并等待英雄技能线程(上下文, 超时秒: float = 2.0) -> bool
                 线程.join(timeout=float(超时秒))
             已结束 = not 线程.is_alive()
         except Exception:
+            记录当前异常()
             已结束 = False
     if 线程 is not None and 已结束:
         try:
@@ -180,6 +182,7 @@ class 下兵(夜世界基础任务):
                 self.上下文._夜世界技能参数 = 夜技能参数
                 self.上下文.置脚本状态(f"[技能学习] {选中夜技.get('原因', '')}")
             except Exception:
+                记录当前异常()
                 self.上下文._夜世界技能学习策略 = 夜技能参数["策略"]
                 self.上下文._夜世界技能参数 = 夜技能参数
 
@@ -207,6 +210,7 @@ class 下兵(夜世界基础任务):
             return True
 
         except Exception as e:
+            记录当前异常()
             self.异常处理(e)
             return False
 
@@ -602,6 +606,7 @@ class 下兵(夜世界基础任务):
                         return True
             return False
         except Exception:
+            记录当前异常()
             return False
 
     def _兵卡仍可用(self, 图像, 槽位x: int) -> bool:
@@ -617,6 +622,7 @@ class 下兵(夜世界基础任务):
                 return True
             return self._兵卡可投放(hsv, 卡中心)
         except Exception:
+            记录当前异常()
             return True
 
     def _强制刷新护栏截图(self) -> bool:
@@ -629,6 +635,7 @@ class 下兵(夜世界基础任务):
             except TypeError:
                 新帧 = 获取图像(0, 0, 800, 600)
         except Exception:
+            记录当前异常()
             return False
         if 新帧 is None:
             return False
@@ -656,6 +663,7 @@ class 下兵(夜世界基础任务):
                 except TypeError:
                     结果 = 识别()
         except Exception:
+            记录当前异常()
             return False, None
         页面 = str(getattr(结果, "页面", "") or "") if 结果 is not None else ""
         if 页面 in self.战斗已结束页面:
@@ -760,7 +768,7 @@ class 下兵(夜世界基础任务):
             if len(列表) > 200:
                 del 列表[:-200]
         except Exception:
-            pass
+            记录当前异常()
 
     def _首槽起始方向(self) -> int:
         """第 1 格起始方向：有本会话方向统计时取成功率最高方向，否则随机。"""
@@ -1244,6 +1252,7 @@ class 下兵(夜世界基础任务):
         try:
             结果 = 识别()
         except Exception:
+            记录当前异常()
             return False
         return str(getattr(结果, "页面", "") or "") == "更换部队弹窗"
 
@@ -1274,6 +1283,7 @@ class 下兵(夜世界基础任务):
             # 战斗模式下回到主页同样说明本场已结束，应交给回营流程。
             return 页面 in self.战斗已结束页面
         except Exception:
+            记录当前异常()
             return False
 
     def 尝试在区域内完成下兵(self, 左上角: tuple, 右下角: tuple) -> bool:
@@ -1365,6 +1375,7 @@ class 下兵(夜世界基础任务):
                 等级 += 1
             return 等级
         except Exception:
+            记录当前异常()
             return 0
 
     @classmethod
@@ -1388,6 +1399,7 @@ class 下兵(夜世界基础任务):
             try:
                 帧 = 获取图像(0, 0, 800, 600)
             except Exception:
+                记录当前异常()
                 帧 = None
             if 帧 is not None:
                 return 帧, (id(帧), time.monotonic())
@@ -1479,12 +1491,12 @@ class 下兵(夜世界基础任务):
             try:
                 delattr(self.上下文, '英雄技能标志')
             except Exception:
-                pass
+                记录当前异常()
             try:
                 if getattr(self.上下文, '英雄技能线程', None) is threading.current_thread():
                     delattr(self.上下文, '英雄技能线程')
             except Exception:
-                pass
+                记录当前异常()
 
         线程 = threading.Thread(
             target=_工作线程,

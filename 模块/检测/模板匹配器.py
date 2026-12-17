@@ -1,4 +1,5 @@
 # 模板匹配器.py
+from 工具包.异常记录 import 记录当前异常
 import os
 import sys
 
@@ -28,6 +29,7 @@ def 配置OpenCV线程上限(默认线程数: int = 2) -> int | None:
         cv2.setNumThreads(目标线程数)
         return 目标线程数
     except Exception:
+        记录当前异常()
         return None
 
 
@@ -288,6 +290,7 @@ class 模板匹配引擎:
                     最佳位置 = 当前位置
                     最佳路径 = 相对路径
             except Exception:
+                记录当前异常()
                 continue
 
         if 最佳路径 is None:
@@ -354,6 +357,7 @@ class 模板匹配引擎:
                     匹配度图 = cv2.matchTemplate(底图, 缩放模板, cv2.TM_CCOEFF_NORMED)
                     _, 当前值, _, 位置 = cv2.minMaxLoc(匹配度图)
                 except Exception:
+                    记录当前异常()
                     continue
                 当前值 = float(当前值)
                 if 当前值 > 最佳[0]:

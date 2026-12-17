@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 from dataclasses import dataclass
 
 import cv2
@@ -88,6 +89,7 @@ class 收集圣水车任务(夜世界基础任务):
         try:
             是实体 = bool(设备._是实体设备连接())
         except Exception:
+            记录当前异常()
             return False
         映射 = getattr(设备, "_原生画面映射", None)
         if not 是实体 or 映射 is None:
@@ -198,6 +200,7 @@ class 收集圣水车任务(夜世界基础任务):
                         try:
                             当前屏 = self.上下文.op.获取屏幕图像cv(0, 0, 800, 600)
                         except Exception:
+                            记录当前异常()
                             当前屏 = None
                         安全紫车 = self._定位船西南紫水车(当前屏, x, y, 允许HUD内=False)
                         全部紫车 = (
@@ -494,6 +497,7 @@ class 收集圣水车任务(夜世界基础任务):
                 区域 = cv2.cvtColor(区域, cv2.COLOR_BGR2GRAY)
             return cv2.resize(区域, (70, 50), interpolation=cv2.INTER_AREA).astype(np.int16)
         except Exception:
+            记录当前异常()
             return None
 
     def _地图缩略图无位移(self, 缩略前, 缩略后) -> bool:
@@ -505,6 +509,7 @@ class 收集圣水车任务(夜世界基础任务):
             差值 = float(np.mean(np.abs(缩略后 - 缩略前)))
             return 差值 < float(self.地图无位移阈值)
         except Exception:
+            记录当前异常()
             return False
 
     def _确认处于夜世界一阶段(self) -> bool:
@@ -564,6 +569,7 @@ class 收集圣水车任务(夜世界基础任务):
             导航 = 到主世界任务(self.上下文)
             return str(导航._通过建造菜单切回夜世界一阶段(self.上下文) or "失败")
         except Exception:
+            记录当前异常()
             return "失败"
 
     def _查找海岸船锚点(self):
@@ -761,6 +767,7 @@ class 收集圣水车任务(夜世界基础任务):
                     self.上下文.置脚本状态("拖动误开详情已安全关闭，停止本轮圣水车搜索")
                     return False
             except Exception:
+                记录当前异常()
                 return False
             if getattr(self.上下文, "_意外英雄详情已检测", False):
                 return False
@@ -793,7 +800,7 @@ class 收集圣水车任务(夜世界基础任务):
             try:
                 self.上下文._圣水车旁建筑遮挡偏移 = 集合
             except Exception:
-                pass
+                记录当前异常()
         return 集合
 
     def _记录旁建筑遮挡偏移(self, dx: int, dy: int) -> None:
@@ -830,6 +837,7 @@ class 收集圣水车任务(夜世界基础任务):
             草地占比 = float(草地.mean())
             return round(紫色占比 * 3.0 + 草地占比 * 0.5, 4)
         except Exception:
+            记录当前异常()
             return 0.0
 
     def _生成圣水车候选点(self, 船x: int, 船y: int):
@@ -848,6 +856,7 @@ class 收集圣水车任务(夜世界基础任务):
             if op is not None and callable(getattr(op, "获取屏幕图像cv", None)):
                 屏幕 = op.获取屏幕图像cv(0, 0, 800, 600)
         except Exception:
+            记录当前异常()
             屏幕 = None
 
         候选: list[tuple[int, int, str]] = []
@@ -947,6 +956,7 @@ class 收集圣水车任务(夜世界基础任务):
             结果.sort(reverse=True)
             return [(x, y) for _, x, y in 结果[:2]]
         except Exception:
+            记录当前异常()
             return []
 
     def _生成动态紫色候选点(self):
@@ -1114,6 +1124,7 @@ class 收集圣水车任务(夜世界基础任务):
             屏幕 = self.上下文.op.获取屏幕图像cv(0, 0, 800, 600)
             页面结果 = 获取识别器().识别(屏幕, 战斗中=False)
         except Exception:
+            记录当前异常()
             return False
         if 页面结果 is None:
             return False
@@ -1255,6 +1266,7 @@ class 收集圣水车任务(夜世界基础任务):
                 )
             return 转换后
         except Exception:
+            记录当前异常()
             return None
 
     def _圣水车收集按钮框(self):

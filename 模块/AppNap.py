@@ -12,6 +12,7 @@ App Nap；停止或暂停时 ``endActivity:``。
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import ctypes
 import ctypes.util
 import sys
@@ -93,10 +94,11 @@ def 创建默认后端(平台名称: str | None = None):
     try:
         return _PyObjC后端()
     except Exception:
-        pass
+        记录当前异常()
     try:
         return _ObjC运行时()
     except Exception:
+        记录当前异常()
         return None
 
 
@@ -153,4 +155,4 @@ class AppNap控制器:
             try:
                 self._日志回调(消息)
             except Exception:
-                pass
+                记录当前异常()

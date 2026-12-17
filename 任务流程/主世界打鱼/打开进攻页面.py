@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import re
 import time
 
@@ -80,6 +81,7 @@ class 打开进攻页面任务(基础任务):
                     页面结果 = 识别()
                 页面名 = str(getattr(页面结果, "页面", "") or "")
             except Exception:
+                记录当前异常()
                 return False
             if 页面名 == "主世界主页":
                 return True
@@ -98,7 +100,7 @@ class 打开进攻页面任务(基础任务):
                         if 红叉 is not None:
                             关闭点 = 红叉
                 except Exception:
-                    pass
+                    记录当前异常()
                 安全点 = getattr(上下文, "点击已确认安全按钮", None)
                 if callable(安全点):
                     安全点(int(关闭点[0]), int(关闭点[1]), 延时=900)
@@ -114,6 +116,7 @@ class 打开进攻页面任务(基础任务):
                     try:
                         按键("esc")
                     except Exception:
+                        记录当前异常()
                         break
                     延时 = getattr(上下文, "脚本延时", None)
                     if callable(延时):
@@ -123,6 +126,7 @@ class 打开进攻页面任务(基础任务):
         try:
             页面结果 = 识别(强制=True)
         except Exception:
+            记录当前异常()
             return False
         return str(getattr(页面结果, "页面", "") or "") == "主世界主页"
 
@@ -141,7 +145,7 @@ class 打开进攻页面任务(基础任务):
 
                 数据库.更新状态(状态类型, {})
             except Exception:
-                pass
+                记录当前异常()
 
     def 执行(self) -> bool:
         上下文 = self.上下文
@@ -359,6 +363,7 @@ class 打开进攻页面任务(基础任务):
 
             return 排位状态.检查是否可打排位(上下文, 模式页图像)
         except Exception:
+            记录当前异常()
             return {"动作": "无", "坐标": None, "原因": "排位评估异常", "状态信息": None}
 
     @classmethod
@@ -382,6 +387,7 @@ class 打开进攻页面任务(基础任务):
         try:
             返回 = 获取OCR()(图像[上:下, 左:右])
         except Exception:
+            记录当前异常()
             return False
         条目们 = 返回[0] if isinstance(返回, tuple) else 返回
         if not 条目们:
@@ -394,6 +400,7 @@ class 打开进攻页面任务(基础任务):
                 cy = int((框[0][1] + 框[2][1]) / 2) + 上
                 解析行.append((文, cx, cy))
             except Exception:
+                记录当前异常()
                 continue
         全文 = "".join(文 for 文, _, _ in 解析行)
         if any(词 in 全文 for 词 in ("宝石", "商店", "购买", "立即完成", "￥", "$")):
@@ -448,6 +455,7 @@ class 打开进攻页面任务(基础任务):
                 except TypeError:
                     页面 = 识别()
             except Exception:
+                记录当前异常()
                 return None
             if not (
                 getattr(页面, "页面", "") == "主世界战斗模式选择"
@@ -467,6 +475,7 @@ class 打开进攻页面任务(基础任务):
         except TypeError:
             图像 = 上下文.op.获取屏幕图像cv(0, 0, 800, 600)
         except Exception:
+            记录当前异常()
             return None
         return 页面识别器.定位主世界战斗模式普通按钮(图像)
 
@@ -552,6 +561,7 @@ class 打开进攻页面任务(基础任务):
             上下文._排位核验 = 采样
             return ""
         except Exception as 错误:
+            记录当前异常()
             return f"排位军队页无法核验（{type(错误).__name__}）"
 
     def _检查军队容量(self, 上下文: 任务上下文, 屏幕图像: np.ndarray, *, 采样=None) -> bool:
@@ -764,6 +774,7 @@ class 打开进攻页面任务(基础任务):
                 except TypeError:
                     当前图像 = 获取图像(0, 0, 800, 600)
             except Exception:
+                记录当前异常()
                 return None
         if 奖励宝箱.识别宝箱页(当前图像) is None:
             return None
@@ -825,7 +836,7 @@ class 打开进攻页面任务(基础任务):
                             try:
                                 上下文._进攻入口最近确认战斗时间 = time.monotonic()
                             except Exception:
-                                pass
+                                记录当前异常()
                         if 页面 in {"战斗结算", "战斗奖励选择", "战斗星级奖励"}:
                             # 这里使用的是进攻入口自己的轻量识别器，
                             # 不会经过基础任务框架的输入护栏。若结算
@@ -837,7 +848,7 @@ class 打开进攻页面任务(基础任务):
                                 上下文._最近结算视觉时间 = time.monotonic()
                                 上下文._结算视觉跨帧阻断日志 = False
                             except Exception:
-                                pass
+                                记录当前异常()
                         return 页面
             except Exception as 异常:
                 上下文.置脚本状态(f"进攻入口新帧战斗识别失败：{异常}")
@@ -861,13 +872,13 @@ class 打开进攻页面任务(基础任务):
                 try:
                     上下文._进攻入口最近确认战斗时间 = time.monotonic()
                 except Exception:
-                    pass
+                    记录当前异常()
             if 页面 in {"战斗结算", "战斗奖励选择", "战斗星级奖励"}:
                 try:
                     上下文._最近结算视觉时间 = time.monotonic()
                     上下文._结算视觉跨帧阻断日志 = False
                 except Exception:
-                    pass
+                    记录当前异常()
             return 页面
         return None
 
@@ -900,6 +911,7 @@ class 打开进攻页面任务(基础任务):
                 except TypeError:
                     return 取图(0, 0, 800, 600)
             except Exception:
+                记录当前异常()
                 return None
 
         def _已确认侦察搜索页(图像) -> bool:
@@ -1480,6 +1492,7 @@ class 打开进攻页面任务(基础任务):
                             except TypeError:
                                 复核页面 = 上下文.识别点击画面()
                         except Exception:
+                            记录当前异常()
                             复核页面 = None
                         页面名称 = str(getattr(复核页面, "页面", "") or "")
                         if 页面名称 not in {"主世界主页", "夜世界主页", "军队配置页"}:

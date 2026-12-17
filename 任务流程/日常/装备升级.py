@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import time
 
 import cv2
@@ -18,7 +19,7 @@ from 任务流程.日常 import 日常公共
 from 任务流程.日常.战斗糕点 import _截图, _是主世界主页, _读文字
 from 任务流程.日常.每日领取 import 关到主页, 找按钮, 有标题
 from 工具包.商店安全词 import 匹配真钱价格
-from 模块 import 账号接管, 账号档案
+from 模块 import 装备建议, 知识库, 账号档案
 
 任务键 = "equipment_upgrade"
 窗口区域 = (70, 20, 740, 580)
@@ -45,20 +46,14 @@ def 规划装备升级队列(档: 账号档案.档案 | None) -> list[dict]:
     if not 全部装备:
         return []
 
-    推荐集合: set[str] = set()
-    try:
-        for 项 in 账号接管._推荐出战编组(档):
-            for 装名 in 项.get("装备") or ():
-                推荐集合.add(str(装名))
-    except Exception:
-        pass
+    推荐集合 = 装备建议.主力装备(档, time.time())
 
     序表 = {名: 序 for 序, 名 in enumerate(核心装备优先序)}
     候选: list[tuple[tuple[int, int, int], dict]] = []
     for 项 in 全部装备:
         if 项.上限 is not None and 项.等级 >= 项.上限:
             continue
-        在主力 = 0 if 项.名称 in 推荐集合 else 1
+        在主力 = 0 if 知识库.程序名(项.名称) in 推荐集合 else 1
         核心位 = 序表.get(项.名称, 999)
         候选.append((
             (在主力, 核心位, 项.等级),
@@ -73,7 +68,7 @@ def 规划装备升级队列(档: 账号档案.档案 | None) -> list[dict]:
     return [项 for _, 项 in 候选]
 
 
-def _按钮含宝石绿(图像, 点: tuple[int, int]) -> bool:
+def _按钮含宝石绿(图像, 点: tuple[int, int], *, 入口=False) -> bool:
     if 图像 is None or not hasattr(图像, "shape"):
         return False
     h, w = 图像.shape[:2]
@@ -84,6 +79,10 @@ def _按钮含宝石绿(图像, 点: tuple[int, int]) -> bool:
         return False
     块 = cv2.cvtColor(图像[y1:y2, x1:x2], cv2.COLOR_BGR2HSV)
     绿 = (块[:, :, 0] >= 42) & (块[:, :, 0] <= 84) & (块[:, :, 1] >= 120) & (块[:, :, 2] >= 135)
+    if 入口:
+        # 菜单上散布着绿色背景像素。按连通区域检查图标，升级确认仍按全部绿色像素拦截。
+        _, _, 统计, _ = cv2.connectedComponentsWithStats(绿.astype("uint8"))
+        return any(面积 >= 24 for 面积 in 统计[1:, cv2.CC_STAT_AREA])
     return int(绿.sum()) >= 55
 
 
@@ -101,10 +100,37 @@ def _矿石费用发红(图像, 点: tuple[int, int]) -> bool:
     return int(红.sum()) >= 12
 
 
+def 入口安全(图像, 文字们, 点):
+    if 图像 is None or getattr(图像, "shape", ()) != (600, 800, 3):
+        return False
+    for 文, (x, y) in 文字们:
+        if 匹配真钱价格(文, 严格=True):
+            return False
+        if abs(x-点[0]) <= 75 and abs(y-点[1]) <= 45:
+            if any(词 in 文.lower() for 词 in _禁点词 if 词 not in ("装备", "裝備")):
+                return False
+    return not _按钮含宝石绿(图像, 点, 入口=True)
+
+
+def 可升级箭头(图):
+    """只用于统计英雄装备页两排卡片的绿色箭头，不作为点击坐标。"""
+    if getattr(图, "shape", ()) != (600, 800, 3):
+        return 0
+    区 = cv2.cvtColor(图[345:500], cv2.COLOR_BGR2HSV)
+    掩码 = cv2.inRange(区, (32, 140, 165), (50, 255, 255))
+    轮廓 = cv2.findContours(掩码, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]
+    return sum(1 for _, y, w, h in map(cv2.boundingRect, 轮廓)
+               if (8 <= y <= 14 or 78 <= y <= 84) and 7 <= w <= 10 and 13 <= h <= 17)
+
+
 def 查找安全装备升级按钮(图像, 文字们, 目标装备名: str) -> tuple[tuple[int, int] | None, str]:
     """在铁匠铺装备详情页查找安全的矿石「升级」按钮（严拒宝石补足/购买/矿石不足）。"""
+    if 图像 is None or not hasattr(图像, "shape") or 图像.shape[:2] != (600, 800):
+        return None, "未获得完整装备画面"
     if not 文字们:
         return None, "无文字"
+    if any(匹配真钱价格(文, 严格=True) for 文, _ in 文字们):
+        return None, "画面有价格，拒绝操作"
     if not any(目标装备名 in 文 for 文, _ in 文字们):
         return None, f"未确认目标装备详情页：{目标装备名}"
     按钮 = 找按钮(文字们, "升级", 升级按钮区域)
@@ -124,7 +150,7 @@ def 查找安全装备升级按钮(图像, 文字们, 目标装备名: str) -> t
     for 文, (ox, oy) in 文字们:
         if abs(ox - bx) <= 75 and abs(oy - by) <= 45:
             低 = str(文 or "").strip().lower()
-            if 匹配真钱价格(文) or any(危 in 低 for 危 in _禁点词):
+            if 匹配真钱价格(文, 严格=True) or any(危 in 低 for 危 in _禁点词):
                 return None, f"升级按钮附近命中禁点词：{文}"
     if _按钮含宝石绿(图像, 按钮):
         return None, "升级按钮含绿色宝石图标（矿石不足需宝石补足），拒点"
@@ -146,7 +172,7 @@ def _通过建造菜单进入铁匠铺(上下文, 队列: list[dict]) -> bool:
     候选名们 = [str(项.get("名称") or "").strip() for 项 in (队列 or [])[:8] if str(项.get("名称") or "").strip()]
     进入成功 = False
     try:
-        for 翻页 in range(2):
+        for 翻页 in range(5):
             if 翻页 > 0:
                 助手._公共_快速滑动建造菜单(上下文, (692, 500), (692, 160), 时长毫秒=420)
                 if getattr(助手, "_建造菜单中断原因", ""):
@@ -154,21 +180,26 @@ def _通过建造菜单进入铁匠铺(上下文, 队列: list[dict]) -> bool:
                 结果 = 助手._公共_识别建造菜单(上下文)
                 if 助手._公共_包含危险词(结果):
                     return False
+            if any(匹配真钱价格(项[1], 严格=True) for 项 in 结果 or []
+                   if isinstance(项, (list, tuple)) and len(项) >= 2):
+                return False
+            条目位置 = []
             条目们: list[tuple[str, int, int]] = []
             for 项 in 结果 or []:
                 if not isinstance(项, (list, tuple)) or len(项) < 2:
                     continue
                 文本 = str(项[1] or "").replace(" ", "")
                 低 = 文本.lower()
-                if not 文本 or 匹配真钱价格(文本) or any(危 in 低 for 危 in _禁点词):
-                    continue
-                if 助手._公共_文本包含危险词(文本):
-                    continue
                 try:
                     框 = 项[0]
                     cx = round((min(p[0] for p in 框) + max(p[0] for p in 框)) / 2)
                     cy = round((min(p[1] for p in 框) + max(p[1] for p in 框)) / 2)
                 except (TypeError, ValueError, IndexError):
+                    continue
+                条目位置.append((文本, (cx, cy)))
+                if not 文本 or 匹配真钱价格(文本, 严格=True) or any(危 in 低 for 危 in _禁点词):
+                    continue
+                if 助手._公共_文本包含危险词(文本):
                     continue
                 if 590 <= cx <= 785 and 70 <= cy <= 530:
                     条目们.append((文本, cx, cy))
@@ -183,6 +214,8 @@ def _通过建造菜单进入铁匠铺(上下文, 队列: list[dict]) -> bool:
                     break
             if 目标点 is None:
                 continue
+            if not 入口安全(_截图(上下文), 条目位置, 目标点):
+                return False
             if not 助手._公共_点击建造菜单安全点(上下文, 目标点[0], 目标点[1], 延时=1200):
                 return False
             图 = _截图(上下文)
@@ -197,7 +230,7 @@ def _通过建造菜单进入铁匠铺(上下文, 队列: list[dict]) -> bool:
                 return True
             底部字 = _读文字(上下文, 图, 底部栏区域)
             装备按钮 = 找按钮(底部字, "装备", 底部栏区域) or 找按钮(底部字, "英雄装备", 底部栏区域)
-            if 装备按钮 is not None:
+            if 装备按钮 is not None and 入口安全(图, 底部字, 装备按钮):
                 上下文.点击已确认安全按钮(*装备按钮)
                 上下文.脚本延时(1400)
                 进入成功 = True
@@ -209,7 +242,7 @@ def _通过建造菜单进入铁匠铺(上下文, 队列: list[dict]) -> bool:
             try:
                 助手._公共_关闭建造菜单(上下文, ESC说明="关闭建造菜单(英雄装备入口收尾)")
             except Exception:
-                pass
+                记录当前异常()
 
 
 def 升级英雄装备(上下文) -> bool:
@@ -221,7 +254,7 @@ def 升级英雄装备(上下文) -> bool:
         if 数据库 is not None:
             日常公共.写入任务记录(数据库, 任务键, {"下次检查时间": time.time() + 失败间隔秒})
         上下文.置脚本状态("装备升级：档案暂无待升英雄装备，跳过")
-        return True
+        return False
 
     if not _是主世界主页(上下文, _截图(上下文)):
         return False
@@ -234,9 +267,10 @@ def 升级英雄装备(上下文) -> bool:
         if 入口点 is not None:
             上下文.点击已确认安全按钮(int(入口点[0]), int(入口点[1]))
             上下文.脚本延时(1100)
-            底部字 = _读文字(上下文, _截图(上下文), 底部栏区域)
+            图 = _截图(上下文)
+            底部字 = _读文字(上下文, 图, 底部栏区域)
             装备按钮 = 找按钮(底部字, "装备", 底部栏区域) or 找按钮(底部字, "英雄装备", 底部栏区域)
-            if 装备按钮 is None:
+            if 装备按钮 is None or not 入口安全(图, 底部字, 装备按钮):
                 return False
             上下文.点击已确认安全按钮(*装备按钮)
             上下文.脚本延时(1400)
@@ -246,11 +280,11 @@ def 升级英雄装备(上下文) -> bool:
             上下文.置脚本状态(
                 f"装备升级：待升首选 {队列[0]['名称']}（当前 {队列[0]['等级']} 级），建造菜单与主页均未定位到可升入口，稍后再试"
             )
-            return True
+            return False
 
         图 = _截图(上下文)
         字 = _读文字(上下文, 图, 窗口区域)
-        候选名们 = [项["名称"] for 项 in 队列[:5]]
+        候选名们 = [项["名称"] for 项 in 队列[:8]]
         在铁匠铺 = (
             有标题(字, "铁匠铺", 120)
             or 有标题(字, "英雄装备", 120)
@@ -261,29 +295,40 @@ def 升级英雄装备(上下文) -> bool:
             上下文.置脚本状态("装备升级：未确认进入铁匠铺界面，关闭跳过")
             return False
 
-        for 候选 in 队列[:5]:
+        if any(匹配真钱价格(文, 严格=True) for 文, _ in 字):
+            上下文.置脚本状态("装备升级：画面有价格，拒绝操作")
+            return False
+        if 有标题(字, "英雄装备", 120) and 数据库 is not None:
+            上下文.置脚本状态(f"装备升级：识别到 {可升级箭头(图)} 个可升级箭头，仅统计")
+            矿石 = 装备建议.读取矿石(字)
+            if 矿石:
+                数据库.更新状态("装备矿石", list(矿石))
+        for 候选 in 队列[:8]:
             名 = 候选["名称"]
             # 若通过建造菜单直接打开了该装备详情页，直接校验安全升级按钮
             直接按钮, _ = 查找安全装备升级按钮(图, 字, 名)
             if 直接按钮 is not None:
                 上下文.置脚本状态(f"装备升级：使用免费矿石升级 {名}（当前 {候选['等级']} 级）")
-                上下文.点击已确认安全按钮(*直接按钮)
+                if 上下文.点击已确认安全按钮(*直接按钮) is False:
+                    return False
                 上下文.脚本延时(1200)
                 已升 = 名
                 break
             卡片 = next((点 for 文, 点 in 字 if 名 in 文 and 点[1] >= 110), None)
             if 卡片 is None:
                 continue
-            上下文.点击已确认安全按钮(int(卡片[0]), int(卡片[1]))
+            if not 入口安全(图, 字, 卡片) or 上下文.点击已确认安全按钮(int(卡片[0]), int(卡片[1])) is False:
+                return False
             上下文.脚本延时(900)
             详图 = _截图(上下文)
             详字 = _读文字(上下文, 详图, 窗口区域)
             按钮, 说明 = 查找安全装备升级按钮(详图, 详字, 名)
             if 按钮 is None:
                 上下文.置脚本状态(f"装备升级：{名} 跳过（{说明}）")
-                continue
+                break
             上下文.置脚本状态(f"装备升级：使用免费矿石升级 {名}（当前 {候选['等级']} 级）")
-            上下文.点击已确认安全按钮(*按钮)
+            if 上下文.点击已确认安全按钮(*按钮) is False:
+                return False
             上下文.脚本延时(1200)
             已升 = 名
             break
@@ -300,5 +345,7 @@ def 升级英雄装备(上下文) -> bool:
             },
         )
     if 已升:
-        上下文.置脚本状态(f"装备升级：已完成 {已升} 升级")
-    return True
+        上下文.置脚本状态(f"装备升级：已提交 {已升}，实际等级待档案复核")
+    else:
+        上下文.置脚本状态("装备升级：没有确认到可安全升级的目标")
+    return bool(已升)

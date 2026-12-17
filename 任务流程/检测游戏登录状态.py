@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 import time
 
 import cv2
@@ -48,6 +49,7 @@ class 检测游戏登录状态任务(基础任务):
             if "結束" in 文本 or "结束" in 文本:
                 return True
         except Exception:
+            记录当前异常()
             return None
         return None
 
@@ -113,6 +115,7 @@ class 检测游戏登录状态任务(基础任务):
         try:
             成功, 原因 = 受控重置("结算页回营点击无效")
         except Exception as 异常:
+            记录当前异常()
             成功, 原因 = False, f"异常：{异常}"
         上下文.置脚本状态(
             f"结算页回营按钮已点击{次数}次仍停留在结算页，疑似游戏触控卡住："
@@ -323,6 +326,7 @@ class 检测游戏登录状态任务(基础任务):
             except TypeError:
                 复核画面 = 上下文.op.获取屏幕图像cv(0, 0, 800, 600)
         except Exception:
+            记录当前异常()
             复核画面 = None
         if 复核画面 is None or not self._检测启动时军队配置页(复核画面):
             上下文.置脚本状态("启动时军队配置页单帧命中，新帧复核未通过；不点击，继续确认主页")
@@ -468,6 +472,7 @@ class 检测游戏登录状态任务(基础任务):
             from 任务流程.基础任务框架 import 任务上下文
             关闭点 = 任务上下文._检测主世界活动弹窗关闭点(屏幕图像)
         except Exception:
+            记录当前异常()
             关闭点 = None
         if 关闭点 is None:
             self._活动弹窗未复现次数 = 0
@@ -624,6 +629,7 @@ class 检测游戏登录状态任务(基础任务):
                 return None
             候选 = 识别奖励(屏幕图像, OCR结果, 奖励动画处理中=False)
         except Exception:
+            记录当前异常()
             return None
         if not 候选 or 候选[0] not in {"确认跳过", "领取"}:
             return None
@@ -890,6 +896,7 @@ class 检测游戏登录状态任务(基础任务):
                 return "已处理"
             return "未命中"
         except Exception:
+            记录当前异常()
             return "未命中"
 
     def _执行登录检测(self, 首次登录:bool=True, *, 仅恢复连接: bool = False) -> bool:
@@ -990,6 +997,7 @@ class 检测游戏登录状态任务(基础任务):
                     获取前台包名 = getattr(设备, "获取当前前台包名", None)
                     当前包名 = 获取前台包名() if callable(获取前台包名) else "未知"
                 except Exception as 异常:
+                    记录当前异常()
                     当前包名 = f"读取失败：{异常}"
                 上下文.置脚本状态(
                     f"登录超时现场前台包名：{当前包名}；不打开其他应用、不重试返回键"
@@ -1443,6 +1451,7 @@ class 检测游戏登录状态任务(基础任务):
             try:
                 屏幕图像 = self._获取启动稳定截图()
             except Exception as 异常:
+                记录当前异常()
                 return self._启动稳定性失败(
                     f"稳定检查结束后无法刷新游戏画面：{异常}"
                 )
@@ -1577,6 +1586,7 @@ class 检测游戏登录状态任务(基础任务):
             if not 确认主页():
                 return False, "未确认主世界主页"
         except Exception as 异常:
+            记录当前异常()
             return False, f"主页确认异常：{异常}"
         详情 = ""
         for 序号 in range(2):
@@ -1589,6 +1599,7 @@ class 检测游戏登录状态任务(基础任务):
                     图像 = 获取截图(0, 0, 800, 600)
                 命中, 详情 = 评估(图像)
             except Exception as 异常:
+                记录当前异常()
                 return False, f"视距预检异常：{异常}"
             过多 = getattr(上下文, "外围地形过多", None)
             if not 命中 or (callable(过多) and 过多(详情) is True):
@@ -1618,6 +1629,7 @@ class 检测游戏登录状态任务(基础任务):
         try:
             结果 = 页面识别.识别(屏幕图像, 战斗中=False)
         except Exception as 异常:
+            记录当前异常()
             return False, f"页级识别异常：{异常}"
 
         页面 = str(getattr(结果, "页面", "") or "")
@@ -1694,6 +1706,7 @@ class 检测游戏登录状态任务(基础任务):
             try:
                 当前包名 = 获取前台包名()
             except Exception as 异常:
+                记录当前异常()
                 return self._启动稳定性失败(f"无法读取CoC前台：{异常}")
             if 当前包名 != 目标包名:
                 return self._启动稳定性失败(
@@ -1703,6 +1716,7 @@ class 检测游戏登录状态任务(基础任务):
             try:
                 屏幕图像 = self._获取启动稳定截图()
             except Exception as 异常:
+                记录当前异常()
                 return self._启动稳定性失败(f"无法刷新游戏画面：{异常}")
             主页已确认, 页面详情 = self._启动稳定主页复核(屏幕图像, 页面识别)
             if not 主页已确认:

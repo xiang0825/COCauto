@@ -11,6 +11,7 @@ ELP-NX9（2700×1224，USB）实测：游戏内 ``screencap`` 原始帧 13MB，�
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import atexit
 import subprocess
 import threading
@@ -153,6 +154,7 @@ class 录屏流截图器:
                     self._帧计数 += 1
                     self._锁.notify_all()
         except Exception as 异常:  # pragma: no cover - 管道异常
+            记录当前异常()
             self._退出原因 = f"读取失败：{异常}"
         finally:
             with self._锁:

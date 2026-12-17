@@ -20,6 +20,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import os
 import re
 import time
@@ -177,11 +178,12 @@ def 读取竞赛快照(上下文) -> dict:
             快照 = 记录
     except Exception:
         # 读库异常不缓存：下一轮再读，避免本次运行再也看不到已落盘的快照。
+        记录当前异常()
         return {}
     try:
         上下文._竞赛原阵容快照 = 快照
     except Exception:
-        pass
+        记录当前异常()
     return 快照
 
 
@@ -191,6 +193,7 @@ def 保存竞赛快照(上下文, 快照: dict) -> bool:
     try:
         上下文.数据库.更新状态(快照状态类型, dict(快照 or {}))
     except Exception:
+        记录当前异常()
         return False
     return True
 
@@ -407,6 +410,7 @@ class 编辑军队任务(基础任务):
             记录 = (getattr(状态, "状态数据", {}) or {}).get(状态类型) or {}
             return 记录.get("签名")
         except Exception:
+            记录当前异常()
             return None
 
     def 执行(self) -> bool:
@@ -481,7 +485,7 @@ class 编辑军队任务(基础任务):
                 "分区容量": 结果.get("分区容量"), "时间": int(time.time()),
             })
         except Exception:
-            pass
+            记录当前异常()
         上下文._最近自动配兵执行结果 = {"签名": 签名, "成功": True, "已恢复": False}
         return True
 
@@ -558,6 +562,7 @@ class 编辑军队任务(基础任务):
             )
         except Exception:
             # 缓存只是恢复来源之一；写库失败时，后续不确定识别仍按 fail-closed 处理。
+            记录当前异常()
             return
 
     def _竞赛攻城恢复快照(self) -> tuple[dict | None, str]:
@@ -608,7 +613,7 @@ class 编辑军队任务(基础任务):
                     # 写入“不确定”标记，交由下游防线拒绝换兵/回滚。
                     return {**缓存快照, "不确定": True, "来源": "过期缓存"}, "过期缓存"
         except Exception:
-            pass
+            记录当前异常()
         return None, ""
 
     @staticmethod
@@ -630,6 +635,7 @@ class 编辑军队任务(基础任务):
         try:
             return bool(self._确认主世界主页())
         except Exception:
+            记录当前异常()
             return False
 
     def _竞赛快照换兵(self) -> bool:
@@ -851,6 +857,7 @@ class 编辑军队任务(基础任务):
             try:
                 容量 = self._读取人口("兵种")  # 只读：决定连续失败后能否带当前军队继续
             except Exception:
+                记录当前异常()
                 容量 = None
         已回主页 = self._离开编辑页()
         if not 成功 or not 已回主页:
@@ -1190,6 +1197,7 @@ class 编辑军队任务(基础任务):
         try:
             结果, _ = self.上下文.获取OCR引擎()(图像[y1:y2, x1:x2])
         except Exception:
+            记录当前异常()
             return ""
         return "".join(str(项[1]) for 项 in (结果 or []))
 
@@ -1265,6 +1273,7 @@ class 编辑军队任务(基础任务):
         try:
             结果, _ = self.上下文.获取OCR引擎()(self._截图())
         except Exception:
+            记录当前异常()
             return None
         全部文字 = "".join(str(项[1]) for 项 in 结果 or [])
         if not any(字 in 全部文字 for 字 in ("移除部隊", "移除部队", "移除這些", "移除这些")):
@@ -1396,6 +1405,7 @@ class 编辑军队任务(基础任务):
         try:
             self.上下文.键盘.按键按压("esc")
         except Exception:
+            记录当前异常()
             return
         self.上下文.脚本延时(900)
 
@@ -1580,6 +1590,7 @@ class 编辑军队任务(基础任务):
             try:
                 结果 = 识别(强制=True) if callable(识别) else None
             except Exception:
+                记录当前异常()
                 结果 = None
             if getattr(结果, "页面", "") == "主世界主页":
                 return
@@ -1588,5 +1599,6 @@ class 编辑军队任务(基础任务):
             try:
                 上下文.键盘.按键按压("esc")
             except Exception:
+                记录当前异常()
                 return
             上下文.脚本延时(900)

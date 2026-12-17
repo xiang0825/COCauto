@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 import re
 import math
 import time
@@ -110,7 +111,7 @@ class 打开研究面板任务(基础任务):
                         根目录=getattr(self.上下文, "_托管巡检根目录", None),
                     )
             except Exception:
-                pass
+                记录当前异常()
             说明 = (
                 f"建造菜单军队升级确认实验室研究中（顶部倒计时约 {max(1, int(顶部忙碌剩余秒 // 60))} 分钟）"
                 if isinstance(顶部忙碌剩余秒, (int, float)) and 顶部忙碌剩余秒 > 0
@@ -130,6 +131,7 @@ class 打开研究面板任务(基础任务):
 
                     剩余秒 = 解析剩余时长秒(菜单结果)
                 except Exception:
+                    记录当前异常()
                     剩余秒 = None
                 try:
                     self.上下文._最近实验室忙碌信息 = {
@@ -138,7 +140,7 @@ class 打开研究面板任务(基础任务):
                         "来源": "建造菜单军队升级",
                     }
                 except Exception:
-                    pass
+                    记录当前异常()
                 if 空闲位置 == 0:
                     self.上下文.置脚本状态(
                         f"建造菜单军队升级确认实验室忙碌：({空闲位置}/{可同时研究总数})"
@@ -150,7 +152,7 @@ class 打开研究面板任务(基础任务):
                 return "忙碌"
         except Exception:
             # 计数徽章未清晰读出时，继续尝试定位安全研究条目或交由地图回退复核
-            pass
+            记录当前异常()
 
         候选点 = self._定位建造菜单首个安全研究条目(菜单结果)
         if 候选点 is None:
@@ -182,6 +184,7 @@ class 打开研究面板任务(基础任务):
                         self.上下文.置脚本状态("已通过建造菜单「军队升级」跳转实验室并打开研究面板")
                         return "已打开"
         except Exception:
+            记录当前异常()
             setattr(self.上下文, "_研究面板已确认", False)
             关闭函数(self.上下文, ESC说明="关闭建造菜单(研究入口异常)")
             return "回退"
@@ -236,6 +239,7 @@ class 打开研究面板任务(基础任务):
             剩余 = 解析剩余时长秒(仅顶部框)
             return float(剩余) if 剩余 is not None and 剩余 > 0 else None
         except Exception:
+            记录当前异常()
             return None
 
     def _读取建造菜单实验室计数(self, 计数区域) -> tuple[int, int]:
@@ -256,6 +260,7 @@ class 打开研究面板任务(基础任务):
         except TypeError:
             图 = 取图(x1, y1, x2, y2)
         except Exception:
+            记录当前异常()
             图 = None
         if 图 is None or not hasattr(图, "shape") or 图.size == 0:
             raise ValueError("未识别到合法实验室计数")
@@ -440,6 +445,7 @@ class 打开研究面板任务(基础任务):
         try:
             识别结果 = self.执行OCR识别(self.全屏区域)
         except Exception:
+            记录当前异常()
             return None
         return self._查找研究文字(识别结果, 区域)
 
@@ -793,6 +799,7 @@ class 打开研究面板任务(基础任务):
         try:
             return 获取(*self.全屏区域)
         except Exception:
+            记录当前异常()
             return None
 
     def _画面变化明显(self, 旧画面) -> bool:

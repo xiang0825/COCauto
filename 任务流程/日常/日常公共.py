@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import copy
 import json
 import threading
@@ -112,6 +113,7 @@ def 读取任务记录(数据库,  任务键: str) -> dict:
         记录 = 全部.get(任务键) if isinstance(全部, dict) else None
         return dict(记录) if isinstance(记录, dict) else {}
     except Exception:
+        记录当前异常()
         return {}
 
 
@@ -177,6 +179,7 @@ def 刷新会话冷却(数据库, 任务键列表=None) -> list[str]:
             return []
         新全部 = dict(全部)
     except Exception:
+        记录当前异常()
         return []
 
     目标键 = tuple(默认重开刷新冷却键 if 任务键列表 is None else 任务键列表)
@@ -204,6 +207,7 @@ def 刷新会话冷却(数据库, 任务键列表=None) -> list[str]:
         try:
             数据库.更新状态(记录状态类型, 新全部)
         except Exception:
+            记录当前异常()
             return []
     return 已刷新
 
@@ -259,16 +263,28 @@ _图片缓存: dict[str, Any] = {}
 
 
 def 读取图片(相对路径: str):
-    if 相对路径 in _图片缓存:
-        return _图片缓存[相对路径]
+    """按有效来源和文件版本复用模板。缺失或损坏时拒绝使用旧图。"""
     import cv2
     import numpy as np
 
-    路径 = 查找资源图片(相对路径)
-    图 = None
-    if 路径 is not None:
-        图 = cv2.imdecode(np.fromfile(str(路径), dtype=np.uint8), cv2.IMREAD_COLOR)
-    _图片缓存[相对路径] = 图
+    缓存 = _图片缓存.get(相对路径)
+    if isinstance(缓存, np.ndarray):  # 调用方直接提供的内存模板
+        return 缓存
+    try:
+        路径 = 查找资源图片(相对路径)
+        if 路径 is None:
+            return None
+        属性 = 路径.stat()
+        版本 = (路径, 属性.st_ino, 属性.st_mtime_ns, 属性.st_size)
+        if 缓存 is not None and 缓存[0] == 版本:
+            return 缓存[1]
+        数据 = np.fromfile(str(路径), dtype=np.uint8)
+        图 = cv2.imdecode(数据, cv2.IMREAD_COLOR) if 数据.size else None
+    except (OSError, cv2.error):
+        记录当前异常()
+        return None
+    if 图 is not None:
+        _图片缓存[相对路径] = (版本, 图)
     return 图
 
 

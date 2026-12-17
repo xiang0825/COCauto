@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import time
 
 状态类型 = "阵容学习"
@@ -131,6 +132,7 @@ def 读取(数据库) -> dict:
     try:
         数据 = 数据库.获取最新完整状态().状态数据.get(状态类型)
     except Exception:
+        记录当前异常()
         数据 = None
     学习 = dict(数据) if isinstance(数据, dict) else {}
     学习["阵容"] = {k: dict(v) for k, v in (学习.get("阵容") or {}).items() if isinstance(v, dict)}

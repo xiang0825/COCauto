@@ -23,6 +23,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import threading
 from typing import Iterable
 
@@ -679,6 +680,7 @@ class 长屏画面映射:
                 if 面板 is not None and float(np.percentile(面板[..., 2], 75)) >= _面板最低明度:
                     return "左侧面板"
         except Exception:
+            记录当前异常()
             return "通用"
         return "通用"
 

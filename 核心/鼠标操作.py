@@ -7,6 +7,7 @@
 - 左键按下 + 移动 + 左键抬起 → 未移动时 tap，移动过则 swipe
 - 连续点击 / 长按 → 设备提供的批量触控和长按
 """
+from 工具包.异常记录 import 记录当前异常
 import threading
 import time
 
@@ -49,6 +50,7 @@ class 鼠标控制器:
             return 事件 is not None and bool(事件.is_set())
         except Exception:
             # 无法确认停止状态时宁可不发送输入。
+            记录当前异常()
             return True
 
     def _允许鼠标按下(self):
@@ -61,6 +63,7 @@ class 鼠标控制器:
             return not bool(回调())
         except Exception:
             # 无法确认页面时宁可不点击，避免误触宝石确认按钮。
+            记录当前异常()
             return False
 
     # ------------------------------------------------------------ 位置

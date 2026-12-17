@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 import random
 import re
 import time
@@ -292,6 +293,7 @@ class 寻找建筑(夜世界基础任务):
             self.上下文.置脚本状态(str(e))
             return False
         except Exception as e:
+            记录当前异常()
             self.异常处理(e)
             return False
 
@@ -414,6 +416,7 @@ class 寻找建筑(夜世界基础任务):
                 映射结果.append((新框, 项[1], *(项[2:])))
             return 映射结果
         except Exception:
+            记录当前异常()
             return self.执行OCR识别(区域)
 
     def _寻找指定英雄(self, 英雄列表: list[str]) -> bool:
@@ -521,6 +524,7 @@ class 寻找建筑(夜世界基础任务):
             try:
                 return 停止事件.is_set() or not 继续事件.is_set()
             except Exception:
+                记录当前异常()
                 return True
 
         if 已停止或暂停():
@@ -561,6 +565,7 @@ class 寻找建筑(夜世界基础任务):
         try:
             ocr结果 = self._识别建造面板OCR(锚定(self.英雄列表OCR区域))
         except Exception:
+            记录当前异常()
             return 当前页 == "建造菜单展开"
         文本 = "".join(
             str(项[1]) for 项 in ocr结果 or ()
@@ -765,7 +770,7 @@ class 寻找建筑(夜世界基础任务):
                         根目录=getattr(self.上下文, "_托管巡检根目录", None),
                     )
             except Exception:
-                pass
+                记录当前异常()
 
             # 根据 OCR 结果，如果包含要查找的建筑,那么尝试选中建筑
             self.上下文.置脚本状态(
@@ -892,6 +897,7 @@ class 寻找建筑(夜世界基础任务):
         try:
             OCR结果 = self.执行OCR识别(锚定(self.建造面板OCR区域))
         except Exception:
+            记录当前异常()
             return False
         文本 = " ".join(str(项[1]) for 项 in OCR结果 if isinstance(项, (list, tuple)) and len(项) > 1)
         文本 = 文本.replace(" ", "").replace("\n", "")
@@ -1072,6 +1078,7 @@ class 寻找建筑(夜世界基础任务):
             )
             return float(np.mean(绿掩码)) >= 0.22
         except Exception:
+            记录当前异常()
             return False
 
     def _判定候选是否已在升级中(self, ocr结果, 候选框, 候选文本: str) -> str:
@@ -1079,6 +1086,7 @@ class 寻找建筑(夜世界基础任务):
         try:
             cx1, cy1, cx2, cy2 = self.解析坐标(候选框)
         except Exception:
+            记录当前异常()
             return ""
         候选中心y = (cy1 + cy2) / 2.0
 
@@ -1093,6 +1101,7 @@ class 寻找建筑(夜世界基础任务):
             try:
                 _, iy1, _, iy2 = self.解析坐标(项[0])
             except Exception:
+                记录当前异常()
                 continue
             中心y = (iy1 + iy2) / 2.0
             规范 = self._规范候选名称(文本)

@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 from 任务流程.基础任务框架 import 基础任务
 from 工具包.工具函数 import (
     单行资源识别,
@@ -43,7 +44,7 @@ class 更新夜世界资源状态任务(基础任务):
                     )
                     return False
             except Exception:
-                pass
+                记录当前异常()
         资源字典 = self.识别当前资源(上下文)
         上下文.置脚本状态("夜世界资源识别结果："+str(资源字典))
         if not 资源字典.get("识别成功", False):
@@ -73,7 +74,7 @@ class 更新夜世界资源状态任务(基础任务):
             if 夜世界上限:
                 资源字典 = {**资源字典, "储罐参考上限": 夜世界上限}
         except Exception:
-            pass
+            记录当前异常()
         上下文.数据库.更新状态(
             "夜世界资源", {**资源字典, "可信": 可信}
         )
@@ -110,7 +111,7 @@ class 更新夜世界资源状态任务(基础任务):
                 },
             )
         except Exception:
-            pass
+            记录当前异常()
 
     @staticmethod
     def _读取已确认资源(上下文) -> dict | None:
@@ -127,6 +128,7 @@ class 更新夜世界资源状态任务(基础任务):
                 return None
             结果 = {字段: int(资源[字段] or 0) for 字段 in 资源字段}
         except Exception:
+            记录当前异常()
             return None
         return 结果 if all(值 > 0 for 值 in 结果.values()) else None
 
@@ -149,6 +151,7 @@ class 更新夜世界资源状态任务(基础任务):
                     for 字段 in 资源字段
                 )
             except Exception:
+                记录当前异常()
                 return 当前帧
             if 稳定:
                 return 当前帧
@@ -165,6 +168,7 @@ class 更新夜世界资源状态任务(基础任务):
             峰值 = 获取峰值()
             return 峰值 if isinstance(峰值, dict) else {}
         except Exception:
+            记录当前异常()
             return {}
 
     @staticmethod
@@ -375,6 +379,7 @@ class 更新夜世界资源状态任务(基础任务):
                     世界="夜世界",
                 )
             except Exception:
+                记录当前异常()
                 夜世界进度条 = {}
 
             return {

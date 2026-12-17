@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import ctypes
 import os
 import shutil
@@ -119,7 +120,7 @@ class 防休眠控制器:
                 if 现有.poll() is None:
                     return True
             except Exception:
-                pass
+                记录当前异常()
             self._caffeinate进程 = None
         启动器 = self._进程启动器 if self._进程启动器 is not None else subprocess.Popen
         命令 = ["caffeinate", "-i", "-w", str(os.getpid())]
@@ -147,6 +148,7 @@ class 防休眠控制器:
                 try:
                     进程.wait(timeout=2.0)
                 except Exception:
+                    记录当前异常()
                     kill = getattr(进程, "kill", None)
                     if callable(kill):
                         kill()
@@ -162,7 +164,7 @@ class 防休眠控制器:
             try:
                 回调(消息)
             except Exception:
-                pass
+                记录当前异常()
 
     def _安全调用(self, 标志位: int) -> bool:
         后端 = self._解析后端()

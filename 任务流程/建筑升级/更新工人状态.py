@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 import re
 import time
 
@@ -48,6 +49,7 @@ class 更新工人状态任务(夜世界基础任务):
                 规范结果.append([缩小框, 项[1], *项[2:]])
             return 规范结果
         except Exception:
+            记录当前异常()
             return []
 
     @staticmethod

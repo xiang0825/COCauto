@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import time
 
 from PySide6.QtCore import Qt, QTimer
@@ -240,6 +241,10 @@ class 玩家数据页(QWidget):
             if 夜段:
                 行.append("夜世界：" + "　".join(夜段))
         行.append("可用的王：" + ("、".join(f"{项.名称} {项.等级} 级" for 项 in 档.可用英雄(现在)) or "都在升级"))
+        from 模块.装备建议 import 建议文字
+        建议 = 建议文字(档, (资源 or {}).get("装备矿石"), 现在)
+        if 建议:
+            行.append(建议)
         升级中 = 档.升级中(现在)
         if 升级中:
             行.append("最快完成：" + "；".join(
@@ -318,6 +323,7 @@ class 今日活动页(QWidget):
         try:
             设置 = self._控制器.数据库.获取设置()
         except Exception:
+            记录当前异常()
             设置 = None
         行们 = []
         for 项 in 进行中:

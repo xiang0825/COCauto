@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 import re
 import cv2
 import numpy as np
@@ -176,6 +177,7 @@ class 升级普通建筑任务(基础任务):
 
         except Exception as e:
             # 其他异常统一处理
+            记录当前异常()
             self.异常处理(e)
             return False
 
@@ -252,14 +254,17 @@ class 升级普通建筑任务(基础任务):
             try:
                 图 = 取图(0, 0, 800, 600)
             except Exception:
+                记录当前异常()
                 return False, None, ""
         except Exception:
+            记录当前异常()
             return False, None, ""
         if 图 is None or not hasattr(图, "shape") or len(图.shape) < 3:
             return False, None, ""
         try:
             OCR结果 = self.执行OCR识别((0, 0, 800, 600))
         except Exception:
+            记录当前异常()
             return False, None, ""
         if not OCR结果:
             return False, None, ""
@@ -402,7 +407,7 @@ class 升级普通建筑任务(基础任务):
                         break
                     self.上下文.脚本延时(180)
         except Exception:
-            pass
+            记录当前异常()
 
         self.上下文._最近存在合法消耗 = True
         self.上下文.置脚本状态(f"已成功提交[{self.要升级的建筑}]升级（{说明}）")
@@ -417,6 +422,7 @@ class 升级普通建筑任务(基础任务):
         try:
             OCR结果 = self.执行OCR识别((0, 0, 800, 600))
         except Exception:
+            记录当前异常()
             return False
         文本 = " ".join(
             str(项[1]) for 项 in OCR结果 or []
@@ -431,6 +437,7 @@ class 升级普通建筑任务(基础任务):
         try:
             OCR结果 = self.执行OCR识别((0, 0, 800, 600))
         except Exception:
+            记录当前异常()
             return False
         文本 = " ".join(
             str(项[1]) for 项 in OCR结果 or []
@@ -447,6 +454,7 @@ class 升级普通建筑任务(基础任务):
         try:
             OCR结果 = self.执行OCR识别((0, 0, 800, 600))
         except Exception:
+            记录当前异常()
             return None
         坐标 = 定位安全升级按钮(
             OCR结果,
@@ -469,6 +477,7 @@ class 升级普通建筑任务(基础任务):
         try:
             OCR结果 = self.执行OCR识别((0, 0, 800, 600))
         except Exception:
+            记录当前异常()
             return None
         for 识别项 in OCR结果 or []:
             if not isinstance(识别项, (list, tuple)) or len(识别项) < 2:
@@ -523,6 +532,7 @@ class 升级普通建筑任务(基础任务):
             self.上下文.置脚本状态(f"缩放模板定位升级图标，匹配度{分数:.2f}")
             return 点击坐标
         except Exception:
+            记录当前异常()
             return None
 
     def 关闭建筑升级页面(self):

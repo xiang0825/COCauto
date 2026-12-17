@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import atexit
 import hashlib
 import os
@@ -430,7 +431,7 @@ class Scrcpy控制会话:
                 if 文本:
                     输出段.append(文本)
             except Exception:
-                pass
+                记录当前异常()
         return " | ".join(输出段)[:400]
 
     def _等待控制通道就绪(self) -> None:
@@ -515,7 +516,7 @@ class Scrcpy控制会话:
                             编码触控事件(ACTION_CANCEL, 0, 0, 0, 屏幕宽度, 屏幕高度)
                         )
                     except Exception:
-                        pass
+                        记录当前异常()
                 raise
             if 序号 + 1 < 次数:
                 self._sleep(间隔秒)

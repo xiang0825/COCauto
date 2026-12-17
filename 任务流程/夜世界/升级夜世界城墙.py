@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import re
 import time
 
@@ -128,7 +129,7 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
                     return False
                 return True
         except Exception:
-            pass
+            记录当前异常()
         return None
 
     def _获取建造菜单最新画面(self):
@@ -242,6 +243,7 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
                 try:
                     结果 = self._识别建造菜单()
                 except Exception:
+                    记录当前异常()
                     结果 = []
             if not self._确认建造菜单目标标签(结果, "建筑和英雄"):
                 self.上下文.置脚本状态("夜世界建造菜单未停在建筑和英雄标签，安全关闭且不写入满墙记忆")
@@ -342,6 +344,7 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
                                 self.上下文.脚本延时(600)
                                 continue
                     except Exception:
+                        记录当前异常()
                         break
                     break
                 return True
@@ -413,6 +416,7 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
                     有效表[str(键)] = float(值)
             return 有效表
         except Exception:
+            记录当前异常()
             return {}
 
     def _记住拒绝分组(self, 键: str | None, *, 有效秒: float | None = None, 原因说明: str = "") -> None:
@@ -442,7 +446,7 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
             前缀 = 原因说明 or "被安全识别拒绝的夜世界城墙分组"
             self.上下文.置脚本状态(f"已记住{前缀}『{键}』，{时长文案}内扫描时跳过")
         except Exception:
-            pass
+            记录当前异常()
 
     @staticmethod
     def _提取底部操作条OCR摘要(ocr结果) -> str:
@@ -481,7 +485,7 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
             try:
                 self.上下文._夜世界城墙未确认跨轮计数 = 跨轮表
             except Exception:
-                pass
+                记录当前异常()
         跨轮次数 = int(跨轮表.get(键, 0) or 0) + 1
         跨轮表[键] = 跨轮次数
 
@@ -971,7 +975,7 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
                 try:
                     更新夜世界资源状态任务(self.上下文).执行()
                 except Exception:
-                    pass
+                    记录当前异常()
                 验证OCR = self.执行OCR识别((0, 0, 800, 600)) or []
                 if self._包含危险词(验证OCR) is not None or self._是确认弹窗文本(验证OCR):
                     self.上下文.置脚本状态("夜世界刷墙延时复核仍见确认框/危险词，未确认升级成功")
@@ -1095,6 +1099,7 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
                 return None
             return 资源
         except Exception:
+            记录当前异常()
             return None
 
     _已通过建造菜单选墙 = False
@@ -1204,6 +1209,7 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
                 if not 更新夜世界资源状态任务(self.上下文).执行():
                     break
             except Exception:
+                记录当前异常()
                 break
 
             最新资源 = self._读取最新夜世界资源()

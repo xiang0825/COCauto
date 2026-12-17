@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import json
 import time
 from dataclasses import dataclass
@@ -93,6 +94,7 @@ def 读取全部(数据库) -> dict:
             ).fetchone()
         数据 = json.loads(行[0]) if 行 else {}
     except Exception:
+        记录当前异常()
         数据 = {}
     按日 = 数据.get("按日") if isinstance(数据, dict) else None
     return {"按日": dict(按日) if isinstance(按日, dict) else {}}
@@ -110,6 +112,7 @@ def _修改今天(数据库, 现在: float | None, 修改) -> bool:
         数据库.更新状态(状态类型, 全部)
         return True
     except Exception:
+        记录当前异常()
         return False
 
 
@@ -269,6 +272,7 @@ def 读取部落竞赛(数据库) -> dict:
         数据 = json.loads(行[0]) if 行 else {}
         return 数据 if isinstance(数据, dict) else {}
     except Exception:
+        记录当前异常()
         return {}
 
 

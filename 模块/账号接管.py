@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import re
 import time
 
@@ -95,6 +96,7 @@ def 读取主页宝石数(屏幕图像: np.ndarray, ocr引擎) -> int | None:
                     return int(清洗)
         return None
     except Exception:
+        记录当前异常()
         return None
 
 

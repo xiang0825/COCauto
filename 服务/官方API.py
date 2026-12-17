@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import json
 import time
 import urllib.error
@@ -105,6 +106,7 @@ def 获取玩家(令牌: str, 标签: str, 基础地址: str = 默认基础地�
             try:
                 原因 = json.loads(异常.read().decode("utf-8")).get("reason", 异常.reason)
             except Exception:
+                记录当前异常()
                 原因 = 异常.reason
             if 异常.code in (429, 500, 502, 503, 504) and 次数 < 重试次数:
                 time.sleep(2 ** 次数)

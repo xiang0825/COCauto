@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 from 任务流程.基础任务框架 import 基础任务
 
 
@@ -54,6 +55,7 @@ class 启动模拟器任务(基础任务):
             return True
 
         except Exception as e:
+            记录当前异常()
             self.异常处理(e, 是否重启游戏=False)
             return False
 
@@ -63,6 +65,7 @@ class 启动模拟器任务(基础任务):
             输出 = 设备.执行(["shell", "pm", "list", "packages", 包名], timeout=10)
         except Exception:
             # 查询失败时不阻止启动，交给 am start 的结果判断。
+            记录当前异常()
             return True
         if isinstance(输出, bytes):
             输出 = 输出.decode("utf-8", errors="replace")

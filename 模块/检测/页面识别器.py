@@ -4,6 +4,7 @@
 重复加载模型。调用方负责缓存截图和结果，使高频下兵仍然流畅。
 """
 
+from 工具包.异常记录 import 记录当前异常
 from dataclasses import dataclass
 import time
 from typing import Optional
@@ -78,6 +79,7 @@ def 主页HUD被遮罩变暗(图像) -> bool:
                 变暗 += 1
         return 可见 > 0 and 变暗 == 可见
     except Exception:
+        记录当前异常()
         return False
 
 
@@ -391,6 +393,7 @@ class 页面识别器:
                     分数 = max(分数, float(备用结果[0]))
                 return max(0.0, min(1.0, 分数))
             except Exception:
+                记录当前异常()
                 return 0.0
         try:
             命中, _, _ = self.模板识别.执行匹配(图像, 路径列表[0], 0.80)
@@ -400,6 +403,7 @@ class 页面识别器:
                 )
             return 1.0 if 命中 else 0.0
         except Exception:
+            记录当前异常()
             return 0.0
 
     def _红色放弃按钮分数(self, 图像: np.ndarray) -> float:
@@ -455,6 +459,7 @@ class 页面识别器:
                 ):
                     return 0.93
         except Exception:
+            记录当前异常()
             return 0.0
         return 0.0
 
@@ -559,6 +564,7 @@ class 页面识别器:
                     去重中心x.append(中心x)
             return len(去重中心x)
         except Exception:
+            记录当前异常()
             return 0
 
     def _选择卡片弹窗关闭点(self, 图像: np.ndarray) -> tuple[int, int] | None:
@@ -1343,6 +1349,7 @@ class 页面识别器:
             if len(提示字) >= 3 and 大号数字:
                 return 0.96
         except Exception:
+            记录当前异常()
             return 0.0
         return 0.0
 
@@ -1569,6 +1576,7 @@ class 页面识别器:
                     if self._奖励卡片结构数量(图像) >= 2:
                         return 0.96
         except Exception:
+            记录当前异常()
             return 0.0
         return 0.0
 
@@ -2032,6 +2040,7 @@ class 页面识别器:
                 return 0.0
             return 0.96
         except Exception:
+            记录当前异常()
             return 0.0
 
     def 定位宝箱领奖继续按钮(self, 图像: np.ndarray) -> tuple[int, int] | None:
@@ -2233,6 +2242,7 @@ class 页面识别器:
                 return 0.92
             return 0.0
         except Exception:
+            记录当前异常()
             return 0.0
 
     @staticmethod
@@ -2287,6 +2297,7 @@ class 页面识别器:
                 ):
                     return 0.92
         except Exception:
+            记录当前异常()
             return 0.0
         return 0.0
 
@@ -2532,6 +2543,7 @@ class 页面识别器:
                 if 0.08 <= 白 <= 0.42:
                     return True
         except Exception:
+            记录当前异常()
             return False
         return False
 
@@ -2655,6 +2667,7 @@ class 页面识别器:
                 世界结果 = self.世界识别.识别(屏幕图像)
                 当前世界 = getattr(世界结果, "当前世界", None) or "主世界"
             except Exception:
+                记录当前异常()
                 当前世界 = "主世界"
             依据 = (
                 "部落竞赛蓝色旗帜与底部进度条",
@@ -2772,7 +2785,7 @@ class 页面识别器:
                 if 世界识别器._新版战斗入口分数(屏幕图像) >= 0.90:
                     视觉战斗分数 = 0.0
             except Exception:
-                pass
+                记录当前异常()
         战斗分数 = max(模板战斗分数, 视觉战斗分数)
         战斗依据 = (
             f"红色放弃按钮{视觉战斗分数:.2f}"
@@ -2823,6 +2836,7 @@ class 页面识别器:
                     if 世界结果.当前世界 and not 仅结算兜底:
                         分数 = 0.0
                 except Exception:
+                    记录当前异常()
                     世界结果 = None
             if 分数 >= 0.90 and _取云层() >= 0.90:
                 分数 = 0.0
@@ -2970,6 +2984,7 @@ class 页面识别器:
                 try:
                     世界结果 = self.世界识别.识别(屏幕图像)
                 except Exception:
+                    记录当前异常()
                     世界结果 = None
             战斗模式主页 = self._战斗模式下的主页结果(世界结果)
             if 战斗模式主页 is not None and not 主页HUD被遮罩变暗(屏幕图像):

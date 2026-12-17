@@ -6,6 +6,7 @@ fcntl.flock 文件锁均由操作系统在进程退出（包括崩溃）时自�
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import ctypes
 import errno
 import logging
@@ -32,6 +33,7 @@ def 当前实例名称(账号标识: str | None = None) -> str:
 
         标识 = 规范账号标识(账号标识)
     except Exception:
+        记录当前异常()
         标识 = ""
     return f"{名称}_{标识}" if 标识 else 名称
 
@@ -50,12 +52,13 @@ def 获取单实例锁文件路径(锁目录: str | Path | None = None, 账号�
             目录.mkdir(parents=True, exist_ok=True)
             return 目录 / 锁文件名
         except Exception:
-            pass
+            记录当前异常()
     try:
         from 工具包.运行路径 import 规范账号标识
 
         标识 = 规范账号标识(账号标识)
     except Exception:
+        记录当前异常()
         标识 = ""
     文件名 = f"cocauto_{标识}.lock" if 标识 else 锁文件名
     return Path(tempfile.gettempdir()) / 文件名
@@ -123,7 +126,7 @@ def _获取互斥体(锁路径: str | Path | None = None, 账号标识: str | No
         句柄.write(f"{os.getpid()}\n")
         句柄.flush()
     except Exception:
-        pass
+        记录当前异常()
     _文件锁句柄 = 句柄
     return True
 

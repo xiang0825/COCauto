@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 from 任务流程.夜世界.夜世界发育 import 夜世界发育任务
 from 任务流程.世界跳转.新版界面坐标 import 建造菜单军队升级计数区域, 锚定
 from 任务流程.建筑升级.更新工人状态 import 更新工人状态任务
@@ -35,7 +36,7 @@ class 主世界建造菜单研究任务(夜世界发育任务):
             if 0 <= 空闲 <= 总数 <= 2 and 总数 > 0:
                 return int(空闲), int(总数)
         except Exception:
-            pass
+            记录当前异常()
         return None
 
     def _收尾关闭残留面板(self, 说明: str) -> None:
@@ -49,6 +50,7 @@ class 主世界建造菜单研究任务(夜世界发育任务):
             try:
                 结果 = 识别(强制=True)
             except Exception:
+                记录当前异常()
                 break
             页 = str(getattr(结果, "页面", "") or "")
             依据 = str(getattr(结果, "依据", "") or "")
@@ -58,20 +60,20 @@ class 主世界建造菜单研究任务(夜世界发育任务):
                 try:
                     self._公共_关闭建造菜单(self.上下文, 关闭延时=550, ESC说明=说明)
                 except Exception:
-                    pass
+                    记录当前异常()
                 continue
             try:
                 关到主页(self.上下文, 最多=2)
             except Exception:
-                pass
+                记录当前异常()
             try:
                 self.上下文.脚本延时(350)
             except Exception:
-                pass
+                记录当前异常()
         try:
             self._公共_关闭建造菜单(self.上下文, 关闭延时=500, ESC说明=f"{说明}(兜底)")
         except Exception:
-            pass
+            记录当前异常()
 
     def _余额不够(self, 目标名: str) -> str:
         """菜单上读得到价格和币种、且最近一次资源读数不够时返回说明；读不到就不拦。"""
@@ -127,7 +129,7 @@ class 主世界建造菜单研究任务(夜世界发育任务):
                     根目录=getattr(self.上下文, "_托管巡检根目录", None),
                 )
         except Exception:
-            pass
+            记录当前异常()
         状态 = self._查询实验室状态()
         if 状态 is not None and 状态[0] <= 0:
             self._公共_关闭建造菜单(self.上下文, 关闭延时=500, ESC说明="关闭建造菜单(实验室忙碌)")

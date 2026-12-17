@@ -16,6 +16,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 from datetime import datetime
 import json
 from pathlib import Path
@@ -126,6 +127,7 @@ def 读取档案(根目录: str | Path | None = None) -> dict[str, Any]:
                 数据[键] = 缺省
         return 数据
     except Exception:
+        记录当前异常()
         return 默认
 
 
@@ -140,7 +142,7 @@ def 保存档案(档案: dict[str, Any], 根目录: str | Path | None = None, *,
             临时.write_text(json.dumps(档案, ensure_ascii=False, indent=2), encoding="utf-8")
             临时.replace(路径)
     except Exception:
-        pass
+        记录当前异常()
 
 
 def 记录事项执行(
@@ -507,7 +509,7 @@ def 生成本轮托管决策(
                     现 = int(夜世界资源.get(币, 0) or 0)
                     夜世界满仓明细.append(f"夜{币} {现:,}/{限:,}" if 限 > 0 else f"夜{币} {现:,}")
         except Exception:
-            pass
+            记录当前异常()
     夜世界空闲大师 = None
     夜世界总大师 = None
     if isinstance(夜世界工人状态, dict):

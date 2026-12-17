@@ -1,6 +1,7 @@
 """城控桌面控制台入口（PySide6）。"""
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import os
 import queue
 import sys
@@ -12,6 +13,7 @@ def 读取版本号() -> str:
         from 工具包.版本管理 import 获取本地版本号
         return str(获取本地版本号() or "").strip() or "本地版"
     except Exception:
+        记录当前异常()
         return "本地版"
 
 
@@ -143,7 +145,7 @@ def main() -> int:
             if 账号:
                 窗口.setWindowTitle(f"{窗口.windowTitle()} · 隔离托管[{账号}]")
         except Exception:
-            pass
+            记录当前异常()
         阶段(100, "准备就绪")
         # 至少展示 0.8 秒让动画走完，最多不额外等待超过 1.3 秒。
         已过 = (time.monotonic() - 开始时间) * 1000
@@ -172,7 +174,7 @@ def main() -> int:
                 from 数据库.日志轮转 import 会话日志轮转
                 会话日志轮转(任务数据库.默认数据库路径(), 压缩=False, 轮转错误=False)
             except Exception:
-                pass
+                记录当前异常()
 
 
 if __name__ == "__main__":

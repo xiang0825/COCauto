@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 from datetime import datetime
 import hashlib
 import json
@@ -148,6 +149,7 @@ def 定位或下载Windows更新脚本(
             目标.write_bytes(内容)
             return 目标
         except Exception as 错:
+            记录当前异常()
             最后错误 = 错
             continue
     raise 更新错误(f"无法获取 Windows 一键更新脚本：{最后错误}")
@@ -271,6 +273,7 @@ def 断点下载文件(
             except 更新错误:
                 raise
             except Exception as 错:
+                记录当前异常()
                 最后错误 = 错
             if 尝试 < 单通道重试:
                 time.sleep(min(3.0, 1.0 * 尝试))
@@ -415,7 +418,7 @@ def 下载并准备更新(
                     进度回调(100, 100, "已就绪，等待重启安装")
                 return 载荷
         except Exception:
-            pass
+            记录当前异常()
 
     if not 包文件.is_file():
         断点下载文件(

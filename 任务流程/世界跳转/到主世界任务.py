@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 import cv2
 import numpy as np
 
@@ -98,7 +99,7 @@ class 到主世界任务(建造菜单公共Mixin, 进入世界任务基类):
             try:
                 setattr(上下文, "_夜世界二区建筑黑名单", 集合)
             except Exception:
-                pass
+                记录当前异常()
         return 集合
 
     @staticmethod
@@ -225,6 +226,7 @@ class 到主世界任务(建造菜单公共Mixin, 进入世界任务基类):
             )
             return 绿草, 山洞岩
         except Exception:
+            记录当前异常()
             return 0.0, 0.0
 
     def _是否处于夜世界二阶段(self, 屏幕图像) -> bool:
@@ -325,6 +327,7 @@ class 到主世界任务(建造菜单公共Mixin, 进入世界任务基类):
                 return False, (0, 0), 分数
             return True, (中心x, 中心y), 分数
         except Exception:
+            记录当前异常()
             return False, (0, 0), 0.0
 
     @classmethod
@@ -406,12 +409,13 @@ class 到主世界任务(建造菜单公共Mixin, 进入世界任务基类):
             try:
                 新图 = 上下文.op.获取屏幕图像cv(0, 0, 800, 600)
             except Exception:
+                记录当前异常()
                 新图 = None
             try:
                 if self.识别当前世界().当前世界 == "主世界":
                     return True
             except Exception:
-                pass
+                记录当前异常()
             if self._页面级确认目标世界(上下文):
                 return True
             if (
@@ -432,7 +436,7 @@ class 到主世界任务(建造菜单公共Mixin, 进入世界任务基类):
                                 上下文.脚本延时(500)
                             continue
                     except Exception:
-                        pass
+                        记录当前异常()
                 return True
             if 序号 + 1 < 尝试次数:
                 上下文.脚本延时(500)
@@ -468,7 +472,7 @@ class 到主世界任务(建造菜单公共Mixin, 进入世界任务基类):
                     self._公共_关闭建造菜单(上下文, ESC说明="停止信号关闭建造菜单")
                     return "中止"
             except Exception:
-                pass
+                记录当前异常()
             if getattr(上下文, "页面恢复失败", False):
                 return "中止"
             保活 = getattr(上下文, "保活心跳", None)
@@ -489,6 +493,7 @@ class 到主世界任务(建造菜单公共Mixin, 进入世界任务基类):
                     break
                 结果 = self._公共_识别建造菜单(上下文, 屏幕图像=滚动后图像)
             except Exception:
+                记录当前异常()
                 break
             if self._公共_检测建造菜单中断弹窗(上下文):
                 return "中止"
@@ -548,6 +553,7 @@ class 到主世界任务(建造菜单公共Mixin, 进入世界任务基类):
                         上下文.脚本延时(600)
                         continue
             except Exception:
+                记录当前异常()
                 break
             break
 
@@ -560,13 +566,13 @@ class 到主世界任务(建造菜单公共Mixin, 进入世界任务基类):
             try:
                 关闭升级面板()
             except Exception:
-                pass
+                记录当前异常()
         关闭英雄详情 = getattr(上下文, "关闭意外英雄升级详情弹窗", None)
         if callable(关闭英雄详情):
             try:
                 关闭英雄详情()
             except Exception:
-                pass
+                记录当前异常()
         if getattr(上下文, "页面恢复失败", False):
             return "中止"
         if bool(getattr(上下文, "_城墙选中未取消", False)):
@@ -586,6 +592,7 @@ class 到主世界任务(建造菜单公共Mixin, 进入世界任务基类):
             try:
                 复核二区图 = self._公共_取最新画面兼容(上下文)
             except Exception:
+                记录当前异常()
                 复核二区图 = None
             if 复核二区图 is not None and self._是否处于夜世界二阶段(复核二区图):
                 会话二区黑名单.add(条目键)

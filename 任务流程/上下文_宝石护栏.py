@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import re
 import time
 
@@ -33,6 +34,7 @@ class 宝石护栏Mixin:
                 if isinstance(项, (list, tuple)) and len(项) > 1
             ]
         except Exception:
+            记录当前异常()
             return None
         宝石购买 = 识别宝石购买页面(文本们)
         if 宝石购买:
@@ -115,6 +117,7 @@ class 宝石护栏Mixin:
         try:
             点后余额 = 读宝石余额()
         except Exception:
+            记录当前异常()
             点后余额 = None
         实际花费 = (
             点前余额 - 点后余额
@@ -182,7 +185,7 @@ class 宝石护栏Mixin:
                     )
                     return False
             except Exception:
-                pass
+                记录当前异常()
             return True
 
         # 结算动画的视觉锚点可能只稳定一帧，下一帧底层主世界 HUD
@@ -258,7 +261,7 @@ class 宝石护栏Mixin:
                 try:
                     self.停止事件.set()
                 except Exception:
-                    pass
+                    记录当前异常()
                 return True
             if 结果.页面 == "战斗结算":
                 # 实战中偶尔会有一帧被视觉识别器误报为结算页，
@@ -277,6 +280,7 @@ class 宝石护栏Mixin:
                     self._点击识别截图时间 = 0.0
                     复核结果 = self.识别点击画面(强制=True)
                 except Exception:
+                    记录当前异常()
                     复核结果 = None
                 if 复核结果 is not None and 复核结果.页面 == "战斗中":
                     if not self._结算后战斗输入可放行(复核结果):
@@ -323,6 +327,7 @@ class 宝石护栏Mixin:
                         if 复核页面 != "战斗奖励选择":
                             break
                 except Exception:
+                    记录当前异常()
                     复核结果 = None
                 if 复核结果 is not None and 复核结果.页面 == "战斗结算":
                     self._战斗结束已确认 = True
@@ -371,6 +376,7 @@ class 宝石护栏Mixin:
                             if 复核页面 != "战斗过渡":
                                 break
                     except Exception:
+                        记录当前异常()
                         复核结果 = None
                     if 复核结果 is not None and 复核结果.页面 == "战斗中":
                         if not self._结算后战斗输入可放行(复核结果):
@@ -388,7 +394,7 @@ class 宝石护栏Mixin:
                         try:
                             self.停止事件.set()
                         except Exception:
-                            pass
+                            记录当前异常()
                         return True
                     if 复核结果 is not None:
                         结果 = 复核结果
@@ -596,7 +602,7 @@ class 宝石护栏Mixin:
                 try:
                     延时函数(复核延时毫秒)
                 except Exception:
-                    pass
+                    记录当前异常()
             self._点击识别截图 = None
             self._点击识别截图时间 = 0.0
             try:
@@ -613,6 +619,7 @@ class 宝石护栏Mixin:
                 try:
                     复核页面结果 = self.识别点击画面(强制=True)
                 except Exception:
+                    记录当前异常()
                     复核页面结果 = None
                 复核页面名 = str(getattr(复核页面结果, "页面", "") or "")
                 if 复核页面名 == "哥布林宝石提示":
@@ -702,6 +709,7 @@ class 宝石护栏Mixin:
                 return None
             return 屏幕图像[::40, ::40].tobytes()
         except Exception:
+            记录当前异常()
             return None
 
     def _检测无宝石商店危险页(self, 屏幕图像, *, 强制: bool = False) -> tuple[bool, str]:
@@ -746,6 +754,7 @@ class 宝石护栏Mixin:
                 返回 = 引擎(屏幕图像)
             结果 = 返回[0] if isinstance(返回, tuple) else 返回
         except Exception:
+            记录当前异常()
             return False, ""
 
         有效项 = [
@@ -877,6 +886,7 @@ class 宝石护栏Mixin:
                         页面结果 = 识别页面()
                     安全世界 = 是安全主页结果(页面结果, 允许空世界=True)
                 except Exception:
+                    记录当前异常()
                     安全世界 = ""
 
                 if 安全世界:

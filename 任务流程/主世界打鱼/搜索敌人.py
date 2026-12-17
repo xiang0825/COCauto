@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 import hashlib
 import math
 import time
@@ -156,7 +157,7 @@ class 搜索目标敌人任务(基础任务):
                 if 库设置 is not None:
                     来源列表.append(库设置)
             except Exception:
-                pass
+                记录当前异常()
         原始值 = None
         for 源 in 来源列表:
             if hasattr(源, 字段名):
@@ -187,6 +188,7 @@ class 搜索目标敌人任务(基础任务):
             try:
                 设置 = 上下文.数据库.获取设置()
             except Exception:
+                记录当前异常()
                 设置 = None
 
         def 正整数(字段名: str, 默认值: int) -> int:
@@ -209,14 +211,14 @@ class 搜索目标敌人任务(基础任务):
         try:
             上下文.页面恢复失败 = True
         except Exception:
-            pass
+            记录当前异常()
         日志文本 = f"[搜索保护] {原因}；安全退出搜索并转入待命，不放宽评分或盲目进攻"
         置状态 = getattr(上下文, "置脚本状态", None)
         if callable(置状态):
             try:
                 置状态(日志文本)
             except Exception:
-                pass
+                记录当前异常()
 
     def 执行(self) -> bool:
         try:
@@ -237,6 +239,7 @@ class 搜索目标敌人任务(基础任务):
                         except TypeError:
                             页面 = 识别()
                         except Exception:
+                            记录当前异常()
                             页面 = None
                         页面名 = str(getattr(页面, "页面", "") or "")
                     if 页面名 == "战斗结算":
@@ -371,6 +374,7 @@ class 搜索目标敌人任务(基础任务):
                 self.异常处理(异常)
             return False
         except Exception as e:
+            记录当前异常()
             self.异常处理(e)
             return False
 
@@ -435,6 +439,7 @@ class 搜索目标敌人任务(基础任务):
                     上下文.数据库.获取设置().战利品优先级 or ""
                 ).strip()
             except Exception:
+                记录当前异常()
                 战利品优先级 = ""
         try:
             最低黑油目标 = self.获取黑水优先最低候选黑油(
@@ -641,6 +646,7 @@ class 搜索目标敌人任务(基础任务):
             try:
                 结果 = 上下文.识别点击画面(强制=True)
             except Exception:
+                记录当前异常()
                 结果 = None
             页面 = str(getattr(结果, "页面", "") or "")
             世界 = str(getattr(结果, "世界", "") or "")
@@ -679,7 +685,7 @@ class 搜索目标敌人任务(基础任务):
                         try:
                             推进剧情()
                         except Exception:
-                            pass
+                            记录当前异常()
             if time.monotonic() >= 下次日志:
                 上下文.置脚本状态(
                     "搜索按钮不可用，暂停所有输入并等待游戏自然回营", 超时的时间=60
@@ -809,6 +815,7 @@ class 搜索目标敌人任务(基础任务):
                 记录有效判断=战斗记录可用于策略学习,
             )
         except Exception:
+            记录当前异常()
             搜索序号 = 0
             下一场建议 = ""
             低表现次数 = 0
@@ -1143,6 +1150,7 @@ class 搜索目标敌人任务(基础任务):
                 _页面识别器._搜索对手页分数(屏幕图像),
             ) >= 0.90
         except Exception:
+            记录当前异常()
             return False
 
     @staticmethod
@@ -1156,14 +1164,17 @@ class 搜索目标敌人任务(基础任务):
                 try:
                     return 识别器.识别(屏幕图像)
                 except Exception:
+                    记录当前异常()
                     return None
             except Exception:
+                记录当前异常()
                 return None
         识别 = getattr(上下文, "识别点击画面", None)
         if callable(识别):
             try:
                 return 识别(强制=False)
             except Exception:
+                记录当前异常()
                 return None
         return None
 
@@ -1351,6 +1362,7 @@ class 搜索目标敌人任务(基础任务):
                 行图 = 资源图像[上:下]
                 期望位数 = 估计资源数字位数(行图)
             except Exception:
+                记录当前异常()
                 期望位数 = None
             if 期望位数 is None:
                 结果.append(None)
@@ -1652,6 +1664,7 @@ class 搜索目标敌人任务(基础任务):
             清理文本 = 文本.replace('O', '0').replace('o', '0').replace(' ', '')
             return int(''.join(filter(str.isdigit, 清理文本)))
         except Exception:
+            记录当前异常()
             return 0  # 确保始终返回数值
 
     # ------------------------------------------------------------------
@@ -1677,7 +1690,7 @@ class 搜索目标敌人任务(基础任务):
                 if isinstance(值, bool):
                     return 值
             except Exception:
-                pass
+                记录当前异常()
         return True
 
     # ------------------------------------------------------------ 门槛自动抬升
@@ -1703,7 +1716,7 @@ class 搜索目标敌人任务(基础任务):
                 if isinstance(值, bool):
                     return 值
             except Exception:
-                pass
+                记录当前异常()
         return True
 
     def _战利品分布(self, 上下文) -> list:
@@ -1717,13 +1730,14 @@ class 搜索目标敌人任务(基础任务):
             旧 = (状态 or {}).get("搜敌战利品分布") or {}
             分布 = [int(v) for v in (旧.get("评分") or []) if int(v) > 0]
         except Exception:
+            记录当前异常()
             分布 = []
         分布 = 分布[-self.战利品分布长度:]
         try:
             上下文._搜敌战利品分布 = 分布
             上下文._搜敌战利品分布未落盘 = 0
         except Exception:
-            pass
+            记录当前异常()
         return 分布
 
     def _记录战利品评分(self, 上下文, 评分) -> None:
@@ -1740,6 +1754,7 @@ class 搜索目标敌人任务(基础任务):
             未落盘 = int(getattr(上下文, "_搜敌战利品分布未落盘", 0) or 0) + 1
             上下文._搜敌战利品分布未落盘 = 未落盘
         except Exception:
+            记录当前异常()
             return
         if 未落盘 >= self.战利品分布落盘间隔:
             try:
@@ -1748,7 +1763,7 @@ class 搜索目标敌人任务(基础任务):
                 )
                 上下文._搜敌战利品分布未落盘 = 0
             except Exception:
-                pass
+                记录当前异常()
 
     def 计算起始门槛(self, 上下文, 用户门槛: int) -> tuple[int, str]:
         """返回 (起始门槛, 说明)；样本不足或分位数不高于用户门槛时原样返回。"""
@@ -1774,6 +1789,7 @@ class 搜索目标敌人任务(基础任务):
             try:
                 上下文._搜敌自适应历史 = 历史
             except Exception:
+                记录当前异常()
                 return
         try:
             历史.append(
@@ -1785,7 +1801,7 @@ class 搜索目标敌人任务(基础任务):
             )
             del 历史[: -self.自适应历史长度]
         except Exception:
-            pass
+            记录当前异常()
 
     def 计算自适应递减参数(
             self, 上下文, 基础间隔: int, 基础降幅: float, 当前平均耗时: float | None
@@ -1959,8 +1975,10 @@ class 搜索目标敌人任务(基础任务):
                 try:
                     新画面 = op.获取屏幕图像cv(0, 0, 800, 600)
                 except Exception:
+                    记录当前异常()
                     break
             except Exception:
+                记录当前异常()
                 break
             新指纹 = self._计算稳定区域指纹(新画面)
             if 新指纹 is not None and 新指纹 != 点击前指纹:
@@ -2008,6 +2026,7 @@ class 搜索目标敌人任务(基础任务):
                     try:
                         页面结果 = 识别页面(强制=False)
                     except Exception:
+                        记录当前异常()
                         页面结果 = None
                     页面 = str(getattr(页面结果, "页面", "") or "")
                     世界 = str(getattr(页面结果, "世界", "") or "")
@@ -2036,7 +2055,7 @@ class 搜索目标敌人任务(基础任务):
                                 try:
                                     推进剧情()
                                 except Exception:
-                                    pass
+                                    记录当前异常()
                 continue
             连续主页 = 0
             上下文.置脚本状态(

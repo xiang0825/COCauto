@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 import time
 from 任务流程.基础任务框架 import 任务上下文
 from 任务流程.夜世界.夜世界打鱼.夜世界基础任务类 import 夜世界基础任务
@@ -24,6 +25,7 @@ class 等待进入战斗(夜世界基础任务):
             try:
                 return 取标识(), bool(查有效())
             except Exception:
+                记录当前异常()
                 return None, False
         return None, False
 
@@ -33,7 +35,7 @@ class 等待进入战斗(夜世界基础任务):
             try:
                 设置场景(场景)
             except Exception:
-                pass
+                记录当前异常()
 
     def 执行(self) -> bool:
         """执行进入夜世界的主逻辑"""
@@ -189,10 +191,11 @@ class 等待进入战斗(夜世界基础任务):
                                         安全点(cx, cy, 延时=1200)
                                         break
             except Exception:
-                pass
+                记录当前异常()
 
             raise RuntimeError(f"操作超时：一直卡白云或者某处,导致一直没能进入战斗！已经等待了{超时时间}")
         except Exception as e:
+            记录当前异常()
             self.异常处理(e)
             return False
         finally:
@@ -219,6 +222,7 @@ class 等待进入战斗(夜世界基础任务):
             结果 = 获取识别器().识别(屏幕, 战斗中=True)
             return getattr(结果, "页面", "") == "战斗中"
         except Exception:
+            记录当前异常()
             return False
 
     def _读取页面状态(self):
@@ -229,6 +233,7 @@ class 等待进入战斗(夜世界基础任务):
         try:
             return 识别(), True
         except Exception:
+            记录当前异常()
             return None, True
 
     def 是否出现换兵种箭头(self):

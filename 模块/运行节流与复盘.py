@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 from pathlib import Path
 import time
 from typing import Any, Callable
@@ -126,7 +127,7 @@ class 模型空闲释放协调器:
                 if not 预算健康:
                     return True, f"宿主机内存预算紧张（{内存诊断 or '预算不足'}），立即释放识别模型"
             except Exception:
-                pass
+                记录当前异常()
 
         # 2. 仅当空闲超过可配置阈值（默认 600 秒）才释放，避免连刷间隙抖动。
         阈值 = self.默认阈值秒 if 空闲阈值秒 is None else max(0.0, float(空闲阈值秒))
@@ -307,7 +308,7 @@ class 低星战局复盘记录器:
             try:
                 日志回调(文本)
             except Exception:
-                pass
+                记录当前异常()
 
     def 记录战局(
         self,
@@ -485,6 +486,7 @@ def 读取金水进度条占比(
     try:
         import cv2
     except Exception:
+        记录当前异常()
         return {}
     if 图像 is None or not hasattr(图像, "shape") or getattr(图像, "ndim", 0) != 3:
         return {}
@@ -531,6 +533,7 @@ def 读取金水进度条占比(
             结果[键] = round(float(命中.mean()), 3)
         return 结果
     except Exception:
+        记录当前异常()
         return {}
 
 
@@ -649,6 +652,7 @@ def 直读资源栏最大储量(
             if isinstance(数据, dict) and isinstance(数据.get("储罐容量档案"), dict):
                 全档案 = dict(数据["储罐容量档案"])
         except Exception:
+            记录当前异常()
             全档案 = {}
 
     旧世界档案 = 全档案.get(世界) if isinstance(全档案.get(世界), dict) else {}
@@ -698,7 +702,7 @@ def 直读资源栏最大储量(
             if 世名 and 世名 != 世界:
                 return {}
         except Exception:
-            pass
+            记录当前异常()
 
     引擎 = ocr引擎
     if 引擎 is None:
@@ -707,6 +711,7 @@ def 直读资源栏最大储量(
             try:
                 引擎 = 获取引擎()
             except Exception:
+                记录当前异常()
                 引擎 = None
     if 引擎 is None:
         return {}
@@ -727,6 +732,7 @@ def 直读资源栏最大储量(
             except TypeError:
                 return 点击(tx, ty, 延时=ms) is not False
         except Exception:
+            记录当前异常()
             return False
 
     for 币, (tx, ty), 合理上界 in 栏列表:
@@ -755,7 +761,7 @@ def 直读资源栏最大储量(
                 if 尝试 == 0 and callable(延时):
                     延时(200)
         except Exception:
-            pass
+            记录当前异常()
         finally:
             if 已打开:
                 # 再点一次同一资源条立即收起提示窗，恢复干净主页
@@ -783,7 +789,7 @@ def 直读资源栏最大储量(
         try:
             数据库.更新状态("储罐容量档案", 全档案)
         except Exception:
-            pass
+            记录当前异常()
 
     if callable(getattr(上下文, "置脚本状态", None)):
         片段 = []
@@ -900,6 +906,7 @@ def 更新储罐容量档案(上下文: Any, 世界: str, 资源字典: dict) ->
             if isinstance(状态数据, dict) and isinstance(状态数据.get("储罐容量档案"), dict):
                 全档案 = dict(状态数据["储罐容量档案"])
         except Exception:
+            记录当前异常()
             全档案 = {}
 
     旧世界档案 = 全档案.get(世界) if isinstance(全档案.get(世界), dict) else {}
@@ -910,7 +917,7 @@ def 更新储罐容量档案(上下文: Any, 世界: str, 资源字典: dict) ->
             try:
                 数据库.更新状态("储罐容量档案", 全档案)
             except Exception:
-                pass
+                记录当前异常()
         if 有变更 and callable(getattr(上下文, "置脚本状态", None)):
             片段 = []
             for 币 in ("金币", "圣水"):
@@ -1013,6 +1020,7 @@ def 检查是否存在可用工人(
             if bool(工人刷新任务类(上下文).执行()):
                 状态 = _读取状态()
         except Exception as 异常:
+            记录当前异常()
             return False, f"刷新工人状态失败：{异常}"
 
     if not isinstance(状态, dict):
@@ -1080,7 +1088,7 @@ def 尝试满仓顺手刷墙(
             try:
                 置状态(文本)
             except Exception:
-                pass
+                记录当前异常()
 
     有可用工人, 工人说明 = 检查是否存在可用工人(
         上下文, 允许刷新=允许刷新工人, 工人刷新任务类=工人刷新任务类
@@ -1124,6 +1132,7 @@ def 尝试满仓顺手刷墙(
                 资源, 阈值比例=阈值比例, 历史峰值=历史峰值, 显式上限=显式上限
             )
         except Exception:
+            记录当前异常()
             return True
         return not 仍达标
 

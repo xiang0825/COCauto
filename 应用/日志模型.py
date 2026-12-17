@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import queue
 import re
 import time
@@ -300,6 +301,7 @@ class 日志聚合器:
         try:
             记录 = self._读取历史(self._历史游标 + 0.00001)
         except Exception:
+            记录当前异常()
             return False
         if not 记录:
             return False
@@ -469,6 +471,7 @@ def _任务名称到键() -> dict[str, str]:
         from 数据库.任务数据库 import 任务计划定义列表
         return {定义.名称: 定义.键 for 定义 in 任务计划定义列表}
     except Exception:
+        记录当前异常()
         return {}
 
 

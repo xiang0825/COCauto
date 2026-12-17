@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 import functools
 import time
 import unicodedata
@@ -492,6 +493,7 @@ def _资源行白色数字范围(img, 搜索左, 搜索右, 留白=6):
             min(宽, 搜索左 + 右 + 1 + 留白),
         )
     except Exception:
+        记录当前异常()
         return None
 
 
@@ -562,6 +564,7 @@ def 估计资源数字位数(img):
             return None
         return sum(分组)
     except Exception:
+        记录当前异常()
         return None
 
 
@@ -613,6 +616,7 @@ def 估计资源行位数(img, 裁到数字范围=False):
     try:
         return 估计资源数字位数(_裁剪资源数字区域(img, 裁到数字范围))
     except Exception:
+        记录当前异常()
         return None
 
 

@@ -10,6 +10,7 @@
 会比现有游戏内模板更不稳定。
 """
 
+from 工具包.异常记录 import 记录当前异常
 from dataclasses import dataclass
 from typing import Optional
 
@@ -195,6 +196,7 @@ class 世界识别器:
                     return max(分数, float(备用结果[0]))
             except Exception:
                 # 识别失败按无证据处理；由外层任务继续执行回退逻辑。
+                记录当前异常()
                 return 0.0
 
         # 旧版/测试替身只有执行匹配时，仍然使用区域限制后的布尔结果。
@@ -209,6 +211,7 @@ class 世界识别器:
             )
             return 1.0 if 命中 else 0.0
         except Exception:
+            记录当前异常()
             return 0.0
 
     @classmethod

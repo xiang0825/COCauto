@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 import re
 from pathlib import Path
 
@@ -67,7 +68,7 @@ class 寻找战宠小屋任务(基础任务):
                     关闭函数(self.上下文, ESC说明="关闭建造菜单(战宠忙碌)")
                     return "忙碌"
         except Exception:
-            pass
+            记录当前异常()
 
         候选点 = self._定位建造菜单首个安全战宠条目(菜单结果)
         if 候选点 is None:
@@ -122,6 +123,7 @@ class 寻找战宠小屋任务(基础任务):
         try:
             结果 = self.执行OCR识别((80, 30, 720, 560))
         except Exception:
+            记录当前异常()
             return False
         文本 = "".join(
             str(项[1] or "").replace(" ", "")

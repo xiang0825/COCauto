@@ -14,6 +14,7 @@ loot_cart_selected_20261211.jpg。
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import time
 
 import numpy as np
@@ -62,6 +63,7 @@ class 收集矿车任务(基础任务):
             except TypeError:
                 获取(0, 0, 800, 600)
         except Exception:
+            记录当前异常()
             return None
         原图 = getattr(op, "_原始截图缓存", None)
         if isinstance(原图, np.ndarray) and 原图.ndim == 3 and 原图.size:
@@ -69,6 +71,7 @@ class 收集矿车任务(基础任务):
         try:
             return 获取(0, 0, 800, 600)
         except Exception:
+            记录当前异常()
             return None
 
     def _OCR区域(self, 原图, 区域) -> list[tuple[str, float, float, float]]:

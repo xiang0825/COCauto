@@ -15,6 +15,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import os
 import re
 import shutil
@@ -160,7 +161,7 @@ def _触发容量上限去重提示(目录: Path, 当前字节: int, 上限MB: f
         try:
             日志回调(消息)
         except Exception:
-            pass
+            记录当前异常()
     return 消息
 
 
@@ -184,10 +185,11 @@ def 读取版本号(根目录: Optional[Path] = None) -> str:
         if 版本:
             return 版本
     except Exception:
-        pass
+        记录当前异常()
     try:
         return (Path(根目录 or 程序目录()) / "版本号.txt").read_text(encoding="utf-8").strip()
     except Exception:
+        记录当前异常()
         return "未知"
 
 
@@ -225,7 +227,7 @@ class 有界后台队列:
             try:
                 任务()
             except Exception:
-                pass
+                记录当前异常()
             finally:
                 with self._条件:
                     self._进行中 -= 1
@@ -275,6 +277,7 @@ class 近期帧缓存:
             # 后台线程持有引用是安全的。
             return self._编码队列.提交(lambda: self._编码并追加(现在, 图像))
         except Exception:
+            记录当前异常()
             return False
 
     def _编码并追加(self, 时间: float, 图像) -> None:
@@ -311,7 +314,7 @@ def 安装帧缓存(op, 缓存: Optional[近期帧缓存] = None) -> None:
     try:
         op._新帧回调 = 目标.记录
     except Exception:
-        pass
+        记录当前异常()
 
 
 def 异常现场根目录(根目录: Optional[Path] = None) -> Path:
@@ -428,7 +431,7 @@ def 写入异常现场(
                     新增字节 += len(图片字节)
                     已保存当前 = True
             except Exception:
-                pass
+                记录当前异常()
         if not 已保存当前 and 前序帧:
             # 线程已卡住/截图已失败时不再调用 ADB，用最近缓存帧当“当前”画面。
             最近字节 = 前序帧[-1][1]
@@ -457,6 +460,7 @@ def 写入异常现场(
         轮转留证目录(保留份数, 根目录)
         return 目录
     except Exception:
+        记录当前异常()
         return None
 
 
@@ -464,6 +468,7 @@ def _求值(值, 默认):
     try:
         return 值() if callable(值) else 值
     except Exception:
+        记录当前异常()
         return 默认
 
 
@@ -529,6 +534,7 @@ def 保存异常现场(
 
         return (写盘队列 or 留证写盘队列).提交(任务)
     except Exception:
+        记录当前异常()
         return False
 
 
@@ -542,6 +548,6 @@ def 格式化日志摘要(日志列表, 条数: int = 40) -> list[str]:
             )
             行列表.append(f"{时间} {getattr(日志, '日志内容', '')}")
     except Exception:
-        pass
+        记录当前异常()
     行列表.reverse()
     return 行列表

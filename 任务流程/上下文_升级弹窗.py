@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import time
 from typing import Any
 
@@ -77,6 +78,7 @@ class 升级弹窗Mixin:
         except Exception:
             # 护栏 OCR 失败时不能授权任何点击，交给原有普通护栏继续
             # 按“未知/不可确认”处理。
+            记录当前异常()
             return False
 
     @staticmethod
@@ -105,6 +107,7 @@ class 升级弹窗Mixin:
         try:
             结果 = self._获取点击页面识别器().识别(屏幕图像)
         except Exception:
+            记录当前异常()
             return False
         try:
             可信度 = float(getattr(结果, "可信度", 0.0) or 0.0)
@@ -232,6 +235,7 @@ class 升级弹窗Mixin:
             if not bool(getattr(self.设置, "是否自动确认升级完成", False)):
                 return False
         except Exception:
+            记录当前异常()
             return False
         # 升级完成弹窗会持续显示，不需要高频 OCR。5 秒一帧可以明显
         # 降低 RapidOCR native session 和 ADB screencap 的长期提交内存，

@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 import re
 import time
 from dataclasses import dataclass, field
@@ -143,6 +144,7 @@ def 是否启用提前撤退(上下文) -> bool:
         try:
             return bool(getattr(数据库.获取设置(), "启用外围打光提前撤退", False))
         except Exception:
+            记录当前异常()
             return False
     return False
 
@@ -154,6 +156,7 @@ def 适用本场(上下文) -> tuple[bool, str]:
         try:
             设置 = 数据库.获取设置()
         except Exception:
+            记录当前异常()
             设置 = None
     if bool(getattr(设置, "是否快速刷资源", False)):
         return False, "速刷模式已有自己的放弃流程"
@@ -162,6 +165,7 @@ def 适用本场(上下文) -> tuple[bool, str]:
 
         自动配兵, 玩法 = 生效玩法(设置, 上下文)
     except Exception:
+        记录当前异常()
         自动配兵, 玩法 = False, ""
     if 自动配兵 and 玩法 not in {"资源优先", "快速速刷"}:
         return False, f"玩法{玩法}非资源模式"
@@ -176,6 +180,7 @@ def 适用本场(上下文) -> tuple[bool, str]:
         汇总 = 进攻任务.汇总本场投放确认率(上下文)
         确认率 = 汇总.get("总确认率")
     except Exception:
+        记录当前异常()
         确认率 = None
     if 确认率 is None or float(确认率) < 提前撤退参数.最低投放确认率:
         return False, f"单位未确认全部投放（确认率{确认率}）"
@@ -195,6 +200,7 @@ def 读取可掠夺资源(ocr引擎, 屏幕图像) -> tuple[int, int, int] | Non
     try:
         返回 = ocr引擎(屏幕图像[上:下, 左:右])
     except Exception:
+        记录当前异常()
         return None
     结果 = (返回[0] if isinstance(返回, tuple) else 返回) or []
     行 = 搜索目标敌人任务._提取资源行文本(结果)
@@ -222,6 +228,7 @@ def 确认框安全(回营任务, 上下文, 屏幕图像) -> tuple[tuple[int, i
             结果 = 检测宝石(屏幕图像)
             命中 = 结果[0] if isinstance(结果, tuple) else bool(结果)
         except Exception:
+            记录当前异常()
             命中 = True
         if 命中:
             return None, "确认框区域命中宝石模板"
@@ -231,6 +238,7 @@ def 确认框安全(回营任务, 上下文, 屏幕图像) -> tuple[tuple[int, i
         OCR结果 = (返回[0] if isinstance(返回, tuple) else 返回) or []
         文本 = "".join(str(项[1]) for 项 in OCR结果 if len(项) > 1)
     except Exception:
+        记录当前异常()
         文本 = ""
     规范 = re.sub(r"\s+", "", 文本).lower()
     危险 = next((词 for 词 in 确认框危险词 if 词.lower() in 规范), None)
@@ -271,6 +279,7 @@ def 监控并执行提前撤退(回营任务, 上下文, 参数: 提前撤退参
         try:
             结果 = 上下文.识别点击画面(强制=True)
         except Exception:
+            记录当前异常()
             return "未触发"
         if str(getattr(结果, "页面", "") or "") != "战斗中":
             return "未触发"
@@ -279,12 +288,14 @@ def 监控并执行提前撤退(回营任务, 上下文, 参数: 提前撤退参
             try:
                 屏幕 = 上下文.op.获取屏幕图像cv(0, 0, 800, 600)
             except Exception:
+                记录当前异常()
                 return "未触发"
         读数 = 读取可掠夺资源(回营任务.ocr引擎, 屏幕)
         摧毁率 = None
         try:
             摧毁率 = 回营任务._等待中更新实时摧毁率(上下文, 屏幕)
         except Exception:
+            记录当前异常()
             摧毁率 = None
         if 读数 is not None:
             判定.加入样本(time.monotonic(), *读数, 摧毁率)
@@ -303,6 +314,7 @@ def _执行两步撤退(回营任务, 上下文, 说明: str) -> str:
     try:
         结果 = 上下文.识别点击画面(强制=True)
     except Exception:
+        记录当前异常()
         return "中止"
     if str(getattr(结果, "页面", "") or "") != "战斗中":
         上下文.置脚本状态("[提前撤退] 点击前画面已非战斗中，放弃提前撤退")

@@ -1,3 +1,4 @@
+from 工具包.异常记录 import 记录当前异常
 import gc
 import re
 import unicodedata
@@ -26,6 +27,7 @@ def 黑油读数位数可信(黑油图, 读数) -> bool:
         期望 = 估计资源数字位数(_裁剪资源数字区域(黑油图, False))
         return 期望 is not None and int(期望) == len(str(读数))
     except Exception:
+        记录当前异常()
         return False
 
 
@@ -706,7 +708,7 @@ class 更新家乡资源状态任务(基础任务):
             if 主世界上限:
                 资源字典 = {**资源字典, "储罐参考上限": 主世界上限}
         except Exception:
-            pass
+            记录当前异常()
         上下文.数据库.更新状态("家乡资源",资源字典)
         # 同步维护可信历史峰值（<=35M），确保跨重启也能精准推算单边满仓
         try:
@@ -727,7 +729,7 @@ class 更新家乡资源状态任务(基础任务):
             if 峰值变化:
                 上下文.数据库.更新状态("家乡资源历史峰值", 新峰)
         except Exception:
-            pass
+            记录当前异常()
         return True
 
     @staticmethod
@@ -762,6 +764,7 @@ class 更新家乡资源状态任务(基础任务):
             候选图.append(大津图)
             return 候选图
         except Exception:
+            记录当前异常()
             return []
 
     def _识别黑油增强(self, 黑油图) -> int:
@@ -773,6 +776,7 @@ class 更新家乡资源状态任务(基础任务):
                     返回 = self.ocr引擎(候选图, **参数)
                     结果 = 返回[0] if isinstance(返回, tuple) else (返回 or [])
                 except Exception:
+                    记录当前异常()
                     continue
                 for 项 in (结果 or []):
                     if not isinstance(项, (list, tuple)) or len(项) < 2:
@@ -810,6 +814,7 @@ class 更新家乡资源状态任务(基础任务):
 
                     进度条占比 = 读取主世界金水进度条占比(全屏图像, 仅资源栏区域=True)
                 except Exception:
+                    记录当前异常()
                     进度条占比 = {}
 
                 def 切分资源行(图像):
