@@ -143,3 +143,25 @@ def test_真实截图_页名读花也认得出_计数和目标都对():
     assert 更新工人状态任务.解析工人计数(计数, x1, None, 取最左=True) == (1, 1)
     目标, (x, y) = 解析建造菜单优先目标(全, ["飞龙", "冰冻法术", "隐形法术", "镜像法术"], 允许兜底=True)
     assert 目标 == "隐形法术" and 600 <= x <= 700 and 415 <= y <= 445
+
+
+def test_每日奖励面板领完后能认出并点红叉关掉():
+    """12/17 17:29 实拍：7 天奖励领完后面板没关，被当成活动面板，200 秒后登录超时停机。"""
+    from pathlib import Path
+
+    import cv2
+    import numpy as np
+
+    from 任务流程.检测游戏登录状态 import 检测游戏登录状态任务
+    from 模块.检测.OCR识别器 import 安全OCR引擎
+
+    路径 = Path(__file__).parent / "fixtures" / "rc241" / "每日奖励已领完.png"
+    图 = cv2.imdecode(np.fromfile(str(路径), np.uint8), cv2.IMREAD_COLOR)
+    引擎 = 安全OCR引擎()
+    assert 检测游戏登录状态任务.识别每日登录奖励弹窗(引擎(图)[0]) == (True, None)
+
+    任务 = 检测游戏登录状态任务.__new__(检测游戏登录状态任务)
+    上下文 = SimpleNamespace(获取OCR引擎=lambda: 引擎, 置脚本状态=Mock(), 点击已确认安全按钮=Mock(return_value=True))
+    assert 任务._处理每日登录奖励弹窗(上下文, 图) == "已处理"
+    x, y = 上下文.点击已确认安全按钮.call_args.args[:2]
+    assert 650 <= x <= 700 and 65 <= y <= 110      # 右上角红叉，不点任何「已领取」或面板内按钮
