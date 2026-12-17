@@ -123,11 +123,16 @@ def 查找大本营(图像: np.ndarray, 模板目录, 基地顶点=None) -> tupl
     """返回 (底座中心x, 底座中心y, 分数)；认不出返回 None。"""
     if not isinstance(图像, np.ndarray) or 图像.shape != (600, 800, 3):
         return None
+    多边形 = np.array(基地顶点, dtype=np.int32) if 基地顶点 is not None else None
+    # 旧模板偶尔将背景当作弱命中。优先用通过唯一峰检查的完整屋顶和正门。
+    from 模块.检测.大本营等级 import 匹配外观
+    命中 = 匹配外观(图像, 模板目录, 多边形)
+    if 命中:
+        return 命中[1]
     模板组 = _加载模板(str(模板目录), 模板高, 模板宽)
     if not 模板组:
         return None
     得分 = _得分图(图像[:520], 模板组).copy()
-    多边形 = np.array(基地顶点, dtype=np.int32) if 基地顶点 is not None else None
     for _ in range(10):
         _, 分, _, (左, 上) = cv2.minMaxLoc(得分)
         if 分 < 识别阈值:

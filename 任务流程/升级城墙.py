@@ -95,6 +95,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             上下文 = self.上下文
             # 这些字段由主任务线程读取，用于在资源不足时自动切换到刷资源。
             上下文.刷墙需要资源 = False
+            self._预算日志 = None
             # 资源确认后若出现建筑工人宝石提示，本轮必须安全终止，不能
             # 继续把同一批墙体记录当成可重试候选再次点击。
             上下文.刷墙安全中止 = False
@@ -241,6 +242,9 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                 "城墙本轮未确认金币/圣水余额，不判定资源不足，不点击升级或宝石入口；稍后重试"
             )
             return False
+
+        # 王或研究缺哪种资源，获取当前墙体资源 已把那种的可用额算成 0；另一种的余量照常刷，
+        # 快满（90% 以上）的部分也照常刷，免得浪费。不再整批暂停（Claude 验收 K1 时改）。
 
         # 首选建造菜单定位城墙：不依赖墙的颜色/形状，成片墙阵也能找到。
         已经建造菜单选墙 = False
@@ -1239,10 +1243,16 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                 return None, None
             if any(字段 not in 资源 for 字段 in ("金币", "圣水")):
                 return None, None
-            return (
-                int(资源["金币"] or 0),
-                int(资源["圣水"] or 0),
-            )
+            from 模块.资源分配 import 分配资源
+            档 = getattr(上下文, "升级预算档案", None)
+            预算 = 分配资源(档 if isinstance(档, dict) else {}, 资源,
+                          资源.get("储罐参考上限") or {}, getattr(上下文, "账号模式", None))
+            if getattr(self, "_预算日志", None) != 预算["说明"] and callable(getattr(上下文, "置脚本状态", None)):
+                self._预算日志 = 预算["说明"]
+                上下文.置脚本状态(预算["说明"])
+            self._升级缺资源 = 预算["需要攒资源"]
+            可用 = 预算["刷墙可用"]
+            return 可用["金币"], 可用["圣水"]
         except (AttributeError, KeyError, TypeError, ValueError):
             return None, None
 
@@ -1730,7 +1740,8 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
 
     @classmethod
     def _读取墙组滑动记忆(cls, 上下文) -> int:
-        if not cls.启用墙组滑动记忆:
+        提速 = getattr(getattr(上下文, "设置", None), "批量刷墙提速", False) is True
+        if not cls.启用墙组滑动记忆 and not (提速 and getattr(上下文, "_本次顺手刷墙成功块数", 0)):
             return 0
         try:
             次数 = int(getattr(上下文, "_主世界墙组滑动次数", 0) or 0)
@@ -1779,6 +1790,8 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         # 就向上回滚重新逐屏扫描；只影响“看哪一屏”，点击前的条目解析/稳定
         # 复核/危险词检查完全不变。
         预滑次数 = self._读取墙组滑动记忆(上下文)
+        if 预滑次数 and self.解析建造菜单城墙条目(结果):
+            预滑次数 = 0
         if 预滑次数 > 0:
             上下文.置脚本状态(f"刷墙：按上次位置先快速滑动建造菜单 {预滑次数} 屏再识别")
             for _ in range(预滑次数):
@@ -2024,7 +2037,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         当前金币: int,
         当前圣水: int,
     ) -> list | None:
-        """批量刷墙且余粮充裕（>= 单块费用×10）时，安全点击「选择整行」一次升一整排城墙。
+        """批量刷墙且余粮充裕（默认够十块，提速模式够四块）时，安全点击「选择整行」一次升一整排城墙。
 
         任何校验不通过均返回 None（不强点、不碰宝石/城墙戒指），由调用方退回单块升级。
         """
@@ -2036,7 +2049,8 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         if not 费用们:
             return None
         单块费用 = min(int(f) for f in 费用们)
-        if max(int(当前金币 or 0), int(当前圣水 or 0)) < 单块费用 * 10:
+        提速 = getattr(getattr(上下文, "设置", None), "批量刷墙提速", False) is True
+        if max(int(当前金币 or 0), int(当前圣水 or 0)) < 单块费用 * (4 if 提速 else 10):
             return None
 
         整行点 = None

@@ -462,6 +462,8 @@ class 寻找建筑(夜世界基础任务):
         for 轮次 in range(8):
             self.上下文.脚本延时(700)
             ocr结果 = self._识别建造面板OCR(锚定(self.英雄列表OCR区域))
+            from 模块.资源分配 import 记录菜单价格
+            记录菜单价格(self.上下文, "英雄", 英雄列表, ocr结果, self._英雄文本匹配)
             可见名称 = []
             当前文本 = tuple(
                 self._规范候选名称(str(项[1]))
@@ -580,7 +582,14 @@ class 寻找建筑(夜世界基础任务):
 
     def _尝试选中指定英雄(self, ocr结果, 英雄列表: list[str]) -> bool:
         """用英雄面板的 OCR 区域坐标点击目标行。"""
-        for 识别项 in ocr结果:
+        def 优先级(项):
+            if isinstance(项, (list, tuple)) and len(项) >= 2:
+                for 序, 名 in enumerate(英雄列表):
+                    if self._英雄文本匹配(名, str(项[1])):
+                        return 序
+            return len(英雄列表)
+
+        for 识别项 in sorted(ocr结果, key=优先级):
             if not isinstance(识别项, (list, tuple)) or len(识别项) < 2:
                 continue
             文本 = str(识别项[1])
