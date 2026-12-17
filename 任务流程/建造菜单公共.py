@@ -1264,12 +1264,32 @@ class 建造菜单公共Mixin:
                 return 规范词
         return 匹配商店付费危险词(文本)
 
+    # rc268：英雄装备里有三件名字带「宝石」（狂暴宝石、皇家宝石、生命宝石），「英雄装备」页
+    # 一打开就被当成宝石危险页关掉，装备升级从来没成功过（12/18 06:33 OCR 读成「星家宝石」）。
+    # 只放过列表名字那一栏里、后三个字和这三件对得上的短文字；「使用宝石」这类照拦。
+    _装备名宝石尾 = ("暴宝石", "家宝石", "命宝石", "暴寶石", "家寶石", "命寶石")
+
+    @classmethod
+    def _是装备名里的宝石(cls, 项) -> bool:
+        文 = _规范文本(项[1])
+        if not (3 <= len(文) <= 5) or not any(文.endswith(尾) for 尾 in cls._装备名宝石尾):
+            return False
+        try:
+            框 = 项[0]
+            xs = [float(点[0]) for 点 in 框]
+            cx = (min(xs) + max(xs)) / 2.0
+        except (TypeError, ValueError, IndexError):
+            return False
+        return 600 <= cx <= 730
+
     @classmethod
     def _公共_包含危险词(cls, ocr结果, *, 排除右侧商店HUD: bool = True) -> str | None:
         for 项 in ocr结果 or []:
             if not isinstance(项, (list, tuple)) or len(项) < 2:
                 continue
             命中 = cls._公共_文本包含危险词(项[1])
+            if 命中 is not None and cls._是装备名里的宝石(项):
+                continue
             if 命中 is not None:
                 if 排除右侧商店HUD and _规范文本(项[1]) == "商店":
                     try:
