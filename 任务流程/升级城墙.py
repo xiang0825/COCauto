@@ -95,6 +95,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             上下文 = self.上下文
             # 这些字段由主任务线程读取，用于在资源不足时自动切换到刷资源。
             上下文.刷墙需要资源 = False
+            self._预算日志 = None
             # 资源确认后若出现建筑工人宝石提示，本轮必须安全终止，不能
             # 继续把同一批墙体记录当成可重试候选再次点击。
             上下文.刷墙安全中止 = False
@@ -240,6 +241,11 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             上下文.置脚本状态(
                 "城墙本轮未确认金币/圣水余额，不判定资源不足，不点击升级或宝石入口；稍后重试"
             )
+            return False
+
+        if getattr(self, "_升级缺资源", False):
+            上下文.刷墙需要资源 = True
+            上下文.置脚本状态("王或研究资源不足，暂停刷墙，先攒资源")
             return False
 
         # 首选建造菜单定位城墙：不依赖墙的颜色/形状，成片墙阵也能找到。
@@ -899,6 +905,11 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         if 当前金币 is None or 当前圣水 is None:
             上下文.置脚本状态("刷墙前缺少完整资源状态，暂停刷墙且不点击任何资源入口")
             return False
+        if getattr(self, "_升级缺资源", False):
+            上下文.刷墙需要资源 = True
+            上下文.置脚本状态("王或研究资源不足，暂停刷墙，先攒资源")
+            return False
+
         设置 = 上下文.数据库.获取设置()
         刷墙起始金币 = 设置.刷墙起始金币
         刷墙起始圣水 = 设置.刷墙起始圣水
@@ -1239,10 +1250,16 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                 return None, None
             if any(字段 not in 资源 for 字段 in ("金币", "圣水")):
                 return None, None
-            return (
-                int(资源["金币"] or 0),
-                int(资源["圣水"] or 0),
-            )
+            from 模块.资源分配 import 分配资源
+            档 = getattr(上下文, "升级预算档案", None)
+            预算 = 分配资源(档 if isinstance(档, dict) else {}, 资源,
+                          资源.get("储罐参考上限") or {}, getattr(上下文, "账号模式", None))
+            if getattr(self, "_预算日志", None) != 预算["说明"] and callable(getattr(上下文, "置脚本状态", None)):
+                self._预算日志 = 预算["说明"]
+                上下文.置脚本状态(预算["说明"])
+            self._升级缺资源 = 预算["需要攒资源"]
+            可用 = 预算["刷墙可用"]
+            return 可用["金币"], 可用["圣水"]
         except (AttributeError, KeyError, TypeError, ValueError):
             return None, None
 

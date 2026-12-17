@@ -354,7 +354,7 @@ def _排序工人目标(档: 账号档案.档案, 阵容决策: dict, 漏建可�
         -项.还差,
     ))
     英雄序 = [项.名称 for 项 in 可升英雄]
-    return 建筑序, 英雄序, list(dict.fromkeys([*建筑序[:4], *英雄序[:3], *建筑序[4:]]))
+    return 建筑序, 英雄序, list(dict.fromkeys([*英雄序, *建筑序]))
 
 
 def _推荐研究列表(档: 账号档案.档案, 阵容决策: dict, 现在: float) -> list[str]:
