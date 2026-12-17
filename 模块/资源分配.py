@@ -65,19 +65,58 @@ def 菜单价格(结果, 名称匹配):
                 return 候选[0]
 
 
-def 记录菜单价格(上下文, 类, 队列, 结果, 匹配):
+预算状态类型 = "升级预算档案"
+
+
+def 读取预算档案(上下文) -> dict:
+    """本次运行读到的价格；重启后从数据库接上。
+
+    rc251：以前只放在内存里，重启或刷新账号档案后价格全丢，日志一直是
+    「英雄未读到费用，不预留；研究未读到费用，不预留」，刷墙照样把研究要的圣水花掉。
+    """
     档 = getattr(上下文, "升级预算档案", None)
-    if not isinstance(档, dict):
-        档 = 上下文.升级预算档案 = {}
+    if isinstance(档, dict):
+        return 档
+    档 = {}
+    try:
+        状态 = 上下文.数据库.获取最新完整状态()
+        存的 = (getattr(状态, "状态数据", None) or {}).get(预算状态类型)
+        if isinstance(存的, dict):
+            档 = dict(存的)
+    except Exception:
+        pass
+    try:
+        上下文.升级预算档案 = 档
+    except Exception:
+        pass
+    return 档
+
+
+def _存预算档案(上下文, 档: dict) -> None:
+    try:
+        上下文.数据库.更新状态(预算状态类型, 档)
+    except Exception:
+        pass
+
+
+def 记录英雄等级(上下文, 等级: dict) -> None:
+    档 = 读取预算档案(上下文)
+    档["英雄等级"] = dict(等级)
+    _存预算档案(上下文, 档)
+
+
+def 记录菜单价格(上下文, 类, 队列, 结果, 匹配):
+    档 = 读取预算档案(上下文)
     档[类 + "优先队列"] = list(队列)
     费用 = 档.setdefault("费用", {})
     for 名 in 队列:
         价格 = 菜单价格(结果, lambda 文: 匹配(名, 文))
         if 价格:
             费用[名] = 价格
+    _存预算档案(上下文, 档)
 
 
 def 清除已提交价格(上下文, 名):
-    档 = getattr(上下文, "升级预算档案", None)
-    if isinstance(档, dict):
-        档.get("费用", {}).pop(名, None)
+    档 = 读取预算档案(上下文)
+    if 档.get("费用", {}).pop(名, None) is not None:
+        _存预算档案(上下文, 档)

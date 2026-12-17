@@ -1243,8 +1243,8 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                 return None, None
             if any(字段 not in 资源 for 字段 in ("金币", "圣水")):
                 return None, None
-            from 模块.资源分配 import 分配资源
-            档 = getattr(上下文, "升级预算档案", None)
+            from 模块.资源分配 import 分配资源, 读取预算档案
+            档 = 读取预算档案(上下文)
             预算 = 分配资源(档 if isinstance(档, dict) else {}, 资源,
                           资源.get("储罐参考上限") or {}, getattr(上下文, "账号模式", None))
             if getattr(self, "_预算日志", None) != 预算["说明"] and callable(getattr(上下文, "置脚本状态", None)):
