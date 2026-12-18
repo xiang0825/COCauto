@@ -105,3 +105,37 @@ def 标题相符(目标, 结果):
         return all(同名(目标,名) for 名 in 问句)
     名们 = {标准名(t.removeprefix("研究")) for _,_,t in 行}
     return 标准名(目标) in 名们 and not (名们.intersection(名录())-{标准名(目标)})
+
+
+def 研究禁用(档, 现在):
+    """仅使用本次会话导出的一小时内档案；残缺档案不据缺项判定未解锁。"""
+    from 模块.账号档案 import 档案
+    if not isinstance(档,档案) or not 0<=现在-档.时间<=3600:
+        return set()
+    条目 = [项 for 类 in 研究类别 for 项 in 档.某类(类)]
+    if not 条目:
+        return set()
+    已有 = {标准名(项.名称) for 项 in 条目}
+    排除 = {标准名(项.名称) for 项 in 条目 if
+        (项.上限 is not None and 项.等级>=项.上限) or (项.完成时间 or 0)>现在}
+    if not 档.未收录:
+        排除.update(名 for 名 in 名录() if 名 not in 已有 and 可研究(名,"主世界"))
+    return 排除
+
+
+def 统计(上下文,场景,结果,目标=""):
+    """只计已知目标和有限的结果类型，未知 OCR 原文不落日志。"""
+    from collections import Counter
+    表 = getattr(上下文,"_名称识别统计",None)
+    if not isinstance(表,Counter):
+        表=上下文._名称识别统计=Counter()
+    名 = 标准名(目标)
+    表[(场景,结果,名 if 名 in 名录() else "未知")] += 1
+    次数 = sum(表.values())
+    if 次数%50==0:
+        汇总=Counter()
+        for (_,状态,_),数 in 表.items():
+            汇总[状态]+=数
+        日志=getattr(上下文,"置脚本状态",None)
+        if callable(日志):
+            日志("名称识别累计 "+ "、".join(f"{k} {v} 次" for k,v in 汇总.items()))

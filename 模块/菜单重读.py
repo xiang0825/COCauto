@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 from 工具包.异常记录 import 记录当前异常
-from 模块.名称识别 import 名录, 标准名
+from 模块.名称识别 import 名录, 标准名, 统计
 
 
 def 行中心(框):
@@ -39,6 +39,7 @@ def 局部重读(任务, 行, 计划):
                 结果[i] = (框,"",0)
             库 = getattr(任务, "_外观库", None)
             if 库 is not None and 库.提示(图标(图,y),time.time()) in 预期:
+                统计(任务.上下文,"菜单","图标提示")
                 候选.insert(0,(i,y,名))
             elif 名 in 预期 or any(len(名)==len(t) and sum(a!=b for a,b in zip(名,t))==1 for t in 预期):
                 候选.append((i,y,名))
@@ -46,6 +47,7 @@ def 局部重读(任务, 行, 计划):
             continue
     for i,y,旧 in 候选[:2]:
         # 名称在图标右边，价格位于下一行。禁止把多段识别结果拼成新目标。
+        统计(任务.上下文,"菜单","局部重读")
         裁剪 = 图[y-11:y+10,35:142]
         try:
             返回 = 引擎(cv2.resize(裁剪,None,fx=3,fy=3,interpolation=cv2.INTER_CUBIC))
@@ -56,6 +58,7 @@ def 局部重读(任务, 行, 计划):
             新 = 标准名(文本)
             if (float(分)>=.9 and 新 in 预期 and 新 in 名录()
                     and (旧 not in 名录() or 新==旧) and 任务._允许重读(文本)):
+                统计(任务.上下文,"菜单","重读命中",新)
                 结果[i] = (行[i][0],新,分)
         except Exception:
             记录当前异常()
