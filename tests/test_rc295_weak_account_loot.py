@@ -61,3 +61,12 @@ def test_刷资源时弱号也要兵(monkeypatch, 吃力, 战中, 排位, 点x):
     ctx._拿星模式, ctx._本场为排位赛, ctx._补放奖励兵回调 = False, 排位, Mock()
     assert ctx.尝试选择战斗奖励()
     assert ctx.点击已确认安全按钮.call_args[0][0] == 点x
+
+
+def test_要先认得出资源建筑才走弱对手这条():
+    """rc299：镜头歪时防空也认不出，会被当成「没有高级防空」；先看认没认出建筑。"""
+    import inspect
+
+    源 = inspect.getsource(搜索目标敌人任务.执行单次搜索)
+    assert "资源建筑数 >= 3 and self._弱对手值得打" in 源
+    assert 源.index("检测结果列表 = self.检测器.检测(屏幕图像)") < 源.index("self._弱对手值得打")

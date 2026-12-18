@@ -1500,7 +1500,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         总尝试 = max(1, 1 + int(最大重试次数))
         最后原因 = "未知"
         第几次 = 0
-        加试过 = 挪过镜头 = False
+        加试过 = 挪过镜头 = 找过村庄 = False
         上次缩放后 = None
         while 第几次 < 总尝试:
             第几次 += 1
@@ -1526,6 +1526,8 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                         f"游戏内拉远视距：45秒内已确认最远视距且画面未变(相关={缓存相关:.2f})，跳过重复缩放"
                     )
                     return True
+            if 第几次 == 1 and not 连续 and 缩放前 is not None and self._拉远前取消选中(缩放前):
+                缩放前 = 取新帧()
             本轮次数 = 1 if 连续 else max(1, min(3, int(次数)))
             执行结果 = bool(操作(次数=本轮次数))
             if callable(保活):
@@ -1639,6 +1641,11 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             elif 后已达最远 and 满屏外围:
                 # 满屏树林分不清是近景还是镜头在角落：再捏一次，画面不变才算最远。
                 详情 = f"画面几乎都是外围地形，可能还是近景（{后地形详情}）"
+                if 第几次 >= 2 and not 找过村庄:
+                    找过村庄 = True
+                    if self._满屏树林找村庄(缩放后) is not None:
+                        总尝试 = max(总尝试, 第几次 + 1)
+                        self.置脚本状态("拉远视距：镜头跑到地图外面去了，已拖回村庄，再确认一次")
                 if 第几次 >= 总尝试 and not 加试过:
                     加试过, 总尝试 = True, 总尝试 + 1
             最后原因 = 详情
@@ -1657,6 +1664,69 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         返回 = self.获取OCR引擎()(图像[470:565, 150:690])
         结果 = 返回[0] if isinstance(返回, tuple) else 返回
         return any(str(项[1]).strip() in {"信息", "升级", "升級"} for 项 in (结果 or []))
+
+    def _拉远前取消选中(self, 图像) -> bool:
+        """rc299：还选中着建筑就双指拉远，镜头会越推越偏，而且拖回镜头也因为「选中着」不敢拖。
+
+        12/19 01:41 英雄殿堂还选中着就重开，4 次拉远把镜头推到右边悬崖，启动检查没过，整个停机。
+        """
+        try:
+            if getattr(self, "_战斗中", False) or not self.有选中建筑(图像):
+                return False
+            if getattr(self._获取点击页面识别器().识别(图像), "页面", "") != "主世界主页":
+                return False
+            from 任务流程.建造菜单公共 import _点外围地形取消选中
+
+            if not _点外围地形取消选中(self, "拉远视距前", self.置脚本状态):
+                return False
+            self.脚本延时(500)
+            return True
+        except Exception:
+            记录当前异常()
+            return False
+
+    def _满屏树林找村庄(self, 图像):
+        """镜头在村庄外面、满屏都是树林：八个方向轮流拖一把，哪边外围地形变少就往哪边走。
+
+        拖错方向马上拖回来；最多拖 20 下。找到村庄返回新画面，没找到返回 None。
+        """
+        滑动 = getattr(getattr(getattr(self, "鼠标", None), "_设备", None), "滑动", None)
+        if not callable(滑动) or getattr(self, "_战斗中", False):
+            return None
+
+        def 看(图):
+            详情 = self.评估最远视距外围地形(图)[1]
+            占比 = [float(v) for v in re.findall(r"=([0-9.]+)", 详情 or "")]
+            return (sum(占比) if len(占比) >= 4 else 4.0), self.外围地形过多(详情)
+
+        def 拖(dx, dy):
+            滑动((400, 330), (400 + dx, 330 + dy), 500)
+            self.脚本延时(1000)
+            return self.op.获取屏幕图像cv(0, 0, 800, 600, 强制刷新=True)
+
+        try:
+            if getattr(self.识别点击画面(强制=True), "页面", "") != "主世界主页" or self.有选中建筑(图像):
+                return None
+            最好, _ = 看(图像)
+            剩, 有进展 = 20, True
+            while 剩 > 0 and 有进展:
+                有进展 = False
+                for dx, dy in ((170, -130), (-170, -130), (170, 130), (-170, 130),
+                               (190, 0), (-190, 0), (0, 150), (0, -150)):
+                    while 剩 > 0:
+                        新图 = 拖(dx, dy)
+                        剩 -= 1
+                        值, 还过多 = 看(新图)
+                        if 值 > 最好 - 0.15:
+                            拖(-dx, -dy)
+                            剩 -= 1
+                            break
+                        最好, 有进展 = 值, True
+                        if not 还过多:
+                            return 新图
+        except Exception:
+            记录当前异常()
+        return None
 
     def _拖回偏开的镜头(self, 图像, 地形详情: str):
         """哪边外围地形明显多，就把镜头往另一边拖一把；返回拖动后的新画面，没拖动返回 None。"""

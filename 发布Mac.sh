@@ -157,6 +157,13 @@ bash scripts/静态检查.sh --发布 || die "静态检查没通过，先修上�
 step "截图隐私检查"
 "${PYTHON}" scripts/检查截图隐私.py || die "新截图里还读得出玩家名/部落名，先打码再发布"
 
+# 2026-12-19 公开仓库的历史清过一次（旧截图里有玩家名）。把清理前拉出去的分支合进来，
+# 会把旧截图整段带回公开仓库，所以历史里还有这个旧提交就不推。
+OLD_HISTORY="c15e870990d60c596aee40791d0b6d318d1efa8d"
+if git cat-file -e "${OLD_HISTORY}" 2>/dev/null && git merge-base --is-ancestor "${OLD_HISTORY}" HEAD; then
+    die "当前历史里混进了清理前的旧提交（含玩家名截图）。把改动用 git cherry-pick 或补丁接到 origin/main 上再发布"
+fi
+
 step "版本号 → ${VER}"
 printf '%s' "${VER}" > 版本号.txt
 

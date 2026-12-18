@@ -59,7 +59,8 @@ def 搜索(monkeypatch):
     任务.已出现图片 = lambda *a, **k: (False, (0, 0))
     任务.点击下一个按钮 = Mock(return_value=True)
     任务._读取搜索限制配置 = lambda c: (60, 600.0, 5)
-    任务.吃力, 任务.高级 = True, 4
+    任务.吃力, 任务.高级, 任务.认不出 = True, 4, False
+    任务._一个资源建筑都认不出 = lambda 图: 任务.认不出
     monkeypatch.setattr(战斗档案, "打强对手吃力", lambda: 任务.吃力)
     monkeypatch.setattr(防空识别, "高级防空数", lambda *a: 任务.高级)
     return 任务
@@ -90,3 +91,15 @@ def test_打得过的号见谁打谁(搜索):
 def test_识别出错照打(搜索, monkeypatch):
     monkeypatch.setattr(防空识别, "高级防空数", Mock(side_effect=RuntimeError("x")))
     assert 搜索.执行单次搜索(搜索.上下文, 1, 0) is True
+
+
+def test_镜头歪了一个建筑都认不出_不开打(搜索):
+    """rc299：12/19 01:52 镜头歪着认出 0 个资源建筑也开打，进去不敢下兵，白等 4 分钟。"""
+    搜索.高级, 搜索.认不出 = 0, True
+    搜索._读取搜索限制配置 = lambda c: (60, 600.0, 3)
+    assert 搜索.执行单次搜索(搜索.上下文, 1, 0) is False
+    assert "认不出资源建筑" in 搜索.上下文.日志[-1]
+    assert 搜索.执行单次搜索(搜索.上下文, 2, 0) is False
+    assert 搜索.点击下一个按钮.call_count == 2
+    assert 搜索.执行单次搜索(搜索.上下文, 3, 0) is False       # 连着 3 个都认不出：退回主页重新拉远
+    assert "镜头可能歪了" in 搜索._搜索熔断原因 and 搜索.点击下一个按钮.call_count == 2
