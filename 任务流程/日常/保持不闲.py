@@ -160,6 +160,9 @@ class 保持不闲任务(基础任务):
             except Exception:
                 记录当前异常()
         记录 = 日常公共.读取任务记录(self.数据库, 任务键)
+        唤醒 = getattr(self.上下文, "_分段唤醒", {})
+        if isinstance(唤醒,dict) and 唤醒:
+            间隔秒 = min(间隔秒, max(1, min(唤醒.values())-time.time()))
         记录.update({
             "下次检查时间": time.time() + 间隔秒,
             "上次研究": self.本轮已提交研究 or 记录.get("上次研究"),
