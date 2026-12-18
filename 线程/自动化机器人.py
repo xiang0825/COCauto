@@ -3369,6 +3369,31 @@ class 自动化机器人:
         return not getattr(上下文, "页面恢复失败", False)
 
 
+    def _到期项需要立即复查(self, 前置决策, 现在: float | None = None) -> bool:
+        """rc274：到期项在上次查工人/实验室之后才到期，或上次查已过 10 分钟，才清冷却马上查。
+
+        12/18 08:49~ 部落城堡账本里的完工时间比实际早（还在升级），「已到期」挂了快一小时，
+        每打完一场都清一次冷却，工人段+研究段各查一遍（每轮多 25 秒）。
+        """
+        from 任务流程.日常 import 日常公共
+
+        现在 = time.time() if 现在 is None else float(现在)
+        try:
+            上次检查 = float(日常公共.读取任务记录(self.数据库, "keep_busy").get("上次检查") or 0.0)
+        except Exception:
+            记录当前异常()
+            return True
+        if 现在 - 上次检查 >= 600:
+            return True
+        for 项 in (前置决策 or {}).get("已到期项目") or ():
+            try:
+                到期时刻 = 现在 + float(项.get("剩余秒", 0) or 0)
+            except (TypeError, ValueError):
+                return True
+            if 到期时刻 > 上次检查:
+                return True
+        return False
+
     @staticmethod
     def _金水都满不必收菜(前置决策) -> bool:
         """rc273：只有金币和圣水都满才跳过收菜。
@@ -3425,7 +3450,11 @@ class 自动化机器人:
             )
             上下文.置脚本状态(f"托管决策脑（第{轮次}轮开局）：{前置决策['摘要']}")
             到期键们 = set(前置决策.get("到期触发任务键") or ())
-            if 到期键们 & {"builder_upgrade", "lab_upgrade"} and getattr(self, "数据库", None) is not None:
+            if (
+                到期键们 & {"builder_upgrade", "lab_upgrade"}
+                and getattr(self, "数据库", None) is not None
+                and self._到期项需要立即复查(前置决策)
+            ):
                 # 有建筑或实验室倒计时到期：立即清零 keep_busy 冷却确保马上验收并续升
                 日常公共.刷新会话冷却(self.数据库, ("keep_busy",))
         except Exception:

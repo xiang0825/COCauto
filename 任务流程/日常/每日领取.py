@@ -593,11 +593,21 @@ def 宝库存量(文字们) -> dict[str, int]:
 
 
 def 装得下(存量: dict[str, int], 现有: dict, 上限: dict) -> bool:
-    """有东西可收，而且收了不会溢出。读不到现有数量就不收。"""
-    有的 = {名: 数 for 名, 数 in 存量.items() if 数 > 0}
-    return bool(有的) and all(
-        现有.get(名) is not None and int(现有[名]) + 数 <= int(上限.get(名) or 0) for 名, 数 in 有的.items()
-    )
+    """宝库里有东西，而且至少有一种仓库还有空（不到上限 98%）。读不到现有数量的那种不算。
+
+    rc274：仓库装不下的部分游戏会留在宝库里，不会丢（COC wiki：excess loot remains in the
+    Treasury）。以前要求三种都装得下才收，12/18 08:33 黑油 24.8 万/26 万，宝库里 2.6 万黑油
+    装不下，金币圣水（仓库才 1 成）也一起不收；宝库一直满着，之后进来的星级奖励就溢出丢了。
+    """
+    for 名, 数 in (存量 or {}).items():
+        if not 数 or int(数) <= 0:
+            continue
+        现, 顶 = 现有.get(名), 上限.get(名)
+        if 现 is None or not 顶:
+            continue
+        if int(现) < int(顶) * 0.98:
+            return True
+    return False
 
 
 def _仓库已近满(现有: dict, 上限: dict) -> bool:
@@ -683,12 +693,18 @@ def 收宝库(上下文, 现有: dict, 上限: dict) -> bool:
         return False
     _点(上下文, 确定, 2200)
     _, 之后 = _读(上下文)
-    if any(宝库存量(之后).values()) or 找按钮(之后, "确定", (430, 360, 545, 420)):
+    剩下 = 宝库存量(之后)
+    # 仓库装不下的部分会留在宝库里：只要有一种变少了就算收到（rc274）。
+    有变少 = not 剩下 or any(int(剩下.get(名, 数)) < int(数) for 名, 数 in 存量.items() if 数)
+    if not 有变少 or 找按钮(之后, "确定", (430, 360, 545, 420)):
         说明 = "宝库：点了确定，但存量没有清空"
         上下文.置脚本状态(说明)
         setattr(上下文, "_最近日常说明", 说明)
         return False
-    说明 = "宝库：已收集 " + "、".join(f"{名}{数:,}" for 名, 数 in 存量.items() if 数)
+    收到 = {名: 数 - int(剩下.get(名, 0) or 0) for 名, 数 in 存量.items()} if 剩下 else dict(存量)
+    说明 = "宝库：已收集 " + "、".join(f"{名}{数:,}" for 名, 数 in 收到.items() if 数 > 0)
+    if 剩下 and any(剩下.values()):
+        说明 += "（仓库装不下的留在宝库里：" + "、".join(f"{名}{数:,}" for 名, 数 in 剩下.items() if 数) + "）"
     上下文.置脚本状态(说明)
     setattr(上下文, "_最近日常说明", 说明)
     _记(上下文, "treasury", 24 * 3600)
