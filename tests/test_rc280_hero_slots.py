@@ -71,7 +71,7 @@ def test_补位流程_换上亡灵王子后第二个灰格没人可换就停():
 def test_需要补位的判断(monkeypatch):
     from 模块 import 英雄保留
 
-    上下文 = SimpleNamespace(账号模式="新手号")
+    上下文 = SimpleNamespace(账号模式="新手号", _本次核对过战宠=True)
     monkeypatch.setattr(英雄保留, "英雄出战情况",
                         lambda *a, **k: (["野蛮人之王", "弓箭女皇", "大守护者", "飞盾战神", "亡灵王子"],
                                          {"弓箭女皇", "大守护者", "飞盾战神"}))

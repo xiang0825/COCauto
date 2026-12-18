@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import os
 import time
 
 import cv2
@@ -48,6 +49,44 @@ def 亮英雄格数(图像) -> int:
         return 0
     上, 下 = 英雄卡y
     return sum(1 for x in 英雄卡x if _彩色占比(图像, x - 25, 上, x + 25, 下) >= 0.5)
+
+
+战宠标签 = (290, 173)               # 选择窗上排第二格
+战宠选项x = (224, 286, 348, 410)
+_空战宠模板: list = []
+
+
+def 空战宠格(图像) -> list[int]:
+    """亮着（能上场）但没带战宠的英雄序号：战宠格里是灰爪印＋加号（实机空格 ≥0.94，有战宠 ≤0.44）。"""
+    if not isinstance(图像, np.ndarray) or 图像.ndim != 3:
+        return []
+    if not _空战宠模板:
+        根 = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        路径 = os.path.join(根, "img", "军队页", "空战宠格.png")
+        图 = cv2.imdecode(np.fromfile(路径, dtype=np.uint8), cv2.IMREAD_GRAYSCALE) if os.path.isfile(路径) else None
+        _空战宠模板.append(图)
+    模板 = _空战宠模板[0]
+    if 模板 is None:
+        return []
+    灰 = cv2.cvtColor(图像, cv2.COLOR_BGR2GRAY)
+    上, 下 = 英雄卡y
+    return [
+        序 for 序, x in enumerate(英雄卡x)
+        if _彩色占比(图像, x - 25, 上, x + 25, 下) >= 0.5
+        and cv2.minMaxLoc(cv2.matchTemplate(灰[449:502, x - 26:x + 28], 模板, cv2.TM_CCOEFF_NORMED))[1] >= 0.85
+    ]
+
+
+def 空闲战宠(图像) -> list[tuple[int, int]]:
+    """「选择战宠」窗里没人用的战宠（勾选框是空白的；已分配的显示英雄头像）。"""
+    if not isinstance(图像, np.ndarray) or 图像.ndim != 3:
+        return []
+    结果 = []
+    for x in 战宠选项x:
+        hsv = cv2.cvtColor(图像[293:311, x - 9:x + 9], cv2.COLOR_BGR2HSV)
+        if float(((hsv[..., 1] < 60) & (hsv[..., 2] > 200)).mean()) >= 0.9:
+            结果.append((x, 302))
+    return 结果
 
 
 def 可选英雄(图像) -> list[tuple[int, int]]:
@@ -107,6 +146,9 @@ def 需要补位(上下文, 现在: float | None = None) -> tuple[bool, str]:
     英雄们, 升级中 = 情况
     可上场 = [名 for 名 in 英雄们 if 名 not in 升级中]
     应上场 = min(4, len(可上场))
+    if not getattr(上下文, "_本次核对过战宠", False):
+        上下文._本次核对过战宠 = True
+        return True, "本次运行还没核对过出战英雄和战宠"
     上场 = 上一场英雄数(英雄们)
     if 上场 is None or 上场 >= 应上场:
         return False, ""
