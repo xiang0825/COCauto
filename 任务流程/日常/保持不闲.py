@@ -203,9 +203,30 @@ class 保持不闲任务(基础任务):
         if not 更新工人状态任务(self.上下文).执行():
             return ""
         现在 = self._读库里工人()
+        if 现在 and self._实验室提前空了():
+            return "右下角显示实验室空着，账本还记着在研究"
         if not 现在 or 现在[0] <= int(上次空闲) or (现在[1] == 7 and 现在[0] == 1):
             return ""
         return f"现在 {现在[0]}/{现在[1]} 空闲，上次检查完是 {int(上次空闲)} 个"
+
+    def _实验室提前空了(self) -> bool:
+        """rc306：用了研究药水，研究会比账本上早 20 多个小时完工；右下角读到空闲就算。
+
+        账本改成「空闲」以后（下一项买不起之类）不再反复叫；看过一次还说在忙的，半小时内不再叫。
+        """
+        try:
+            from 模块 import 托管巡检日志
+
+            工人 = (getattr(self.数据库.获取最新完整状态(), "状态数据", None) or {}).get("工人状态") or {}
+            if int(工人.get("实验室空闲") or 0) <= 0 or time.time() - float(工人.get("更新时间") or 0) > 120:
+                return False
+            追踪 = 托管巡检日志.读取账本(getattr(self.上下文, "_托管巡检根目录", None)).get("实验室追踪") or {}
+            if 追踪.get("状态") != "研究中":
+                return False
+            return time.time() - float(getattr(self.上下文, "_上次查研究段", 0.0) or 0.0) >= 1800
+        except Exception:
+            记录当前异常()
+            return False
 
     def _资源不足项现在能动(self, 根目录) -> bool:
         """资源不足的待升项里，至少有一项现在有工人或实验室可用。"""

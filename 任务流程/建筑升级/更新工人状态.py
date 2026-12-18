@@ -117,6 +117,21 @@ class 更新工人状态任务(夜世界基础任务):
             _, 空闲工人, 工人总数, _, _ = max(候选, key=lambda 项: 项[0])
         return 空闲工人, 工人总数
 
+    @staticmethod
+    def 解析实验室计数(识别结果) -> tuple[int, int] | None:
+        """右下角工人旁边第二个数是实验室（「0/5 0/1」，常读成一串「0/50/1」）。读不准返回 None。"""
+        try:
+            行 = sorted(
+                (sum(float(点[0]) for 点 in 项[0]) / len(项[0]), str(项[1] or "")) for 项 in 识别结果 or []
+            )
+        except (TypeError, ValueError, IndexError, ZeroDivisionError):
+            return None
+        串 = "".join(文 for _, 文 in 行).replace(" ", "").replace("O", "0").replace("o", "0")
+        中 = re.fullmatch(r"([0-7])/([1-7])([0-2])/([1-2])", 串)
+        if not 中 or int(中[1]) > int(中[2]) or int(中[3]) > int(中[4]):
+            return None
+        return int(中[3]), int(中[4])
+
     def 执行(self) -> bool:
         """任务入口"""
         return self.识别当前工人状态写入数据库()
@@ -172,6 +187,9 @@ class 更新工人状态任务(夜世界基础任务):
                 "工人总数": 工人总数,
                 "更新时间": time.time(),
             }
+            实验室 = self.解析实验室计数(识别结果)
+            if 实验室:
+                状态字典["实验室空闲"], 状态字典["实验室总数"] = 实验室
 
             # 更新数据库
             self.数据库.更新状态("工人状态", 状态字典)
