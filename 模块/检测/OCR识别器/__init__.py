@@ -97,7 +97,7 @@ class 安全OCR引擎:
         except TypeError:
             return None
         连续图像 = np.ascontiguousarray(图像)
-        指纹 = hashlib.blake2b(连续图像.tobytes(), digest_size=16).digest()
+        指纹 = hashlib.sha256(memoryview(连续图像)).digest()
         return (图像.shape, str(图像.dtype), 指纹, 参数键)
 
     def 清空缓存(self) -> None:
