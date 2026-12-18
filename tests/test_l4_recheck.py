@@ -1,0 +1,37 @@
+from types import SimpleNamespace as NS
+from unittest.mock import Mock
+import numpy as np
+from 任务流程.兵种或法术升级.建造菜单研究 import 主世界建造菜单研究任务 as 任务
+
+
+def 样例():
+    t=任务.__new__(任务)
+    t.上下文=NS(置脚本状态=Mock())
+    t._最近建造菜单帧ROI=np.random.default_rng(5).integers(0,255,(540,215,3),dtype=np.uint8)
+    t.ocr引擎=Mock(return_value=([([], "隐形法术",.99)],None))
+    t._公共_点击建造菜单安全点=Mock()
+    t._收尾关闭残留面板=Mock()
+    return t
+
+
+def test_低分重读且原结果不变():
+    t=样例()
+    rows=[([650,120],"隐形法木",.65)]
+    hit=t._在当前菜单标签查找目标(["隐形法术"],初始ocr=rows,排除集合=set(),允许兜底=False,跳过城墙=True,最大滑动次数=0)
+    assert hit==("隐形法术",(650,120))
+    assert t.ocr引擎.call_count==1 and rows[0][1]=="隐形法木"
+
+
+def test_低分错误或宝石不授权():
+    for 文 in ("隐形法术","购买宝石"):
+        t=样例()
+        t.ocr引擎.return_value=([([], "狂暴法术",.99)],None)
+        assert t._在当前菜单标签查找目标(["隐形法术"],初始ocr=[([650,120],文,.2)],排除集合=set(),允许兜底=False,跳过城墙=True,最大滑动次数=0) is None
+        if 文=="购买宝石":
+            t.ocr引擎.assert_not_called()
+
+
+def test_已知名称不重复识别():
+    t=样例()
+    assert t._在当前菜单标签查找目标(["飞龙"],初始ocr=[([650,120],"飞龙",.98)],排除集合=set(),允许兜底=False,跳过城墙=True,最大滑动次数=0)
+    t.ocr引擎.assert_not_called()

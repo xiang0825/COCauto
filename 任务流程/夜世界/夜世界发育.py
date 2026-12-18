@@ -236,6 +236,8 @@ def 解析建造菜单优先目标(
         # 过滤底部标签栏（y > 520）与顶部标题栏（y < 42）
         if 点[1] < 42 or 点[1] > 520:
             continue
+        if len(项) >= 3 and isinstance(项[2], (float,int)) and not .8 <= 项[2] <= 1:
+            continue
         条目们.append((文本, 点))
 
     # 若页面存在「建议升级/其他升级」分界线，则跳过分界线之上正在升级中的绿色进度条条目
@@ -627,6 +629,10 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
         self._收尾关闭残留面板(f"{前缀}经典提交后收尾")
         return True, f"已提交【{目标名}】"
 
+    @staticmethod
+    def _允许重读(文):
+        return _是菜单可点击候选文本(文)
+
     def _在当前菜单标签查找目标(
         self,
         优先队列: list[str],
@@ -640,9 +646,10 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
     ) -> tuple[str, tuple[int, int]] | None:
         """在已打开并切好标签的夜世界建造菜单中逐屏扫描，优先返回优先队列命中，其次兜底。"""
         ocr = list(初始ocr or [])
-        兜底候选: tuple[str, tuple[int, int]] | None = None
+        from 模块.菜单重读 import 局部重读
         上次签名 = None
         for 步 in range(最大滑动次数 + 1):
+            ocr = 局部重读(self, ocr, 优先队列)
             命中 = 解析建造菜单优先目标(
                 ocr,
                 优先队列,
@@ -651,15 +658,8 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
                 跳过城墙=跳过城墙,
             )
             if 命中 is not None:
+                self._命中菜单页 = ocr
                 return 命中
-            if 允许兜底 and 兜底候选 is None:
-                兜底候选 = 解析建造菜单优先目标(
-                    ocr,
-                    [],
-                    排除集合=排除集合,
-                    允许兜底=True,
-                    跳过城墙=跳过城墙,
-                )
             if 步 >= 最大滑动次数:
                 break
             当前签名 = tuple(str(项[1]).strip() for 项 in ocr if isinstance(项, (list, tuple)) and len(项) >= 2)
@@ -676,7 +676,7 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
             )
             新ocr = self._公共_识别建造菜单(self.上下文, 失败日志前缀=f"{保活说明}OCR失败")
             if not 新ocr:
-                break
+                return None
             if self._公共_包含危险词(新ocr):
                 return None
             ocr = 新ocr
@@ -691,6 +691,7 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
                 跳过城墙=跳过城墙,
             )
             if 当前兜底 is not None:
+                self._命中菜单页 = ocr
                 return 当前兜底
         return None
 
