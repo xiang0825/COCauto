@@ -313,7 +313,7 @@ class 机器人留证接线测试(unittest.TestCase):
 class 问题包测试(unittest.TestCase):
     玩家名 = "风之谷的小明"
     玩家标签 = "#ABC123"
-    部落名 = "某玩家"
+    部落名 = "测试部落甲"
     部落标签 = "#2QQ8QQ8Q"
     序列号 = "127.0.0.1:16384"
 
@@ -330,7 +330,7 @@ class 问题包测试(unittest.TestCase):
         for 内容 in (
             "开始运行任务计划 key=abcdef123456",
             f"官方数据：{self.玩家名}（{self.玩家标签}）大本营16",
-            f"部落：{self.部落名}（{self.部落标签}）同盟会",
+            f"部落：{self.部落名}（{self.部落标签}）测试",
             f"ADB 自动绑定模拟器：{self.序列号}；emulator-5556 备用",
             "公网 IP 203.0.113.45 变化，需重新创建 Key",
             r"截图保存到 C:\Users\zhangsan\Desktop\x.png",

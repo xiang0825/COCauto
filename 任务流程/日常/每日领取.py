@@ -66,6 +66,17 @@ def 找入口(图像, 名称: str) -> tuple[int, int] | None:
             _, 彩分, _, _ = cv2.minMaxLoc(cv2.matchTemplate(崖壁, 模板, cv2.TM_CCOEFF_NORMED))
             if 灰分 >= 0.60 and 彩分 >= 0.45:
                 return 160 + gx + dx, 70 + gy + dy
+    # rc294：打完仗回来地图常比最远视距大 1.3 倍，图案对不上（12/18 21:51 推车就在画面中间，
+    # 得分 0.55）。放大模板再比：真的 ≥0.80，别的画面最高 0.68。
+    if 名称 != "铸币坊":
+        候选 = []
+        for 倍 in (1.2, 1.3, 1.4):
+            大 = cv2.resize(模板, None, fx=倍, fy=倍, interpolation=cv2.INTER_LINEAR)
+            _, 分, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(搜索图, 大, cv2.TM_CCOEFF_NORMED))
+            候选.append((分, x + round(dx * 倍), y + round(dy * 倍)))
+        分, x, y = max(候选)
+        if 分 >= 0.78:
+            return int(x), int(y)
     return None
 
 

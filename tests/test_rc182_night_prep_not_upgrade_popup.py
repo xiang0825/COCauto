@@ -20,8 +20,15 @@ class 夜世界准备阶段不误判升级详情测试(unittest.TestCase):
         结果 = self.识别器.识别(图, 战斗中=True)
         self.assertEqual(结果.页面, "战斗中", 结果)
 
+    def test_弹窗得分很高时_兵卡栏证据仍能压住(self):
+        # 原图右上角的名字那一块会让弹窗得分到 0.96；名字打码后改成直接给这个分数。
+        图 = cv2.imread(str(夹具 / "night_battle_prep_countdown_rc182.jpg"))
+        self.识别器._升级详情弹窗分数 = lambda _图: 0.96
+        self.assertEqual(self.识别器.识别(图, 战斗中=True).页面, "战斗中")
+
     def test_去掉兵卡栏证据即复现旧误判(self):
         图 = cv2.imread(str(夹具 / "night_battle_prep_countdown_rc182.jpg"))
+        self.识别器._升级详情弹窗分数 = lambda _图: 0.96
         self.识别器._夜世界兵卡栏分数 = lambda _图: 0.0
         self.assertEqual(self.识别器.识别(图).页面, "升级详情弹窗")
 

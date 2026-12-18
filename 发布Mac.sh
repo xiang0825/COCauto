@@ -150,6 +150,9 @@ fi
 step "静态检查"
 bash scripts/静态检查.sh --发布 || die "静态检查没通过，先修上面列出的问题"
 
+step "截图隐私检查"
+"${PYTHON}" scripts/检查截图隐私.py || die "新截图里还读得出玩家名/部落名，先打码再发布"
+
 step "版本号 → ${VER}"
 printf '%s' "${VER}" > 版本号.txt
 
