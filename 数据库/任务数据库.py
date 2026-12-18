@@ -1127,6 +1127,15 @@ class 玩家设置(_设置快照):
         }
     )
 
+    是否自动领都城金币: bool = field(
+        default=True,
+        metadata={
+            "显示名称": "自动领铸币坊免费都城金币",
+            "描述": "每 23 小时免费领一次都城金币；不铸造、不用黄金令牌、不花宝石",
+            "UI类型": "bool"
+        }
+    )
+
     是否自动收宝库: bool = field(
         default=True,
         metadata={
