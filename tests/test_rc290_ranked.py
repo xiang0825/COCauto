@@ -115,3 +115,21 @@ def test_空档打仗_当天星级领过也保持拿星打法(monkeypatch):
     ctx._空档拿星 = False                      # 每日拿星任务：领过了就按普通打
     打开进攻页面任务._读取胜利之星状态(ctx)
     assert ctx._拿星模式 is False
+
+
+def test_空档打到排位_不算没拿到符石(库, monkeypatch):
+    from 任务流程.日常 import 每日领取
+
+    机 = 自动化机器人.__new__(自动化机器人)
+    机.数据库 = 库
+    monkeypatch.setattr(自动化机器人, "设置", NS(是否自动铸造活动=True), raising=False)
+    monkeypatch.setattr(每日领取, "铸造活动进行中", lambda: True)
+    机._进入并确认主世界 = 机._断线时恢复游戏连接 = 机._清理残留英雄升级详情 = Mock(return_value=True)
+    每日领取.记符石(库, 47, 70)
+    monkeypatch.setattr("线程.自动化机器人.主世界打鱼任务", lambda c: NS(执行=lambda: True))
+    ctx = NS(置脚本状态=Mock(), _本场为排位赛=True)
+    机._空档打仗攒符石(ctx, None)
+    assert 机._空档没拿到 == 0
+    ctx._本场为排位赛 = False
+    机._空档打仗攒符石(ctx, None)
+    assert 机._空档没拿到 == 1

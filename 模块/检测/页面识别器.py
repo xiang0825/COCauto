@@ -264,6 +264,20 @@ class 页面识别器:
                     ):
                         右按钮 = 候选
                         break
+            if 右按钮 is None and 左按钮 is not None and (
+                abs(左按钮[1] - 123) <= 6 and abs(左按钮[2] - 445) <= 6
+            ):
+                # rc291：排位打完后右边只剩「进攻已完成！12/12」，一个按钮都没有（12/18 21:22 实机）。
+                # 认不出来时，右边的动画偶尔还像红色「放弃」按钮，被当成战斗中停进安全待命。
+                # 这时用左下角绿色「编辑军队」按钮当第二证据，位置和大小都要对上。
+                绿色 = cv2.inRange(hsv, np.array([36, 90, 110], np.uint8), np.array([81, 255, 255], np.uint8))[535:598, 8:118]
+                轮廓列表, _ = cv2.findContours(
+                    cv2.morphologyEx(绿色, cv2.MORPH_CLOSE, 核心, iterations=2), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+                )
+                for 轮廓 in 轮廓列表:
+                    x, y, 宽, 高 = cv2.boundingRect(轮廓)
+                    if 80 <= 宽 <= 102 and 36 <= 高 <= 54 and abs(8 + x + 宽 // 2 - 62) <= 8 and abs(535 + y + 高 // 2 - 566) <= 8:
+                        return 左按钮[1], 左按钮[2]
             if 左按钮 is None or 右按钮 is None:
                 return None
             _, 左x, 左y = 左按钮
