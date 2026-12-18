@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 
 from 核心.核心异常们 import 图像获取失败
+from 工具包.异常记录 import 记录当前异常
 from 任务流程.基础任务框架 import 基础任务, 任务上下文
 from 模块 import 性能计数器 as _性能
 from 模块.学习 import 战斗时间线
@@ -1075,6 +1076,33 @@ class 进攻任务(英雄技能Mixin, 法术Mixin, 兵栏配兵Mixin, 战斗结�
         return (当前索引 + 步进) % 目标数量
 
     @staticmethod
+    def _是大型飞行兵(兵栏项: dict) -> bool:
+        return 兵栏项.get("类别") == "兵种" and any(
+            词 in str(兵栏项.get("名称") or "") for 词 in ("雷龙", "飞龙", "龙"))
+
+    def _这场王殿后(self, 上下文: 任务上下文, 兵栏清单: list[dict]) -> bool:
+        """rc297：其他打法（稳健三星等）带飞龙、雷龙时，轮流试「王先下」和「王殿后」。"""
+        上下文.本场下兵顺序 = ""
+        try:
+            if getattr(getattr(上下文, "设置", None), "自动试打法", False) is not True:
+                return False
+            兵们 = [项 for 项 in 兵栏清单 if 项.get("类别") == "兵种"]
+            飞的 = [项 for 项 in 兵们 if self._是大型飞行兵(项) or "气球" in str(项.get("名称") or "")]
+            数 = lambda 项们: sum(max(1, int(项.get("数量") or 1)) for 项 in 项们)
+            if not any(self._是大型飞行兵(项) for 项 in 兵们) or 数(飞的) * 2 < 数(兵们):
+                return False        # 地面兵为主时王照旧先下
+            from 任务流程.主世界打鱼 import 战斗档案
+            from 模块.学习 import 下兵顺序
+
+            名, 说明 = 下兵顺序.选(战斗档案.读取(), 排位=getattr(上下文, "_本场为排位赛", False) is True)
+            上下文.本场下兵顺序 = 名
+            上下文.置脚本状态(f"自主学习：这场【{名}】；{说明}")
+            return 名 == 下兵顺序.王殿后
+        except Exception:
+            记录当前异常()
+            return False
+
+    @staticmethod
     def _是否重型空军单侧展开兵种(上下文: 任务上下文, 兵栏项: dict) -> bool:
         if getattr(上下文, "本场进攻策略", "") != "空军单侧集中推进":
             return False
@@ -1880,6 +1908,8 @@ class 进攻任务(英雄技能Mixin, 法术Mixin, 兵栏配兵Mixin, 战斗结�
             and any(self._是否重型空军单侧展开兵种(上下文, 项) for 项 in 兵栏清单)
         )
         有英雄出战 = any(项.get("类别") == "英雄" for 项 in 兵栏清单)
+        if not 空军英雄殿后 and not 地面分波次 and 有英雄出战:
+            空军英雄殿后 = self._这场王殿后(上下文, 兵栏清单)
         启用智能英雄技能 = bool(
             空军英雄殿后
             or (
@@ -1908,9 +1938,9 @@ class 进攻任务(英雄技能Mixin, 法术Mixin, 兵栏配兵Mixin, 战斗结�
             名 = str(项.get("名称") or "")
             if "气球" in 名:
                 return (0, 0)
-            if self._是否重型空军单侧展开兵种(上下文, 项):
-                return (0, 1)
             类别 = 项.get("类别")
+            if 类别 == "兵种" and self._是大型飞行兵(项):
+                return (0, 1)
             if 类别 == "攻城器械":
                 return (1, 0)
             if 类别 == "兵种":

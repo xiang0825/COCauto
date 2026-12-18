@@ -11,6 +11,8 @@
 #   - 工作区里尚未提交的改动会和版本号一起提交（提交说明可用 COC_RELEASE_MSG 指定）。
 #   - 旧版 /Applications/COCauto.app 备份到 ~/Library/Application Support/COCauto/回滚/，只保留最近 3 个。
 #   - COCauto 正在运行时拒绝替换（避免用户跑着的旧进程和新文件混用）。
+#     设了 COC_STOP_APP_CMD（怎么停）就先打包、装之前才停；COC_START_APP_CMD（怎么开）装完马上重开。
+#     这样挂机只停十几秒，不用从测试、打包开始就停着（12/18 一天发二十多版，光停机就一个半小时）。
 # 回滚：bash 发布Mac.sh --回滚 [rc194]（不写版本号就用最新的备份）。
 set -euo pipefail
 
@@ -141,7 +143,9 @@ done
 [[ "$(uname -s)" == "Darwin" ]] || die "只支持 macOS"
 [[ -x "${PYTHON}" ]] || die "找不到 Python：${PYTHON}"
 cd "${REPO_ROOT}"
-app_running && die "COCauto 正在运行，请先退出（替换运行中的 App 会让旧进程读到新文件）"
+if app_running && [[ -z "${COC_STOP_APP_CMD:-}" ]]; then
+    die "COCauto 正在运行，请先退出（替换运行中的 App 会让旧进程读到新文件）"
+fi
 if [[ ${DO_RELEASE} -eq 1 ]]; then
     gh auth status >/dev/null 2>&1 || die "GitHub 还没登录（gh auth login），或加 --不上架 只装本机"
     [[ -z "$(release_tag "${VER}")" ]] || die "${VER} 已经有标签了，换一个版本号"
@@ -180,6 +184,11 @@ COC_MAC_PYTHON="${PYTHON}" COC_MAC_BUILD_ROOT="${BUILD_ROOT}" bash 打包Mac应�
     || { tail -n 30 "${BUILD_ROOT}.log"; die "打包失败，日志：${BUILD_ROOT}.log"; }
 [[ -d "${BUILD_ROOT}/dist/COCauto.app" ]] || die "打包输出缺失"
 
+if app_running && [[ -n "${COC_STOP_APP_CMD:-}" ]]; then
+    step "停挂机（装新版前才停）"
+    bash -c "${COC_STOP_APP_CMD}" || true
+fi
+
 step "安装"
 app_running && die "COCauto 在打包期间被打开了，请退出后重跑（已提交，可加 --跳过测试 --不推送）"
 backup_current
@@ -190,6 +199,10 @@ step "自检"
 self_check
 echo
 echo "本机安装完成：$(installed_ver)（$(git rev-parse --short HEAD)）。回滚：bash 发布Mac.sh --回滚"
+if [[ -n "${COC_START_APP_CMD:-}" ]]; then
+    bash -c "${COC_START_APP_CMD}" || true
+    echo "已重开挂机（$(date +%H:%M:%S)）"
+fi
 
 if [[ ${DO_RELEASE} -eq 1 ]]; then
     step "上架 GitHub Release（macOS + Windows）"

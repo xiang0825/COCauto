@@ -100,9 +100,14 @@ def test_掉血连续两帧才放技能(技能场景):
     任务, 上下文, 时钟, 画面 = 技能场景
     时钟[0] += 3
     assert 任务.处理待放英雄技能(上下文)
-    画面[0] = "main_hero_hp_low_rc199"
+    # rc297：读到一帧偏低就当场再看一帧；第二帧正常（动画误读）就不放。
+    帧 = iter(["main_hero_hp_low_rc199", "main_hero_hp_full_rc199"])
+    上下文.op.获取屏幕图像cv = lambda *_a, **_k: _画面(next(帧, "main_hero_hp_full_rc199"))
+    任务._先选掉战斗奖励弹窗 = lambda *_a, **_k: False
     任务.处理待放英雄技能(上下文)
     任务.尝试释放英雄技能.assert_not_called()
+    # 两帧都低：同一轮就放，不等下一轮。
+    上下文.op.获取屏幕图像cv = lambda *_a, **_k: _画面("main_hero_hp_low_rc199")
     assert not 任务.处理待放英雄技能(上下文)
     任务.尝试释放英雄技能.assert_called_once()
 
