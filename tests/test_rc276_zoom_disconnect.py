@@ -52,3 +52,14 @@ def test_连续断线最多重来两次():
     任务._视距断线重来次数 = 2
     assert 任务._执行主页视距步骤(np.zeros((600, 800, 3), np.uint8), 引擎) is False
     任务.执行.assert_not_called()
+
+
+def test_稳定复核遇断线窗回登录检测重连():
+    from types import SimpleNamespace as NS
+
+    任务 = 检测游戏登录状态任务.__new__(检测游戏登录状态任务)
+    识别 = NS(识别=lambda *_a, **_k: NS(页面="断线弹窗", 世界="", 可信度=0.98, 依据=("中央断线弹窗0.98",)))
+    已确认, 详情 = 任务._启动稳定主页复核(np.zeros((600, 800, 3), np.uint8), 识别)
+    assert not 已确认 and 详情 == 任务.被弹窗遮住
+    低 = NS(识别=lambda *_a, **_k: NS(页面="断线弹窗", 世界="", 可信度=0.5, 依据=()))
+    assert 任务._启动稳定主页复核(np.zeros((600, 800, 3), np.uint8), 低)[1] != 任务.被弹窗遮住

@@ -208,7 +208,9 @@ class 首次启动稳定性复核测试(unittest.TestCase):
         self.assertTrue(上下文.页面恢复失败)
         self.assertTrue(上下文.停止事件.is_set())
 
-    def test_稳定观察期间出现断线页立即失败不放行手势(self):
+    def test_稳定观察期间出现断线页不放行手势_回登录检测重连(self):
+        # rc278：以前直接判启动失败并停机（12/18 11:56 靠自动重启才重连）；现在不放行手势、
+        # 不停机，标记「重来」交回登录检测处理断线窗。
         任务, 上下文, 屏幕 = self._建立任务()
         页面识别 = Mock()
         页面识别.识别.side_effect = [
@@ -222,8 +224,8 @@ class 首次启动稳定性复核测试(unittest.TestCase):
         ):
             self.assertFalse(任务._确认首次启动稳定(页面识别))
 
-        self.assertTrue(上下文.页面恢复失败)
-        self.assertTrue(上下文.停止事件.is_set())
+        self.assertTrue(getattr(任务, "_稳定检查重来", False))
+        self.assertFalse(上下文.停止事件.is_set())
         self.assertEqual(页面识别.识别.call_count, 2)
         上下文.op.获取屏幕图像cv.assert_called()
 
