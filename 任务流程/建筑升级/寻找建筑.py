@@ -109,10 +109,13 @@ class 寻找建筑(夜世界基础任务):
         建筑名称: str | list | None = None,
         查找模式: 建筑查找模式 = 建筑查找模式.指定建筑,
         排除建筑名称: list[str] | set[str] | None = None,
+        禁止英雄: bool = False,
     ):
         super().__init__(上下文)
         self.查找模式 = 查找模式
         self.排除建筑名称 = set(排除建筑名称 or ())
+        # rc279：排位/部落战期间可上场英雄不够时，本轮只升建筑（模块/英雄保留.py）
+        self.禁止英雄 = bool(禁止英雄)
         self.开始时间 = None
         self.当前建筑: str | None = None  # 新增实例变量，用于保存找到的建筑，然后升级建筑任务读取这个变量，用于根据不同的建筑类型执行升级操作
         self.安全跳过 = False
@@ -135,6 +138,10 @@ class 寻找建筑(夜世界基础任务):
 
         else:
             raise ValueError(f"未知的查找模式: {查找模式}")
+
+    @classmethod
+    def _像英雄名(cls, 文本: str) -> bool:
+        return any(cls._英雄文本匹配(英雄, str(文本 or "")) for 英雄 in cls.英雄名称集合)
 
     @staticmethod
     def _规范候选名称(文本: str) -> str:
@@ -196,12 +203,17 @@ class 寻找建筑(夜世界基础任务):
                 # 又因首屏未见英雄触发页面恢复失败，导致 2/5 空闲工人完全派不出去。
                 英雄列表 = [
                     名称 for 名称 in self.建筑列表
-                    if 名称 in self.英雄名称集合
+                    if 名称 in self.英雄名称集合 and not getattr(self, "禁止英雄", False)
                 ]
                 普通建筑列表 = [
                     名称 for 名称 in self.建筑列表
                     if 名称 not in self.英雄名称集合
                 ]
+                if getattr(self, "禁止英雄", False):
+                    self.建筑列表 = 普通建筑列表
+                    if not 普通建筑列表:
+                        self.安全跳过 = True
+                        return False
                 首项是英雄 = bool(self.建筑列表) and self.建筑列表[0] in self.英雄名称集合
                 if 普通建筑列表 and not 首项是英雄:
                     self.建筑列表 = 普通建筑列表
@@ -245,6 +257,7 @@ class 寻找建筑(夜世界基础任务):
                 self.建筑列表 = [
                     名称 for 名称 in 识别建议名称
                     if not self._明确非普通建筑(名称)
+                    and not (getattr(self, "禁止英雄", False) and self._像英雄名(名称))
                 ]
                 被过滤名称 = [
                     名称 for 名称 in 识别建议名称
@@ -271,7 +284,8 @@ class 寻找建筑(夜世界基础任务):
                     [项目 for 项目 in (
                         提取建议升级建筑(ocr结果, 最低置信度=0.70
                         ) or []
-                    ) if not self._明确非普通建筑(项目[1])]
+                    ) if not self._明确非普通建筑(项目[1])
+                        and not (getattr(self, "禁止英雄", False) and self._像英雄名(项目[1]))]
                 )
                 if not 选中成功 and not getattr(
                     self.上下文, "页面恢复失败", False

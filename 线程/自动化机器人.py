@@ -1773,7 +1773,7 @@ class 自动化机器人:
 
     _主世界任务键集合 = frozenset({
         "event", "main_resource", "wall", "building", "hero", "pet", "research",
-        "account_hosting", "keep_busy", "capital_donate", "capital_raid",
+        "account_hosting", "keep_busy", "capital_donate", "capital_raid", "alchemist",
     })
     夜世界单轮最大连续进攻场次 = 15
     夜世界单轮最大持续秒 = 45 * 60.0
@@ -3034,7 +3034,7 @@ class 自动化机器人:
         """
         if 任务键 in {
             "account_hosting", "event", "main_resource", "wall", "building", "hero", "pet", "research",
-            "keep_busy", "capital_donate", "capital_raid",
+            "keep_busy", "capital_donate", "capital_raid", "alchemist",
         }:
             上下文._待命恢复世界 = "主世界"
 
@@ -3085,6 +3085,8 @@ class 自动化机器人:
         elif 任务键 in {"capital_donate", "capital_raid"}:
             上下文.置脚本状态(f"按任务计划执行：{任务键}")
             结果 = self._执行主世界面板日常计划(任务键, 上下文, 检测登录)
+        elif 任务键 == "alchemist":
+            结果 = self._执行炼金转换计划(上下文, 检测登录)
         elif 任务键 == "keep_busy":
             if (
                 self._是否托管模式(上下文)
@@ -3836,6 +3838,32 @@ class 自动化机器人:
             日常公共.写入任务记录(self.数据库, 不闲任务键, 新记录)
         任务.记录完成()
         return True
+
+    def _执行炼金转换计划(self, 上下文, 检测登录) -> bool:
+        """rc279「炼金转换」单独任务：冷却中直接跳过；否则读资源、按选定方向换一次。失败不阻断后续任务。"""
+        from 任务流程.日常 import 日常公共, 炼金转换
+
+        if 日常公共.冷却剩余秒(日常公共.读取任务记录(self.数据库, 炼金转换.任务键)) > 0:
+            return True
+        if not self._日常任务前确认主世界(上下文, 检测登录, "炼金转换前"):
+            return False
+        try:
+            from 模块.运行节流与复盘 import 主世界黑油上限
+
+            更新家乡资源状态任务(上下文).执行()
+            完整态 = self.数据库.获取最新完整状态()
+            当前资源 = self._取已确认家乡资源(完整态) or {}
+            峰值 = dict((完整态.状态数据 or {}).get("家乡资源历史峰值") or {})
+            上限 = {
+                "金币": int(峰值.get("金币") or 0), "圣水": int(峰值.get("圣水") or 0),
+                "黑油": 主世界黑油上限(self.数据库, int(getattr(上下文.设置, "黑油储存上限", 0) or 0)),
+            }
+            炼金转换.炼金转换任务(上下文).执行(当前资源, 上限)
+            上下文.置脚本状态(str(getattr(上下文, "_最近日常说明", "") or "炼金转换：本轮已处理"))
+        except Exception as 异常:
+            记录当前异常()
+            上下文.置脚本状态(f"炼金转换出错，跳过并继续：{异常}")
+        return self._日常任务前确认主世界(上下文, 检测登录, "炼金转换后")
 
     def _执行主世界面板日常计划(self, 任务键: str, 上下文, 检测登录) -> bool:
         """C1 都城捐金币 / C2 都城突袭：未校准/冷却/非突袭周末在确认页面前就安全跳过。"""
