@@ -208,6 +208,95 @@ def 标题相符(目标, 结果):
     return 标准名(目标) in 名们 and not (名们.intersection(名录()) - {标准名(目标)})
 
 
+def _行中心(项):
+    框, 文 = 项[:2]
+    return (
+        sum(float(p[0]) for p in 框) / len(框),
+        sum(float(p[1]) for p in 框) / len(框),
+        "".join(str(文 or "").split()).translate(_简体),
+    )
+
+
+def _各行(结果):
+    for 项 in 结果 or ():
+        try:
+            if len(项) >= 3 and isinstance(项[2], (int, float)) and not 0.5 <= 项[2] <= 1:
+                continue
+            yield _行中心(项)
+        except (TypeError, ValueError, IndexError, ZeroDivisionError):
+            continue
+
+
+def 标题没写名字(结果) -> bool:
+    """夜世界的确认窗标题只写「确定升至10级吗？」。"""
+    问句 = [文 for x, y, 文 in _各行(结果) if y <= 105 and x <= 700 and "升至" in 文]
+    return bool(问句) and all(re.match(r"(?:确|確)定(?:要)?升至", 文) for 文 in 问句)
+
+
+def 窗内名称(结果) -> set[str]:
+    """建筑确认窗里，名字写在左上角图标的上方（800×600 约 230,106）。"""
+    return {
+        标准名(文) for x, y, 文 in _各行(结果)
+        if 130 <= x <= 330 and 85 <= y <= 130 and 标准名(文) in 名录()
+    }
+
+
+def _工期秒(文: str) -> int | None:
+    中 = re.search(r"(?:(\d+)天)?(?:(\d+)小?时)?(?:(\d+)分)?", 文[re.search(r"\d|$", 文).start():])
+    天, 时, 分 = (int(v or 0) for v in 中.groups())
+    return (天 * 86400 + 时 * 3600 + 分 * 60) or None
+
+
+def 菜单行价格工期(菜单结果, 行y: float) -> tuple[int | None, int | None]:
+    """建造菜单里一行：工期和名字同高，价格低约 14，都在右边。"""
+    价 = 期 = None
+    for x, y, 文 in _各行(菜单结果):
+        if x < 700:
+            continue
+        if abs(y - 行y) <= 9 and re.search(r"\d+(?:天|小?时|分)", 文):
+            期 = _工期秒(文)
+        elif 4 <= y - 行y <= 24 and re.fullmatch(r"[\d,.]{3,}", 文):
+            价 = int(re.sub(r"\D", "", 文))
+    return 价, 期
+
+
+def 窗内价格工期(结果) -> tuple[int | None, int | None]:
+    价 = 期 = None
+    for x, y, 文 in _各行(结果):
+        if x > 680:
+            continue
+        if 490 <= y <= 560 and x >= 240 and re.fullmatch(r"[\d,.]{3,}", 文):
+            价 = int(re.sub(r"\D", "", 文))
+        elif 430 <= y <= 480 and "升级时间" in 文:
+            期 = _工期秒(文)
+    return 价, 期
+
+
+def 花的是金币或圣水(图, 结果) -> bool:
+    """确认按钮价格右边的图标：金币黄 0.51、圣水紫 0.19~0.44，宝石两样都是 0（实机）。"""
+    import cv2
+
+    if 图 is None or getattr(图, "shape", ())[:2] != (600, 800):
+        return False
+    hsv = cv2.cvtColor(图, cv2.COLOR_BGR2HSV)
+    for 项 in 结果 or ():
+        try:
+            x, y, 文 = _行中心(项)
+            右 = max(float(p[0]) for p in 项[0])
+        except (TypeError, ValueError, IndexError, ZeroDivisionError):
+            continue
+        if not (490 <= y <= 560 and 240 <= x <= 680 and re.fullmatch(r"[\d,.]{3,}", 文)):
+            continue
+        块 = hsv[int(y) - 18:int(y) + 18, int(右) + 2:int(右) + 52]
+        if not 块.size:
+            continue
+        黄 = (块[:, :, 0] >= 15) & (块[:, :, 0] <= 29) & (块[:, :, 1] >= 120) & (块[:, :, 2] >= 180)
+        紫 = (块[:, :, 0] >= 130) & (块[:, :, 0] <= 165) & (块[:, :, 1] >= 80)
+        if max(float(黄.mean()), float(紫.mean())) >= 0.12:
+            return True
+    return False
+
+
 def 研究禁用(档, 现在):
     """仅使用本次会话导出的一小时内档案；残缺档案不据缺项判定未解锁。"""
     from 模块.账号档案 import 档案
