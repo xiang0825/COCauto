@@ -63,7 +63,11 @@ class 打开要升级的宠物任务(基础任务):
             if not self.检测可打开条件():
                 return False
 
-            _, (x, y) = self.是否出现图片(self.宠物模板列表[self.欲打开的宠物])
+            位置 = self._目标位置()
+            if 位置 is None or 位置 != self._已检查位置:
+                self.关闭战宠小屋页面()
+                return False
+            x,y = 位置
             if self.上下文.点击(x,y) is False:#打开要升级的宠物界面
                 self.上下文.置脚本状态(
                     f"战宠升级：{self.欲打开的宠物} 入口点击未被安全输入层接受"
@@ -129,7 +133,12 @@ class 打开要升级的宠物任务(基础任务):
 
     def 检测可打开条件(self):
 
-        _, (x, y) = self.是否出现图片(self.宠物模板列表[self.欲打开的宠物])
+        位置 = self._目标位置()
+        if 位置 is None:
+            self.关闭战宠小屋页面()
+            return False
+        self._已检查位置 = 位置
+        x,y = 位置
         屏幕图像 = self.上下文.op.获取屏幕图像cv(0, 0, 800, 600)
         # 获取宠物区域
         (x1,y1),(x2,y2)=从内部点获取黑框坐标(屏幕图像,x,y,调试=False)
@@ -249,8 +258,43 @@ class 打开要升级的宠物任务(基础任务):
 
 
 
+    def _目标位置(self, *, 读名=True):
+        """只查战宠栏。识别到冲突、付费词或多个同名时不选。"""
+        from 模块.名称识别 import 标准名, 名录
+        from 工具包.商店安全词 import 匹配真钱价格
+        区域 = (26,312,641,533)
+        名 = 标准名(self.欲打开的宠物)
+        if not any(类 == "战宠" for _,_,类 in 名录().get(名,())):
+            return None
+        if 读名:
+            候选 = []
+            for 项 in self.执行OCR识别(区域) or ():
+                if not isinstance(项,(tuple,list)) or len(项)<2:
+                    continue
+                文 = str(项[1])
+                if any(词 in 文.lower() for 词 in ("购买","購買","宝石","寶石","gem","buy","补足","補足")) or 匹配真钱价格(文,严格=True):
+                    return None
+                if 标准名(文)!=名:
+                    continue
+                if len(项)<3 or not 0.90<=float(项[2])<=1:
+                    return None
+                框=项[0]
+                if not 框:
+                    return None
+                x,y=(round(sum(轴)/len(轴)) for 轴 in zip(*框))
+                if 0<x<615 and 0<y<221:
+                    候选.append((x+26,y+312))
+            if 候选:
+                return 候选[0] if len(候选)==1 else None
+        模板=next((图 for 名称,图 in self.宠物模板列表.items() if 标准名(名称)==名),None)
+        if 模板:
+            命中,点=self.是否出现图片(模板,区域=区域)
+            if 命中:
+                return 点
+        return None
+
     def 当前是否存在目标宠物(self):
-        是否存在,(x,y)=self.是否出现图片(self.宠物模板列表[self.欲打开的宠物], 区域=(26,312,641,533))
-
-        return 是否存在
-
+        # 拖动中仅每十步做一次文字识别；松开后在资源检查和点击前分别重读。
+        次数=getattr(self,"_扫描次数",0)
+        self._扫描次数=次数+1
+        return self._目标位置(读名=次数%10==0) is not None

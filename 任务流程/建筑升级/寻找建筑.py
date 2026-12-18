@@ -1,7 +1,6 @@
 from 模块.名称识别 import 标准名, 同名
 from 工具包.异常记录 import 记录当前异常
 import random
-import re
 import time
 import cv2
 import numpy as np
@@ -113,10 +112,7 @@ class 寻找建筑(夜世界基础任务):
         else:
             raise ValueError(f"未知的查找模式: {查找模式}")
 
-    @staticmethod
-    def _规范候选名称(文本: str) -> str:
-        """统一简繁字形、OCR 空白和建筑数量后缀（例如圣水收集器 x5）。"""
-        return 标准名(str(文本 or ""))
+    _规范候选名称 = staticmethod(标准名)
 
     @classmethod
     def _明确非普通建筑(cls, 文本: str) -> bool:
@@ -1105,9 +1101,7 @@ class 寻找建筑(夜世界基础任务):
             )
             if 命中目标 is None:
                 continue
-            if self._规范候选名称(命中目标) in 规范排除 or any(
-                已提交 in OCR名称 for 已提交 in 规范排除
-            ):
+            if self._规范候选名称(命中目标) in 规范排除 or OCR名称 in 规范排除:
                 self.上下文.置脚本状态(
                     f"跳过本轮已提交的建筑候选：{文本内容}"
                 )

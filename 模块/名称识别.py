@@ -1,4 +1,5 @@
 """菜单与详情共用的名称字典。未收录文本只做规范化，不猜测近似名称。"""
+
 from functools import lru_cache
 import re
 import unicodedata
@@ -7,7 +8,13 @@ from 模块 import 知识库
 from 模块.账号档案 import 编号表, 研究类别
 
 英雄名称别名 = {
-    "野蛮人之王": ("野蛮人之王", "野蠻人之王", "野面人之王", "野离人之王", "野畜人之王"),
+    "野蛮人之王": (
+        "野蛮人之王",
+        "野蠻人之王",
+        "野面人之王",
+        "野离人之王",
+        "野畜人之王",
+    ),
     "弓箭女皇": ("弓箭女皇", "写航女皇"),
     "亡灵王子": ("亡灵王子", "亡靈王子", "亡昊王子"),
     "飞盾战神": ("飞盾战神", "飛盾戰神"),
@@ -22,47 +29,129 @@ from 模块.账号档案 import 编号表, 研究类别
     "擎天巨柱": ("擎天巨柱", "举天巨柱", "掌天巨柱"),
 }
 
-_简体 = str.maketrans({
-            "蠻": "蛮", "靈": "灵", "飛": "飞", "戰": "战",
-            "護": "护", "龍": "龙", "號": "号", "術": "术",
-            "復": "复", "療": "疗", "凍": "冻", "鏡": "镜",
-            "隱": "隐", "彈": "弹", "電": "电", "聖": "圣",
-            "農": "农", "砲": "炮", "炮": "炮", "營": "营",
-            "礦": "矿", "鑽": "钻", "機": "机", "庫": "库",
-            "訓": "训", "練": "练", "場": "场", "實": "实",
-            "驗": "验", "連": "连", "獄": "狱", "鷹": "鹰",
-            "颶": "飓", "風": "风", "擊": "击", "門": "门",
-            "牆": "墙", "鳥": "鸟", "鐵": "铁", "車": "车",
-            "補": "补", "強": "强", "後": "后", "級": "级",
-            "師": "师", "築": "筑", "氣": "气", "廠": "厂",
-            "儲": "储", "鋪": "铺", "寵": "宠", "點": "点",
-            "寶": "宝", "體": "体", "聯": "联", "陰": "阴",
-            "陽": "阳", "區": "区", "鑄": "铸", "樓": "楼",
-            "將":"将","傷":"伤","藥":"药","騎":"骑","豬":"猪","麗":"丽","領":"领",
-    "獵":"猎","凱":"凯","衛":"卫","頭":"头","騰":"腾","爐":"炉","隻":"只",
-    "裝":"装","備":"备","書":"书","捲":"卷","爾":"尔","獸":"兽","鳳":"凤","獨":"独",
-})
+_简体 = str.maketrans(
+    {
+        "蠻": "蛮",
+        "靈": "灵",
+        "飛": "飞",
+        "戰": "战",
+        "護": "护",
+        "龍": "龙",
+        "號": "号",
+        "術": "术",
+        "復": "复",
+        "療": "疗",
+        "凍": "冻",
+        "鏡": "镜",
+        "隱": "隐",
+        "彈": "弹",
+        "電": "电",
+        "聖": "圣",
+        "農": "农",
+        "砲": "炮",
+        "炮": "炮",
+        "營": "营",
+        "礦": "矿",
+        "鑽": "钻",
+        "機": "机",
+        "庫": "库",
+        "訓": "训",
+        "練": "练",
+        "場": "场",
+        "實": "实",
+        "驗": "验",
+        "連": "连",
+        "獄": "狱",
+        "鷹": "鹰",
+        "颶": "飓",
+        "風": "风",
+        "擊": "击",
+        "門": "门",
+        "牆": "墙",
+        "鳥": "鸟",
+        "鐵": "铁",
+        "車": "车",
+        "補": "补",
+        "強": "强",
+        "後": "后",
+        "級": "级",
+        "師": "师",
+        "築": "筑",
+        "氣": "气",
+        "廠": "厂",
+        "儲": "储",
+        "鋪": "铺",
+        "寵": "宠",
+        "點": "点",
+        "寶": "宝",
+        "體": "体",
+        "聯": "联",
+        "陰": "阴",
+        "陽": "阳",
+        "區": "区",
+        "鑄": "铸",
+        "樓": "楼",
+        "將": "将",
+        "傷": "伤",
+        "藥": "药",
+        "騎": "骑",
+        "豬": "猪",
+        "麗": "丽",
+        "領": "领",
+        "獵": "猎",
+        "凱": "凯",
+        "衛": "卫",
+        "頭": "头",
+        "騰": "腾",
+        "爐": "炉",
+        "隻": "只",
+        "裝": "装",
+        "備": "备",
+        "書": "书",
+        "捲": "卷",
+        "爾": "尔",
+        "獸": "兽",
+        "鳳": "凤",
+        "獨": "独",
+    }
+)
 _后缀 = re.compile(r"(?:[x×*]\d+|[（(]?\d+级[)）]?|lv\.?\d+)$")
-_别名 = {**知识库.官方名, **知识库.补充官方名, "野人之王":"野蛮人之王",
-    "dragon":"飞龙","electrodragon":"雷电飞龙","babydragon":"飞龙宝宝",
-    "invisibilityspell":"隐形法术","archer":"弓箭手","barbarian":"野蛮人",
-    "archerqueen":"弓箭女皇","barbarianking":"野蛮人之王","grandwarden":"大守护者",
-    "royalchampion":"飞盾战神","minionprince":"亡灵王子","barracks":"训练营",
-    "darkbarracks":"暗黑训练营","spellfactory":"法术工厂","darkspellfactory":"暗黑法术工厂"}
+_别名 = {
+    **知识库.官方名,
+    **知识库.补充官方名,
+    "莱希": "莱希",
+    "大耗": "大牦",
+    "野人之王": "野蛮人之王",
+    "dragon": "飞龙",
+    "electrodragon": "雷电飞龙",
+    "babydragon": "飞龙宝宝",
+    "invisibilityspell": "隐形法术",
+    "archer": "弓箭手",
+    "barbarian": "野蛮人",
+    "archerqueen": "弓箭女皇",
+    "barbarianking": "野蛮人之王",
+    "grandwarden": "大守护者",
+    "royalchampion": "飞盾战神",
+    "minionprince": "亡灵王子",
+    "barracks": "训练营",
+    "darkbarracks": "暗黑训练营",
+    "spellfactory": "法术工厂",
+    "darkspellfactory": "暗黑法术工厂",
+}
 for _名, _写法 in {**英雄名称别名, **建筑名称别名}.items():
     for _词 in _写法:
         _别名[_词.translate(_简体)] = _名
 for _项 in 知识库.装备列表:
-    _别名[_项.英文名.lower().replace(" ","")] = 知识库.官方名.get(_项.名称,_项.名称)
+    _别名[_项.英文名.lower().replace(" ", "")] = 知识库.官方名.get(_项.名称, _项.名称)
 
 
 @lru_cache(maxsize=2048)
 def 标准名(文本: str) -> str:
     if not 文本:
         return ""
-    名 = "".join(unicodedata.normalize("NFKC",文本).lower().split()).translate(_简体)
-    名 = _后缀.sub("",名)
-    return _别名.get(名,名)
+    名 = "".join(unicodedata.normalize("NFKC", 文本).lower().split()).translate(_简体)
+    名 = _后缀.sub("", 名)
+    return _别名.get(名, 名)
 
 
 def 同名(目标, 文本):
@@ -75,12 +164,14 @@ def 名录():
     表 = {}
     for 编号, 项 in 编号表().items():
         if 项.get("名"):
-            表.setdefault(标准名(项["名"]),[]).append((编号,项["村"],项["类"]))
+            表.setdefault(标准名(项["名"]), []).append((编号, 项["村"], 项["类"]))
     return 表
 
 
 def 可研究(名, 世界):
-    return any(村 == 世界 and 类 in 研究类别 for _,村,类 in 名录().get(标准名(名),()))
+    return any(
+        村 == 世界 and 类 in 研究类别 for _, 村, 类 in 名录().get(标准名(名), ())
+    )
 
 
 def 标题相符(目标, 结果):
@@ -89,53 +180,68 @@ def 标题相符(目标, 结果):
     for 项 in 结果 or ():
         try:
             框, 文 = 项[:2]
-            x = sum(float(p[0]) for p in 框)/len(框)
-            y = sum(float(p[1]) for p in 框)/len(框)
+            x = sum(float(p[0]) for p in 框) / len(框)
+            y = sum(float(p[1]) for p in 框) / len(框)
         except (TypeError, ValueError, IndexError, ZeroDivisionError):
             continue
         if 0 <= y <= 105 and 0 <= x <= 700:
-            行.append((y,x,"".join(str(文).split()).translate(_简体)))
+            if (
+                len(项) >= 3
+                and isinstance(项[2], (int, float))
+                and not 0.8 <= 项[2] <= 1
+            ):
+                if "升至" in str(文) or 同名(目标, 文):
+                    return False
+                continue
+            行.append((y, x, "".join(str(文).split()).translate(_简体)))
     问句 = []
-    for y,x,文 in 行:
+    for y, x, 文 in 行:
         if "升至" in 文 or "upgradeto" in 文.lower():
-            整行 = "".join(t for cx,t in sorted((cx,t) for cy,cx,t in 行 if abs(cy-y)<12))
-            名 = re.split("升至|upgradeto",整行,flags=re.I)[0]
+            整行 = "".join(
+                t for cx, t in sorted((cx, t) for cy, cx, t in 行 if abs(cy - y) < 12)
+            )
+            名 = re.split("升至|upgradeto", 整行, flags=re.I)[0]
             问句.append(名.removeprefix("将").removeprefix("研究").strip("「」【】"))
     if 问句:
-        return all(同名(目标,名) for 名 in 问句)
-    名们 = {标准名(t.removeprefix("研究")) for _,_,t in 行}
-    return 标准名(目标) in 名们 and not (名们.intersection(名录())-{标准名(目标)})
+        return all(同名(目标, 名) for 名 in 问句)
+    名们 = {标准名(t.removeprefix("研究")) for _, _, t in 行}
+    return 标准名(目标) in 名们 and not (名们.intersection(名录()) - {标准名(目标)})
 
 
 def 研究禁用(档, 现在):
     """仅使用本次会话导出的一小时内档案；残缺档案不据缺项判定未解锁。"""
     from 模块.账号档案 import 档案
-    if not isinstance(档,档案) or not 0<=现在-档.时间<=3600:
+
+    if not isinstance(档, 档案) or not 0 <= 现在 - 档.时间 <= 3600:
         return set()
     条目 = [项 for 类 in 研究类别 for 项 in 档.某类(类)]
     if not 条目:
         return set()
     已有 = {标准名(项.名称) for 项 in 条目}
-    排除 = {标准名(项.名称) for 项 in 条目 if
-        (项.上限 is not None and 项.等级>=项.上限) or (项.完成时间 or 0)>现在}
+    排除 = {
+        标准名(项.名称)
+        for 项 in 条目
+        if (项.上限 is not None and 项.等级 >= 项.上限) or (项.完成时间 or 0) > 现在
+    }
     if not 档.未收录:
-        排除.update(名 for 名 in 名录() if 名 not in 已有 and 可研究(名,"主世界"))
+        排除.update(名 for 名 in 名录() if 名 not in 已有 and 可研究(名, "主世界"))
     return 排除
 
 
-def 统计(上下文,场景,结果,目标=""):
+def 统计(上下文, 场景, 结果, 目标=""):
     """只计已知目标和有限的结果类型，未知 OCR 原文不落日志。"""
     from collections import Counter
-    表 = getattr(上下文,"_名称识别统计",None)
-    if not isinstance(表,Counter):
-        表=上下文._名称识别统计=Counter()
+
+    表 = getattr(上下文, "_名称识别统计", None)
+    if not isinstance(表, Counter):
+        表 = 上下文._名称识别统计 = Counter()
     名 = 标准名(目标)
-    表[(场景,结果,名 if 名 in 名录() else "未知")] += 1
+    表[(场景, 结果, 名 if 名 in 名录() else "未知")] += 1
     次数 = sum(表.values())
-    if 次数%50==0:
-        汇总=Counter()
-        for (_,状态,_),数 in 表.items():
-            汇总[状态]+=数
-        日志=getattr(上下文,"置脚本状态",None)
+    if 次数 % 50 == 0:
+        汇总 = Counter()
+        for (_, 状态, _), 数 in 表.items():
+            汇总[状态] += 数
+        日志 = getattr(上下文, "置脚本状态", None)
         if callable(日志):
-            日志("名称识别累计 "+ "、".join(f"{k} {v} 次" for k,v in 汇总.items()))
+            日志("名称识别累计 " + "、".join(f"{k} {v} 次" for k, v in 汇总.items()))
