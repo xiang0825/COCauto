@@ -456,6 +456,7 @@ class 寻找建筑(夜世界基础任务):
         self.建筑列表 = 英雄列表
         上轮文本: tuple[str, ...] = ()
         连续无变化 = 0
+        升级中: set[str] = set()
         for 轮次 in range(8):
             self.上下文.脚本延时(700)
             ocr结果 = self._识别建造面板OCR(锚定(self.英雄列表OCR区域))
@@ -481,6 +482,12 @@ class 寻找建筑(夜世界基础任务):
             if self._尝试选中指定英雄(ocr结果, 英雄列表):
                 self.上下文.脚本延时(1000)
                 return True
+            # rc275：目标英雄都在「进行中」区（正在升级）就不再往下翻。12/18 10:31 飞盾战神、
+            # 弓箭女皇都在升级，还往下翻了 7 屏空列表，白花约 40 秒。
+            升级中 |= self._升级中的目标英雄(ocr结果, 英雄列表)
+            if 英雄列表 and 升级中 >= set(英雄列表):
+                self.上下文.置脚本状态(f"目标英雄都在升级中（{', '.join(英雄列表)}），不再往下翻")
+                break
             if 当前文本 and 当前文本 == 上轮文本:
                 连续无变化 += 1
                 if 连续无变化 >= 2:
@@ -588,16 +595,7 @@ class 寻找建筑(夜世界基础任务):
 
         # rc252：抽屉最上面「进行中」那几行是正在升级的（只有进度条和剩余时间），
         # 点了不会出升级窗。12/18 01:40 选了正在升级的大守护者，抽屉没关进了待命。
-        分界y = None
-        for 项 in ocr结果 or ():
-            if not isinstance(项, (list, tuple)) or len(项) < 2:
-                continue
-            if any(词 in str(项[1]) for 词 in ("建议升级", "建議升級", "其他升级", "其他升級")):
-                try:
-                    中心y = sum(float(点[1]) for 点 in 项[0]) / len(项[0])
-                except (TypeError, ValueError, ZeroDivisionError, IndexError):
-                    continue
-                分界y = 中心y if 分界y is None else min(分界y, 中心y)
+        分界y = self._进行中分界y(ocr结果)
 
         for 识别项 in sorted(ocr结果, key=优先级):
             if not isinstance(识别项, (list, tuple)) or len(识别项) < 2:
@@ -631,6 +629,41 @@ class 寻找建筑(夜世界基础任务):
             self.当前建筑 = 目标
             return self.选中建筑(x1, y1, x2, y2)
         return False
+
+    @staticmethod
+    def _进行中分界y(ocr结果):
+        """「建议升级/其他升级」标题的 y；它上面的行是正在升级的。没看到标题返回 None。"""
+        分界y = None
+        for 项 in ocr结果 or ():
+            if not isinstance(项, (list, tuple)) or len(项) < 2:
+                continue
+            if any(词 in str(项[1]) for 词 in ("建议升级", "建議升級", "其他升级", "其他升級")):
+                try:
+                    中心y = sum(float(点[1]) for 点 in 项[0]) / len(项[0])
+                except (TypeError, ValueError, ZeroDivisionError, IndexError):
+                    continue
+                分界y = 中心y if 分界y is None else min(分界y, 中心y)
+        return 分界y
+
+    def _升级中的目标英雄(self, ocr结果, 英雄列表) -> set[str]:
+        """在「进行中」区（建议升级标题上方）看到的目标英雄——它们正在升级，往下翻也选不了。"""
+        分界y = self._进行中分界y(ocr结果)
+        if 分界y is None:
+            return set()
+        结果: set[str] = set()
+        for 项 in ocr结果 or ():
+            if not isinstance(项, (list, tuple)) or len(项) < 2:
+                continue
+            try:
+                项y = sum(float(点[1]) for 点 in 项[0]) / len(项[0])
+            except (TypeError, ValueError, ZeroDivisionError, IndexError):
+                continue
+            if 项y >= 分界y:
+                continue
+            for 名称 in 英雄列表:
+                if self._英雄文本匹配(名称, str(项[1])):
+                    结果.add(名称)
+        return 结果
 
     @staticmethod
     def _解析英雄坐标(坐标列表):

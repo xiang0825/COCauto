@@ -500,3 +500,43 @@ class CoreML自检续期心跳测试(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class 资源收集先收起操作栏测试(unittest.TestCase):
+    """rc275：候选压在操作栏位置时，能找到外围空地就先收起操作栏再点，不再整类跳过。"""
+
+    def _任务(self, 检测结果, 空白点):
+        顺序 = []
+        上下文 = SimpleNamespace(
+            游戏内拉远视距=Mock(),
+            脚本延时=Mock(),
+            op=SimpleNamespace(获取屏幕图像cv=Mock(return_value=np.zeros((600, 800, 3), np.uint8))),
+            置脚本状态=Mock(),
+            页面恢复失败=False,
+            停止事件=threading.Event(),
+            点击=Mock(side_effect=lambda x, y, *_a, **_k: 顺序.append(("采集器", x, y)) or True),
+            查找外围地形空白点=Mock(return_value=空白点),
+            点击已确认安全按钮=Mock(side_effect=lambda x, y, *_a, **_k: 顺序.append(("空地", x, y)) or True),
+        )
+        任务 = 收集资源任务.__new__(收集资源任务)
+        任务.上下文 = 上下文
+        任务.检测器 = SimpleNamespace(检测=Mock(return_value=检测结果))
+        return 任务, 顺序
+
+    def test_压在操作栏上的金矿先收起再点(self):
+        任务, 顺序 = self._任务([
+            _候选("金矿", (380, 280, 420, 320)),
+            _候选("圣水采集器", (470, 440, 510, 480)),
+        ], (300, 40))
+        任务.上下文._资源收集轮次 = 0
+        self.assertTrue(任务.执行())
+        self.assertEqual(顺序[:3], [("采集器", 400, 300), ("空地", 300, 40), ("采集器", 490, 460)])
+
+    def test_找不到空地照旧跳过(self):
+        任务, 顺序 = self._任务([
+            _候选("金矿", (380, 280, 420, 320)),
+            _候选("圣水采集器", (470, 440, 510, 480)),
+        ], None)
+        任务.上下文._资源收集轮次 = 0
+        self.assertTrue(任务.执行())
+        self.assertEqual([项 for 项 in 顺序 if 项[0] == "采集器"], [("采集器", 400, 300)])
