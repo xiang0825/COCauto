@@ -24,7 +24,13 @@ from 工具包.异常记录 import 记录当前异常
 选项x = (222, 284, 347, 409, 472)
 选项头像y = (242, 275)
 选项勾y = (292, 312)
-选择窗标题区域 = (230, 100, 420, 135)
+# 选择窗跟着所点的英雄格左右挪（每格约 81）；上面这些坐标是点第 2 格时的，标题中心在 x=322。
+# 点第 4 格时标题在 485（12/19 02:41 实机），以前写死位置，第 3、4 格永远「没看到窗」。
+选择窗标题区域 = (150, 95, 740, 140)
+标题参考x = 322
+每格宽 = 81.3
+# 亮着的英雄彩色占 0.7 以上，灰的（开着选择窗时）最高 0.28；飞龙公爵一身白只有 0.38（12/19 实机）。
+亮着最低彩色 = 0.33
 最小间隔秒 = 30 * 60
 没得换间隔秒 = 2 * 3600
 
@@ -48,7 +54,7 @@ def 亮英雄格数(图像) -> int:
     if not isinstance(图像, np.ndarray) or 图像.ndim != 3:
         return 0
     上, 下 = 英雄卡y
-    return sum(1 for x in 英雄卡x if _彩色占比(图像, x - 25, 上, x + 25, 下) >= 0.5)
+    return sum(1 for x in 英雄卡x if _彩色占比(图像, x - 25, 上, x + 25, 下) >= 亮着最低彩色)
 
 
 战宠标签 = (290, 173)               # 选择窗上排第二格
@@ -72,29 +78,39 @@ def 空战宠格(图像) -> list[int]:
     上, 下 = 英雄卡y
     return [
         序 for 序, x in enumerate(英雄卡x)
-        if _彩色占比(图像, x - 25, 上, x + 25, 下) >= 0.5
+        if _彩色占比(图像, x - 25, 上, x + 25, 下) >= 亮着最低彩色
         and cv2.minMaxLoc(cv2.matchTemplate(灰[449:502, x - 26:x + 28], 模板, cv2.TM_CCOEFF_NORMED))[1] >= 0.85
     ]
 
 
-def 空闲战宠(图像) -> list[tuple[int, int]]:
+def 窗偏移(识别结果, 标题: str) -> int | None:
+    """标题区域的 OCR 结果 → 选择窗比参考位置右移多少；没看到这个标题返回 None。"""
+    for 项 in 识别结果 or []:
+        if 标题 in str(项[1]).replace(" ", ""):
+            x = sum(float(点[0]) for 点 in 项[0]) / len(项[0]) + 选择窗标题区域[0]
+            格 = round((x - 标题参考x) / 每格宽)       # 读字中心会差一两个像素，吸附到整格
+            return round(格 * 每格宽) if -1 <= 格 <= 2 and abs(x - 标题参考x - 格 * 每格宽) <= 12 else None
+    return None
+
+
+def 空闲战宠(图像, 偏移: int = 0) -> list[tuple[int, int]]:
     """「选择战宠」窗里没人用的战宠（勾选框是空白的；已分配的显示英雄头像）。"""
     if not isinstance(图像, np.ndarray) or 图像.ndim != 3:
         return []
     结果 = []
-    for x in 战宠选项x:
+    for x in (原 + 偏移 for 原 in 战宠选项x):
         hsv = cv2.cvtColor(图像[293:311, x - 9:x + 9], cv2.COLOR_BGR2HSV)
         if float(((hsv[..., 1] < 60) & (hsv[..., 2] > 200)).mean()) >= 0.9:
             结果.append((x, 302))
     return 结果
 
 
-def 可选英雄(图像) -> list[tuple[int, int]]:
+def 可选英雄(图像, 偏移: int = 0) -> list[tuple[int, int]]:
     """「选择英雄」窗里能换上的英雄（头像彩色、勾选框白色），返回勾选框位置。"""
     if not isinstance(图像, np.ndarray) or 图像.ndim != 3:
         return []
     结果 = []
-    for x in 选项x:
+    for x in (原 + 偏移 for 原 in 选项x):
         头像 = _彩色占比(图像, x - 18, 选项头像y[0], x + 18, 选项头像y[1])
         块 = 图像[选项勾y[0]:选项勾y[1], x - 9:x + 9]
         if 块.size == 0:
