@@ -248,7 +248,8 @@ class 升级英雄任务(夜世界基础任务):
         全部文本 = "".join(文本项)
         if any(词 in 全部文本 for 词 in ("宝石", "立即完成", "使用宝石", "购买")):
             return False
-        if not cls._英雄名称匹配(目标英雄, 全部文本):
+        from 模块.名称识别 import 标题相符
+        if not 标题相符(目标英雄, OCR结果):
             return False
         if not any(词 in 全部文本 for 词 in ("升至", "升级", "提升")):
             return False
@@ -368,6 +369,7 @@ class 升级英雄任务(夜世界基础任务):
 
         识别器 = 升级普通建筑任务.__new__(升级普通建筑任务)
         识别器.上下文 = self.上下文
+        识别器.要升级的建筑 = self.要升级的英雄
         if OCR结果 is None:
             识别器.执行OCR识别 = self.执行OCR识别
         else:

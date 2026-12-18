@@ -70,6 +70,7 @@ class 打开要升级的宠物任务(基础任务):
                 )
                 self.关闭战宠小屋页面()
                 return False
+            self.上下文._待确认战宠 = self.欲打开的宠物
             return True
 
         except 无法定位目标宠物错误 as e:

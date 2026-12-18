@@ -116,6 +116,7 @@ class 打开要升级的兵种或法术任务(基础任务):
                 self.失败原因 = "点击失败"
                 self.关闭研究面板()
                 return False
+            self.上下文._待确认研究 = self.欲升级的兵种或法术
             return True
 
         self.上下文.置脚本状态(f"未定位到 {self.欲升级的兵种或法术}")

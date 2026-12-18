@@ -81,3 +81,27 @@ def 名录():
 
 def 可研究(名, 世界):
     return any(村 == 世界 and 类 in 研究类别 for _,村,类 in 名录().get(标准名(名),()))
+
+
+def 标题相符(目标, 结果):
+    """只接受顶部独立名称或完整升级问句。正文里出现目标不能证明身份。"""
+    行 = []
+    for 项 in 结果 or ():
+        try:
+            框, 文 = 项[:2]
+            x = sum(float(p[0]) for p in 框)/len(框)
+            y = sum(float(p[1]) for p in 框)/len(框)
+        except (TypeError, ValueError, IndexError, ZeroDivisionError):
+            continue
+        if 0 <= y <= 105 and 0 <= x <= 700:
+            行.append((y,x,"".join(str(文).split()).translate(_简体)))
+    问句 = []
+    for y,x,文 in 行:
+        if "升至" in 文 or "upgradeto" in 文.lower():
+            整行 = "".join(t for cx,t in sorted((cx,t) for cy,cx,t in 行 if abs(cy-y)<12))
+            名 = re.split("升至|upgradeto",整行,flags=re.I)[0]
+            问句.append(名.removeprefix("将").removeprefix("研究").strip("「」【】"))
+    if 问句:
+        return all(同名(目标,名) for 名 in 问句)
+    名们 = {标准名(t.removeprefix("研究")) for _,_,t in 行}
+    return 标准名(目标) in 名们 and not (名们.intersection(名录())-{标准名(目标)})

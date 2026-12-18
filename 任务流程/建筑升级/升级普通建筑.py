@@ -293,6 +293,10 @@ class 升级普通建筑任务(基础任务):
         全文 = "".join(全文片段)
         if not 顶部有升至:
             return False, None, ""
+        期望名称 = getattr(self, "要升级的建筑", None)
+        from 模块.名称识别 import 标题相符
+        if 期望名称 and not 标题相符(期望名称, OCR结果):
+            return True, None, "详情标题与目标不符或无法确认"
         if any(禁 in 全文 for 禁 in ("正在进行升级", "正在進行升級", "立即完成")):
             return False, None, ""
 
@@ -455,6 +459,11 @@ class 升级普通建筑任务(基础任务):
             OCR结果 = self.执行OCR识别((0, 0, 800, 600))
         except Exception:
             记录当前异常()
+            return None
+        from 模块.名称识别 import 标题相符
+        目标 = getattr(self, "要升级的建筑", None)
+        if 目标 and not 标题相符(目标, OCR结果):
+            self.上下文.置脚本状态("建筑名称不一致或未知，不确认")
             return None
         坐标 = 定位安全升级按钮(
             OCR结果,

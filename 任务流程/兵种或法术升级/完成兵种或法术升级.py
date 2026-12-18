@@ -38,6 +38,12 @@ class 完成兵种或法术升级任务(基础任务):
         except Exception:
             记录当前异常()
             self.上下文._最近研究提交耗时秒 = None
+        from 模块.名称识别 import 标题相符
+        目标 = getattr(self.上下文, "_待确认研究", None)
+        if isinstance(目标, str) and not 标题相符(目标, ocr结果):
+            self.上下文.置脚本状态("研究详情名称未核实，不确认")
+            self._关闭升级面板()
+            return False
         确认坐标 = 定位安全升级按钮(
             ocr结果,
             按钮区域=self.安全按钮区域,
