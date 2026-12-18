@@ -25,6 +25,7 @@ import os
 import re
 import time
 from dataclasses import dataclass
+from functools import lru_cache
 
 import cv2
 import numpy as np
@@ -113,13 +114,23 @@ def 识别阵容卡片(图像, 区: str, 序号: int) -> tuple[str | None, str]:
     if 图像 is None or 图像.shape[0] < y2 or 图像.shape[1] < x2:
         return None, "截图尺寸不足"
     卡 = 图像[y1:y2, x1:x2]
+    # 只缓存固定模板下的纯像素匹配结果，不缓存坐标、数量、点击决定或战斗状态。
+    卡 = np.ascontiguousarray(卡)
+    return _按像素识别卡片(卡.tobytes(), 卡.shape, 卡.dtype, 区, 序号, tuple(分区单位(区)),
+                          阵容模板宽度, _主页卡片模板, 阵容识别最低分,
+                          阵容识别最小差距.get(区, 0.08), 空卡片灰度标准差)
+
+
+@lru_cache(maxsize=64)
+def _按像素识别卡片(像素, 形状, 类型, _区, 序号, 名单, 宽度表, 取模板, 最低分, 最小差距, 空槽阈值):
+    卡 = np.frombuffer(像素, dtype=类型).reshape(形状)
     标准差 = float(cv2.cvtColor(卡, cv2.COLOR_BGR2GRAY).std())
-    if 标准差 < 空卡片灰度标准差:
+    if 标准差 < 空槽阈值:
         return "", f"第{序号 + 1}格疑似空(std={标准差:.1f})"
     分数表: dict[str, float] = {}
-    for 名 in 分区单位(区):
-        for 宽 in 阵容模板宽度:
-            for 模板 in _主页卡片模板(名, 宽):
+    for 名 in 名单:
+        for 宽 in 宽度表:
+            for 模板 in 取模板(名, 宽):
                 if 模板.shape[0] > 卡.shape[0] or 模板.shape[1] > 卡.shape[1]:
                     continue
                 分数 = float(cv2.minMaxLoc(cv2.matchTemplate(卡, 模板, cv2.TM_CCOEFF_NORMED))[1])
@@ -130,9 +141,9 @@ def 识别阵容卡片(图像, 区: str, 序号: int) -> tuple[str | None, str]:
         return None, f"第{序号 + 1}张卡片没有可用模板(std={标准差:.1f})"
     次名, 次分 = 排名[1] if len(排名) > 1 else ("无", 0.0)
     明细 = f"{排名[0][0]}={排名[0][1]:.3f}/{次名}={次分:.3f}/std={标准差:.1f}"
-    if 排名[0][1] < 阵容识别最低分:
+    if 排名[0][1] < 最低分:
         return None, f"第{序号 + 1}张卡片匹配分数过低({明细})"
-    if 排名[0][1] - 次分 < 阵容识别最小差距.get(区, 0.08):
+    if 排名[0][1] - 次分 < 最小差距:
         return None, f"第{序号 + 1}张卡片无法区分({明细})"
     return 排名[0][0], 明细
 
