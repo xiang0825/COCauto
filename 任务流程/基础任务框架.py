@@ -671,6 +671,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         self._奖励候选输入挂起日志 = False
         if not self.点击已确认安全按钮(*选中.点击坐标, 延时=300):
             return False
+        self._记下拿到的符石(选中)
         战斗时间线 = getattr(self, "_战斗时间线", None)
         if 战斗时间线 is not None:
             战斗时间线.奖励.append(奖励.卡片说明(选中)[:30])
@@ -709,6 +710,16 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             return True
         self.置脚本状态("已点击奖励卡片但弹窗仍在，保持阻断并等待")
         return False
+
+    def _记下拿到的符石(self, 选中) -> None:
+        if "符石" not in str(选中.名称) or 选中.已有 is None or not 选中.数量:
+            return
+        try:
+            from 任务流程.日常 import 每日领取
+
+            每日领取.记符石(self.数据库, min(250, int(选中.已有) + int(选中.数量)))
+        except Exception:
+            记录当前异常()
 
     def _补放刚选的奖励兵(self) -> None:
         """下完兵以后才弹的奖励（一般第 40~70 秒），没有收尾步骤了，得当场放出去。"""
@@ -1478,7 +1489,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         总尝试 = max(1, 1 + int(最大重试次数))
         最后原因 = "未知"
         第几次 = 0
-        加试过 = False
+        加试过 = 挪过镜头 = False
         上次缩放后 = None
         while 第几次 < 总尝试:
             第几次 += 1
@@ -1599,6 +1610,20 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                         f"游戏内拉远视距：画面已在最远视距（拉远后无进一步变化，相关={相关:.2f}；左右两侧都有外围地形：{后地形详情}）"
                     )
                     return True
+                # rc289：镜头偏在地图边上时也是「捏不动、又看不到两侧地形」。12/18 18:31 镜头停在最上边
+                # （上=0.42 右=0.45 左下=0.01），6 次都判没生效，自动重启 2 次后整个停机 10 分钟。
+                # 往回拖一把：拖得动说明触控正常，四周地形也露出来了，那就是最远视距。
+                if not 挪过镜头:
+                    挪过镜头 = True
+                    新图 = self._拖回偏开的镜头(缩放后, 后地形详情)
+                    if 新图 is not None:
+                        命中, 新详情 = self.评估最远视距外围地形(新图)
+                        if not self.外围地形过多(新详情) and (命中 or self.无变化时两侧有外围地形(新详情)):
+                            self._记录已确认最远视距(设备, 新图)
+                            self.置脚本状态(
+                                f"游戏内拉远视距：画面已在最远视距，刚才只是镜头偏在一边，已拖回（{新详情}）"
+                            )
+                            return True
                 详情 = f"{详情}；拉远后画面无变化(相关={相关:.2f})但未见最远视距外围地形（{后地形详情}）"
             elif 后已达最远 and 满屏外围:
                 # 满屏树林分不清是近景还是镜头在角落：再捏一次，画面不变才算最远。
@@ -1615,6 +1640,34 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             f"游戏内双指拉远视距未生效（尝试{总尝试}次后仍未确认视野缩小：{最后原因}）"
         )
         return False
+
+    def 有选中建筑(self, 图像) -> bool:
+        """底部有没有弹出「信息」「升级」那一排按钮；选中时拖地图会把建筑挪走。"""
+        返回 = self.获取OCR引擎()(图像[470:565, 150:690])
+        结果 = 返回[0] if isinstance(返回, tuple) else 返回
+        return any(str(项[1]).strip() in {"信息", "升级", "升級"} for 项 in (结果 or []))
+
+    def _拖回偏开的镜头(self, 图像, 地形详情: str):
+        """哪边外围地形明显多，就把镜头往另一边拖一把；返回拖动后的新画面，没拖动返回 None。"""
+        占比 = {k: float(v) for k, v in re.findall(r"(上|左下|左|右)=([0-9.]+)", 地形详情 or "")}
+        if len(占比) < 4 or getattr(self, "_战斗中", False):
+            return None
+        左 = max(占比["左"], 占比["左下"])
+        横 = 60 if 占比["右"] - 左 >= 0.20 else -60 if 左 - 占比["右"] >= 0.20 else 0
+        竖 = -110 if 占比["上"] >= 0.25 and 占比["左下"] < 0.10 else 110 if 占比["左下"] >= 0.50 and 占比["上"] < 0.05 else 0
+        滑动 = getattr(getattr(getattr(self, "鼠标", None), "_设备", None), "滑动", None)
+        if not (横 or 竖) or not callable(滑动):
+            return None
+        try:
+            if getattr(self.识别点击画面(强制=True), "页面", "") != "主世界主页" or self.有选中建筑(图像):
+                return None
+            滑动((480, 430), (480 + 横, 430 + 竖), 600)
+            self.脚本延时(1300)
+            新图 = self.op.获取屏幕图像cv(0, 0, 800, 600, 强制刷新=True)
+            return None if self.评估拉远前后画面无变化(图像, 新图)[0] else 新图
+        except Exception:
+            记录当前异常()
+            return None
 
     def _允许连续缩放(self) -> bool:
         停止 = getattr(self, "停止事件", None)

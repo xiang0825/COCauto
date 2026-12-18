@@ -3383,6 +3383,7 @@ class 自动化机器人:
                     from 模块.学习 import 配兵探索
 
                     学习任务 = 配兵探索.检查待学习探索(self.数据库)
+                    学习打了 = False
                     学习键 = str(学习任务.get("任务键") or "")
                     if 学习任务.get("需要学习") and 学习键 in {"main_resource", "night_resource"}:
                         允许学习 = True
@@ -3403,10 +3404,13 @@ class 自动化机器人:
                             if 设置 is not None:
                                 设置.资源打满后动作 = "继续打鱼"
                             self._满仓动作覆盖 = "继续打鱼"
+                            学习打了 = True
                             try:
                                 self._执行任务计划项(学习键, 上下文, 检测登录)
                             finally:
                                 self._满仓动作覆盖 = None
+                    if not 学习打了 and 任务开关已打开(设置, "main_resource"):
+                        self._空档打仗攒符石(上下文, 检测登录)
                 except Exception as 异常:
                     上下文.置脚本状态(f"账号托管自主学习检查跳过：{异常}")
         finally:
@@ -3961,6 +3965,44 @@ class 自动化机器人:
                 上下文.置脚本状态("主世界星级奖励：本场未确认完成，保留当前画面")
                 return False
         return True
+
+    空档没拿到上限 = 5
+    空档歇多久秒 = 2 * 3600
+
+    def _空档打仗攒符石(self, 上下文, 检测登录) -> bool:
+        """rc289：资源满了、工人也忙，反正闲着，就用拿星打法打一场攒铸造活动的符石。
+
+        符石只有打满三星才给（12/18 实机两场 +67、+47），是铸造活动唯一卡住的材料；别的材料
+        全是 1000/1000。攒够 ``每日领取.符石目标`` 就停；连着 5 场没拿到就歇 2 小时。
+        """
+        from 任务流程.日常 import 日常公共, 每日领取
+
+        设置 = self.设置
+        if not getattr(设置, "是否自动铸造活动", False) or not 每日领取.还缺符石(self.数据库):
+            return False
+        现在 = time.monotonic()
+        if 现在 < float(getattr(self, "_空档打仗歇到", 0.0) or 0.0):
+            return False
+        前 = int(日常公共.读取任务记录(self.数据库, 每日领取.符石键).get("有") or 0)
+        上下文.置脚本状态(f"空档打仗：资源满、工人忙，打一场攒铸造活动的符石（现有 {前}，攒到 {每日领取.符石目标}）")
+        if not self._进入并确认主世界(上下文, "空档打仗前", 允许模式选择页=True):
+            return False
+        if not self._断线时恢复游戏连接(上下文, 检测登录) or not self._清理残留英雄升级详情(上下文):
+            return False
+        上下文._拿星模式 = True
+        try:
+            成功 = bool(主世界打鱼任务(上下文).执行())
+        finally:
+            上下文._拿星模式 = False
+        后 = int(日常公共.读取任务记录(self.数据库, 每日领取.符石键).get("有") or 0)
+        没拿到 = 0 if 后 > 前 else int(getattr(self, "_空档没拿到", 0) or 0) + 1
+        self._空档没拿到 = 没拿到
+        上下文.置脚本状态(f"空档打仗：符石 {前} → {后}")
+        if 没拿到 >= self.空档没拿到上限:
+            self._空档没拿到 = 0
+            self._空档打仗歇到 = time.monotonic() + self.空档歇多久秒
+            上下文.置脚本状态(f"空档打仗：连着 {没拿到} 场没拿到符石，歇 {self.空档歇多久秒 // 3600} 小时再打")
+        return 成功
 
     def _满仓动作(self) -> str:
         """rc262：托管满仓学习试打时临时改成「继续打鱼」。
@@ -5116,9 +5158,9 @@ class 自动化机器人:
         try:
             from 任务流程.主世界打鱼.奖励宝箱 import 是点击宝箱页
             from 任务流程.日常 import 每日领取
-            from 任务流程.日常.战斗糕点 import _截图, _读文字
+            from 任务流程.日常.战斗糕点 import _截图
 
-            if not 是点击宝箱页(_读文字(上下文, _截图(上下文), (0, 0, 800, 600))):
+            if not 是点击宝箱页(_截图(上下文)):
                 return False
             if not 每日领取._收下活动宝箱(上下文):
                 return False

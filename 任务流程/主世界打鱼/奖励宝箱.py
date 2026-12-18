@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from 工具包.异常记录 import 记录当前异常
 import time
+from functools import lru_cache
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -481,18 +483,28 @@ def 开启奖励宝箱(上下文, 等待出现秒: float = 0.0) -> bool:
 活动宝箱点击点 = (394, 285)
 
 
-def 是点击宝箱页(文字们) -> bool:
-    """活动奖励开出的宝箱（12/18 17:35 铸造活动实机）：宝箱上方「点击！」，右下角「跳过」。
+宝箱石台区域 = (268, 468, 530, 548)
 
-    没有擀面杖，点一下就开；两个字样都要在各自的位置上才算。
+
+@lru_cache(maxsize=1)
+def _宝箱石台模板():
+    文件 = Path(__file__).resolve().parents[2] / "img" / "奖励宝箱" / "宝箱石台.png"
+    return cv2.imdecode(np.fromfile(str(文件), np.uint8), cv2.IMREAD_COLOR) if 文件.exists() else None
+
+
+def 是点击宝箱页(图像) -> bool:
+    """活动奖励开出的宝箱（12/18 17:35、18:42 铸造活动实机）：没有擀面杖，点一下就开。
+
+    认宝箱下面那块石台：两次都 ≥0.998，正在打开时 0.81，别的画面 ≤0.30。不靠「点击！」「跳过」——
+    「跳过」要过一会儿才出现，「点击！」会一闪一闪，读不到就又停在这里。
     """
-    def 有(词们, 左, 上, 右, 下):
-        return any(
-            any(词 in 文 for 词 in 词们) and len(文) <= 4 and 左 <= x <= 右 and 上 <= y <= 下
-            for 文, (x, y) in 文字们 or []
-        )
-
-    return 有(("点击", "點擊"), 330, 120, 460, 175) and 有(("跳过", "跳過"), 690, 510, 799, 575)
+    模板 = _宝箱石台模板()
+    if 模板 is None or not isinstance(图像, np.ndarray) or 图像.ndim != 3:
+        return False
+    图像 = _规范逻辑画布(图像)
+    左, 上, 右, 下 = 宝箱石台区域
+    块 = 图像[上 - 4:下 + 4, 左 - 4:右 + 4]
+    return float(cv2.matchTemplate(块, 模板, cv2.TM_CCOEFF_NORMED).max()) >= 0.90
 
 
 def 收下活动宝箱(上下文, 最多空读: int = 6, 最长秒: float = 40.0) -> bool:
@@ -501,8 +513,6 @@ def 收下活动宝箱(上下文, 最多空读: int = 6, 最长秒: float = 40.0
     以前不认识这一页，领完奖励就停在宝箱前面，整个挂机进安全待命等人
     （12/18 17:36~17:43）。``最多空读``：连续几次没看到宝箱/奖励页就放手。
     """
-    from 任务流程.日常.战斗糕点 import _读文字
-
     if _停止已置位(上下文) or getattr(上下文, "_正在开启奖励宝箱", False):
         return False
     置状态 = getattr(上下文, "置脚本状态", lambda *_a, **_k: None)
@@ -523,7 +533,7 @@ def 收下活动宝箱(上下文, 最多空读: int = 6, 最长秒: float = 40.0
                 点 = 定位继续按钮(_OCR(上下文, 图像))
                 if 点 is not None:
                     收了 += 1
-            elif 开了 < 6 and 是点击宝箱页(_读文字(上下文, 图像, (0, 0, 800, 600))):
+            elif 开了 < 6 and 是点击宝箱页(图像):
                 点 = 活动宝箱点击点
                 开了 += 1
                 if 开了 == 1:

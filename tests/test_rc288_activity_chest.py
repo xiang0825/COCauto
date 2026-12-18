@@ -1,6 +1,7 @@
 """rc288：活动奖励（铸造活动、战令）开出的免费宝箱自己收下，不再停着等人（12/18 17:36~17:43）。"""
 import os
 import threading
+from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import Mock
 
@@ -10,12 +11,10 @@ import pytest
 from 任务流程.主世界打鱼 import 奖励宝箱 as 箱
 from 任务流程.基础任务框架 import 任务上下文
 from 任务流程.日常 import 每日领取 as 日
-from 任务流程.日常.战斗糕点 import _读文字
 
 目录 = os.path.join(os.path.dirname(__file__), "fixtures", "rc288")
 图 = {名: cv2.imread(os.path.join(目录, f"{名}.png")) for 名 in
-     ("活动宝箱_点击", "活动宝箱_打开中", "活动宝箱_璀璨矿石", "铸造活动_奖励页")}
-全 = (0, 0, 800, 600)
+     ("活动宝箱_点击", "活动宝箱_没有跳过", "活动宝箱_打开中", "活动宝箱_璀璨矿石", "铸造活动_奖励页")}
 
 
 class 假机(任务上下文):
@@ -35,7 +34,7 @@ class 假机(任务上下文):
 
     def 点击已确认安全按钮(self, x, y, 延时=0, **k):
         self.点过.append((self.画面, x, y))
-        if self.画面 == "活动宝箱_点击" and 280 <= x <= 512 and 175 <= y <= 400:
+        if self.画面 in {"活动宝箱_点击", "活动宝箱_没有跳过"} and 280 <= x <= 512 and 175 <= y <= 400:
             self.画面 = "活动宝箱_打开中"
         elif self.画面 == "活动宝箱_璀璨矿石" and 345 <= x <= 465 and 500 <= y <= 555:
             self.画面 = "铸造活动_奖励页"
@@ -43,17 +42,17 @@ class 假机(任务上下文):
 
 
 def test_只认那一页():
-    ctx = 假机()
-    认 = {名: 箱.是点击宝箱页(_读文字(ctx, 图[名], 全)) for 名 in 图}
-    assert 认 == {"活动宝箱_点击": True, "活动宝箱_打开中": False, "活动宝箱_璀璨矿石": False, "铸造活动_奖励页": False}
-    assert not 箱.是点击宝箱页([("点击！", (394, 146))])                         # 少一个字样不算
-    assert not 箱.是点击宝箱页([("点击购买", (600, 146)), ("跳过", (746, 543))])
+    assert {名 for 名, 画 in 图.items() if 箱.是点击宝箱页(画)} == {"活动宝箱_点击", "活动宝箱_没有跳过"}
+    for 文件 in (Path(__file__).parent / "fixtures" / "奖励宝箱").glob("*.png"):
+        assert not 箱.是点击宝箱页(cv2.imread(str(文件))), 文件.name      # 敲擀面杖的那种宝箱另有流程
+    assert not 箱.是点击宝箱页(None)
 
 
-def test_实机画面_点开收下回到活动页():
-    ctx = 假机()
+@pytest.mark.parametrize("画面", ["活动宝箱_点击", "活动宝箱_没有跳过"])      # 「跳过」要过一会儿才出现
+def test_实机画面_点开收下回到活动页(画面):
+    ctx = 假机(画面)
     assert 箱.收下活动宝箱(ctx) is True
-    assert [名 for 名, *_ in ctx.点过] == ["活动宝箱_点击", "活动宝箱_璀璨矿石"]
+    assert [名 for 名, *_ in ctx.点过] == [画面, "活动宝箱_璀璨矿石"]
     assert ctx.画面 == "铸造活动_奖励页" and ctx._正在开启奖励宝箱 is False
     assert "收下了 1 样" in ctx.日志[-1]
 

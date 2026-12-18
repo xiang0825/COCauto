@@ -12,6 +12,7 @@ import re
 import time
 
 from 任务流程.日常 import 日常公共
+from 工具包.异常记录 import 记录当前异常
 
 任务键 = "ranked_state"
 排位卡区域 = (240, 60, 460, 540)
@@ -195,10 +196,39 @@ def _读取排位记录(数据库):
     return dict(记录)
 
 
-def 熔断信息(记录):
-    """兼容旧战果。跨日跨周不解锁，未识别的战果不视为胜利。"""
+快过期照打秒 = 4 * 86400
+
+
+def 快过期照打(记录, 现在: float | None = None) -> bool:
+    """离截止不到 4 天、场次还没打完：过期就白白浪费，连输也照打（用户 2026-12-18 决定）。"""
+    剩余 = float(记录.get("截止") or 0) - (time.time() if 现在 is None else 现在)
+    场次, 总场次 = 记录.get("场次"), 记录.get("总场次")
+    打完 = 场次 is not None and 总场次 is not None and int(场次) >= int(总场次)
+    return 0 < 剩余 <= 快过期照打秒 and not 打完
+
+
+def 出战要求(上下文) -> tuple[int, bool]:
+    """返回 (最少要几个王能上场, 是不是快过期)。读不到设置或记录时按最严的来。"""
     from 模块.学习 import 守门
 
+    要求, 快过期 = 守门.排位要求王数, False
+    try:
+        设置 = _读取排位设置(上下文)
+        保留 = getattr(设置, "排位部落战保留英雄数", None)
+        if type(保留) is int and 保留 > 0:
+            要求 = min(守门.排位要求王数, 保留)
+        快过期 = 快过期照打(_读取排位记录(getattr(上下文, "数据库", None)))
+    except Exception:
+        记录当前异常()
+    return 要求, 快过期
+
+
+def 熔断信息(记录):
+    """兼容旧战果。跨日跨周不解锁，未识别的战果不视为胜利；只有快过期时照打。"""
+    from 模块.学习 import 守门
+
+    if 快过期照打(记录):
+        return ""
     星数 = 记录.get("解除后星数", 记录.get("最近星数", []))
     if 记录.get("熔断时间") or not 守门.排位历史检查(星数)["可开打"]:
         时间 = 记录.get("熔断时间") or 记录.get("上次战果时间")
