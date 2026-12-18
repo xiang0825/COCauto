@@ -1,5 +1,7 @@
 """在同一份 800×600 菜单帧中单独重读名称列。绝不使用上一页坐标。"""
 import re
+import time
+from 模块.外观记忆 import 图标
 import cv2
 import numpy as np
 
@@ -35,7 +37,10 @@ def 局部重读(任务, 行, 计划):
                 continue
             if not 可信:
                 结果[i] = (框,"",0)
-            if 名 in 预期 or any(len(名)==len(t) and sum(a!=b for a,b in zip(名,t))==1 for t in 预期):
+            库 = getattr(任务, "_外观库", None)
+            if 库 is not None and 库.提示(图标(图,y),time.time()) in 预期:
+                候选.insert(0,(i,y,名))
+            elif 名 in 预期 or any(len(名)==len(t) and sum(a!=b for a,b in zip(名,t))==1 for t in 预期):
                 候选.append((i,y,名))
         except (ValueError,TypeError,IndexError):
             continue
