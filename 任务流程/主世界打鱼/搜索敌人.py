@@ -475,6 +475,8 @@ class 搜索目标敌人任务(基础任务):
                         return True
                     raise RuntimeError("搜索页按钮识别或点击失败，停止继续搜索")
                 return False
+        if self._弱对手值得打(上下文, 屏幕图像, 资源数据, 最小资源, 搜索次数):
+            return True
         YOLO异常 = False
         try:
             检测结果列表 = self.检测器.检测(屏幕图像)
@@ -633,6 +635,45 @@ class 搜索目标敌人任务(基础任务):
             raise RuntimeError("搜索页按钮识别或点击失败，停止继续搜索")
         return False
 
+    弱对手门槛比例 = 0.5
+
+    def _弱对手值得打(self, 上下文, 屏幕图像, 资源数据: dict, 最小资源: int, 搜索次数: int) -> bool:
+        """rc295：刷资源时，打强对手吃力的号碰到没有高级防空的对手，战利品过半门槛就打。
+
+        12/17~12/18 实测：摧毁过半抢到可抢的 97%，摧毁 20~35% 只抢到 39%。普通打法专挑战利品多的
+        强对手，平均可抢 249 万、摧毁 40%，实际进账 153 万；弱对手可抢 156 万但能打掉七成以上，
+        还多拿星和活动材料。打得好的号（大号）不走这里。
+        """
+        try:
+            评分 = float(资源数据.get("战利品评分") or 0)
+            if 评分 < 最小资源 * self.弱对手门槛比例:
+                return False
+            if 搜索次数 == 1 or not hasattr(self, "_拿星要挑"):
+                from 任务流程.主世界打鱼 import 战斗档案
+
+                self._拿星要挑 = 战斗档案.打强对手吃力()
+            if not self._拿星要挑 or self._数高级防空(屏幕图像):
+                return False
+        except Exception:
+            记录当前异常()
+            return False
+        上下文.本场目标战利品 = dict(资源数据)
+        上下文.本场搜索次数 = 搜索次数
+        上下文.本场资源评分状态 = "已完成"
+        上下文.本场资源评分说明 = "对手没有高级防空，按能打赢优先"
+        上下文.置脚本状态(
+            f"成功找到敌人：对方没有高级防空、多半打得赢，战利品评分[{int(评分)}]过半门槛[{int(最小资源)}]就打（第{搜索次数}个）"
+        )
+        return True
+
+    @staticmethod
+    def _数高级防空(屏幕图像) -> int:
+        from 任务流程.主世界打鱼.进攻 import 进攻任务
+        from 模块.检测.防空识别 import 高级防空数
+
+        顶点 = [(点.x, 点.y) for 点 in 进攻任务.地图边界顶点]
+        return int(高级防空数(屏幕图像, Path(__file__).resolve().parents[2] / "img" / "防空火箭", 顶点))
+
     拿星最多挑几个 = 12
 
     def _拿星太难打(self, 上下文, 屏幕图像, 搜索次数: int) -> int:
@@ -650,11 +691,7 @@ class 搜索目标敌人任务(基础任务):
             最大次数 = self._读取搜索限制配置(上下文)[0]
             if not self._拿星要挑 or 搜索次数 >= min(self.拿星最多挑几个, 最大次数 - 2):
                 return 0
-            from 任务流程.主世界打鱼.进攻 import 进攻任务
-            from 模块.检测.防空识别 import 高级防空数
-
-            顶点 = [(点.x, 点.y) for 点 in 进攻任务.地图边界顶点]
-            return int(高级防空数(屏幕图像, Path(__file__).resolve().parents[2] / "img" / "防空火箭", 顶点))
+            return self._数高级防空(屏幕图像)
         except Exception:
             记录当前异常()
             return 0

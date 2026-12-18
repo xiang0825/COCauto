@@ -648,7 +648,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         战前资源 = 战前资源 if 战中 and isinstance(战前资源, dict) else {}
         选中 = 奖励.选择奖励卡片(
             卡片列表,
-            要兵=战中 and bool(getattr(self, "_拿星模式", False)),
+            要兵=战中 and (bool(getattr(self, "_拿星模式", False)) or self._打强对手吃力()),
             满的=[名 for 名 in ("金币", "圣水") if float(战前资源.get(f"{名}进度条占比") or 0) >= 0.99],
         )
         if 选中 is None:
@@ -710,6 +710,17 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             return True
         self.置脚本状态("已点击奖励卡片但弹窗仍在，保持阻断并等待")
         return False
+
+    @staticmethod
+    def _打强对手吃力() -> bool:
+        """rc295：刷资源时弱号也要兵：多打掉一截，比 10~30 万金币值。"""
+        try:
+            from 任务流程.主世界打鱼 import 战斗档案
+
+            return 战斗档案.打强对手吃力()
+        except Exception:
+            记录当前异常()
+            return False
 
     def _记下拿到的符石(self, 选中) -> None:
         if "符石" not in str(选中.名称) or 选中.已有 is None or not 选中.数量:
