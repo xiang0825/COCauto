@@ -60,5 +60,36 @@ def 缓存目标检测(检测器, 上限=16):
         统计["计算"] += 1
         return 结果
 
-    with patch.object(检测器, "检测", side_effect=检测):
+    with patch.object(检测器, "检测", new=检测):
+        yield 统计
+
+
+@contextmanager
+def 缓存基地识别():
+    """仅限固定素材回放，缓存大本营和防空定位。动态战场、行动、输入检查仍逐场运行。"""
+    from 模块.检测 import 大本营识别, 防空识别
+
+    统计 = {"命中": 0, "计算": 0}
+
+    def 包装(函数):
+        缓存 = OrderedDict()
+
+        def 识别(图像, 模板目录, 基地顶点=None):
+            范围 = None if 基地顶点 is None else tuple(map(tuple, 基地顶点))
+            键 = (图像.shape, 图像.dtype.str, 图像.tobytes(), str(模板目录), 范围)
+            if 键 in 缓存:
+                缓存.move_to_end(键)
+                统计["命中"] += 1
+                return copy.deepcopy(缓存[键])
+            结果 = 函数(图像, 模板目录, 基地顶点)
+            缓存[键] = copy.deepcopy(结果)
+            if len(缓存) > 4:
+                缓存.popitem(last=False)
+            统计["计算"] += 1
+            return 结果
+
+        return 识别
+
+    with patch.object(大本营识别, "查找大本营", 包装(大本营识别.查找大本营)), \
+         patch.object(防空识别, "查找防空火箭", 包装(防空识别.查找防空火箭)):
         yield 统计
