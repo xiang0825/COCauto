@@ -184,6 +184,9 @@ def _通过建造菜单进入铁匠铺(上下文, 队列: list[dict]) -> bool:
             if any(匹配真钱价格(项[1], 严格=True) for 项 in 结果 or []
                    if isinstance(项, (list, tuple)) and len(项) >= 2):
                 return False
+            from 模块.识别修复 import 修复列表
+            结果 = 修复列表(上下文,getattr(助手,"_最近建造菜单帧ROI",None),结果,候选名们,
+                       getattr(助手,"ocr引擎",None),类型="装备")
             条目位置 = []
             条目们: list[tuple[str, int, int]] = []
             for 项 in 结果 or []:

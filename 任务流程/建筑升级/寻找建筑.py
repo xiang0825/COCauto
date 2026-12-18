@@ -321,7 +321,21 @@ class 寻找建筑(夜世界基础任务):
         """兼容少量可证明的英雄名漏字 OCR，不放宽到任意模糊匹配。"""
         return 同名(目标, 文本)
 
-    def _识别建造面板OCR(self, 区域: tuple[int, int, int, int]):
+    def _识别建造面板OCR(self, 区域):
+        行 = self._原始建造面板OCR(区域)
+        计划 = getattr(self,"建筑列表",None)
+        if not 计划 or not 行:
+            return 行
+        from 模块.识别修复 import 修复列表
+        图 = getattr(getattr(self.上下文,"op",None),"_原始截图缓存",None)
+        if not isinstance(图,np.ndarray) or 图.ndim!=3 or tuple(区域) != (585,0,800,600):
+            return 行
+        菜单 = cv2.resize(图,(800,600),interpolation=cv2.INTER_AREA)[:540,585:]
+        for 类型 in ("建筑","英雄"):
+            行 = 修复列表(self.上下文,菜单,行,计划,getattr(self,"ocr引擎",None),相对=True,类型=类型)
+        return 行
+
+    def _原始建造面板OCR(self, 区域: tuple[int, int, int, int]):
         """优先从原始高分截图裁剪右侧建造面板做 OCR，避免 800×600 缩图丢字；测试或无原图时回退普通 OCR。"""
         op = getattr(self.上下文, "op", None)
         原图 = getattr(op, "_原始截图缓存", None)

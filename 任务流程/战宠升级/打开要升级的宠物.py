@@ -1,3 +1,4 @@
+import numpy as np
 from 工具包.异常记录 import 记录当前异常
 import random
 import time
@@ -268,7 +269,14 @@ class 打开要升级的宠物任务(基础任务):
             return None
         if 读名:
             候选 = []
-            for 项 in self.执行OCR识别(区域) or ():
+            行 = self.执行OCR识别(区域)
+            底图 = getattr(getattr(getattr(self,"上下文",None),"op",None),"_原始截图缓存",None)
+            if isinstance(底图,np.ndarray) and 底图.ndim==3:
+                from 模块.识别修复 import 修复战宠
+                import cv2
+                栏 = cv2.resize(底图,(800,600),interpolation=cv2.INTER_AREA)[312:533,26:641]
+                行 = 修复战宠(self.上下文,栏,行 or [],名,getattr(self,"ocr引擎",None))
+            for 项 in 行 or ():
                 if not isinstance(项,(tuple,list)) or len(项)<2:
                     continue
                 文 = str(项[1])

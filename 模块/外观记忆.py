@@ -34,7 +34,9 @@ def 指纹(图):
 
 
 class 外观库:
-    def __init__(self, 存档=None):
+    def __init__(self, 存档=None, *, 校验=None, 最短间隔=0):
+        self.校验 = 校验 or (lambda 名: 可研究(名, "主世界"))
+        self.最短间隔 = 最短间隔
         self.样本 = {}
         if isinstance(存档, dict):
             for 键, 值 in list(存档.items())[-最多条目:]:
@@ -46,7 +48,7 @@ class 外观库:
                 ):
                     continue
                 名, 次数, 时间 = 值
-                if not isinstance(名, str) or (名 and not 可研究(名, "主世界")):
+                if not isinstance(名, str) or (名 and not self.校验(名)):
                     continue
                 if type(次数) is int and isinstance(时间, (int, float)):
                     try:
@@ -64,7 +66,7 @@ class 外观库:
 
     def 学习(self, 名, 图, 现在):
         键 = 指纹(图)
-        if not 键 or not 可研究(名, "主世界"):
+        if not 键 or not self.校验(名):
             return
         最近 = list(self._近邻(键, 现在))
         if any(旧 != 名 for _, 旧, _, _ in 最近):
@@ -73,7 +75,7 @@ class 外观库:
             return
         if 最近:
             键, _, 次数, 时间 = 最近[0]
-            if 时间 == 现在:
+            if 时间 == 现在 or 现在-时间 < self.最短间隔:
                 return
             self.样本[键] = (名, min(次数 + 1, 2), 现在)
         else:
