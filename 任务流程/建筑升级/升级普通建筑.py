@@ -293,6 +293,10 @@ class 升级普通建筑任务(基础任务):
         全文 = "".join(全文片段)
         if not 顶部有升至:
             return False, None, ""
+        期望名称 = getattr(self, "要升级的建筑", None)
+        from 模块.名称识别 import 标题相符
+        if 期望名称 and not 标题相符(期望名称, OCR结果):
+            return True, None, "详情标题与目标不符或无法确认"
         if any(禁 in 全文 for 禁 in ("正在进行升级", "正在進行升級", "立即完成")):
             return False, None, ""
 
@@ -357,7 +361,7 @@ class 升级普通建筑任务(基础任务):
                 f"{self.要升级的建筑} 升级确认窗不可安全提交（{说明}），关闭弹窗跳过"
             )
             self.安全跳过 = True
-            self.跳过原因 = "资源不足"
+            self.跳过原因 = "标题和目标对不上" if "标题" in 说明 else "资源不足"
             self._安全关闭当前建筑面板()
             return False
 
@@ -455,6 +459,11 @@ class 升级普通建筑任务(基础任务):
             OCR结果 = self.执行OCR识别((0, 0, 800, 600))
         except Exception:
             记录当前异常()
+            return None
+        from 模块.名称识别 import 标题相符
+        目标 = getattr(self, "要升级的建筑", None)
+        if 目标 and not 标题相符(目标, OCR结果):
+            self.上下文.置脚本状态("建筑名称不一致或未知，不确认")
             return None
         坐标 = 定位安全升级按钮(
             OCR结果,
@@ -790,6 +799,10 @@ def 看起来像建筑(文本: str) -> bool:
 
     # 3. 时间描述
     if any(单位 in 文本 for 单位 in ("分钟", "秒")):
+        return False
+    # rc298：「12小时」「21时30分件」这类升级时间也会被当成建筑名；12/19 00:02 把亡灵王子
+    # 下面那行「12小时」点开，王被送去升级。去掉数字和时间字后没剩什么的就是时间。
+    if re.search(r"[天时分]", 文本) and len(re.sub(r"[\dDoOsS天小时分钟秒件特约钟\s]", "", 文本)) <= 1:
         return False
 
     # 4. 面板状态/操作标题，不是可点击的建筑名称。

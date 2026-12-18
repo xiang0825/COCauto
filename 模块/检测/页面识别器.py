@@ -2639,9 +2639,21 @@ class 页面识别器:
     def _识别单帧(self, 屏幕图像: np.ndarray, 战斗中: bool = False) -> 页面识别结果:
         """识别当前页面；不确定时返回 ``页面=未知``，不触发任何输入。"""
         旧缓存 = getattr(self, "_帧缓存", None)
-        self._帧缓存 = {"图像ID": id(屏幕图像), "项": {}}
+        # 只复用逐像素相同的纯特征。页面结论、弹窗及新帧计数每次重新判定。
+        特征 = {}
+        上次 = getattr(self, "_纯特征快照", None)
+        if isinstance(屏幕图像, np.ndarray) and 屏幕图像.shape == (600,800,3):
+            if 上次 is not None and 上次[0] == 战斗中 and 上次[1].dtype == 屏幕图像.dtype and np.array_equal(上次[1], 屏幕图像):
+                特征 = dict(上次[2])
+        self._帧缓存 = {"图像ID": id(屏幕图像), "项": 特征}
         try:
-            return self._识别单帧主体(屏幕图像, 战斗中)
+            结果 = self._识别单帧主体(屏幕图像, 战斗中)
+            if isinstance(屏幕图像, np.ndarray) and 屏幕图像.shape == (600,800,3):
+                纯值 = {k:v for k,v in 特征.items() if k in ("_红色放弃","_战斗倒计时","_升级详情","_宝箱领奖") and isinstance(v,(float,int))}
+                self._纯特征快照 = (战斗中, 屏幕图像.copy(), 纯值)
+            else:
+                self._纯特征快照 = None
+            return 结果
         finally:
             self._帧缓存 = 旧缓存
 

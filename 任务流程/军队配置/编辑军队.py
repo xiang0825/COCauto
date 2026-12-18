@@ -25,6 +25,7 @@ import os
 import re
 import time
 from dataclasses import dataclass
+from functools import lru_cache
 
 import cv2
 import numpy as np
@@ -113,13 +114,23 @@ def 识别阵容卡片(图像, 区: str, 序号: int) -> tuple[str | None, str]:
     if 图像 is None or 图像.shape[0] < y2 or 图像.shape[1] < x2:
         return None, "截图尺寸不足"
     卡 = 图像[y1:y2, x1:x2]
+    # 只缓存固定模板下的纯像素匹配结果，不缓存坐标、数量、点击决定或战斗状态。
+    卡 = np.ascontiguousarray(卡)
+    return _按像素识别卡片(卡.tobytes(), 卡.shape, 卡.dtype, 区, 序号, tuple(分区单位(区)),
+                          阵容模板宽度, _主页卡片模板, 阵容识别最低分,
+                          阵容识别最小差距.get(区, 0.08), 空卡片灰度标准差)
+
+
+@lru_cache(maxsize=64)
+def _按像素识别卡片(像素, 形状, 类型, _区, 序号, 名单, 宽度表, 取模板, 最低分, 最小差距, 空槽阈值):
+    卡 = np.frombuffer(像素, dtype=类型).reshape(形状)
     标准差 = float(cv2.cvtColor(卡, cv2.COLOR_BGR2GRAY).std())
-    if 标准差 < 空卡片灰度标准差:
+    if 标准差 < 空槽阈值:
         return "", f"第{序号 + 1}格疑似空(std={标准差:.1f})"
     分数表: dict[str, float] = {}
-    for 名 in 分区单位(区):
-        for 宽 in 阵容模板宽度:
-            for 模板 in _主页卡片模板(名, 宽):
+    for 名 in 名单:
+        for 宽 in 宽度表:
+            for 模板 in 取模板(名, 宽):
                 if 模板.shape[0] > 卡.shape[0] or 模板.shape[1] > 卡.shape[1]:
                     continue
                 分数 = float(cv2.minMaxLoc(cv2.matchTemplate(卡, 模板, cv2.TM_CCOEFF_NORMED))[1])
@@ -130,9 +141,9 @@ def 识别阵容卡片(图像, 区: str, 序号: int) -> tuple[str | None, str]:
         return None, f"第{序号 + 1}张卡片没有可用模板(std={标准差:.1f})"
     次名, 次分 = 排名[1] if len(排名) > 1 else ("无", 0.0)
     明细 = f"{排名[0][0]}={排名[0][1]:.3f}/{次名}={次分:.3f}/std={标准差:.1f}"
-    if 排名[0][1] < 阵容识别最低分:
+    if 排名[0][1] < 最低分:
         return None, f"第{序号 + 1}张卡片匹配分数过低({明细})"
-    if 排名[0][1] - 次分 < 阵容识别最小差距.get(区, 0.08):
+    if 排名[0][1] - 次分 < 最小差距:
         return None, f"第{序号 + 1}张卡片无法区分({明细})"
     return 排名[0][0], 明细
 
@@ -346,6 +357,12 @@ def 列表已打开(图像, 区: str = "兵种") -> bool:
 兵种人口 = {资料.名称: 资料.人口 for 资料 in 兵种资料.兵种列表 if 读取卡片模板(资料.名称)}
 
 
+def 可复用配置(快照, 目标, 容量):
+    return (isinstance(快照,dict) and bool(目标) and 快照.get("单位")==目标
+            and 快照.get("容量")==list(容量) and 容量[0]==容量[1]>0
+            and 阵容占用(目标)==容量[0])
+
+
 def 期望配置(设置, 配置覆盖: dict | None = None) -> dict | None:
     """把设置换算成 {分区: {单位: 权重或个数}}；未开启或没有内容返回 None。
 
@@ -520,6 +537,22 @@ class 编辑军队任务(基础任务):
         if 快照.get("分区"):
             # 竞赛任务已完成/变化/关闭：不管是否开启自动配兵，都按换兵前快照精确恢复。
             return self._按快照恢复(快照, "竞赛任务已完成或已变化")
+        if getattr(上下文, "_保存配置待核实", False) is True:
+            from 任务流程.军队配置.套用配置 import 验收阵容
+            配置 = self._期望配置()
+            if not 配置 or set(配置) != {"兵种", "法术", "攻城"}:
+                return False
+            上下文.置脚本状态("军队配置尚未核实，本轮只读回查")
+            try:
+                if not self._打开编辑页() or not 验收阵容(self, 配置):
+                    return False
+                上下文._本次运行已配兵签名 = 配置签名(配置)
+            finally:
+                try:
+                    self._退出到主世界()
+                finally:
+                    self._结束编辑状态()
+            return not getattr(上下文, "页面恢复失败", False)
         if not self.需要配置():
             配置 = self._期望配置()
             上下文._最近自动配兵执行结果 = {
@@ -568,7 +601,7 @@ class 编辑军队任务(基础任务):
                 self._结束编辑状态()
         if 结果 is None:
             上下文._最近自动配兵执行结果 = {"签名": 签名, "成功": False, "已恢复": False}
-            return not getattr(上下文, "页面恢复失败", False)
+            return not (getattr(上下文, "页面恢复失败", False) or getattr(上下文, "_保存配置待核实", False) is True)
         人口 = 结果.get("人口")
         if "兵种" in 配置 and (not 人口 or 人口[0] < 人口[1] * 满员比例):
             上下文.置脚本状态(
@@ -1019,6 +1052,14 @@ class 编辑军队任务(基础任务):
             return None
         if not self._打开编辑页():
             return None
+        if not getattr(上下文, "_竞赛配兵关键单位", None) and not getattr(上下文, "_部落竞赛配兵配置覆盖", None):
+            from 任务流程.军队配置.套用配置 import 尝试套用
+            已套用 = 尝试套用(self, 配置)
+            if 已套用 is not None:
+                if not 已套用:
+                    上下文.置脚本状态("保存配置未通过核验，本轮不继续清空或换兵")
+                    return None
+                return 已套用
         总计划, 分区容量, 兵种容量 = {}, {}, None
         for 区 in ("兵种", "法术", "攻城"):
             if 区 not in 配置:
@@ -1114,6 +1155,13 @@ class 编辑军队任务(基础任务):
             f"自动配兵计划（{区}）：" + "、".join(f"{兵种资料.显示名(名)}×{数}" for 名, 数 in 计划.items())
             + f"（容量 {上限}）"
         )
+        # 只读核对已有阵容。竞赛换兵和恢复仍走精确流程。
+        if (not 精确 and not 确认关键 and 容量[0] == 上限 and 上限 > 0
+                and callable(getattr(getattr(上下文, "op", None), "获取屏幕图像cv", None))):
+            快照, _ = self._读取分区阵容(区)
+            if 可复用配置(快照, 计划, 容量):
+                上下文.置脚本状态(f"{区}与计划逐项一致，保留当前配置")
+                return 计划, 容量
         # b. 清空
         if not self._清空分区(区):
             上下文.置脚本状态(f"自动配兵：未能确认{区}已清空，停止{区}配置避免叠加")

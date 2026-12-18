@@ -9,6 +9,8 @@
 """
 from __future__ import annotations
 
+from functools import lru_cache
+from 模块.名称识别 import 标准名, 名录
 from 工具包.异常记录 import 记录当前异常
 import re
 import time
@@ -162,6 +164,7 @@ def 规划夜世界发育(档: 账号档案.档案 | None, *, 现在: float | No
     }
 
 
+@lru_cache(maxsize=1024)
 def _清洗菜单条目名(文本: str) -> str:
     """去掉建造菜单条目后缀（如 `x 4`、`×3`、`①新`）以便匹配名称。"""
     净 = re.sub(r"\s*[x×]\s*\d+\s*$", "", str(文本 or "").strip(), flags=re.IGNORECASE)
@@ -169,6 +172,7 @@ def _清洗菜单条目名(文本: str) -> str:
     return 净
 
 
+@lru_cache(maxsize=1024)
 def _是菜单可点击候选文本(文本: str, *, 跳过城墙: bool = True) -> bool:
     净 = _清洗菜单条目名(文本)
     if not 净 or len(净) < 2:
@@ -205,7 +209,7 @@ def 解析建造菜单优先目标(
     """
     if not ocr结果:
         return None
-    排除 = {str(x) for x in (排除集合 or ())}
+    排除 = {标准名(str(x)) for x in (排除集合 or ())}
     条目们: list[tuple[str, tuple[int, int]]] = []
     建议分界y: float | None = None
 
@@ -232,31 +236,29 @@ def 解析建造菜单优先目标(
         # 过滤底部标签栏（y > 520）与顶部标题栏（y < 42）
         if 点[1] < 42 or 点[1] > 520:
             continue
+        if len(项) >= 3 and isinstance(项[2], (float,int)) and not .8 <= 项[2] <= 1:
+            continue
         条目们.append((文本, 点))
 
     # 若页面存在「建议升级/其他升级」分界线，则跳过分界线之上正在升级中的绿色进度条条目
-    有效条目: list[tuple[str, tuple[int, int]]] = []
+    有效条目 = {}
     for 文, 点 in 条目们:
         if 建议分界y is not None and 点[1] < 建议分界y - 4:
             continue
         if not _是菜单可点击候选文本(文, 跳过城墙=跳过城墙):
             continue
-        净名 = _清洗菜单条目名(文)
-        if 净名 in 排除 or 文 in 排除:
-            continue
-        有效条目.append((净名, 点))
+        净名 = 标准名(_清洗菜单条目名(文))
+        if 净名 and 净名 not in 排除:
+            有效条目.setdefault(净名, 点)
 
-    # 1) 先按优先队列精确/包含匹配
     for 目标 in 优先队列 or ():
-        if 目标 in 排除:
-            continue
-        for 文, 点 in 有效条目:
-            if 目标 in 文 or 文 in 目标:
-                return 目标, 点
-
-    # 2) 兜底：选本页第一个安全可升级条目（保证建筑大师/星空实验室绝不闲置）
-    if 允许兜底 and 有效条目:
-        return 有效条目[0]
+        名 = 标准名(目标)
+        if 名 in 有效条目:
+            return 名, 有效条目[名]
+    if 允许兜底:
+        for 名, 点 in 有效条目.items():
+            if 名 in 名录():
+                return 名, 点
     return None
 
 
@@ -393,7 +395,7 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
             记录当前异常()
         return None
 
-    def _识别直接升级确认弹窗(self) -> tuple[bool, tuple[int, int] | None, str]:
+    def _识别直接升级确认弹窗(self, 期望名称=None) -> tuple[bool, tuple[int, int] | None, str]:
         """识别新版“将XXX升至N级？”/“确定升至N级吗？”升级确认弹窗并定位安全亮绿色资源按钮。
 
         同时兼容两种按钮样式：
@@ -440,6 +442,9 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
         全文 = "".join(全文片段)
         if not 顶部有升至:
             return False, None, ""
+        from 模块.名称识别 import 标题相符
+        if 期望名称 and not 标题相符(期望名称, OCR结果):
+            return True, None, "详情标题与目标不符或无法确认"
         if any(
             禁 in 全文
             for 禁 in ("正在进行升级", "正在進行升級", "正在研究", "立即完成", "缺少资源", "缺少資源", "资源不足", "資源不足", "宝石补足", "寶石補足")
@@ -563,7 +568,7 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
         确认标签 = self.确认按钮标签 if 确认标签 is None else 确认标签
 
         # 路径 A：新版 CoC 点建造菜单条目直接弹出“将XXX升至N级？”确认窗
-        是直接窗, 绿点, 说明 = self._识别直接升级确认弹窗()
+        是直接窗, 绿点, 说明 = self._识别直接升级确认弹窗(目标名)
         if 是直接窗:
             if 绿点 is None:
                 self._收尾关闭残留面板(f"{前缀}资源不足收尾")
@@ -590,21 +595,29 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
             self._收尾关闭残留面板(f"{前缀}无入口按钮收尾")
             return False, f"{目标名} 资源不足或无安全升级按钮"
 
-        self.上下文.点击已确认安全按钮(int(安全升[0]), int(安全升[1]), 延时=1000)
+        if self.上下文.点击已确认安全按钮(int(安全升[0]), int(安全升[1]), 延时=1000) is False:
+            self._收尾关闭残留面板(f"{前缀}点击被拒")
+            return False, f"{目标名} 安全点击被拒，未提交"
 
         # 点完底部按钮后先优先走严格直接确认弹窗识别
-        是确认窗, 绿点2, 说明2 = self._识别直接升级确认弹窗()
+        是确认窗, 绿点2, 说明2 = self._识别直接升级确认弹窗(目标名)
         if 是确认窗:
             if 绿点2 is None:
                 self._收尾关闭残留面板(f"{前缀}二次确认不足收尾")
                 return False, f"{目标名} 二次确认弹窗资源不足（{说明2}）"
-            self.上下文.点击已确认安全按钮(int(绿点2[0]), int(绿点2[1]), 延时=1100)
+            if self.上下文.点击已确认安全按钮(int(绿点2[0]), int(绿点2[1]), 延时=1100) is False:
+                self._收尾关闭残留面板(f"{前缀}点击被拒")
+                return False, f"{目标名} 安全点击被拒，未提交"
             仍在窗2, _, _ = self._识别直接升级确认弹窗()
             self._收尾关闭残留面板(f"{前缀}二次确认后收尾")
             if 仍在窗2:
                 return False, f"{目标名} 二次确认后弹窗未关闭"
             return True, f"已提交【{目标名}】（{说明2}）"
 
+        from 模块.名称识别 import 标题相符
+        if not 标题相符(目标名, self.执行OCR识别((0,0,800,600))):
+            self._收尾关闭残留面板(f"{前缀}目标未核实")
+            return False, f"{目标名} 详情名称未确认"
         图2 = _截图(self.上下文)
         确认 = 定位安全升级按钮(
             self.上下文,
@@ -616,9 +629,15 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
             self._收尾关闭残留面板(f"{前缀}无确认按钮收尾")
             return False, f"{目标名} 二次确认按钮不可用或资源不足"
 
-        self.上下文.点击已确认安全按钮(int(确认[0]), int(确认[1]), 延时=1100)
+        if self.上下文.点击已确认安全按钮(int(确认[0]), int(确认[1]), 延时=1100) is False:
+            self._收尾关闭残留面板(f"{前缀}点击被拒")
+            return False, f"{目标名} 安全点击被拒，未提交"
         self._收尾关闭残留面板(f"{前缀}经典提交后收尾")
         return True, f"已提交【{目标名}】"
+
+    @staticmethod
+    def _允许重读(文):
+        return _是菜单可点击候选文本(文)
 
     def _在当前菜单标签查找目标(
         self,
@@ -633,9 +652,10 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
     ) -> tuple[str, tuple[int, int]] | None:
         """在已打开并切好标签的夜世界建造菜单中逐屏扫描，优先返回优先队列命中，其次兜底。"""
         ocr = list(初始ocr or [])
-        兜底候选: tuple[str, tuple[int, int]] | None = None
+        from 模块.菜单重读 import 局部重读
         上次签名 = None
         for 步 in range(最大滑动次数 + 1):
+            ocr = 局部重读(self, ocr, 优先队列)
             命中 = 解析建造菜单优先目标(
                 ocr,
                 优先队列,
@@ -644,15 +664,8 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
                 跳过城墙=跳过城墙,
             )
             if 命中 is not None:
+                self._命中菜单页 = ocr
                 return 命中
-            if 允许兜底 and 兜底候选 is None:
-                兜底候选 = 解析建造菜单优先目标(
-                    ocr,
-                    [],
-                    排除集合=排除集合,
-                    允许兜底=True,
-                    跳过城墙=跳过城墙,
-                )
             if 步 >= 最大滑动次数:
                 break
             当前签名 = tuple(str(项[1]).strip() for 项 in ocr if isinstance(项, (list, tuple)) and len(项) >= 2)
@@ -669,7 +682,7 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
             )
             新ocr = self._公共_识别建造菜单(self.上下文, 失败日志前缀=f"{保活说明}OCR失败")
             if not 新ocr:
-                break
+                return None
             if self._公共_包含危险词(新ocr):
                 return None
             ocr = 新ocr
@@ -684,6 +697,7 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
                 跳过城墙=跳过城墙,
             )
             if 当前兜底 is not None:
+                self._命中菜单页 = ocr
                 return 当前兜底
         return None
 
@@ -849,7 +863,9 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
                     目标名, 坐标 = 命中
                     已尝试集合.add(目标名)
                     self.上下文.置脚本状态(f"夜世界研究：选中星空实验室兵种【{目标名}】")
-                    self._公共_点击建造菜单安全点(self.上下文, 坐标[0], 坐标[1], 延时=900)
+                    if not self._公共_点击建造菜单安全点(self.上下文, 坐标[0], 坐标[1], 延时=900):
+                        self._收尾关闭残留面板("目标点击被拒")
+                        return False
                     成功, 说明 = self._尝试提交目标升级(
                         目标名,
                         前缀="夜世界研究",
@@ -972,7 +988,9 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
                     目标名, 坐标 = 命中
                     已尝试集合.add(目标名)
                     self.上下文.置脚本状态(f"夜世界发育：选中第 6 工人路线目标【{目标名}】")
-                    self._公共_点击建造菜单安全点(self.上下文, 坐标[0], 坐标[1], 延时=900)
+                    if not self._公共_点击建造菜单安全点(self.上下文, 坐标[0], 坐标[1], 延时=900):
+                        self._收尾关闭残留面板("目标点击被拒")
+                        return False
                     成功, 说明 = self._尝试提交目标升级(
                         目标名,
                         前缀="夜世界发育",

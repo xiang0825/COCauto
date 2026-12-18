@@ -23,6 +23,12 @@ class 完成宠物升级任务(基础任务):
             return False
 
         ocr结果 = self.执行OCR识别((0, 0, 800, 600))
+        from 模块.名称识别 import 标题相符
+        目标 = getattr(self.上下文, "_待确认战宠", None)
+        if isinstance(目标, str) and not 标题相符(目标, ocr结果):
+            self.上下文.置脚本状态("战宠详情名称未核实，不确认")
+            self._安全关闭面板("关闭战宠升级页面","关闭战宠小屋")
+            return False
         确认坐标 = 定位安全升级按钮(
             ocr结果,
             按钮区域=self.安全按钮区域,

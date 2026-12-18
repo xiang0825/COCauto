@@ -779,6 +779,17 @@ class 建造菜单公共Mixin:
                 引擎 = 获取ocr() if callable(获取ocr) else None
             if not callable(引擎):
                 raise AttributeError("未找到可用的 OCR 引擎")
+            # 研究页仅复用像素完全一致的名称列和价格。其他任务（含刷墙）每次照常识别。
+            键 = None
+            if getattr(type(self), "复用研究页文字", False):
+                设备 = getattr(getattr(上下文, "op", None), "设备", None)
+                键 = (id(上下文), id(设备), getattr(设备, "设备序列号", None),
+                      id(引擎), 识别图像.shape, 识别图像.dtype, 原图左, 原图上, 缩放x, 缩放y,
+                      识别图像.tobytes())
+                缓存 = getattr(self, "_菜单文字缓存", None)
+                if 缓存 is not None and 缓存[0] == 键:
+                    return [[[点.copy() for 点 in 框], 文, 分] for 框, 文, 分 in 缓存[1]]
+                self._菜单文字缓存 = None
             返回 = 引擎(识别图像)
             结果 = 返回[0] if isinstance(返回, tuple) else 返回
         except Exception as 异常:
@@ -799,6 +810,8 @@ class 建造菜单公共Mixin:
                 )
             except (TypeError, ValueError, IndexError):
                 continue
+        if 键 is not None and 恢复:
+            self._菜单文字缓存 = (键, [[[点.copy() for 点 in 框], 文, 分] for 框, 文, 分 in 恢复])
         return 恢复
 
     @classmethod

@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from .战场 import 动态战场
 from .设备 import 虚拟时钟
-from .识别缓存 import 缓存单帧识别, 缓存目标检测
+from .识别缓存 import 缓存单帧识别, 缓存目标检测, 缓存基地识别
 from 核心.ADB屏幕 import ADB屏幕
 from 核心.鼠标操作 import 鼠标控制器
 from 核心.键盘操作 import 键盘控制器
@@ -95,11 +95,12 @@ def 连续回放(目录, 场数, 种子, *, 进度=None, 截图扰动=False, 混
     环境 = {"COCAUTO_YOLO_EP": "cpu", "COC_BATTLE_ARCHIVE_DIR": str(档案.parent)}
     缓存统计 = {}
     try:
-        with patch.dict(os.environ, 环境), patch("time.monotonic", side_effect=钟.现在), \
-                patch("模块.检测.页面识别器._奖励候选单调时间", side_effect=钟.现在), \
-                patch("time.time", side_effect=lambda: 1700000000 + 钟.现在()), ExitStack() as 栈:
+        with patch.dict(os.environ, 环境), patch("time.monotonic", new=钟.现在), \
+                patch("模块.检测.页面识别器._奖励候选单调时间", new=钟.现在), \
+                patch("time.time", new=lambda: 1700000000 + 钟.现在()), ExitStack() as 栈:
             if 缓存相同画面:
                 缓存统计["页面"] = 栈.enter_context(缓存单帧识别())
+                缓存统计["基地"] = 栈.enter_context(缓存基地识别())
                 缓存统计["目标"] = 栈.enter_context(缓存目标检测(上下文.获取YOLO检测器()))
                 OCR = 上下文.获取OCR引擎()
                 原容量 = OCR._ROI缓存上限

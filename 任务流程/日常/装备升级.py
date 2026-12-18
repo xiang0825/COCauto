@@ -21,6 +21,7 @@ from 任务流程.日常.战斗糕点 import _截图, _是主世界主页, _读�
 from 任务流程.日常.每日领取 import 关到主页, 找按钮, 有标题
 from 工具包.商店安全词 import 匹配真钱价格
 from 模块 import 装备建议, 知识库, 账号档案
+from 模块.名称识别 import 同名
 
 任务键 = "equipment_upgrade"
 窗口区域 = (70, 20, 740, 580)
@@ -139,7 +140,7 @@ def 可升级箭头(图):
                if (8 <= y <= 14 or 78 <= y <= 84) and 7 <= w <= 10 and 13 <= h <= 17)
 
 
-def 查找安全装备升级按钮(图像, 文字们, 目标装备名: str) -> tuple[tuple[int, int] | None, str]:
+def 查找安全装备升级按钮(图像, 文字们, 目标装备名: str, 原级=None) -> tuple[tuple[int, int] | None, str]:
     """在铁匠铺装备详情页查找安全的矿石「升级」按钮（严拒宝石补足/购买/矿石不足）。"""
     if 图像 is None or not hasattr(图像, "shape") or 图像.shape[:2] != (600, 800):
         return None, "未获得完整装备画面"
@@ -147,13 +148,24 @@ def 查找安全装备升级按钮(图像, 文字们, 目标装备名: str) -> t
         return None, "无文字"
     if any(匹配真钱价格(文, 严格=True) for 文, _ in 文字们):
         return None, "画面有价格，拒绝操作"
-    if not any(目标装备名 in 文 for 文, _ in 文字们):
-        return None, f"未确认目标装备详情页：{目标装备名}"
-    按钮 = 找按钮(文字们, "升级", 升级按钮区域)
-    if 按钮 is None:
-        # rc268：现在的装备升级窗是「将治疗胡须升至11级？」，绿按钮上写「确认」+ 矿石费用
-        # （12/18 06:43 实机），没有「升级」两个字。宝石/补足/价格的检查照旧在下面做。
+    if any("需要" in 文 and ("铁匠铺" in 文 or "鐵匠鋪" in 文) for 文, _ in 文字们):
+        return None, "铁匠铺等级不够"
+    # 现在的装备升级窗是「将治疗胡须升至11级？」，绿按钮上写「确认」+ 矿石费用（12/18 06:43 实机）。
+    # 确认页的名字和下一级都要对得上才点；资料页「3级暗黑魔球」的按钮才写「升级」。
+    标题 = [m for 文, (_, y) in 文字们 if y <= 75
+          and (m := re.fullmatch(r"[将將]?(.+?)升至(\d+)[级級]?[?？]?", str(文).replace(" ", "")))]
+    if 标题:
+        if len(标题) != 1 or not 同名(目标装备名, 标题[0][1]) or (
+                原级 is not None and int(标题[0][2]) != 原级 + 1):
+            return None, "目标名或下一级不一致"
         按钮 = 找按钮(文字们, "确认", 升级按钮区域) or 找按钮(文字们, "確認", 升级按钮区域)
+        if 按钮 is None:
+            return None, "未见同一装备的确认按钮"
+    else:
+        if not any(同名(目标装备名, re.sub(r"^\d+[级級]", "", str(文).replace(" ", ""))) and 点[1] <= 120
+                   for 文, 点 in 文字们):
+            return None, f"未确认目标装备详情页：{目标装备名}"
+        按钮 = 找按钮(文字们, "升级", 升级按钮区域)
     if 按钮 is None:
         按钮 = next(
             (
@@ -207,7 +219,7 @@ def 挑抽屉条目(条目们, 队列, 图像=None, 排除=(), 情况=None, 行�
         if not 名 or 名 in 排除:
             continue
         for 文本, cx, cy in 条目们:
-            if 名 not in 文本:
+            if not 同名(名, 文本) and 名 not in 文本:
                 continue
             同行 = [(文, x) for 文, x, y in 行文字 if 6 <= y - cy <= 26]
             if any("铁匠" in 文 or "鐵匠" in 文 or re.search(r"升[级級]至", 文) for 文, _ in 同行):
@@ -251,6 +263,9 @@ def _通过建造菜单进入铁匠铺(上下文, 队列: list[dict], 排除=(),
             if any(匹配真钱价格(项[1], 严格=True) for 项 in 结果 or []
                    if isinstance(项, (list, tuple)) and len(项) >= 2):
                 return False
+            from 模块.识别修复 import 修复列表
+            结果 = 修复列表(上下文, getattr(助手, "_最近建造菜单帧ROI", None), 结果, 候选名们,
+                       getattr(助手, "ocr引擎", None), 类型="装备")
             条目位置 = []
             条目们: list[tuple[str, int, int]] = []
             for 项 in 结果 or []:
@@ -308,6 +323,9 @@ def _通过建造菜单进入铁匠铺(上下文, 队列: list[dict], 排除=(),
                 记录当前异常()
 
 
+没看到新等级 = "点了确认但没看到新等级，待档案复核"
+
+
 def _窗口目标(文字们, 队列) -> tuple[str | None, int | None, bool]:
     """装备窗标题 → (队列里的名字, 等级, 是不是确认页)。
 
@@ -320,7 +338,7 @@ def _窗口目标(文字们, 队列) -> tuple[str | None, int | None, bool]:
         名段, 级 = (m[1], m[2]) if m else ("", "")
         if not m and (m2 := re.match(r"(\d+)[级級](.+)", str(文))):
             级, 名段 = m2[1], m2[2]
-        名 = next((项["名称"] for 项 in 队列 if 项["名称"] in 名段), None) if 名段 else None
+        名 = next((项["名称"] for 项 in 队列 if 同名(项["名称"], 名段) or 项["名称"] in 名段), None) if 名段 else None
         if 名:
             return 名, int(级), bool(m)
     return None, None, False
@@ -341,18 +359,17 @@ def _在窗里连升(上下文, 图, 字, 名: str, 队列) -> tuple[int, str]:
             if 窗名 == 名 and 级 >= 等确认 + int(是确认页):
                 升了, 等确认, 等过 = 升了 + 1, None, 0
             elif 窗名 != 名 and not 动画中:
-                return 升了 + 1, ""        # 窗已经关了：点过就算提交，不再往下点
+                # 窗自己关了、没看到新等级：不算成功，交给账号档案复核（Codex M1）。
+                return 升了, 没看到新等级
         if 动画中 or 等确认 is not None or 窗名 != 名:
             if 等过 >= 6:
-                return 升了, "点了确认但等级没变" if 等确认 is not None else "读不出装备窗标题"
+                return 升了, 没看到新等级 if 等确认 is not None else "读不出装备窗标题"
             等过 += 1
             上下文.脚本延时(900)
         else:
             if 升了 >= 一窗最多连升:
                 return 升了, ""
-            if any("铁匠铺" in 文 and "需要" in 文 for 文, _ in 字):
-                return 升了, "铁匠铺等级不够"
-            按钮, 原因 = 查找安全装备升级按钮(图, 字, 名)
+            按钮, 原因 = 查找安全装备升级按钮(图, 字, 名, 级 - 1 if 是确认页 else 级)
             if 按钮 is None:
                 return 升了, 原因
             if 是确认页:
@@ -371,9 +388,15 @@ def _在窗里连升(上下文, 图, 字, 名: str, 队列) -> tuple[int, str]:
 
 def 升级英雄装备(上下文) -> bool:
     """按账号方案自动在铁匠铺用免费矿石升主力英雄装备；找不到入口或矿石不足安全跳过。"""
+    from 模块 import 升级验收
+
+    上下文._装备待复核 = False
     数据库 = getattr(上下文, "数据库", None)
     档 = 账号档案.读取最新()
-    队列 = 规划装备升级队列(档)
+    for 完成名, 状态 in 升级验收.复核(上下文, 档) if 档 else ():
+        上下文.置脚本状态(f"档案复核：{完成名}{状态}")
+    # 点过确认但没看到新等级的，10 分钟内不再点同一件，免得重复花矿石。
+    队列 = [项 for 项 in 规划装备升级队列(档) if not 升级验收.暂缓(上下文, "装备", 项["名称"])]
     if not 队列:
         if 数据库 is not None:
             日常公共.写入任务记录(数据库, 任务键, {"下次检查时间": time.time() + 失败间隔秒})
@@ -438,7 +461,10 @@ def 升级英雄装备(上下文) -> bool:
                 图 = _截图(上下文)
                 字 = _读文字(上下文, 图, 窗口区域)
             升了, 原因 = _在窗里连升(上下文, 图, 字, 名, 队列)
-            if 升了:
+            if 原因 == 没看到新等级:
+                升级验收.登记(上下文, "装备", 名, 旧档=档)
+                上下文._装备待复核 = not 升了
+            if 升了 or 上下文._装备待复核:
                 已升 = 名
                 break
             上下文.置脚本状态(f"装备升级：{名} 升不了（{原因}），换下一件")
@@ -461,6 +487,10 @@ def 升级英雄装备(上下文) -> bool:
                 "下次检查时间": time.time() + (成功间隔秒 if 已升 else 失败间隔秒),
             },
         )
+    if 上下文._装备待复核:
+        上下文._最近日常说明 = f"装备升级：{已升} {原因}"
+        上下文.置脚本状态(上下文._最近日常说明)
+        return False
     if 已升:
         上下文.置脚本状态(f"装备升级：{已升} 升了 {升了} 级" + (f"（停下：{原因}）" if 原因 else ""))
         return True

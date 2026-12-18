@@ -7,8 +7,36 @@ import cv2
 from pathlib import Path
 import numpy as np
 import threading
+import hashlib
 from collections import OrderedDict
 from typing import Tuple, Optional, Union
+
+
+_匹配线程 = threading.local()
+
+
+def _像素键(图):
+    return 图.shape, 图.dtype.str, hashlib.sha256(memoryview(np.ascontiguousarray(图))).digest()
+
+
+def _匹配极值(底图, 模板, 算法, 底图键):
+    """缓存单个模板的相关系数极值，不缓存成败。阈值、框位置和输入护栏每次重新计算。"""
+    if not isinstance(模板, np.ndarray) or not isinstance(底图, np.ndarray):
+        return cv2.minMaxLoc(cv2.matchTemplate(底图, 模板, 算法))
+    缓存 = getattr(_匹配线程, "极值", None)
+    if 缓存 is None:
+        缓存 = _匹配线程.极值 = OrderedDict()
+    if not 底图键:
+        底图键.append(_像素键(底图))
+    键 = (底图键[0], _像素键(模板), 算法)
+    if 键 in 缓存:
+        缓存.move_to_end(键)
+        return 缓存[键]
+    值 = cv2.minMaxLoc(cv2.matchTemplate(底图, 模板, 算法))
+    缓存[键] = 值
+    if len(缓存) > 256:
+        缓存.popitem(last=False)
+    return 值
 
 
 def 配置OpenCV线程上限(默认线程数: int = 2) -> int | None:
@@ -180,6 +208,7 @@ class 模板匹配引擎:
         调试图像 = 底图.copy() if 调试模式 else None
         匹配结果 = (False, (0, 0))
 
+        底图键 = []
         for 相对路径 in 模板路径列表:
             # 加载模板图像
             模板 = self._安全加载模板(相对路径)
@@ -195,8 +224,7 @@ class 模板匹配引擎:
 
             # 执行模板匹配
             try:
-                匹配度图 = cv2.matchTemplate(底图, 模板, 匹配算法)
-                min_val, max_val, min_loc, max_loc = cv2.minMaxLoc(匹配度图)
+                min_val, max_val, min_loc, max_loc = _匹配极值(底图, 模板, 匹配算法, 底图键)
 
                 # 根据算法类型判断匹配结果
                 if 匹配算法 in [cv2.TM_SQDIFF, cv2.TM_SQDIFF_NORMED]:
@@ -266,6 +294,7 @@ class 模板匹配引擎:
         最佳位置 = (0, 0)
         最佳路径 = None
 
+        底图键 = []
         for 相对路径 in 模板路径列表:
             模板 = self._安全加载模板(相对路径)
             if 模板 is None:
@@ -276,8 +305,7 @@ class 模板匹配引擎:
                 continue
 
             try:
-                匹配度图 = cv2.matchTemplate(底图, 模板, 匹配算法)
-                min_val, max_val, min_loc, max_loc = cv2.minMaxLoc(匹配度图)
+                min_val, max_val, min_loc, max_loc = _匹配极值(底图, 模板, 匹配算法, 底图键)
                 if 匹配算法 in (cv2.TM_SQDIFF, cv2.TM_SQDIFF_NORMED):
                     当前值 = 1.0 - float(min_val)
                     当前位置 = min_loc
@@ -338,6 +366,7 @@ class 模板匹配引擎:
             模板路径列表 = list(模板路径)
 
         最佳 = (float("-inf"), (0, 0), None, (1.0, 1.0))
+        底图键 = []
         for 相对路径 in 模板路径列表:
             模板 = self._安全加载模板(相对路径)
             if 模板 is None:
@@ -354,8 +383,7 @@ class 模板匹配引擎:
                     else:
                         插值 = cv2.INTER_AREA if 宽 * 高 < 原宽 * 原高 else cv2.INTER_CUBIC
                         缩放模板 = cv2.resize(模板, (宽, 高), interpolation=插值)
-                    匹配度图 = cv2.matchTemplate(底图, 缩放模板, cv2.TM_CCOEFF_NORMED)
-                    _, 当前值, _, 位置 = cv2.minMaxLoc(匹配度图)
+                    _, 当前值, _, 位置 = _匹配极值(底图, 缩放模板, cv2.TM_CCOEFF_NORMED, 底图键)
                 except Exception:
                     记录当前异常()
                     continue

@@ -138,11 +138,11 @@ def test_一次打开连着升_等级真的变了才算(monkeypatch):
     窗 = 假窗(点了没用=True)               # 点了等级不变：只点一次就停，不算升成
     _接上(monkeypatch, 窗)
     升了, 原因 = 装._在窗里连升(窗, 黑图, 窗.读(), "暗黑魔球", 队列)
-    assert 升了 == 0 and "没变" in 原因 and 窗.点过 == ["确认"]
+    assert 升了 == 0 and 原因 == 装.没看到新等级 and 窗.点过 == ["确认"]
 
     窗 = 假窗(升完关窗=True)
     _接上(monkeypatch, 窗)
-    assert 装._在窗里连升(窗, 黑图, 窗.读(), "暗黑魔球", 队列) == (1, "")
+    assert 装._在窗里连升(窗, 黑图, 窗.读(), "暗黑魔球", 队列) == (0, 装.没看到新等级)      # 窗自己关了不算成功，等档案复核
 
 
 def test_升到一半矿石不够_升了的照算(monkeypatch):
@@ -225,11 +225,11 @@ def test_点开才发现升不了_换下一件(monkeypatch, 主流程):
         return True
 
     monkeypatch.setattr(装, "_通过建造菜单进入铁匠铺", 进)
-    ctx = 假窗(升完关窗=True)
+    ctx = 假窗()
     ctx.数据库 = None
     monkeypatch.setattr(装, "_截图", lambda c: 黑图)
     monkeypatch.setattr(装, "_读文字", lambda c, i, 区: (
         _窗字("治疗胡须", 16, ("需要7级铁匠铺。", (421, 453))) if len(进过) == 1 else c.读()))
     assert 装.升级英雄装备(ctx) is True
-    assert 进过 == [set(), {"治疗胡须"}] and ctx.点过 == ["确认"]
-    assert "暗黑魔球 升了 1 级" in ctx.日志[-1]
+    assert 进过 == [set(), {"治疗胡须"}] and ctx.点过.count("确认") == 装.一窗最多连升
+    assert f"暗黑魔球 升了 {装.一窗最多连升} 级" in ctx.日志[-1]

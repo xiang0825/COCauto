@@ -693,7 +693,8 @@ class Uma风格ADB强化测试(unittest.TestCase):
             self.assertFalse(任务.执行夜世界研究(强制=True))
             self.assertEqual(点击记录, [])
 
-            # 2c) 建筑大师 1/2 空闲时升级建筑
+            # 2c) 建筑大师确认窗必须随目标换成熔岩火炮，不可沿用上一段的飞龙宝宝。
+            确认ocr[0] = (确认ocr[0][0], "将熔岩火炮升至9级？")
             任务._查询建筑大师状态 = Mock(side_effect=[(1, 2), (0, 2)])
             任务._公共_打开建造菜单并切换标签 = Mock(return_value=(True, 菜单ocr))
             with patch("任务流程.夜世界.夜世界发育._截图", return_value=确认图):
