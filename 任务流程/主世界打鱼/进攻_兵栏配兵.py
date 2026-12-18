@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+from 工具包.异常记录 import 记录当前异常
 from 任务流程.基础任务框架 import 任务上下文
 import cv2
 import numpy as np
@@ -124,6 +125,13 @@ class 兵栏配兵Mixin:
             # 村庄背景误当成槽位；有数量文本则无条件保留。
             if 数量 is None and 卡牌为灰色:
                 continue
+
+            if 英雄分数 < 0.80 and not 数量来自xN and not 卡牌为灰色:
+                补名称, 补分数 = self._带战宠英雄(
+                    格子图像, [模板 for 模板 in 当前模板列表 if 模板.startswith("英雄_")]
+                )
+                if 补名称:
+                    英雄名称, 英雄分数 = 补名称, max(0.80, 补分数)
 
             if 英雄分数 >= 0.80:
                 类别, 名称, 分数 = "英雄", 英雄名称, 英雄分数
@@ -466,6 +474,35 @@ class 兵栏配兵Mixin:
         if not 最佳名.startswith("兵种_攻城") or 最佳分 < 0.80 or 最佳分 - 次分 < 0.10:
             return None
         return 最佳名
+
+    def _带战宠英雄(self, 格子图像: np.ndarray, 英雄模板列表: list[str]) -> tuple[str, float]:
+        """rc286：英雄带战宠时卡片左上角多一个战宠小图标，整张模板对不上。
+
+        12/18 16:48 亡灵王子配上猫头鹰后得分掉到 0.8 以下，被女巫模板抢走，49 级当成 49 个兵，
+        技能也不放。英雄卡上方没有「xN」（兵和法术都有），只在没读到 xN 的格子里，去掉模板左上角
+        再比一次：要 ≥0.60 且领先第二名 ≥0.12（实机 0.76 对 0.48；攻城器械格最高 0.49）。
+        """
+        候选 = []
+        for 模板路径 in 英雄模板列表:
+            模板 = self.模板识别._安全加载模板(模板路径)
+            if 模板 is None or 模板.shape[0] > 格子图像.shape[0] or 模板.shape[1] > 格子图像.shape[1]:
+                continue
+            掩码 = np.full(模板.shape[:2], 255, np.uint8)
+            掩码[:int(模板.shape[0] * 0.45), :int(模板.shape[1] * 0.5)] = 0
+            try:
+                图 = cv2.matchTemplate(
+                    格子图像, 模板, cv2.TM_CCOEFF_NORMED, mask=cv2.merge([掩码] * 模板.shape[2])
+                )
+            except Exception:
+                记录当前异常()
+                continue
+            图 = 图[np.isfinite(图)]
+            if 图.size:
+                候选.append((min(1.0, float(图.max())), 模板路径.removesuffix(".bmp")))
+        候选.sort(reverse=True)
+        if not 候选 or 候选[0][0] < 0.60 or (len(候选) > 1 and 候选[0][0] - 候选[1][0] < 0.12):
+            return "", 0.0
+        return 候选[0][1], 候选[0][0]
 
     def _槽位最佳模板(self, 格子图像: np.ndarray, 模板列表: list[str]) -> tuple[str, float]:
         最佳名称, 最佳分数 = "", 0.0
