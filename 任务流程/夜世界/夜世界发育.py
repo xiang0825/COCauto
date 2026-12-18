@@ -9,6 +9,8 @@
 """
 from __future__ import annotations
 
+from functools import lru_cache
+from 模块.名称识别 import 标准名, 名录
 from 工具包.异常记录 import 记录当前异常
 import re
 import time
@@ -162,6 +164,7 @@ def 规划夜世界发育(档: 账号档案.档案 | None, *, 现在: float | No
     }
 
 
+@lru_cache(maxsize=1024)
 def _清洗菜单条目名(文本: str) -> str:
     """去掉建造菜单条目后缀（如 `x 4`、`×3`、`①新`）以便匹配名称。"""
     净 = re.sub(r"\s*[x×]\s*\d+\s*$", "", str(文本 or "").strip(), flags=re.IGNORECASE)
@@ -169,6 +172,7 @@ def _清洗菜单条目名(文本: str) -> str:
     return 净
 
 
+@lru_cache(maxsize=1024)
 def _是菜单可点击候选文本(文本: str, *, 跳过城墙: bool = True) -> bool:
     净 = _清洗菜单条目名(文本)
     if not 净 or len(净) < 2:
@@ -205,7 +209,7 @@ def 解析建造菜单优先目标(
     """
     if not ocr结果:
         return None
-    排除 = {str(x) for x in (排除集合 or ())}
+    排除 = {标准名(str(x)) for x in (排除集合 or ())}
     条目们: list[tuple[str, tuple[int, int]]] = []
     建议分界y: float | None = None
 
@@ -235,28 +239,24 @@ def 解析建造菜单优先目标(
         条目们.append((文本, 点))
 
     # 若页面存在「建议升级/其他升级」分界线，则跳过分界线之上正在升级中的绿色进度条条目
-    有效条目: list[tuple[str, tuple[int, int]]] = []
+    有效条目 = {}
     for 文, 点 in 条目们:
         if 建议分界y is not None and 点[1] < 建议分界y - 4:
             continue
         if not _是菜单可点击候选文本(文, 跳过城墙=跳过城墙):
             continue
-        净名 = _清洗菜单条目名(文)
-        if 净名 in 排除 or 文 in 排除:
-            continue
-        有效条目.append((净名, 点))
+        净名 = 标准名(_清洗菜单条目名(文))
+        if 净名 and 净名 not in 排除:
+            有效条目.setdefault(净名, 点)
 
-    # 1) 先按优先队列精确/包含匹配
     for 目标 in 优先队列 or ():
-        if 目标 in 排除:
-            continue
-        for 文, 点 in 有效条目:
-            if 目标 in 文 or 文 in 目标:
-                return 目标, 点
-
-    # 2) 兜底：选本页第一个安全可升级条目（保证建筑大师/星空实验室绝不闲置）
-    if 允许兜底 and 有效条目:
-        return 有效条目[0]
+        名 = 标准名(目标)
+        if 名 in 有效条目:
+            return 名, 有效条目[名]
+    if 允许兜底:
+        for 名, 点 in 有效条目.items():
+            if 名 in 名录():
+                return 名, 点
     return None
 
 
