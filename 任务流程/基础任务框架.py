@@ -638,7 +638,19 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             self.置脚本状态("奖励页候选未读到“选择一项奖励”标题，不点击卡片")
             return False
         卡片列表 = 奖励.解析奖励卡片(OCR结果, (左, 上))
-        选中 = 奖励.选择奖励卡片(卡片列表)
+        try:
+            奖励.标记已满(卡片列表, self.op.获取屏幕图像cv(*奖励.OCR区域), (左, 上))
+        except Exception:
+            记录当前异常()
+        # rc289：拿星时要兵；金币、圣水已经满仓的不选（排位没有活动兵，照旧）。
+        战中 = 奖励.在战斗中弹出(OCR结果, (左, 上)) and not getattr(self, "_本场为排位赛", False)
+        战前资源 = getattr(self, "本场战前资源", None)
+        战前资源 = 战前资源 if 战中 and isinstance(战前资源, dict) else {}
+        选中 = 奖励.选择奖励卡片(
+            卡片列表,
+            要兵=战中 and bool(getattr(self, "_拿星模式", False)),
+            满的=[名 for 名 in ("金币", "圣水") if float(战前资源.get(f"{名}进度条占比") or 0) >= 0.99],
+        )
         if 选中 is None:
             # 标题已确认但卡片文字没读出来：三张卡都是奖励，点中间那张
             # 也不会花费任何资源，比让整场战斗空等到结束更好。
@@ -679,6 +691,8 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                 self._战斗奖励弹窗已记录 = False
                 self.置脚本状态(f"战斗奖励已选择，弹窗关闭（当前={页面}），继续战斗")
                 self._战斗奖励选择尝试次数 = 0
+                if 战中 and 选中.类型 == "兵种":
+                    self._补放刚选的奖励兵()
                 return True
         try:
             复核 = self.局部OCR(奖励.标题区域)
@@ -690,9 +704,22 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             self._战斗奖励弹窗已记录 = False
             self.置脚本状态("战斗奖励已选择，标题已消失，继续战斗")
             self._战斗奖励选择尝试次数 = 0
+            if 战中 and 选中.类型 == "兵种":
+                self._补放刚选的奖励兵()
             return True
         self.置脚本状态("已点击奖励卡片但弹窗仍在，保持阻断并等待")
         return False
+
+    def _补放刚选的奖励兵(self) -> None:
+        """下完兵以后才弹的奖励（一般第 40~70 秒），没有收尾步骤了，得当场放出去。"""
+        补放 = getattr(self, "_补放奖励兵回调", None)
+        if not callable(补放):
+            return      # 还在下兵：收尾复核时会一起放
+        try:
+            补放()
+        except Exception as 异常:
+            记录当前异常()
+            self.置脚本状态(f"奖励兵没放成，不影响战斗：{异常}")
 
     def _结算后战斗输入可放行(self, 页面结果) -> bool:
         """本场见过结算页后，只有连续强战斗帧才恢复战斗输入。

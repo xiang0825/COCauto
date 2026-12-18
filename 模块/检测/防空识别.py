@@ -16,13 +16,21 @@ import numpy as np
 仍存在阈值 = 0.60      # 实机 5 场：完好 ≥0.64，废墟 ≤0.42，爆炸烟雾最高 0.57
 模板宽, 模板高 = 34, 42
 最多数量 = 4
+# 高等级防空的外观（img/防空火箭 的文件名）。12/18 用 16 本号 125 场核对：对手有这几种防空时
+# 102 场只有 12 场过半，没有时 23 场过半 15 场；英雄数一样时差别也一样大。
+高级外观 = ("red", "red_purple", "green", "crystal")
 
 
 @lru_cache(maxsize=4)
-def _加载模板(目录: str, 高: int = 模板高, 宽: int = 模板宽) -> tuple:
-    """返回 ((轮廓权重, [去均值模板, 模板能量]…)…)；相同轮廓的放一组，少算几次。"""
+def _加载模板(目录: str, 高: int = 模板高, 宽: int = 模板宽, 高级: bool | None = None) -> tuple:
+    """返回 ((轮廓权重, [去均值模板, 模板能量]…)…)；相同轮廓的放一组，少算几次。
+
+    ``高级``：True 只要高等级外观，False 只要其余的，None 全部。
+    """
     组: dict[bytes, tuple] = {}
     for 文件 in sorted(Path(目录).glob("*.png")):
+        if 高级 is not None and (文件.stem in 高级外观) != 高级:
+            continue
         图 = cv2.imdecode(np.fromfile(str(文件), dtype=np.uint8), cv2.IMREAD_UNCHANGED)
         if 图 is None or 图.shape != (高, 宽, 4):
             continue
@@ -61,7 +69,26 @@ def 查找防空火箭(图像: np.ndarray, 模板目录, 基地顶点=None) -> l
     模板组 = _加载模板(str(模板目录))
     if not 模板组:
         return []
-    得分 = _得分图(图像[:500], 模板组).copy()
+    return _取峰(_得分图(图像[:500], 模板组).copy(), 基地顶点)
+
+
+def 高级防空数(图像: np.ndarray, 模板目录, 基地顶点=None) -> int:
+    """对手有几座高等级防空（0~4）；挑对手用，认不出来的等级不算。"""
+    if not isinstance(图像, np.ndarray) or 图像.shape != (600, 800, 3):
+        return 0
+    高, 低 = (_加载模板(str(模板目录), 高级=值) for 值 in (True, False))
+    if not 高:
+        return 0
+    高分 = _得分图(图像[:500], 高)
+    低分 = _得分图(图像[:500], 低) if 低 else np.full_like(高分, -1)
+    return sum(
+        bool(高分[y - 30, x - 模板宽 // 2] >= 低分[y - 30, x - 模板宽 // 2])
+        for x, y, _ in _取峰(np.maximum(高分, 低分), 基地顶点)
+    )
+
+
+def _取峰(得分: np.ndarray, 基地顶点) -> list[tuple[int, int, float]]:
+    """从得分图里逐个取最高点（会改写 ``得分``）。"""
     多边形 = np.array(基地顶点, dtype=np.int32) if 基地顶点 is not None else None
     结果 = []
     for _ in range(40):

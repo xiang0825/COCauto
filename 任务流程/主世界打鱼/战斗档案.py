@@ -96,7 +96,7 @@ def 到边距离(点, 边) -> float:
 def 分析布局(图像, 图片库, 方向: str, 边表: dict, 顶点) -> dict:
     """大本营和防空的位置，以及它们离进攻侧多远（像素）。"""
     from 模块.检测.大本营识别 import 查找大本营
-    from 模块.检测.防空识别 import 查找防空火箭
+    from 模块.检测.防空识别 import 查找防空火箭, 高级防空数
 
     多边形 = [(点.x, 点.y) for 点 in 顶点]
     大本营 = 查找大本营(图像, Path(图片库) / "大本营", 多边形)
@@ -105,6 +105,7 @@ def 分析布局(图像, 图片库, 方向: str, 边表: dict, 顶点) -> dict:
         "大本营": list(大本营[:2]) if 大本营 else None,
         "防空": [list(点) for 点 in 防空],
         "防空数": len(防空),
+        "高级防空数": 高级防空数(图像, Path(图片库) / "防空火箭", 多边形) if 防空 else 0,
     }
     if 方向 in 边表:
         结果["进攻侧防空数"] = sum(到边距离(点, 边表[方向]) < 进攻侧防空距离 for 点 in 防空)
@@ -172,6 +173,21 @@ def 保存(上下文, 学习记录: dict, 图片库=None) -> dict | None:
     except Exception as 异常:
         上下文.置脚本状态(f"战斗档案保存失败，不影响回营：{异常}")
         return None
+
+
+def 打强对手吃力(记录们: list[dict] | None = None, 现在: float | None = None) -> bool:
+    """最近打有高级防空的对手平均不到 0.8 星：拿星时值得多翻几个，挑好打的。
+
+    旧记录没有「高级防空数」，当时八成对手都有，一起算。3 天内不到 4 场就说不准，先照打，
+    这样打得好的号（大号）从来不挑，弱号每隔几天也会重新试一次。
+    """
+    现在 = time.time() if 现在 is None else 现在
+    星 = [
+        float(项["星数"]) for 项 in (读取() if 记录们 is None else 记录们)
+        if 项.get("星数") is not None and 现在 - float(项.get("时间") or 0) < 3 * 86400
+        and 项.get("高级防空数", 1)
+    ][-12:]
+    return len(星) >= 4 and sum(星) / len(星) < 0.8
 
 
 def 读取(目录: Path | None = None) -> list[dict]:

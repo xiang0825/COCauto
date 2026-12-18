@@ -6,11 +6,15 @@
 800x600 逻辑坐标的 OCR 结果解析卡片，按固定优先级选出要点击的卡片。
 
 选择优先级（分数越高越优先）：
-1. 活动材料，且“您有 a/b”未满（或读不到上限）——兑换免费活动奖励；
+1. 活动材料，且“您有 a/b”未满（或读不到上限）——兑换免费活动奖励；几种材料里先拿最缺的
+   （12/18 实机三星后出现「符石 x67，0/250」，铸造活动一直卡在它，以前却选了 850/1000 的木材）；
 2. 暗黑重油；
 3. 金币/圣水（数量大的优先）；
 4. 兵种/法术等其它卡片；
-5. 已满的活动材料。
+5. 仓库已满的金币/圣水、已满的活动材料。
+
+rc289 起拿星时（``要兵``）兵种排第一：第三张永远是冰霜大雪怪、蛮羊骑士这类活动兵，选了
+马上能放进这一场。12/18 这个号多数停在 30%~49%，差一点就有 1 星，却一直在拿满仓的金币。
 """
 
 from __future__ import annotations
@@ -32,9 +36,12 @@ from typing import Any, Iterable
 OCR区域 = (150, 80, 650, 505)
 
 _材料副标题 = ("活动货币", "活动材料", "EVENT")
+_材料名 = ("木材", "石材", "黏土", "黏士", "符石")      # 副标题字小，常读不出来
 _暗黑重油词 = ("暗黑重油", "黑油", "暗黑", "DARK")
 _金币词 = ("金币", "GOLD")
 _圣水词 = ("圣水", "ELIXIR")
+_法术词 = ("奇袭", "法术", "药水", "SPELL")      # 「圣诞奇袭」是法术，不会自己打
+战斗中标题最低Y = 140
 
 
 @dataclass
@@ -46,6 +53,7 @@ class 奖励卡片:
     类型: str = "未知"
     已有: int | None = None
     上限: int | None = None
+    已满: bool = False          # 左上角红色「已满！」
     文本: list[str] = field(default_factory=list)
 
     @property
@@ -54,7 +62,7 @@ class 奖励卡片:
 
     @property
     def 材料已满(self) -> bool:
-        return (
+        return self.已满 or (
             self.已有 is not None
             and self.上限 is not None
             # 上限末尾的 0 会漏读（实机“1000/1000”读成 1000/0、1000/100）。
@@ -114,9 +122,12 @@ def 解析奖励卡片(
         x, y, 文本 = 解析
         x += 偏移[0]
         y += 偏移[1]
+        列 = min(卡片列表, key=lambda 卡: abs(卡.中心X - x))
+        if 175 <= y <= 260 and "已满" in _规范(文本) and abs(列.中心X - x) <= 卡片半宽 + 6:
+            列.已满 = True
+            continue
         if not (290 <= y <= 500):
             continue
-        列 = min(卡片列表, key=lambda 卡: abs(卡.中心X - x))
         if abs(列.中心X - x) > 卡片半宽 + 6:
             continue
         t = _规范(文本)
@@ -153,15 +164,57 @@ def 解析奖励卡片(
                 卡.类型 = "金币"
             elif any(词 in 名称 for 词 in _圣水词):
                 卡.类型 = "圣水"
+            elif any(词 in 名称 for 词 in _材料名):
+                卡.类型 = "材料"
+            elif any(词 in 名称 for 词 in _法术词):
+                卡.类型 = "法术"
             elif 名称:
                 卡.类型 = "兵种"
         结果.append(卡)
     return 结果
 
 
-def 卡片分数(卡: 奖励卡片) -> float:
+def 标记已满(卡片列表: Iterable[奖励卡片], 图像, 偏移: tuple[int, int] = (0, 0)) -> None:
+    """看每张卡左上角有没有红色「已满！」角标。
+
+    「您有 1000/1000」字小，常读成 10/1000、0/1000，满的反而会被当成最缺的。12/18 用 60 张
+    实拍核对：满的红色像素都 ≥253，没满的全是 0。
+    """
+    import cv2
+
+    if getattr(图像, "ndim", 0) != 3:
+        return
+    上 = max(0, 186 - 偏移[1])
+    for 卡 in 卡片列表:
+        左 = 卡.中心X - 66 - 偏移[0]
+        块 = 图像[上:上 + 54, max(0, 左):max(0, 左 + 54)]
+        if 块.size == 0:
+            continue
+        色 = cv2.cvtColor(块, cv2.COLOR_BGR2HSV)
+        红 = ((色[:, :, 0] <= 6) | (色[:, :, 0] >= 174)) & (色[:, :, 1] > 150) & (色[:, :, 2] > 130)
+        if int(红.sum()) >= 120:
+            卡.已满 = True
+
+
+def 在战斗中弹出(OCR结果: Iterable[Any], 偏移: tuple[int, int] = (0, 0)) -> bool:
+    """战斗中弹的标题在 y≈106；打完三星才弹的在 y≈168，那时候选兵已经没用了。"""
+    for 项 in OCR结果 or ():
+        解析 = _OCR项(项)
+        if 解析 is not None and 标题确认([项], 偏移):
+            return 解析[1] + 偏移[1] < 战斗中标题最低Y
+    return False
+
+
+def 卡片分数(卡: 奖励卡片, 要兵: bool = False, 满的: Iterable[str] = ()) -> float:
+    if 卡.类型 == "兵种" and 要兵 and not 卡.已满:
+        return 110.0
     if 卡.类型 == "材料":
-        return 10.0 if 卡.材料已满 else 100.0
+        if 卡.材料已满:
+            return 10.0
+        缺 = 1 - min(1.0, (卡.已有 or 0) / 卡.上限) if 卡.已有 is not None and 卡.上限 else 0.0
+        return 100.0 + 9.0 * 缺
+    if 卡.已满 or 卡.类型 in set(满的):
+        return 12.0
     if 卡.类型 == "暗黑重油":
         return 80.0
     if 卡.类型 in {"金币", "圣水"}:
@@ -172,11 +225,14 @@ def 卡片分数(卡: 奖励卡片) -> float:
     return 15.0
 
 
-def 选择奖励卡片(卡片列表: Iterable[奖励卡片]) -> 奖励卡片 | None:
+def 选择奖励卡片(
+    卡片列表: Iterable[奖励卡片], 要兵: bool = False, 满的: Iterable[str] = ()
+) -> 奖励卡片 | None:
     卡片 = list(卡片列表 or ())
     if not 卡片:
         return None
-    return max(卡片, key=lambda 卡: (卡片分数(卡), -卡.序号))
+    满的 = set(满的)
+    return max(卡片, key=lambda 卡: (卡片分数(卡, 要兵, 满的), -卡.序号))
 
 
 def 卡片说明(卡: 奖励卡片) -> str:
@@ -185,4 +241,6 @@ def 卡片说明(卡: 奖励卡片) -> str:
         片段.append(f"x{卡.数量}")
     if 卡.已有 is not None:
         片段.append(f"已有{卡.已有}/{卡.上限}")
+    if 卡.已满:
+        片段.append("已满")
     return " ".join(片段)

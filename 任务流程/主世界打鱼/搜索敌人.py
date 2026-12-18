@@ -3,6 +3,7 @@ import hashlib
 import math
 import time
 from collections import Counter
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -417,11 +418,16 @@ class 搜索目标敌人任务(基础任务):
                 "避免_17本5.bmp|避免_17本6.bmp|避免_17本7.bmp|避免_17本.bmp",
                 相似度阈值=0.8,
             )
-            if not 对方是否17本:
+            高级防空 = 0 if 对方是否17本 else self._拿星太难打(上下文, 屏幕图像, 搜索次数)
+            if not 对方是否17本 and not 高级防空:
                 上下文.本场目标战利品 = dict(资源数据)
+                上下文.本场搜索次数 = 搜索次数
                 上下文.置脚本状态(f"拿星模式：搜索次数[{搜索次数}] 不看战利品门槛，直接进攻")
                 return True
-            上下文.置脚本状态("拿星模式：对方17本，跳过以提高得星率")
+            上下文.置脚本状态(
+                f"拿星模式：对方有 {高级防空} 座高级防空，多半拿不到星，换下一个（第{搜索次数}个）"
+                if 高级防空 else "拿星模式：对方17本，跳过以提高得星率"
+            )
             if not self.点击下一个按钮(上下文):
                 if self.等待搜索失效后自然回营(上下文):
                     上下文._搜索阶段自然回营 = True
@@ -626,6 +632,32 @@ class 搜索目标敌人任务(基础任务):
                 return True
             raise RuntimeError("搜索页按钮识别或点击失败，停止继续搜索")
         return False
+
+    拿星最多挑几个 = 12
+
+    def _拿星太难打(self, 上下文, 屏幕图像, 搜索次数: int) -> int:
+        """拿星时这个对手该不该跳过：返回高级防空数，0 = 可以打。
+
+        rc288：以前拿星见谁打谁，16 本号 125 场里 102 场碰到高级防空，平均 0.16 星；没有高级
+        防空的 23 场平均 0.78 星。多翻一个对手约 7 秒，打一场要 3 分多钟，挑一挑快得多。
+        翻够 ``拿星最多挑几个`` 还没有就照打，不会一直搜下去。
+        """
+        try:
+            if 搜索次数 == 1 or not hasattr(self, "_拿星要挑"):
+                from 任务流程.主世界打鱼 import 战斗档案
+
+                self._拿星要挑 = 战斗档案.打强对手吃力()
+            最大次数 = self._读取搜索限制配置(上下文)[0]
+            if not self._拿星要挑 or 搜索次数 >= min(self.拿星最多挑几个, 最大次数 - 2):
+                return 0
+            from 任务流程.主世界打鱼.进攻 import 进攻任务
+            from 模块.检测.防空识别 import 高级防空数
+
+            顶点 = [(点.x, 点.y) for 点 in 进攻任务.地图边界顶点]
+            return int(高级防空数(屏幕图像, Path(__file__).resolve().parents[2] / "img" / "防空火箭", 顶点))
+        except Exception:
+            记录当前异常()
+            return 0
 
     @staticmethod
     def 等待搜索失效后自然回营(上下文, 最长等待秒: float = 210.0) -> bool:

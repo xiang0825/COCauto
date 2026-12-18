@@ -82,50 +82,96 @@ def test_名字带宝石的装备可以点_真宝石照拦(抽屉):
     assert not 装.入口安全(图, 文字 + [("使用宝石", (x, y + 10))], (x, y))
 
 
-def _上下文(帧们):
-    """每点一次确认就换下一帧的假上下文。"""
-    ctx = NS(点数=0, 日志=[], 帧们=帧们)
-    ctx.置脚本状态 = ctx.日志.append
-    ctx.脚本延时 = lambda *a: None
+def _窗字(名, 级, *多, 字="确认"):
+    标题 = f"将{名}升至{级}级？" if 字 == "确认" else f"{级}级{名}"
+    return [(标题, (398, 43)), (字, (625, 504)), ("1120", (618, 532)), *多]
 
-    def 点(*a, **k):
-        ctx.点数 += 1
+
+class 假窗:
+    """按 12/18 17:48 实机连拍：确认 → 动画「已升至N级！」→ 资料页（按钮「升级」）→ 下一级确认页。"""
+
+    def __init__(self, 名="暗黑魔球", 级=2, 点了没用=False, 升完关窗=False):
+        self.名, self.级, self.页 = 名, 级, "确认"
+        self.点了没用, self.升完关窗 = 点了没用, 升完关窗
+        self.点过, self.日志 = [], []
+
+    def 读(self, *_):
+        if self.页 == "关了":
+            return [("主页", (1, 1))]
+        if self.页 == "确认":
+            return _窗字(self.名, self.级)
+        多 = [(f"{self.名}已升至{self.级}级！", (395, 420))] if self.页 == "动画" else []
+        return _窗字(self.名, self.级, *多, 字="升级")
+
+    def 置脚本状态(self, 文):
+        self.日志.append(文)
+
+    def 脚本延时(self, 毫秒):
+        if self.页 == "动画" and 毫秒 == 900:
+            self.页 = "资料"
+
+    def 点击已确认安全按钮(self, x, y, **k):
+        self.点过.append(self.页)
+        if self.页 == "确认" and not self.点了没用:
+            self.页 = "关了" if self.升完关窗 else "动画"
+        elif self.页 == "资料":
+            self.页, self.级 = "确认", self.级 + 1
         return True
 
-    ctx.点击已确认安全按钮 = ctx.点击 = 点
-    return ctx
+    点击 = 点击已确认安全按钮
 
 
-def _窗字(名, 级, *多):
-    return [(f"将{名}升至{级}级？", (398, 43)), ("确认", (625, 504)), ("1120", (618, 532)), *多]
+黑图 = np.zeros((600, 800, 3), np.uint8)
 
 
-def _接上(monkeypatch, ctx, 图=None):
-    图 = np.zeros((600, 800, 3), np.uint8) if 图 is None else 图
-    monkeypatch.setattr(装, "_截图", lambda c: 图)
-    monkeypatch.setattr(装, "_读文字", lambda c, i, 区: ctx.帧们[min(ctx.点数, len(ctx.帧们) - 1)])
+def _接上(monkeypatch, ctx):
+    monkeypatch.setattr(装, "_截图", lambda c: 黑图)
+    monkeypatch.setattr(装, "_读文字", lambda c, i, 区: c.读())
 
 
 def test_一次打开连着升_等级真的变了才算(monkeypatch):
-    ctx = _上下文([_窗字("暗黑魔球", 级) for 级 in (2, 3, 4)] + [[("主页", (1, 1))]])
-    _接上(monkeypatch, ctx)
-    升了, 原因 = 装._在窗里连升(ctx, np.zeros((600, 800, 3), np.uint8), ctx.帧们[0], "暗黑魔球", 队列)
-    assert (升了, 原因, ctx.点数) == (3, "", 3)
+    窗 = 假窗()
+    _接上(monkeypatch, 窗)
+    assert 装._在窗里连升(窗, 黑图, 窗.读(), "暗黑魔球", 队列) == (装.一窗最多连升, "")
+    assert 窗.级 == 6 and 窗.点过.count("确认") == 5 and "动画" not in 窗.点过     # 动画没完不乱点
 
-    ctx = _上下文([_窗字("暗黑魔球", 2)])           # 点了等级不变：只点一次就停，不算升成
-    _接上(monkeypatch, ctx)
-    升了, 原因 = 装._在窗里连升(ctx, np.zeros((600, 800, 3), np.uint8), ctx.帧们[0], "暗黑魔球", 队列)
-    assert 升了 == 0 and "没变" in 原因 and ctx.点数 == 1
+    窗 = 假窗(点了没用=True)               # 点了等级不变：只点一次就停，不算升成
+    _接上(monkeypatch, 窗)
+    升了, 原因 = 装._在窗里连升(窗, 黑图, 窗.读(), "暗黑魔球", 队列)
+    assert 升了 == 0 and "没变" in 原因 and 窗.点过 == ["确认"]
 
-    ctx = _上下文([_窗字("暗黑魔球", 级) for 级 in range(2, 20)])
-    _接上(monkeypatch, ctx)
-    assert 装._在窗里连升(ctx, np.zeros((600, 800, 3), np.uint8), ctx.帧们[0], "暗黑魔球", 队列)[0] == 装.一窗最多连升
+    窗 = 假窗(升完关窗=True)
+    _接上(monkeypatch, 窗)
+    assert 装._在窗里连升(窗, 黑图, 窗.读(), "暗黑魔球", 队列) == (1, "")
+
+
+def test_升到一半矿石不够_升了的照算(monkeypatch):
+    窗 = 假窗()
+    红 = 黑图.copy()
+    红[526:538, 605:635] = (90, 90, 250)          # 费用在「升级」两个字下面，红字
+    monkeypatch.setattr(装, "_截图", lambda c: 红 if c.页 == "资料" else 黑图)
+    monkeypatch.setattr(装, "_读文字", lambda c, i, 区: c.读())
+    升了, 原因 = 装._在窗里连升(窗, 黑图, 窗.读(), "暗黑魔球", 队列)
+    assert 升了 == 1 and "矿石不足" in 原因
+
+
+def test_实机升完的画面_动画和资料页():
+    读到 = {}
+    for 名 in ("升级动画_暗黑魔球3级", "升级后资料页_暗黑魔球3级"):
+        图 = cv2.imread(os.path.join(目录, "..", "rc288", 名 + ".png"))
+        ctx = 任务上下文.__new__(任务上下文)
+        ctx.op = NS(获取屏幕图像cv=lambda *a, **k: 图, _原始截图缓存=None)
+        字 = _读文字(ctx, 图, 装.窗口区域)
+        assert 装._窗口目标(字, 队列) == ("暗黑魔球", 3, False)
+        读到[名] = (any("已升至" in 文 for 文, _ in 字), 装.查找安全装备升级按钮(图, 字, "暗黑魔球")[0])
+    assert 读到["升级动画_暗黑魔球3级"][0] and not 读到["升级后资料页_暗黑魔球3级"][0]
+    assert 读到["升级后资料页_暗黑魔球3级"][1] == (625, 504)
 
 
 def test_实机升级窗_能升的给按钮_锁住的说清原因():
     ctx, 图 = _画面("升级窗_地震金靴7级")
     字 = _读文字(ctx, 图, 装.窗口区域)
-    assert 装._窗口目标(字, 队列) == ("地震金靴", 7)
+    assert 装._窗口目标(字, 队列) == ("地震金靴", 7, True)
     按钮, _ = 装.查找安全装备升级按钮(图, 字, "地震金靴")
     assert 按钮 is not None and 580 <= 按钮[0] <= 670
 
@@ -153,8 +199,8 @@ def test_都锁住或缺矿_不算失败_六小时后再看(monkeypatch, 主流�
         return False
 
     monkeypatch.setattr(装, "_通过建造菜单进入铁匠铺", 进)
-    ctx = _上下文([[]])
-    ctx.数据库 = object()
+    ctx = 假窗()
+    ctx.页, ctx.数据库 = "关了", object()
     _接上(monkeypatch, ctx)
     assert 装.升级英雄装备(ctx) is True
     assert "治疗胡须" in ctx._最近日常说明 and "暗黑魔球" in ctx._最近日常说明
@@ -164,8 +210,8 @@ def test_都锁住或缺矿_不算失败_六小时后再看(monkeypatch, 主流�
 
 def test_入口没找到_照旧算失败(monkeypatch, 主流程):
     monkeypatch.setattr(装, "_通过建造菜单进入铁匠铺", lambda *a: False)
-    ctx = _上下文([[]])
-    ctx.数据库 = object()
+    ctx = 假窗()
+    ctx.页, ctx.数据库 = "关了", object()
     _接上(monkeypatch, ctx)
     assert 装.升级英雄装备(ctx) is False
     assert "未定位到" in ctx.日志[-1]
@@ -179,17 +225,11 @@ def test_点开才发现升不了_换下一件(monkeypatch, 主流程):
         return True
 
     monkeypatch.setattr(装, "_通过建造菜单进入铁匠铺", 进)
-    ctx = _上下文([[]])
+    ctx = 假窗(升完关窗=True)
     ctx.数据库 = None
-    图 = np.zeros((600, 800, 3), np.uint8)
-    monkeypatch.setattr(装, "_截图", lambda c: 图)
-
-    def 读(c, i, 区):
-        if len(进过) == 1:
-            return _窗字("治疗胡须", 16, ("需要7级铁匠铺。", (421, 453)))
-        return _窗字("暗黑魔球", 2) if ctx.点数 == 0 else [("主页", (1, 1))]
-
-    monkeypatch.setattr(装, "_读文字", 读)
+    monkeypatch.setattr(装, "_截图", lambda c: 黑图)
+    monkeypatch.setattr(装, "_读文字", lambda c, i, 区: (
+        _窗字("治疗胡须", 16, ("需要7级铁匠铺。", (421, 453))) if len(进过) == 1 else c.读()))
     assert 装.升级英雄装备(ctx) is True
-    assert 进过 == [set(), {"治疗胡须"}] and ctx.点数 == 1
+    assert 进过 == [set(), {"治疗胡须"}] and ctx.点过 == ["确认"]
     assert "暗黑魔球 升了 1 级" in ctx.日志[-1]
