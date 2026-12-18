@@ -102,6 +102,9 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             上下文.刷墙安全中止 = False
             上下文.刷墙墙体记录 = []
             上下文.刷墙无空闲建筑工人 = False
+            # rc272：本批每刷成一次就把对应货币的余额上限压低，资源栏读数没跟上也不会多算。
+            self._余额上限 = {}
+            self._最近原始余额 = {}
             默认上限 = getattr(self, "_默认最大升级块数", None)
             目标上限 = 默认上限 if 最大升级块数 is None else 最大升级块数
             if 目标上限 is not None:
@@ -1248,6 +1251,20 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                 return None, None
             if any(字段 not in 资源 for 字段 in ("金币", "圣水")):
                 return None, None
+            资源 = dict(资源)
+            上限 = getattr(self, "_余额上限", None) or {}
+            for 字段, 值 in 上限.items():
+                try:
+                    if 字段 in 资源 and int(资源[字段] or 0) > int(值):
+                        if callable(getattr(上下文, "置脚本状态", None)):
+                            上下文.置脚本状态(
+                                f"刷墙余额：资源栏{字段}读数 {int(资源[字段]):,} 还没扣掉刚才的花费，"
+                                f"按本批账本 {int(值):,} 算"
+                            )
+                        资源[字段] = max(0, int(值))
+                except (TypeError, ValueError):
+                    continue
+            self._最近原始余额 = {"金币": 资源.get("金币"), "圣水": 资源.get("圣水")}
             from 模块.资源分配 import 分配资源, 读取预算档案
             档 = 读取预算档案(上下文)
             预算 = 分配资源(档 if isinstance(档, dict) else {}, 资源,
@@ -2792,6 +2809,75 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             上下文.置脚本状态(f"资源检查失败: {str(e)}")
             return False
 
+    def _记一笔城墙花费(self, 上下文, 资源: str | None, 费用) -> None:
+        """刷成之后把这种货币的余额上限压到「刷之前 - 费用」。"""
+        try:
+            原 = (getattr(self, "_最近原始余额", None) or {}).get(资源)
+            if 资源 not in ("金币", "圣水") or 原 is None or not 费用:
+                return
+            剩 = max(0, int(原) - int(费用))
+            上限 = getattr(self, "_余额上限", None)
+            if not isinstance(上限, dict):
+                上限 = {}
+                self._余额上限 = 上限
+            上限[资源] = min(剩, int(上限.get(资源, 剩)))
+            上下文.置脚本状态(f"刷墙记账：花了{资源} {int(费用):,}，本批{资源}最多按 {上限[资源]:,} 算")
+        except (TypeError, ValueError):
+            记录当前异常()
+
+    def _费用字发红(self, 上下文, OCR结果) -> dict:
+        """看城墙操作条上金币/圣水两个价格字是不是红色（红=这种货币不够）。"""
+        结果 = {"金币": False, "圣水": False}
+        try:
+            图 = 上下文.op.获取屏幕图像cv(0, 0, 800, 600)
+        except Exception:
+            记录当前异常()
+            return 结果
+        if not isinstance(图, np.ndarray) or 图.ndim != 3 or 图.size == 0:
+            return 结果
+        hsv = cv2.cvtColor(图, cv2.COLOR_BGR2HSV)
+        比x = 图.shape[1] / 800.0
+        比y = 图.shape[0] / 600.0
+        候选: list[tuple[float, float]] = []
+        for 识别项 in OCR结果 or []:
+            if len(识别项) < 2:
+                continue
+            try:
+                x1, y1, x2, y2 = self.解析OCR坐标(识别项[0])
+            except Exception:
+                continue
+            if y1 < 395 or y2 > 500:
+                continue
+            if self.OCR文本数字(识别项[1]) is None:
+                continue
+            中心x = (x1 + x2) / 2.0
+            if not (250.0 <= 中心x <= 680.0):
+                continue
+            框 = hsv[int(y1 * 比y):int(y2 * 比y) + 1, int(x1 * 比x):int(x2 * 比x) + 1]
+            if 框.size == 0:
+                continue
+            # 城墙操作条的红字偏粉（实机 S≈110~128），比研究窗的红字淡，S 门槛取 90；白字 S≈0。
+            红 = (
+                ((框[:, :, 0] <= 10) | (框[:, :, 0] >= 170))
+                & (框[:, :, 1] >= 90) & (框[:, :, 2] >= 130)
+            )
+            候选.append((中心x, float(红.mean())))
+        if not 候选:
+            return 结果
+        候选.sort(key=lambda 项: 项[0])
+        去重: list[tuple[float, float]] = []
+        for cx, 红比 in 候选:
+            if 去重 and abs(cx - 去重[-1][0]) < 28.0:
+                continue
+            去重.append((cx, 红比))
+        if len(去重) >= 2 and (去重[-1][0] - 去重[0][0]) >= 40.0:
+            结果["金币"] = 去重[0][1] >= 0.15
+            结果["圣水"] = 去重[-1][1] >= 0.15
+        else:
+            cx, 红比 = 去重[0]
+            结果["金币" if cx < 528.0 else "圣水"] = 红比 >= 0.15
+        return 结果
+
     def 执行升级(
             self,
             上下文,
@@ -2864,6 +2950,20 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                 self._安全关闭非城墙选中面板(上下文)
                 return False
 
+            # rc272：价格字发红=游戏说这种货币不够，点下去只会弹「用宝石补足」。
+            # 12/18 08:04 金币其实只剩 250 万，余额读数没跟上，整行 2150 万照点。
+            发红 = self._费用字发红(上下文, OCR结果)
+            for 字段 in ("金币", "圣水"):
+                if 发红.get(字段):
+                    上下文.置脚本状态(f"城墙{字段}价格字发红（{字段}不够），这次不用{字段}")
+            if 发红.get("金币"):
+                有金币图标 = False
+            if 发红.get("圣水"):
+                有圣水图标 = False
+            if not 有金币图标 and not 有圣水图标:
+                self._标记资源不足并返回主世界(上下文, "城墙金币和圣水价格字都发红，资源不够")
+                return False
+
             # 一旦开始刷墙（无论普通刷墙还是单边快满触发），不锁死另一种货币：
             # 优先花余额更高的货币（如快满的圣水），顺手把未满的金币也一并刷到不够资源为止。
             允许资源 = None
@@ -2904,7 +3004,10 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                 )
                 return False
             上下文.置脚本状态("城墙升级资源入口已点击，检查二次确认框")
-            return self.确认城墙升级提交(上下文)
+            已提交 = self.确认城墙升级提交(上下文)
+            if 已提交:
+                self._记一笔城墙花费(上下文, 安全资源, 金币费用 if 安全资源 == "金币" else 圣水费用)
+            return 已提交
         except Exception as e:
             上下文.置脚本状态(f"升级操作失败: {str(e)}")
             return False
