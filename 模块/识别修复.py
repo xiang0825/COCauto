@@ -4,7 +4,6 @@ from collections import Counter
 import time
 from 模块.外观记忆 import 指纹
 
-import cv2
 import numpy as np
 
 from 工具包.异常记录 import 记录当前异常
