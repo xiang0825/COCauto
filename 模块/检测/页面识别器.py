@@ -9,6 +9,8 @@ from dataclasses import dataclass
 import time
 from typing import Optional
 
+from functools import lru_cache
+
 import cv2
 import numpy as np
 
@@ -99,6 +101,14 @@ class 页面识别结果:
         依据 = "、".join(self.依据) if self.依据 else "无可靠页面特征"
         世界 = self.世界 or "未知"
         return f"页面={self.页面}，世界={世界}，置信度={self.可信度:.2f}，依据={依据}"
+
+
+@lru_cache(maxsize=1)
+def _部落战地图模板():
+    from pathlib import Path
+
+    文件 = Path(__file__).resolve().parents[2] / "img" / "部落战地图" / "对战详细信息.png"
+    return cv2.imdecode(np.fromfile(str(文件), np.uint8), cv2.IMREAD_COLOR) if 文件.exists() else None
 
 
 class 页面识别器:
@@ -2031,6 +2041,14 @@ class 页面识别器:
         except (AttributeError, TypeError, ValueError, cv2.error):
             return None
 
+    @staticmethod
+    def _部落战地图分数(屏幕图像) -> float:
+        """右下角「对战详细信息」图标的相似度；画面尺寸不对或没有模板返回 0。"""
+        模板 = _部落战地图模板()
+        if 模板 is None or getattr(屏幕图像, "shape", ())[:2] != (600, 800):
+            return 0.0
+        return float(cv2.matchTemplate(屏幕图像[470:565, 700:800], 模板, cv2.TM_CCOEFF_NORMED).max())
+
     def _宝箱领奖页分数(self, 图像: np.ndarray) -> float:
         """结合强负例护栏返回宝箱/魔法零食领奖全屏页置信度。"""
         return self._取帧缓存(图像, "_宝箱领奖", lambda: self._计算宝箱领奖页分数(图像))
@@ -2648,6 +2666,12 @@ class 页面识别器:
         self._帧缓存 = {"图像ID": id(屏幕图像), "项": 特征}
         try:
             结果 = self._识别单帧主体(屏幕图像, 战斗中)
+            if getattr(结果, "页面", "") in {"战斗结算", "未知"}:
+                # rc300：部落战地图左下也有「回营」、上面也有横幅，一直被认成战斗结算或未知。
+                地图分 = self._部落战地图分数(屏幕图像)
+                if 地图分 >= 0.85:
+                    结果 = 页面识别结果(
+                        页面="部落战地图", 世界=None, 可信度=地图分, 依据=("右下「对战详细信息」按钮",))
             if isinstance(屏幕图像, np.ndarray) and 屏幕图像.shape == (600,800,3):
                 纯值 = {k:v for k,v in 特征.items() if k in ("_红色放弃","_战斗倒计时","_升级详情","_宝箱领奖") and isinstance(v,(float,int))}
                 self._纯特征快照 = (战斗中, 屏幕图像.copy(), 纯值)

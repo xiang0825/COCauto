@@ -993,6 +993,9 @@ def 顺手做一遍(
             from 模块 import 部落战倒计时
 
             部落战倒计时.更新(上下文, 主页图)
+            from 任务流程.日常 import 部落战
+
+            部落战.看地图(上下文)
     except Exception:
         记录当前异常()
     做成 = 0
