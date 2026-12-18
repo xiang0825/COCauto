@@ -141,13 +141,18 @@ class 升级英雄任务(夜世界基础任务):
         except (AttributeError, TypeError, ValueError, cv2.error):
             return None
 
-    def _英雄殿堂文本仍在(self) -> bool:
-        """用新 OCR 帧确认英雄殿堂列表是否仍覆盖主世界。"""
+    def _英雄殿堂文本仍在(self, 最多尝试: int = 3) -> bool:
+        """用新 OCR 帧确认英雄殿堂列表是否仍覆盖主世界。
+
+        刚关掉英雄详情时连读 3 帧（列表可能晚一帧重画）；任务入口的残留检查只读 1 帧
+        （rc275：入口每次 3 帧＝约 2 秒，两场之间要做三遍）。
+        """
         # 详情 X 关闭后，测试服可能先露出一帧“主世界主页”再重新绘制
         # 英雄殿堂列表。只读重试几帧，不能在首帧 OCR 为空时立刻退回
         # 旧的右上角红色候选点，否则会误点 HUD。
         延时 = getattr(self.上下文, "脚本延时", None)
-        for 尝试序号 in range(3):
+        次数 = max(1, int(最多尝试))
+        for 尝试序号 in range(次数):
             try:
                 from 任务流程.世界跳转.新版界面坐标 import 新版建造面板OCR区域, 锚定
                 OCR结果 = self.执行OCR识别(锚定(新版建造面板OCR区域))
@@ -166,7 +171,7 @@ class 升级英雄任务(夜世界基础任务):
                 "建议升级", "可使用", "升级中", "其他升级", "其他升級", "建造升级"
             )):
                 return True
-            if 尝试序号 < 2 and callable(延时):
+            if 尝试序号 < 次数 - 1 and callable(延时):
                 延时(250)
         return False
 

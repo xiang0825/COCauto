@@ -1587,6 +1587,21 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             return False, 详情
         return bool(已达最远 or self.镜头位于地图左上角外围(详情)), 详情
 
+    @classmethod
+    def 多侧有外围地形(cls, 地形详情: str) -> bool:
+        """上 / 左(含左下) / 右 至少两侧 ≥0.15，又不是满屏树林或贴边近景。"""
+        占比 = {k: float(v) for k, v in re.findall(r"(上|左下|左|右)=([0-9.]+)", 地形详情 or "")}
+        if len(占比) < 4 or cls.外围地形过多(地形详情) or 占比["左下"] > 0.60:
+            return False
+        侧们 = (占比["上"], max(占比["左"], 占比["左下"]), 占比["右"])
+        return sum(1 for 值 in 侧们 if 值 >= 0.15) >= 2
+
+    def _刚确认拉远且镜头只是偏开(self, 地形详情: str, 有效秒: float = 15.0) -> bool:
+        确认时间 = float(getattr(self, "_最近最远视距确认时间", 0.0) or 0.0)
+        if 确认时间 <= 0.0 or (time.monotonic() - 确认时间) > 有效秒:
+            return False
+        return self.多侧有外围地形(地形详情)
+
     def _视距自检捏合复核(self, 说明: str) -> tuple[bool, str]:
         """捏合后看新画面；像角落又像近景时再捏一次，还是那样才认。"""
         详情 = ""
@@ -1640,6 +1655,12 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         已达最远, 详情 = self._视距自检捏合复核("拉远")
         if 已达最远:
             self.置脚本状态("[视距自检] 已拉回最远视距（新帧外围地形确认）")
+            return True
+        if self._刚确认拉远且镜头只是偏开(详情):
+            # rc276：12/18 11:14 拉远已确认生效（缩放比 0.34），镜头偏到左边（右侧地形 0.06），
+            # 严格地形判据不过，又切后台「重置触控」。拉远函数刚确认过、两侧以上都看得到外围地形、
+            # 又不是贴边近景，就是镜头偏开，不重置触控。
+            self.置脚本状态(f"[视距自检] 已拉到最远视距，镜头偏向一边（{详情}），不重置触控")
             return True
 
         if bool(getattr(self, "_主页视距触控重置已禁用", False)):
