@@ -87,3 +87,23 @@ def test_已学习图标仍须精确文字():
     t.ocr引擎.return_value = ([([], "狂暴法术", 0.99)], None)
     assert 找() is None
     t._公共_点击建造菜单安全点.assert_not_called()
+
+
+def test_真实菜单像素复读不靠模拟引擎():
+    import cv2
+    from pathlib import Path
+    from 模块.检测.OCR识别器 import 安全OCR引擎
+    from 模块.菜单重读 import 局部重读
+
+    t = 样例()
+    t.ocr引擎 = 安全OCR引擎()
+    图 = cv2.imread(
+        str(Path(__file__).parent / "fixtures/rc241/军队升级页_实验室空闲.png")
+    )
+    t._最近建造菜单帧ROI = 图[:540, 585:]
+    for y, 名 in [(431, "隐形法术"), (383, "瓦基丽武神"), (125, "弓箭手")]:
+        行 = 局部重读(t, [([650, y], 名[:-1] + "木", 0.5)], [名])
+        if 名 in ("隐形法术", "瓦基丽武神"):
+            assert 行[0][1] == 名
+        assert 行[0][1] in ("", 名)
+    t._公共_点击建造菜单安全点.assert_not_called()
