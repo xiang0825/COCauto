@@ -45,3 +45,20 @@ def 下次检查(账本, 工人, 现在):
     if not 有效:
         时刻表.pop("工人", None)
     return {键: 时间 - 300 for 键, 时间 in 时刻表.items() if 时间 > 现在 + 300}
+
+
+def 等待英雄秒(档, 现在, 距重置):
+    """仅每日拿星可推迟，重置前保留至少半小时。"""
+    from 模块.账号档案 import 档案
+
+    if (
+        not isinstance(档, 档案)
+        or not 0 <= 现在 - 档.时间 < 3600
+        or len(档.可用英雄(现在)) >= 3
+    ):
+        return 0
+    回归 = sorted(
+        x.完成时间 - 现在 for x in 档.某类("英雄") if (x.完成时间 or 0) > 现在
+    )
+    等待 = 回归[0] if 回归 else 0
+    return 等待 if 0 < 等待 <= 3600 and 等待 + 1800 < 距重置 else 0

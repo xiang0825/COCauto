@@ -1,5 +1,6 @@
 from 工具包.异常记录 import 记录当前异常
 from dataclasses import dataclass
+import time
 
 import cv2
 import numpy as np
@@ -104,6 +105,11 @@ class 收集圣水车任务(夜世界基础任务):
             self._本轮未发现可收集圣水车 = False
             self._本轮圣水车为空 = False
             self._收集已点击 = False
+            截止 = getattr(self.上下文, "_空车复查时间", 0)
+            if isinstance(截止,(int,float)) and 0 < 截止-time.monotonic() <= 600:
+                self._本轮圣水车为空 = True
+                self.上下文.置脚本状态("圣水车已确认空车，十分钟内不重复打开")
+                return True
             if self._实体手机非16比9画面():
                 # 实体平板（HEY-W09 2000×1200）实测：船锚偏移候选按 16:9 地图
                 # 比例计算，落到防空火炮与其“升级”按钮上，弹出升级确认框。
@@ -1187,6 +1193,7 @@ class 收集圣水车任务(夜世界基础任务):
             self._本轮圣水车为空 = True
             if not self._关闭圣水车面板并确认主页(空车=True):
                 return False
+            self.上下文._空车复查时间 = time.monotonic()+600
             self.收集圣水连续出错次数 = 0
             return True
 

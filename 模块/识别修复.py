@@ -2,6 +2,7 @@
 
 from collections import Counter
 import time
+from 模块.外观记忆 import 指纹
 
 import cv2
 import numpy as np
@@ -38,6 +39,47 @@ class 修复器:
         }
         self.次数 = Counter()
         self.上次写入 = 0
+        self.失败项 = {}
+        for 项 in (档.get("失败项") or [])[-64:]:
+            if not isinstance(项, dict):
+                continue
+            类, 原因, 键 = (项.get(k) for k in ("类别", "原因", "指纹"))
+            if (
+                类 in 类别表
+                and 原因 in ("低分", "冲突")
+                and isinstance(键, str)
+                and len(键) == 36
+                and all(c in "0123456789abcdef" for c in 键)
+                and isinstance(项.get("时间"), (int, float))
+                and isinstance(项.get("次数"), int)
+            ):
+                self.失败项[类, 原因, 键] = {
+                    k: 项[k] for k in ("类别", "原因", "指纹", "时间", "次数")
+                }
+
+    def 失败(self, 类型, 原因, 图, 现在):
+        键 = 指纹(图)
+        if not 键 or 类型 not in 类别表 or 原因 not in ("冲突", "低分"):
+            return
+        k = (类型, 原因, 键)
+        旧 = self.失败项.pop(k, {})
+        self.失败项[k] = dict(
+            类别=类型, 原因=原因, 指纹=键, 时间=现在, 次数=旧.get("次数", 0) + 1
+        )
+        if len(self.失败项) > 64:
+            del self.失败项[next(iter(self.失败项))]
+
+    def 回放(self, 现在):
+        return [
+            dict(
+                项,
+                可提示=any(
+                    名 and 次数 >= 2
+                    for _, 名, 次数, _ in self.库[项["类别"]]._近邻(项["指纹"], 现在)
+                ),
+            )
+            for 项 in self.失败项.values()
+        ]
 
     def 观察(self, 类型, 名, 图, 现在):
         self.库[类型].学习(标准名(名), 图, 现在)
@@ -48,6 +90,7 @@ class 修复器:
     def 存档(self):
         return {
             **{类: dict(库.样本) for 类, 库 in self.库.items()},
+            "失败项": list(self.失败项.values()),
             "会话统计": dict(self.次数),
         }
 
@@ -118,12 +161,14 @@ def 修复列表(ctx, 图, 行, 计划, 引擎, *, 相对=False, 类型="建筑"
                     continue
                 名 = 标准名(文)
                 if 名 not in 目标 or (提示 and 提示 != 名) or 匹配商店付费危险词(文):
+                    库.失败(类型, "冲突", 图标(图, y), 现在)
                     库.次数[类型 + "冲突"] += 1
                     break
                 结果[i] = (行[i][0], 名, 分)
                 库.次数[类型 + "重读命中"] += 1
                 break
             else:
+                库.失败(类型, "低分", 图标(图, y), 现在)
                 库.次数[类型 + "低分"] += 1
         _同步(ctx, 库, 现在)
         return 结果
