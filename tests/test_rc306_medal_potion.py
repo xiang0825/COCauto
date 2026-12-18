@@ -191,3 +191,13 @@ def test_滑不动了就停_两小时后再看(读, tmp_path, monkeypatch):
     店.滑动 = lambda *a: None                    # 一直停在第一页
     成, 记录, _, _ = _跑(店, tmp_path, monkeypatch)
     assert 成 and "没翻到" in 记录["上次"] and 7000 < 记录["下次检查时间"] - time.time() <= 7200
+
+
+def test_价格读成两百带个点也认(引擎):
+    from 任务流程.日常.战斗糕点 import _读文字
+
+    图 = cv2.imdecode(np.fromfile(夹具.parent / "rc307" / "购买窗_价格带点.jpg", np.uint8), 1)
+    字 = _读文字(NS(获取OCR引擎=lambda: 引擎, op=NS(_原始截图缓存=None)), 图, (0, 0, 800, 600))
+    assert 换.确认窗价格(图, 字, "研究药水") == 200
+    带点 = [("200." if 文.startswith("200") and 360 <= y <= 396 and x < 420 else 文, (x, y)) for 文, (x, y) in 字]
+    assert 换.确认窗价格(图, 带点, "研究药水") == 200

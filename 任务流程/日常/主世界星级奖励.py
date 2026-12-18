@@ -139,6 +139,9 @@ class 主世界星级奖励任务(基础任务):
         if 打鱼类 is None:
             from 任务流程.主世界打鱼 import 主世界打鱼任务 as 打鱼类
         宝箱前 = int(getattr(self.上下文, "_主世界胜利之星宝箱次数", 0) or 0)
+        from 任务流程.日常 import 战斗糕点
+
+        战斗糕点.用强化零食(self.上下文, "拿星")
         self.上下文._拿星模式 = True
         try:
             成功 = 打鱼类(self.上下文).执行()

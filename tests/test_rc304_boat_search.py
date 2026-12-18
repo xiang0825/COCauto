@@ -88,3 +88,23 @@ def test_拖不动就改走固定路线(monkeypatch):
     拉 = 任务._拉船出来((83, 446))
     assert 起终[0] == (拉.起点, 拉.终点) and 起终.count((拉.起点, 拉.终点)) == 1
     assert 起终[1] == (任务.世界入口搜索滑动路径[0].起点, 任务.世界入口搜索滑动路径[0].终点)
+
+
+def test_第一眼没看到船先拉远一次再拖(monkeypatch):
+    """rc308：点过建造菜单条目后镜头是拉近的，12/19 07:05 拖满 2 分钟没找到。"""
+    任务, ctx, 时 = _任务([_随机图(i) for i in range(30)],
+                      [(None, 没有), (None, 没有), (None, (True, (300, 300), 0.93))])
+    次序 = []
+    ctx.游戏内拉远视距 = lambda *a, **k: 次序.append("拉远") or True
+    任务.滑动屏幕 = Mock(side_effect=lambda *a: 次序.append("拖"))
+    monkeypatch.setattr(模块.time, "time", lambda: 时.现)
+    assert 任务.执行() is True
+    assert 次序 == ["拉远", "拖"]
+
+
+def test_船压在按钮下不用拉远直接往里拖(monkeypatch):
+    任务, ctx, 时 = _任务([_随机图(i) for i in range(20)], [((83, 446), 没有), (None, (True, (300, 300), 0.93))])
+    ctx.游戏内拉远视距 = Mock()
+    monkeypatch.setattr(模块.time, "time", lambda: 时.现)
+    assert 任务.执行() is True
+    ctx.游戏内拉远视距.assert_not_called()
