@@ -968,6 +968,14 @@ def 顺手做一遍(
         决策脑 = None
     巡检根目录 = getattr(上下文, "_托管巡检根目录", None)
     账本档案 = 决策脑.读取档案(巡检根目录) if 决策脑 is not None else None
+    try:
+        主页图 = _截图(上下文)
+        if _是主世界主页(上下文, 主页图):
+            from 模块 import 部落战倒计时
+
+            部落战倒计时.更新(上下文, 主页图)
+    except Exception:
+        记录当前异常()
     做成 = 0
     for 开关, 键, 名称, 动作 in 项目:
         if 键 in 跳过集:

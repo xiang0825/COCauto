@@ -267,4 +267,4 @@ def test_出错或认不出都不影响进攻(引擎, monkeypatch):
     assert 领.顺手做一遍(SimpleNamespace()) == 0
     monkeypatch.setattr(领, "找入口", lambda *_: 1 / 0)
     上下文, _, 点击, 日志 = _场景(引擎, lambda *_: None, **全开)
-    assert 领.顺手做一遍(上下文) == 0 and 点击 == [] and "出错" in 日志[0]
+    assert 领.顺手做一遍(上下文) == 0 and 点击 == [] and any("出错" in 文 for 文 in 日志)
