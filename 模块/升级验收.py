@@ -11,15 +11,18 @@ from 模块.账号档案 import 档案, 研究类别
 
 
 def 装备已升级(名称, 原级, 文字):
+    已见 = False
     for 文, (_, y) in 文字:
         文 = "".join(文.split()).replace("級", "级")
         匹配 = re.fullmatch(r"(.+?)已升至(\d+)级[!！]?", 文)
         if 匹配 and 同名(名称, 匹配[1]) and int(匹配[2]) == 原级 + 1:
-            return True
+            已见 = True
         匹配 = re.fullmatch(r"(\d+)级(.+)", 文)
-        if y <= 100 and 匹配 and 同名(名称, 匹配[2]) and int(匹配[1]) == 原级 + 1:
-            return True
-    return False
+        if y <= 100 and 匹配:
+            if not 同名(名称, 匹配[2]) or int(匹配[1]) != 原级 + 1:
+                return False
+            已见 = True
+    return 已见
 
 
 def _表(上下文):

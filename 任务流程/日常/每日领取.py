@@ -805,6 +805,14 @@ def 顺手做一遍(
             详细说明 = str(getattr(上下文, "_最近日常说明", "") or "").strip() or (
                 捕获日志[-1] if 捕获日志 else ""
             )
+            if 键 == "equipment_upgrade" and getattr(上下文, "_装备待复核", False) is True:
+                _记(上下文, 键, 600)
+                if 决策脑 is not None:
+                    决策脑.记录事项执行(键, "待复核", 详细说明, 下次间隔秒=600, 根目录=巡检根目录)
+                if 巡检 is not None:
+                    巡检.记录巡检事件(上下文, 阶段="日常福利", 任务键=键, 任务名=名称,
+                                状态="待复核", 原因=详细说明)
+                continue
             if 动作成功:
                 做成 += 1
                 if 决策脑 is not None:
