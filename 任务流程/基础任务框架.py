@@ -1252,6 +1252,9 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         except Exception:
             记录当前异常()
             return None
+        # rc307：海水不算空地，离海太近的也不点。夜世界的船停在右上海边，正是这里要找的方位：
+        # 12/19 06:08 收完圣水车点了船底下的海面 (604,300)，被船带回主世界。
+        海周 = cls._海水占比图(屏幕图像)
         搜索列表 = [("上", 0.98), ("右", 0.98), ("上", 0.93), ("右", 0.93)]
         if 窗口 is not None and "左上" in 窗口:
             搜索列表.append(("左上", 0.98))
@@ -1270,6 +1273,8 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                     块有效 = 有效[y - 18:y + 18, x - 18:x + 18]
                     if 块有效.min() == 0 or 块.mean() < 最低纯度:
                         continue
+                    if 海周[y, x] > 0.12:
+                        continue
                     if 窗口名 == "左上" and 灰度图 is not None:
                         纹理标准差 = float(灰度图[y - 18:y + 18, x - 18:x + 18].std())
                         if 纹理标准差 > float(cls.左上角落空白块最大纹理标准差):
@@ -1284,6 +1289,18 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             if 最佳:
                 return 最佳[1], 最佳[2]
         return cls.查找大片树林空白点(屏幕图像) if 窗口 is None else None
+
+    @classmethod
+    def _海水占比图(cls, 屏幕图像, 边: int = 110):
+        """每个点周围 110×110 里海水占多少。"""
+        图 = cv2.resize(屏幕图像, (800, 600), interpolation=cv2.INTER_AREA)
+        hsv = cv2.cvtColor(cv2.GaussianBlur(图, (5, 5), 0), cv2.COLOR_BGR2HSV).astype(np.int16)
+        色, 饱, 明 = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+        海 = cls._区间掩码(色, 饱, 明, cls._读取外围地形配置()["海水"])
+        海 = 海 | cls._区间掩码(色, 饱, 明, (82, 105, 55, 135, 185, 255))
+        # 夜世界的海更暗（实机 H 101~104、S 162~222、V 77~104），会混进「松林」；夜里树林 S 不到 155。
+        海 = 海 | cls._区间掩码(色, 饱, 明, (97, 107, 158, 255, 60, 130))
+        return cv2.boxFilter(海.astype(np.float32), -1, (边, 边))
 
     @classmethod
     def 查找大片树林空白点(cls, 屏幕图像) -> tuple[int, int] | None:
