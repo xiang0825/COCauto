@@ -1,5 +1,5 @@
 from 工具包.异常记录 import 记录当前异常
-import difflib
+from 模块.名称识别 import 同名
 import random
 import re
 
@@ -98,7 +98,7 @@ class 打开要升级的兵种或法术任务(基础任务):
         识别结果 = self.执行OCR识别(self.全屏区域)
 
         for 框, 文本, *_ in 识别结果:
-            if self.欲升级的兵种或法术 not in 文本:
+            if not 同名(self.欲升级的兵种或法术, 文本):
                 continue
 
             点击区域 = self._计算点击区域(框)
@@ -221,13 +221,8 @@ class 打开要升级的兵种或法术任务(基础任务):
             )
 
     def _模糊匹配目标名称(self, 名称集合: list) -> bool:
-        """模糊匹配目标兵种/法术名称"""
-        目标名称 = self.欲升级的兵种或法术.replace(" ", "")
-        for 名称 in 名称集合:
-            相似度 = difflib.SequenceMatcher(None, 目标名称, 名称).ratio()
-            if 相似度 >= self.名称相似度阈值:
-                return True
-        return False
+        """兼容旧接口，只有完整的规范名称才算命中。"""
+        return any(同名(self.欲升级的兵种或法术, 名称) for 名称 in 名称集合)
 
     def _提取稳定名称文本(self, ocr结果: list) -> list:
         """从OCR结果中提取稳定的中文名称，过滤价格和噪声"""

@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+from 模块.名称识别 import 同名
 from 工具包.异常记录 import 记录当前异常
 import time
 
@@ -131,7 +132,7 @@ def 查找安全装备升级按钮(图像, 文字们, 目标装备名: str) -> t
         return None, "无文字"
     if any(匹配真钱价格(文, 严格=True) for 文, _ in 文字们):
         return None, "画面有价格，拒绝操作"
-    if not any(目标装备名 in 文 for 文, _ in 文字们):
+    if not any(同名(目标装备名, 文) for 文, _ in 文字们):
         return None, f"未确认目标装备详情页：{目标装备名}"
     按钮 = 找按钮(文字们, "升级", 升级按钮区域)
     if 按钮 is None:
@@ -207,7 +208,7 @@ def _通过建造菜单进入铁匠铺(上下文, 队列: list[dict]) -> bool:
             目标点 = None
             for 名 in 候选名们:
                 for 文本, cx, cy in 条目们:
-                    if 名 in 文本:
+                    if 同名(名, 文本):
                         目标点 = (cx, cy)
                         break
                 if 目标点 is not None:
@@ -224,7 +225,7 @@ def _通过建造菜单进入铁匠铺(上下文, 队列: list[dict]) -> bool:
                 有标题(字, "铁匠铺", 120)
                 or 有标题(字, "英雄装备", 120)
                 or 有标题(字, "装备", 120)
-                or any(名 in 文 for 名 in 候选名们 for 文, _ in 字)
+                or any(同名(名, 文) for 名 in 候选名们 for 文, _ in 字)
             ):
                 进入成功 = True
                 return True
@@ -289,7 +290,7 @@ def 升级英雄装备(上下文) -> bool:
             有标题(字, "铁匠铺", 120)
             or 有标题(字, "英雄装备", 120)
             or 有标题(字, "装备", 120)
-            or any(名 in 文 for 名 in 候选名们 for 文, _ in 字)
+            or any(同名(名, 文) for 名 in 候选名们 for 文, _ in 字)
         )
         if not 在铁匠铺:
             上下文.置脚本状态("装备升级：未确认进入铁匠铺界面，关闭跳过")
@@ -314,7 +315,7 @@ def 升级英雄装备(上下文) -> bool:
                 上下文.脚本延时(1200)
                 已升 = 名
                 break
-            卡片 = next((点 for 文, 点 in 字 if 名 in 文 and 点[1] >= 110), None)
+            卡片 = next((点 for 文, 点 in 字 if 同名(名, 文) and 点[1] >= 110), None)
             if 卡片 is None:
                 continue
             if not 入口安全(图, 字, 卡片) or 上下文.点击已确认安全按钮(int(卡片[0]), int(卡片[1])) is False:
