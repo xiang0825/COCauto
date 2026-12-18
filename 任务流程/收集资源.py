@@ -1,6 +1,9 @@
 from 工具包.异常记录 import 记录当前异常
 import time
 
+import cv2
+import numpy as np
+
 from 任务流程.基础任务框架 import 基础任务, 任务上下文
 from 模块.画面几何 import 点在主页HUD内, 点在区域内, 锚点区域
 
@@ -15,6 +18,41 @@ from 模块.画面几何 import 点在主页HUD内, 点在区域内, 锚点区�
 def 点在建筑操作栏内(x, y, 边距: int = 6) -> bool:
     区域, 锚 = 建筑操作栏区域
     return 点在区域内(x, y, 锚点区域(区域, 锚), 边距)
+
+
+def 找采集器气泡(图像, 中心x: int, 中心y: int, 类别名称: str) -> tuple[int, int] | None:
+    """rc277：采集器正上方约 23 像素（800×600、最远视距）的收集气泡；白底＋金币/粉色水滴/黑色水滴。
+
+    12/18 实机：YOLO 认的是采集器建筑本身，带气泡的金矿置信度只有 0.54~0.66；点建筑中心会选中
+    建筑、弹出操作栏，点气泡则一次收走全部同类、不弹操作栏（11:07 实测 7 个金矿一起收）。
+    黑油仓满时气泡是红底，不算。
+    """
+    if not isinstance(图像, np.ndarray) or 图像.ndim != 3:
+        return None
+    h, w = 图像.shape[:2]
+    最佳 = None
+    最佳分 = 0.0
+    for dy in range(-32, -13, 3):
+        for dx in (-4, 0, 4):
+            x, y = int(中心x) + dx, int(中心y) + dy
+            if not (9 <= x < w - 9 and 9 <= y < h - 9):
+                continue
+            块 = cv2.cvtColor(图像[y - 9:y + 9, x - 9:x + 9], cv2.COLOR_BGR2HSV).reshape(-1, 3).astype(np.int16)
+            白 = float(((块[:, 1] < 60) & (块[:, 2] > 190)).mean())
+            if 白 < 0.12:
+                continue
+            if 类别名称 == "金矿":
+                色 = float(((块[:, 0] >= 15) & (块[:, 0] <= 35) & (块[:, 1] > 120) & (块[:, 2] > 150)).mean())
+                门槛 = 0.25
+            elif 类别名称 == "圣水采集器":
+                色 = float(((块[:, 0] >= 140) & (块[:, 0] <= 172) & (块[:, 1] > 90) & (块[:, 2] > 120)).mean())
+                门槛 = 0.20
+            else:
+                色 = float((块[:, 2] < 70).mean())
+                门槛 = 0.20
+            if 色 >= 门槛 and 白 + 色 > 最佳分:
+                最佳, 最佳分 = (x, y), 白 + 色
+    return 最佳
 
 
 class 收集资源任务(基础任务):
@@ -128,7 +166,25 @@ class 收集资源任务(基础任务):
                 if x.get('类别名称') == 类别名称 and float(x.get('置信度', 0.0) or 0.0) > 0.7
             ]
             目标坐标 = None
-            for 候选 in 候选列表:
+            点气泡 = False
+            # rc277：先找气泡（带气泡的采集器 YOLO 分数偏低，门槛放到 0.45）；点气泡不选中建筑
+            for 候选 in sorted(
+                (x for x in (检测结果 or [])
+                 if x.get('类别名称') == 类别名称 and float(x.get('置信度', 0.0) or 0.0) > 0.45),
+                key=lambda x: -float(x.get('置信度', 0.0) or 0.0),
+            ):
+                坐标 = 候选["裁剪坐标"]
+                中心x = (int(坐标[0]) + int(坐标[2])) // 2
+                中心y = (int(坐标[1]) + int(坐标[3])) // 2
+                气泡 = 找采集器气泡(屏幕图像, 中心x, 中心y, 类别名称)
+                if 气泡 is None or 点在主页HUD内(*气泡):
+                    continue
+                if 操作栏开着 and 点在建筑操作栏内(*气泡):
+                    continue
+                目标坐标 = 气泡
+                点气泡 = True
+                break
+            for 候选 in ([] if 目标坐标 is not None else 候选列表):
                 坐标 = 候选["裁剪坐标"]
                 中心x = (int(坐标[0]) + int(坐标[2])) // 2
                 中心y = (int(坐标[1]) + int(坐标[3])) // 2
@@ -158,7 +214,9 @@ class 收集资源任务(基础任务):
                 continue
 
             中心x, 中心y = 目标坐标
-            上下文.置脚本状态(f"资源收集：检测到 {类别名称}, 开始收集！")
+            上下文.置脚本状态(
+                f"资源收集：检测到 {类别名称}{'气泡' if 点气泡 else ''}, 开始收集！"
+            )
             if 上下文.点击(中心x, 中心y, 1000) is False:
                 if self._已停止():
                     return True
@@ -178,7 +236,8 @@ class 收集资源任务(基础任务):
                     记录当前异常()
                 return False
             已点击次数 += 1
-            操作栏开着 = True
+            if not 点气泡:
+                操作栏开着 = True
             已收集类别.append(类别名称)
             if 首次点击时间 is None:
                 首次点击时间 = time.monotonic()
