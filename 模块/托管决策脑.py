@@ -469,6 +469,38 @@ def 评估事项间隔(
     }
 
 
+夜世界记录有效秒 = 3 * 3600
+夜世界重看间隔秒 = 1800
+夜世界去过键 = "night_visit"
+
+
+def 夜世界该去看的理由(夜工: dict | None, 档案: dict | None, 上次出发: float = 0.0, 现在: float | None = None) -> str:
+    """库里记着「夜世界满仓、大师全忙」时，这份记录还能不能信；不能信就返回理由。
+
+    rc303：这份记录只有去了夜世界才会更新。rc265 起一看到它就不出海，12/18 05:45 之后
+    22 个半小时一次都没去，星空实验室 12:46 就空了，大师闲着、两种资源满着。
+    """
+    现在 = time.time() if 现在 is None else float(现在)
+    if 0 <= 现在 - float(上次出发 or 0.0) < 夜世界重看间隔秒:
+        return ""
+    try:
+        看过 = float((夜工 or {}).get("更新时间") or 0.0)
+    except (TypeError, ValueError):
+        看过 = 0.0
+    for 项 in ((档案 or {}).get("进行中项目") or {}).values():
+        if not isinstance(项, dict) or 项.get("世界") != "夜世界":
+            continue
+        try:
+            完工 = float(项.get("预计完成时间戳") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if 看过 < 完工 <= 现在:
+            return f"夜世界{项.get('类别') or ''}「{项.get('名称') or '项目'}」已经完工"
+    if 现在 - 看过 >= 夜世界记录有效秒:
+        return f"上次看大师是 {格式化已过时长(现在 - 看过)}前" if 看过 > 0 else "还没看过夜世界大师"
+    return ""
+
+
 def 生成本轮托管决策(
     *,
     家乡资源: dict | None = None,

@@ -1053,6 +1053,7 @@ def 尝试满仓顺手刷墙(
     显式上限: dict | None = None,
     墙任务类: Any = None,
     工人刷新任务类: Any = None,
+    阈值比例: int | None = None,
 ) -> bool:
     """满仓/超阈值时安全顺手刷城墙，防止单边或双边资源溢出且绝不阻塞主循环。"""
     设置 = getattr(机器人, "设置", None) or getattr(上下文, "设置", None)
@@ -1063,7 +1064,7 @@ def 尝试满仓顺手刷墙(
         return False
 
     try:
-        阈值比例 = max(50, min(100, int(getattr(设置, "刷墙资源阈值比例", 90) or 90)))
+        阈值比例 = max(50, min(100, int(阈值比例 or getattr(设置, "刷墙资源阈值比例", 90) or 90)))
     except (TypeError, ValueError):
         阈值比例 = 90
     原始上限 = getattr(设置, "单次顺手刷墙上限", 0)
@@ -1081,6 +1082,10 @@ def 尝试满仓顺手刷墙(
     )
     if not 达到阈值:
         return False
+    from 模块 import 刷墙工人
+
+    if 金水是否达到刷墙阈值(家乡资源, 阈值比例=90, 历史峰值=历史峰值, 显式上限=显式上限)[0]:
+        刷墙工人.记一笔(getattr(上下文, "数据库", None), "满仓")
 
     置状态 = getattr(上下文, "置脚本状态", None)
     def _记录(文本: str) -> None:
@@ -1156,6 +1161,7 @@ def 尝试满仓顺手刷墙(
         实际升级数 = int(getattr(上下文, "_本次顺手刷墙成功块数", 0) or 0)
         if 实际升级数 > 0:
             上下文._最近存在合法消耗 = True
+            刷墙工人.记一笔(getattr(上下文, "数据库", None), "刷墙")
             _记录(f"满仓顺手刷墙完成：本次已升级 {实际升级数} 块城墙，继续原打鱼/任务流程")
             return True
         if 结果:
