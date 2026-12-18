@@ -3181,6 +3181,19 @@ class 自动化机器人:
             上下文.页面恢复失败 = True
             return False
 
+        # rc290：排位不能重来，开打前先把空闲的英雄换上出战格（以前只有普通战斗会换）。
+        try:
+            from 任务流程.军队配置 import 出战英雄
+
+            要补, 原因 = 出战英雄.需要补位(上下文)
+            if 要补:
+                上下文.置脚本状态(f"排位前补英雄：{原因}")
+                编辑军队任务(上下文).补齐出战英雄()
+                if getattr(上下文, "页面恢复失败", False):
+                    return False
+        except Exception as 异常:
+            记录当前异常()
+            上下文.置脚本状态(f"排位前补英雄出错，照常打：{异常}")
         上下文._仅排位赛任务 = True
         上下文._排位本轮跳过 = False
         try:
@@ -3989,11 +4002,11 @@ class 自动化机器人:
             return False
         if not self._断线时恢复游戏连接(上下文, 检测登录) or not self._清理残留英雄升级详情(上下文):
             return False
-        上下文._拿星模式 = True
+        上下文._拿星模式 = 上下文._空档拿星 = True
         try:
             成功 = bool(主世界打鱼任务(上下文).执行())
         finally:
-            上下文._拿星模式 = False
+            上下文._拿星模式 = 上下文._空档拿星 = False
         后 = int(日常公共.读取任务记录(self.数据库, 每日领取.符石键).get("有") or 0)
         没拿到 = 0 if 后 > 前 else int(getattr(self, "_空档没拿到", 0) or 0) + 1
         self._空档没拿到 = 没拿到

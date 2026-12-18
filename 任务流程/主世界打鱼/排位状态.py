@@ -197,6 +197,7 @@ def _读取排位记录(数据库):
 
 
 快过期照打秒 = 4 * 86400
+没就绪歇多久秒 = 900.0
 
 
 def 快过期照打(记录, 现在: float | None = None) -> bool:
@@ -257,6 +258,8 @@ def 检查是否可打排位(上下文, 模式页图像=None, *, 文字们=None)
     自动打 = bool(getattr(设置, "是否自动打排位赛", False))
     if not 自动报名 and not 自动打:
         return {"动作": "无", "坐标": None, "原因": "未开启自动排位", "状态信息": None}
+    if time.monotonic() < float(getattr(上下文, "_排位没就绪到", 0.0) or 0.0):
+        return {"动作": "无", "坐标": None, "原因": "刚看过，排位军队还没准备好", "状态信息": None}
 
     if 文字们 is None:
         if not callable(getattr(上下文, "获取OCR引擎", None)):
