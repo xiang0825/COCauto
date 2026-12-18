@@ -129,10 +129,6 @@ def 需要补位(上下文, 现在: float | None = None) -> tuple[bool, str]:
     现在 = time.time() if 现在 is None else float(现在)
     if not 账号模式.可以升王(getattr(上下文, "账号模式", None)):
         return False, ""
-    # 上次进去没有可换的，就隔久一点（每次进出军队页约 10 秒）
-    间隔 = 没得换间隔秒 if getattr(上下文, "_上次补英雄没得换", False) else 最小间隔秒
-    if 现在 - float(getattr(上下文, "_上次补英雄时间", 0.0) or 0.0) < 间隔:
-        return False, ""
     try:
         情况 = 英雄保留.英雄出战情况(
             账号档案.读取最新(), 托管决策脑.读取档案(getattr(上下文, "_托管巡检根目录", None)),
@@ -146,10 +142,18 @@ def 需要补位(上下文, 现在: float | None = None) -> tuple[bool, str]:
     英雄们, 升级中 = 情况
     可上场 = [名 for 名 in 英雄们 if 名 not in 升级中]
     应上场 = min(4, len(可上场))
+    # 能上场的英雄没变时，上次没有可换的就隔久一点（每次进出军队页约 10 秒）；
+    # rc283：有英雄升完（或送去升级）就立刻再看，不等满 2 小时。
+    没变 = getattr(上下文, "_上次补英雄可上场", None) in (None, tuple(sorted(可上场)))
+    间隔 = 没得换间隔秒 if getattr(上下文, "_上次补英雄没得换", False) else 最小间隔秒
+    if 没变 and 现在 - float(getattr(上下文, "_上次补英雄时间", 0.0) or 0.0) < 间隔:
+        return False, ""
     if not getattr(上下文, "_本次核对过战宠", False):
         上下文._本次核对过战宠 = True
+        上下文._上次补英雄可上场 = tuple(sorted(可上场))
         return True, "本次运行还没核对过出战英雄和战宠"
     上场 = 上一场英雄数(英雄们)
     if 上场 is None or 上场 >= 应上场:
         return False, ""
+    上下文._上次补英雄可上场 = tuple(sorted(可上场))
     return True, f"上一场只带了 {上场} 个英雄，现在能上场 {应上场} 个（{'、'.join(可上场)}）"

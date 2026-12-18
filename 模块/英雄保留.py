@@ -22,15 +22,57 @@ from 工具包.异常记录 import 记录当前异常
 
 
 def 记录英雄提交(数据库, 英雄: str, 现在: float | None = None) -> None:
-    """程序提交英雄升级后记一笔时间；账本要等下次读到建造菜单才知道新的完工时间。"""
+    """程序提交英雄升级后记一笔；完工时间等下次读到建造菜单再补上。"""
+    _写英雄记录(数据库, {str(英雄): {"时间": time.time() if 现在 is None else float(现在)}})
+
+
+def 记录菜单里的英雄(数据库, 进行中: Iterable[tuple[str, int]], 现在: float | None = None) -> None:
+    """建造菜单「进行中」里读到的英雄：记下完工时间（rc283）。"""
+    现在 = time.time() if 现在 is None else float(现在)
+    try:
+        from 任务流程.建筑升级.寻找建筑 import 寻找建筑
+
+        全部英雄 = 寻找建筑.英雄名称集合
+    except Exception:
+        记录当前异常()
+        return
+    新 = {}
+    for 名, 秒 in 进行中 or ():
+        英雄 = _是英雄(str(名), 全部英雄)
+        if 英雄 and int(秒 or 0) > 0:
+            新[英雄] = {"时间": 现在, "完工": 现在 + int(秒)}
+    if 新:
+        _写英雄记录(数据库, 新)
+
+
+def _写英雄记录(数据库, 新: dict) -> None:
+    if 数据库 is None:
+        return
     try:
         from 任务流程.日常 import 日常公共
 
-        记录 = _读记录(数据库, 提交记录键)
-        记录[str(英雄)] = time.time() if 现在 is None else float(现在)
-        日常公共.写入任务记录(数据库, 提交记录键, 记录)
+        日常公共.写入任务记录(数据库, 提交记录键, {**_读记录(数据库, 提交记录键), **新})
     except Exception:
         记录当前异常()
+
+
+def _英雄还在升(记录, 档案时间: float, 账本时间: float, 最近读菜单: float, 现在: float) -> bool:
+    """记录：{"时间": 最近一次确认在升级, "完工": 读到过才有}；rc281 存的是纯时间戳。"""
+    if not isinstance(记录, dict):
+        记录 = {"时间": 记录}
+    try:
+        时间, 完工 = float(记录.get("时间") or 0.0), float(记录.get("完工") or 0.0)
+    except (TypeError, ValueError):
+        return False
+    if 时间 <= 档案时间:
+        return False                      # 账号档案更新，听档案和账本的
+    if 完工:
+        return 完工 > 现在
+    if 账本时间 > 时间:
+        return False                      # 提交后账本已有这个英雄的新记录，听账本
+    if 最近读菜单 > 时间 + 60:
+        return False                      # 提交后又读过建造菜单，里面已经没有它：升完了
+    return 现在 - 时间 < 最久英雄升级秒
 
 
 部落战进行状态 = frozenset({"准备日", "战斗日", "联赛准备", "联赛战斗"})
@@ -105,9 +147,12 @@ def 英雄出战情况(
     except Exception:
         记录当前异常()
     账本记录时间: dict[str, float] = {}
+    最近读菜单 = 0.0
     for 项 in ((账本 or {}).get("进行中项目") or {}).values():
         if not isinstance(项, dict) or str(项.get("世界") or "主世界") != "主世界":
             continue
+        if str(项.get("类别") or "建筑") == "建筑":
+            最近读菜单 = max(最近读菜单, float(项.get("记录时间戳", 0.0) or 0.0))
         完工 = float(项.get("预计完成时间戳", 0.0) or 0.0)
         英雄 = _是英雄(str(项.get("名称") or ""), 英雄们)
         if not 英雄:
@@ -116,11 +161,12 @@ def 英雄出战情况(
         if not (完工 and 完工 <= 现在):
             升级中.add(英雄)
     # rc281：12/18 13:53 又提交了飞盾战神，账本里还是上一次的完工时间（13:41），算成能上场 3 个，
-    # 实际只有 2 个。提交时间比账本、账号档案都新时，以提交为准（还在升级）。
+    # 实际只有 2 个。以最近一次「确认在升级」的记录为准。
     档案时间 = float(getattr(档, "时间", 0.0) or 0.0)
     for 英雄 in 英雄们:
-        提交 = float((提交记录 or {}).get(英雄, 0.0) or 0.0)
-        if 提交 > max(账本记录时间.get(英雄, 0.0), 档案时间) and 现在 - 提交 < 最久英雄升级秒:
+        if 英雄 in (提交记录 or {}) and _英雄还在升(
+            提交记录[英雄], 档案时间, 账本记录时间.get(英雄, 0.0), 最近读菜单, 现在
+        ):
             升级中.add(英雄)
     for 名 in 本轮已提交:
         英雄 = _是英雄(str(名), 英雄们)
