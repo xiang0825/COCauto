@@ -9,6 +9,7 @@ import numpy as np
 
 from 任务流程.基础任务框架 import 基础任务, 任务上下文
 from 任务流程.检测游戏登录状态 import 检测游戏登录状态任务
+from 任务流程.主世界打鱼 import 匹配等待
 from 任务流程.主世界打鱼.搜索页面识别 import 搜索页面识别器
 from 任务流程.世界跳转.新版界面坐标 import 主世界战斗菜单, 锚定
 from 模块.检测.页面识别器 import 页面识别器
@@ -1596,6 +1597,11 @@ class 打开进攻页面任务(基础任务):
                 "军队容量在等待窗口内仍未恢复，已关闭配置页并清除配兵缓存，本轮跳过进攻；下一轮自动补齐并继续"
             )
             return True
+        if 匹配等待已记录 and not getattr(上下文, "_本场为排位赛", False):
+            卡了秒 = time.monotonic() - (匹配等待上限 - self.匹配等待最长秒)
+            if 匹配等待.从匹配等待页回营(上下文, 卡了秒):
+                上下文._搜索阶段自然回营 = True
+                return True
         上下文.置脚本状态("进入进攻页面失败：45秒内未确认军队配置、搜索页或战斗页")
         return False
 

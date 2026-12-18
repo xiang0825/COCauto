@@ -184,6 +184,9 @@ class 宝石护栏Mixin:
                         "不发送ESC，允许任务继续"
                     )
                     return False
+                # rc296：锁着的时候建造菜单的红叉也点不掉，待命里会一直重复。只放行红叉。
+                if 页面名称 == "建造菜单展开" and self._建造菜单展开放行当前点击():
+                    return False
             except Exception:
                 记录当前异常()
             return True
@@ -978,7 +981,50 @@ class 宝石护栏Mixin:
                 f"[安全拦截] 第{序号}次ESC后通过页面识别确认安全主页"
             )
             return True
+        if self._保护锁下点红叉回主页(只读确认主世界主页):
+            return True
         self.置脚本状态(
             "[安全拦截] ESC后页面识别未连续确认安全主页（主世界/夜世界），保持保护锁"
         )
         return False
+
+    def _保护锁下点红叉回主页(self, 确认主页) -> bool:
+        """rc296：宝石窗退掉后底下还露着升级窗、建造菜单时，只点它们右上角的红叉。
+
+        12/18 23:40 圣水不够弹出宝石补足窗，返回键退掉后露出升级窗，保护锁连红叉也
+        不让点，待命里每 10 秒重复一次直到人工关窗。红叉只会关窗，不会花任何东西；
+        每一下都要两张新画面在同一位置看到红叉才点，最多点 3 下。
+        """
+        def 找红叉():
+            图 = self.op.获取屏幕图像cv(0, 0, 800, 600, 强制刷新=True)
+            点 = self._检测升级详情弹窗关闭点(图)
+            if 点 is not None:
+                return int(点[0]), int(点[1]), "升级窗"
+            框 = self._获取点击页面识别器().定位建造菜单关闭按钮(图)
+            if 框 is not None:
+                return round((框[0] + 框[2]) / 2), round((框[1] + 框[3]) / 2), "建造菜单"
+            return None
+
+        点过 = 0
+        try:
+            while 点过 < 3:
+                甲 = 找红叉()
+                if 甲 is None:
+                    break
+                self.脚本延时(350)
+                乙 = 找红叉()
+                if 乙 is None or 甲[2] != 乙[2] or max(abs(甲[0] - 乙[0]), abs(甲[1] - 乙[1])) > 6:
+                    break
+                self.置脚本状态(f"[安全拦截] 宝石窗已退掉，底下露出{乙[2]}，只点右上角红叉{乙[0]},{乙[1]}关掉")
+                原锁 = getattr(self, "_宝石保护已触发", False)
+                self._宝石保护已触发 = False
+                try:
+                    成功 = self.点击已确认安全按钮(乙[0], 乙[1], 延时=700)
+                finally:
+                    self._宝石保护已触发 = 原锁
+                if not 成功:
+                    break
+                点过 += 1
+        except Exception:
+            记录当前异常()
+        return bool(点过) and 确认主页()

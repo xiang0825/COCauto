@@ -1937,7 +1937,17 @@ class 弹窗清理Mixin:
                 return False
             上一点 = 点
         self.置脚本状态(f"{说明 or '恢复'}：两张画面都看到带红 X 的窗口，只点 X 关闭，不点其它按钮")
-        return self.关闭升级详情弹窗(画面, 仅凭版式=True, 允许关英雄详情=允许关英雄详情)
+        # rc296：宝石保护锁着时红 X 也点不下去，待命里会一直重复。这里只点红 X，暂时放行；
+        # 没确认回到主页就把锁放回去。
+        原锁 = getattr(self, "_宝石保护已触发", False)
+        self._宝石保护已触发 = False
+        关掉了 = False
+        try:
+            关掉了 = self.关闭升级详情弹窗(画面, 仅凭版式=True, 允许关英雄详情=允许关英雄详情)
+        finally:
+            if 原锁 and not 关掉了:
+                self._宝石保护已触发 = True
+        return 关掉了
 
     def 关闭升级详情弹窗(
         self, 屏幕图像=None, 仅凭版式: bool = False, 允许关英雄详情: bool = False

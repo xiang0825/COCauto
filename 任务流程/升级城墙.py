@@ -38,6 +38,8 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
     墙体点击后等待毫秒 = 350
     # 批量刷墙里连续这么多轮一块都没刷成就停下这一批（2026-12-16 夜里空转 325 轮）。
     批量刷墙最多连续空转 = 3
+    # 「升级更多」一次最多选几块（rc296）。
+    加选最多块数 = 60
     墙体关键词 = ("城墙", "城牆", "围墙", "围牆", "wall", "walls")
     # 选中墙后标题“城墙（N级）”所在的横条。整块面板 OCR 时这个描边字体
     # 常被漏掉“城墙”二字（实机只读出“（18级】”），单独识别这一条就稳定。
@@ -159,12 +161,16 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             已升级块数 = 0
             上下文._本次顺手刷墙成功块数 = 0
             上下文._本批禁用选择整行 = False
+            上下文._本批禁用加选 = False
+            self._本批单价 = None
             连续空转 = 0
             for _ in range(500):
                 if 上下文.停止事件.is_set():
                     break
                 if 目标上限 is not None and 已升级块数 >= 目标上限:
                     break
+                self._本次选中块数 = 1
+                self._本批剩余块数 = None if 目标上限 is None else 目标上限 - 已升级块数
                 # rc183：满仓刷墙每升一块后复核金/水，已降到阈值以下就不再多花一块。
                 已降到阈值以下 = getattr(上下文, "_顺手刷墙已降到阈值以下", None)
                 if 已升级块数 > 0 and callable(已降到阈值以下):
@@ -198,7 +204,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                         break
                     上下文.置脚本状态("本次刷墙未完成升级，结束本轮墙体扫描")
                     break
-                已升级块数 += 1
+                已升级块数 += max(1, int(getattr(self, "_本次选中块数", 1) or 1))
                 连续空转 = 0
                 上下文._最近存在合法消耗 = True
                 上下文._本次顺手刷墙成功块数 = 已升级块数
@@ -206,6 +212,10 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                     上下文.置脚本状态(
                         f"已达到单次刷墙上限（{已升级块数}/{目标上限} 块），结束本轮顺手刷墙"
                     )
+                    break
+                if self._剩下的不够一块(上下文):
+                    上下文.置脚本状态(f"刷墙：剩下能用的金币、圣水不够再刷一批，本批共升级 {已升级块数} 块")
+                    上下文.刷墙需要资源 = True
                     break
 
             return True
@@ -449,6 +459,13 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             return None
         if not (0 <= 空闲 <= 总数 <= 7 and 总数 > 0):
             return None
+        try:
+            # rc296：读到的数写回去，派工检查才知道有人空着。
+            上下文.数据库.更新状态(
+                "工人状态", {"空闲工人": 空闲, "工人总数": 总数, "更新时间": time.time()}
+            )
+        except Exception:
+            记录当前异常()
         if 空闲 <= 0:
             上下文.刷墙无空闲建筑工人 = True
             上下文.置脚本状态(
@@ -1243,6 +1260,26 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             ),
         )
 
+    def _要给工人留底(self, 上下文) -> bool:
+        """rc296：刷墙一定要有空闲工人，这个工人接着要去升建筑，别把他要的圣水刷光。
+
+        12/18 23:05 圣水 1836 万全刷了墙，23:40 派工时「暗黑法术工厂」差 60 万升不了。
+        只在自动派工人的号上留；上次检查说没有能升的建筑就不留。
+        """
+        try:
+            from 任务流程.日常 import 日常公共
+            from 模块 import 账号模式
+
+            设置 = getattr(上下文, "设置", None)
+            if getattr(设置, "是否保持实验室工人不闲", False) is not True:
+                return False
+            if not 账号模式.允许托管派工人(getattr(上下文, "账号模式", 账号模式.大号), 设置):
+                return False
+            return not 日常公共.读取任务记录(上下文.数据库, "keep_busy").get("工人没得升")
+        except Exception:
+            记录当前异常()
+            return False
+
     def 获取当前墙体资源(self, 上下文) -> tuple[int | None, int | None]:
         try:
             状态 = 上下文.数据库.获取最新完整状态()
@@ -1268,7 +1305,8 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             from 模块.资源分配 import 分配资源, 读取预算档案
             档 = 读取预算档案(上下文)
             预算 = 分配资源(档 if isinstance(档, dict) else {}, 资源,
-                          资源.get("储罐参考上限") or {}, getattr(上下文, "账号模式", None))
+                          资源.get("储罐参考上限") or {}, getattr(上下文, "账号模式", None),
+                          给工人留底=self._要给工人留底(上下文))
             if getattr(self, "_预算日志", None) != 预算["说明"] and callable(getattr(上下文, "置脚本状态", None)):
                 self._预算日志 = 预算["说明"]
                 上下文.置脚本状态(预算["说明"])
@@ -2127,6 +2165,133 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         )
         return 行ocr
 
+    def _剩下的不够一块(self, 上下文) -> bool:
+        """rc296：这一批花完后两种货币都不够一块，就不用再翻一次建造菜单（约 20 秒）。"""
+        单价 = getattr(self, "_本批单价", None)
+        if not 单价 or not getattr(self, "_余额上限", None):
+            return False
+        # 一次能刷一大批以后，为剩下的一两块再翻一遍菜单（45 秒）不值得，留给下一批。
+        块 = 3 if getattr(self, "_本次选中块数", 1) > 1 else 1
+        金币, 圣水 = self.获取当前墙体资源(上下文)
+        if 金币 is None or 圣水 is None:
+            return False
+        return max(int(金币), int(圣水)) < int(单价) * 块
+
+    def _找面板按钮(self, ocr结果, 词表) -> list[tuple[int, int]]:
+        """城墙操作条（800×600，y≈475~530）里带这些字的按钮位置，从左到右。"""
+        点们 = []
+        for 识别项 in ocr结果 or []:
+            if len(识别项) < 2:
+                continue
+            文 = self._规范OCR文本(识别项[1])
+            if not any(词 in 文 for 词 in 词表):
+                continue
+            try:
+                x1, y1, x2, y2 = self.解析OCR坐标(识别项[0])
+            except Exception:
+                记录当前异常()
+                continue
+            cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+            if 180 <= cx <= 620 and 475 <= cy <= 530:
+                点们.append((cx, cy))
+        return sorted(点们)
+
+    def _读选中块数(self, ocr结果, 单价: int, 预期: int | None = None) -> int | None:
+        """用总价除以单价算选中了几块（标题「x11」常被读成「×1」，价格两边都有，更可靠）。"""
+        总价们 = [int(v) for v in self.解析城墙升级费用(ocr结果) if v]
+        if not 总价们 or 单价 <= 0:
+            return None
+        if 预期 and 预期 > 0:
+            from 工具包.工具函数 import 合并相邻重复数字
+
+            if 预期 * 单价 in 总价们 or any(
+                合并相邻重复数字(v) == 合并相邻重复数字(预期 * 单价) for v in 总价们
+            ):
+                return 预期
+        总价 = max(总价们)
+        return 总价 // 单价 if 总价 % 单价 == 0 else None
+
+    def _尝试加选多块(self, 上下文, ocr结果, 墙体状态: dict, 当前金币, 当前圣水):
+        """rc296：用「升级更多」的 +10 / +1 / -1 一次选够买得起的块数，一次升完。
+
+        12/18 23:15 实机一块一块刷要 30 秒一块，每打一场就多花 3~8 分钟；
+        23:36 实测加到 26 块一次升完只要十几秒。
+        返回 OCR 结果=已选好；None=没动过面板，照旧办法；False=动过面板但没选成。
+        """
+        if not getattr(self, "_批内延迟复位视距", False) or getattr(上下文, "_本批禁用加选", False):
+            return None
+        价们 = [int(v) for v in (墙体状态.get("金币费用"), 墙体状态.get("圣水费用")) if v and int(v) > 0]
+        if not 价们:
+            return None
+        单价 = max(价们)
+        self._本批单价 = min(价们)
+        块数 = 0
+        for 字段, 余额 in (("金币", 当前金币), ("圣水", 当前圣水)):
+            if 墙体状态.get(f"{字段}费用"):
+                块数 = max(块数, int(余额 or 0) // 单价)
+        块数 = min(块数, int(self.加选最多块数))
+        剩余 = getattr(self, "_本批剩余块数", None)
+        if 剩余 is not None:
+            块数 = min(块数, int(剩余))
+        if callable(getattr(上下文, "_顺手刷墙已降到阈值以下", None)):
+            块数 = min(块数, 10)      # 有保底阈值时每 10 块复核一次余额
+        if 块数 < 2:
+            return None
+        更多 = self._找面板按钮(ocr结果, ("升级更多", "升級更多", "upgrademore"))
+        点击 = getattr(上下文, "点击", None)
+        if not 更多 or not callable(点击):
+            return None
+        if 点击(*更多[0], 延时=600, 是否精确点击=True) is False:
+            return None
+
+        上下文._本批禁用加选 = True      # 中途失败就保持停用，选好了再打开
+        现在, 补过几次, 上次偏少 = 1, 0, None
+        for _ in range(8):
+            最新 = self.执行OCR识别(上下文)
+            加 = self._找面板按钮(最新, ("添加", "add"))
+            减 = self._找面板按钮(最新, ("移除", "remove"))
+            读数 = self._读选中块数(最新, 单价, 现在)
+            if len(加) < 2 or 读数 is None:
+                上下文.脚本延时(350)      # 面板还在切换，或价格正在跳
+                continue
+            if 读数 < 现在:
+                if 读数 != 上次偏少:
+                    上次偏少 = 读数       # 价格可能还在跳，再读一次
+                    上下文.脚本延时(350)
+                    continue
+                补过几次 += 1
+                if 补过几次 >= 2:
+                    块数 = min(块数, 读数)    # 补了也加不上去：这一级只剩这么多
+            上次偏少 = None
+            现在 = 读数
+            差 = 块数 - 现在
+            if 差 == 0:
+                上下文._本批禁用加选 = False
+                self._本次选中块数 = 现在
+                上下文.置脚本状态(
+                    f"批量刷墙：「升级更多」一次选中 {现在} 块（单价 {单价:,}，共 {现在 * 单价:,}）"
+                )
+                return 最新
+            if 差 > 0:
+                十, 个 = divmod(差, 10)
+                步骤 = [(加[0], 十), (加[1], 个)]
+                # 多加 10 再减回来点得少；+10 会因超出仓库容量变灰，补的时候就老实加。
+                if 个 > 5 and 减 and not 补过几次:
+                    步骤 = [(加[0], 十 + 1), (减[0], 10 - 个)]
+            elif 减:
+                步骤 = [(减[0], min(30, -差))]
+            else:
+                break
+            for 点, 次数 in 步骤:
+                for _ in range(次数):
+                    if 点击(*点, 延时=160, 是否精确点击=True) is False:
+                        上下文.置脚本状态("批量刷墙：加选按钮点击没被接受，本批改回旧办法")
+                        return False
+            现在 = 块数
+            上下文.脚本延时(350)
+        上下文.置脚本状态("批量刷墙：没能确认选中了几块，本批改回旧办法")
+        return False
+
     def _升级已选中城墙(self, 上下文, 当前金币, 当前圣水):
         """对已经选中的墙段做确认和升级。返回 None 表示画面不是城墙面板。"""
         标记过渡 = getattr(上下文, "标记过渡画面保护", None)
@@ -2163,8 +2328,13 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             self._安全关闭已确认面板(上下文)
             return False
         最终ocr = ocr结果
+        多选ocr = self._尝试加选多块(上下文, ocr结果, 墙体状态, 当前金币, 当前圣水)
+        if 多选ocr is False:
+            上下文._本批刚刚禁用选择整行 = True
+            self._安全关闭已确认面板(上下文)
+            return False
         之前已停用整行 = bool(getattr(上下文, "_本批禁用选择整行", False))
-        行ocr = self._尝试选择整行升级(上下文, ocr结果, 墙体状态, 当前金币, 当前圣水)
+        行ocr = 多选ocr or self._尝试选择整行升级(上下文, ocr结果, 墙体状态, 当前金币, 当前圣水)
         if 行ocr is not None:
             最终ocr = 行ocr
         elif not 之前已停用整行 and getattr(上下文, "_本批禁用选择整行", False):
@@ -2830,6 +3000,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         if not getattr(self, "_当前是整行", False):
             return False
         上下文._本批禁用选择整行 = True
+        上下文._本批禁用加选 = True
         上下文._本批刚刚禁用选择整行 = True
         上下文.置脚本状态(f"批量刷墙：{原因}，本批改回逐块升级")
         self._安全关闭已确认面板(上下文)
