@@ -17,6 +17,22 @@ from typing import Any, Iterable
 
 from 工具包.异常记录 import 记录当前异常
 
+提交记录键 = "hero_upgrade_submitted"
+最久英雄升级秒 = 10 * 86400
+
+
+def 记录英雄提交(数据库, 英雄: str, 现在: float | None = None) -> None:
+    """程序提交英雄升级后记一笔时间；账本要等下次读到建造菜单才知道新的完工时间。"""
+    try:
+        from 任务流程.日常 import 日常公共
+
+        记录 = _读记录(数据库, 提交记录键)
+        记录[str(英雄)] = time.time() if 现在 is None else float(现在)
+        日常公共.写入任务记录(数据库, 提交记录键, 记录)
+    except Exception:
+        记录当前异常()
+
+
 部落战进行状态 = frozenset({"准备日", "战斗日", "联赛准备", "联赛战斗"})
 
 
@@ -67,6 +83,7 @@ def 英雄出战情况(
     账本: dict | None,
     *,
     本轮已提交: Iterable[str] = (),
+    提交记录: dict | None = None,
     现在: float | None = None,
 ) -> tuple[list[str], set[str]] | None:
     """返回 (已解锁英雄, 升级中英雄)；没有账号档案就返回 None（不知道一共几个，不约束）。"""
@@ -87,14 +104,23 @@ def 英雄出战情况(
                 升级中.add(str(项.名称))
     except Exception:
         记录当前异常()
+    账本记录时间: dict[str, float] = {}
     for 项 in ((账本 or {}).get("进行中项目") or {}).values():
         if not isinstance(项, dict) or str(项.get("世界") or "主世界") != "主世界":
             continue
         完工 = float(项.get("预计完成时间戳", 0.0) or 0.0)
-        if 完工 and 完工 <= 现在:
-            continue
         英雄 = _是英雄(str(项.get("名称") or ""), 英雄们)
-        if 英雄:
+        if not 英雄:
+            continue
+        账本记录时间[英雄] = max(账本记录时间.get(英雄, 0.0), float(项.get("记录时间戳", 0.0) or 0.0))
+        if not (完工 and 完工 <= 现在):
+            升级中.add(英雄)
+    # rc281：12/18 13:53 又提交了飞盾战神，账本里还是上一次的完工时间（13:41），算成能上场 3 个，
+    # 实际只有 2 个。提交时间比账本、账号档案都新时，以提交为准（还在升级）。
+    档案时间 = float(getattr(档, "时间", 0.0) or 0.0)
+    for 英雄 in 英雄们:
+        提交 = float((提交记录 or {}).get(英雄, 0.0) or 0.0)
+        if 提交 > max(账本记录时间.get(英雄, 0.0), 档案时间) and 现在 - 提交 < 最久英雄升级秒:
             升级中.add(英雄)
     for 名 in 本轮已提交:
         英雄 = _是英雄(str(名), 英雄们)
@@ -119,7 +145,7 @@ def 可以再升英雄(
     期间, 说明 = 排位或部落战期间(数据库, 现在)
     if not 期间:
         return True, ""
-    情况 = 英雄出战情况(档, 账本, 本轮已提交=本轮已提交, 现在=现在)
+    情况 = 英雄出战情况(档, 账本, 本轮已提交=本轮已提交, 提交记录=_读记录(数据库, 提交记录键), 现在=现在)
     if 情况 is None:
         return True, f"{说明}，但读不到账号档案，不知道一共几个英雄，不限制"
     英雄们, 升级中 = 情况

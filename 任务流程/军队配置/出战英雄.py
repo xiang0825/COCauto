@@ -25,6 +25,7 @@ from 工具包.异常记录 import 记录当前异常
 选项勾y = (292, 312)
 选择窗标题区域 = (230, 100, 420, 135)
 最小间隔秒 = 30 * 60
+没得换间隔秒 = 2 * 3600
 
 
 def _彩色占比(图像, x1, y1, x2, y2) -> float:
@@ -89,11 +90,14 @@ def 需要补位(上下文, 现在: float | None = None) -> tuple[bool, str]:
     现在 = time.time() if 现在 is None else float(现在)
     if not 账号模式.可以升王(getattr(上下文, "账号模式", None)):
         return False, ""
-    if 现在 - float(getattr(上下文, "_上次补英雄时间", 0.0) or 0.0) < 最小间隔秒:
+    # 上次进去没有可换的，就隔久一点（每次进出军队页约 10 秒）
+    间隔 = 没得换间隔秒 if getattr(上下文, "_上次补英雄没得换", False) else 最小间隔秒
+    if 现在 - float(getattr(上下文, "_上次补英雄时间", 0.0) or 0.0) < 间隔:
         return False, ""
     try:
         情况 = 英雄保留.英雄出战情况(
-            账号档案.读取最新(), 托管决策脑.读取档案(getattr(上下文, "_托管巡检根目录", None)), 现在=现在
+            账号档案.读取最新(), 托管决策脑.读取档案(getattr(上下文, "_托管巡检根目录", None)),
+            提交记录=英雄保留._读记录(getattr(上下文, "数据库", None), 英雄保留.提交记录键), 现在=现在
         )
     except Exception:
         记录当前异常()

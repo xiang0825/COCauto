@@ -948,11 +948,13 @@ class 进入世界任务基类(基础任务):
         if 命中框 is None:
             命中框 = self._船模板命中框(中心x, 中心y, None)
         if self._命中框压HUD(命中框):
+            self._HUD内入口候选 = (int(点击x), int(点击y))
             self._记录入口拒绝(
                 f"入口候选命中框{tuple(int(v) for v in 命中框)}与固定 HUD 区域重叠，拒绝点击"
             )
             return False
         if not self._入口点击点不在HUD(点击x, 点击y, (中心x, 中心y)):
+            self._HUD内入口候选 = (int(点击x), int(点击y))      # 不能点，但清障探测要避开它
             self._记录入口拒绝(f"入口候选{点击x},{点击y}落在固定 HUD 区域，拒绝点击")
             return False
         if getattr(self, "状态文本", "") != "主世界":

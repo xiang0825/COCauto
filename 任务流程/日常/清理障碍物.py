@@ -345,12 +345,38 @@ def _世界入口位置(上下文, 图像, 是否夜: bool) -> tuple[int, int] |
             from 任务流程.世界跳转.到主世界任务 import 到主世界任务 as 入口任务
         else:
             from 任务流程.世界跳转.到夜世界任务 import 到夜世界任务 as 入口任务
-        命中, 坐标, _分数 = 入口任务(上下文).查找世界入口(图像)
+        入口 = 入口任务(上下文)
+        命中, 坐标, _分数 = 入口.查找世界入口(图像)
         if 命中:
             return int(坐标[0]), int(坐标[1])
+        # rc281：船压在 HUD 区里「不能点」，但也要避开（12/18 14:33 探测点点中船去了夜世界）
+        候选 = getattr(入口, "_HUD内入口候选", None)
+        if 候选 is not None:
+            return int(候选[0]), int(候选[1])
     except Exception:
         记录当前异常()
     return None
+
+
+def _误入夜世界后返回(上下文, x: int, y: int) -> bool:
+    """探测点点中船、去了夜世界：直接走正常入口回主世界，不进待命。"""
+    try:
+        识别 = getattr(上下文, "识别点击画面", None)
+        if not callable(识别):
+            return False
+        try:
+            结果 = 识别(强制=True)
+        except TypeError:
+            结果 = 识别()
+        if getattr(结果, "页面", "") != "夜世界主页":
+            return False
+        上下文.置脚本状态(f"清理障碍物：探测点({x},{y})点中了去夜世界的船，正常返回主世界")
+        from 任务流程.世界跳转.到主世界任务 import 到主世界任务
+
+        return bool(到主世界任务(上下文).执行())
+    except Exception:
+        记录当前异常()
+        return False
 
 
 def 查找障碍物候选点(图像, *, 最多数量: int = 单轮最多探测数) -> list[tuple[int, int]]:
@@ -523,7 +549,7 @@ def _执行障碍物清理(
     船位 = _世界入口位置(上下文, 主页图, 是否夜)
     if 船位 is not None:
         原数 = len(候选们)
-        候选们 = [(x, y) for x, y in 候选们 if abs(x - 船位[0]) > 70 or abs(y - 船位[1]) > 70]
+        候选们 = [(x, y) for x, y in 候选们 if abs(x - 船位[0]) > 100 or abs(y - 船位[1]) > 100]
         if len(候选们) < 原数:
             上下文.置脚本状态(f"{前缀}：避开世界入口（{船位[0]},{船位[1]}）附近 {原数 - len(候选们)} 个候选点")
     for 序号, (cx, cy) in enumerate(候选们, start=1):
@@ -571,6 +597,10 @@ def _执行障碍物清理(
             误触弹窗次数 += 1
             跳过摘要.append(f"({cx},{cy}):触发弹窗已关闭跳过")
             if not 主页校验函数(上下文, 恢复图):
+                if not 是否夜 and _误入夜世界后返回(上下文, cx, cy):
+                    # 已回到主世界：镜头位置变了，候选点都作废，这轮不再探测
+                    中止原因 = f"探测点({cx},{cy})点中世界入口，已返回主世界"
+                    break
                 if 本轮已清理列表:
                     中止原因 = f"后续探测点({cx},{cy})触发非主页弹窗且未确认回主页，已安全收尾"
                     break

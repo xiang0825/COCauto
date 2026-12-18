@@ -1234,7 +1234,38 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                         最佳 = (评分, x, y)
             if 最佳:
                 return 最佳[1], 最佳[2]
-        return None
+        return cls.查找大片树林空白点(屏幕图像) if 窗口 is None else None
+
+    @classmethod
+    def 查找大片树林空白点(cls, 屏幕图像) -> tuple[int, int] | None:
+        """rc281：上/右窗口都找不到空白点时，在整个画面里找一块 56×56 的纯深色树林。
+
+        12/18 13:51 刷墙后镜头停在左侧悬崖树林，城墙还选着，满屏都是树林却没有一个点能用，
+        连进 3 次待命。只认「森林」颜色（不认海水/雪地，左下有船和码头），避开 HUD 和底部操作栏。
+        """
+        if 屏幕图像 is None or not hasattr(屏幕图像, "shape") or 屏幕图像.ndim != 3:
+            return None
+        try:
+            图 = cv2.resize(屏幕图像, (800, 600), interpolation=cv2.INTER_AREA)
+            hsv = cv2.cvtColor(cv2.GaussianBlur(图, (5, 5), 0), cv2.COLOR_BGR2HSV).astype(np.int16)
+            森林 = cls._区间掩码(hsv[..., 0], hsv[..., 1], hsv[..., 2], cls._读取外围地形配置()["森林"])
+            森林 = 森林.astype(np.float32)
+            _, 有效 = cls._最远视距外围地形掩码(屏幕图像)
+        except Exception:
+            记录当前异常()
+            return None
+        边 = 56
+        纯度 = cv2.boxFilter(森林, -1, (边, 边))
+        可用 = cv2.boxFilter(有效.astype(np.float32), -1, (边, 边))
+        可用区 = np.zeros_like(纯度, dtype=bool)
+        可用区[90:360, 130:670] = True
+        可用区 &= (纯度 >= 0.97) & (可用 >= 0.999)
+        if not 可用区.any():
+            return None
+        # 离可用区边缘最远的点最稳
+        距离 = cv2.distanceTransform(可用区.astype(np.uint8), cv2.DIST_L2, 3)
+        _, 最大, _, (x, y) = cv2.minMaxLoc(距离)
+        return (int(x), int(y)) if 最大 >= 2 else None
 
     角落外围地形最低占比 = 0.85
 

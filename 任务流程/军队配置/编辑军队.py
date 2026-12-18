@@ -226,6 +226,29 @@ def 配置签名(配置) -> str:
     return "+".join(sorted(map(str, 配置 or [])))
 
 
+def 抹掉红色感叹号(图像, 区域):
+    """没配满时容量右边有个红色「！」，会和数字粘在一起。
+
+    12/18 13:36：法术「10/11！」读成「10/10」，每场少带 1 个法术。返回涂掉感叹号的整图（不改原图）。
+    """
+    if not isinstance(图像, np.ndarray) or 图像.ndim != 3:
+        return 图像
+    x1, y1, x2, y2 = 区域
+    右 = min(图像.shape[1], x2 + 14)
+    块 = 图像[y1:y2, x1:右]
+    if 块.size == 0:
+        return 图像
+    hsv = cv2.cvtColor(np.ascontiguousarray(块), cv2.COLOR_BGR2HSV)
+    红 = ((hsv[..., 0] <= 8) | (hsv[..., 0] >= 172)) & (hsv[..., 1] > 150) & (hsv[..., 2] > 140)
+    列 = np.flatnonzero(红.sum(axis=0) >= 3)
+    列 = 列[列 > 块.shape[1] * 0.5]
+    if not 列.size:
+        return 图像
+    新图 = 图像.copy()
+    新图[y1:y2, x1 + max(0, int(列.min()) - 2):右] = np.median(块[:4].reshape(-1, 3), axis=0).astype(np.uint8)
+    return 新图
+
+
 def 解析人口(文本: str) -> tuple[int, int] | None:
     匹配 = re.search(r"(\d{1,3})\s*[/／]\s*(\d{1,3})", str(文本 or "").replace(" ", ""))
     if not 匹配:
@@ -435,6 +458,9 @@ class 编辑军队任务(基础任务):
                 上下文.点击(*关闭按钮, 延时=900, 是否精确点击=True)
                 if not 选项:
                     break
+            上下文._上次补英雄没得换 = not 换上
+            if not 换上:
+                上下文.置脚本状态("出战英雄：军队页里没有可换上的空闲英雄，2 小时后再看")
             if 换上:
                 上下文.置脚本状态(
                     f"出战英雄：把升级中的英雄格换成了空闲英雄 {换上} 个（现在亮着 {出战英雄.亮英雄格数(self._截图())} 格）"
@@ -1281,7 +1307,8 @@ class 编辑军队任务(基础任务):
 
     def _读取人口(self, 区: str = "兵种") -> tuple[int, int] | None:
         for _ in range(3):
-            人口 = 解析人口(self._OCR文本(self._截图(), 分区表[区].人口OCR区域))
+            区域 = 分区表[区].人口OCR区域
+            人口 = 解析人口(self._OCR文本(抹掉红色感叹号(self._截图(), 区域), 区域))
             if 人口:
                 return 人口
             self.上下文.脚本延时(300)
@@ -1587,7 +1614,8 @@ class 编辑军队任务(基础任务):
     def _列表中容量(self, 区: str) -> tuple[int, int] | None:
         """法术/攻城列表打开时面板上移约 100px，容量文字随之上移。"""
         x1, y1, x2, y2 = 分区表[区].人口OCR区域
-        return 解析人口(self._OCR文本(self._截图(), (x1, y1 - 102, x2, y2 - 102)))
+        区域 = (x1, y1 - 102, x2, y2 - 102)
+        return 解析人口(self._OCR文本(抹掉红色感叹号(self._截图(), 区域), 区域))
 
     @staticmethod
     def _补满计划(空位: int, 计划: dict[str, int], 人口表: dict[str, int]) -> dict[str, int]:
