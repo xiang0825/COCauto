@@ -438,6 +438,22 @@ class 编辑军队任务(基础任务):
         if 快照.get("分区"):
             # 竞赛任务已完成/变化/关闭：不管是否开启自动配兵，都按换兵前快照精确恢复。
             return self._按快照恢复(快照, "竞赛任务已完成或已变化")
+        if getattr(上下文, "_保存配置待核实", False) is True:
+            from 任务流程.军队配置.套用配置 import 验收阵容
+            配置 = self._期望配置()
+            if not 配置 or set(配置) != {"兵种", "法术", "攻城"}:
+                return False
+            上下文.置脚本状态("军队配置尚未核实，本轮只读回查")
+            try:
+                if not self._打开编辑页() or not 验收阵容(self, 配置):
+                    return False
+                上下文._本次运行已配兵签名 = 配置签名(配置)
+            finally:
+                try:
+                    self._退出到主世界()
+                finally:
+                    self._结束编辑状态()
+            return not getattr(上下文, "页面恢复失败", False)
         if not self.需要配置():
             配置 = self._期望配置()
             上下文._最近自动配兵执行结果 = {
@@ -486,7 +502,7 @@ class 编辑军队任务(基础任务):
                 self._结束编辑状态()
         if 结果 is None:
             上下文._最近自动配兵执行结果 = {"签名": 签名, "成功": False, "已恢复": False}
-            return not getattr(上下文, "页面恢复失败", False)
+            return not (getattr(上下文, "页面恢复失败", False) or getattr(上下文, "_保存配置待核实", False) is True)
         人口 = 结果.get("人口")
         if "兵种" in 配置 and (not 人口 or 人口[0] < 人口[1] * 满员比例):
             上下文.置脚本状态(
@@ -937,6 +953,14 @@ class 编辑军队任务(基础任务):
             return None
         if not self._打开编辑页():
             return None
+        if not getattr(上下文, "_竞赛配兵关键单位", None) and not getattr(上下文, "_部落竞赛配兵配置覆盖", None):
+            from 任务流程.军队配置.套用配置 import 尝试套用
+            已套用 = 尝试套用(self, 配置)
+            if 已套用 is not None:
+                if not 已套用:
+                    上下文.置脚本状态("保存配置未通过核验，本轮不继续清空或换兵")
+                    return None
+                return 已套用
         总计划, 分区容量, 兵种容量 = {}, {}, None
         for 区 in ("兵种", "法术", "攻城"):
             if 区 not in 配置:
