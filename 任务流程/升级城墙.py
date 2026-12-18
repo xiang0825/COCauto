@@ -2174,9 +2174,13 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             上下文._本批刚刚禁用选择整行 = True
             self._安全关闭已确认面板(上下文)
             return False
-        if self.执行升级(上下文, 0, 0, 0, 0, 已选中=True, OCR结果=最终ocr):
-            self.记录城墙升级提交(上下文, 0, 0, 墙体状态.get("等级"))
-            return True
+        self._当前是整行 = 行ocr is not None
+        try:
+            if self.执行升级(上下文, 0, 0, 0, 0, 已选中=True, OCR结果=最终ocr):
+                self.记录城墙升级提交(上下文, 0, 0, 墙体状态.get("等级"))
+                return True
+        finally:
+            self._当前是整行 = False
         return False
 
     def 处理已选中的城墙(self, 上下文, ocr结果, 目标点: tuple[int, int]) -> bool:
@@ -2809,6 +2813,20 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             上下文.置脚本状态(f"资源检查失败: {str(e)}")
             return False
 
+    def _整行买不起改逐块(self, 上下文, 原因: str) -> bool:
+        """选中的是整行且买不起：本批停用整行，收起选中，下一轮改成一块一块刷。
+
+        rc272：12/18 08:28 整行 1125 万两种货币都不够，以前直接当「资源不足」结束这一批，
+        金币其实还够刷 10 块单墙。
+        """
+        if not getattr(self, "_当前是整行", False):
+            return False
+        上下文._本批禁用选择整行 = True
+        上下文._本批刚刚禁用选择整行 = True
+        上下文.置脚本状态(f"批量刷墙：{原因}，本批改回逐块升级")
+        self._安全关闭已确认面板(上下文)
+        return True
+
     def _记一笔城墙花费(self, 上下文, 资源: str | None, 费用) -> None:
         """刷成之后把这种货币的余额上限压到「刷之前 - 费用」。"""
         try:
@@ -2961,6 +2979,8 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             if 发红.get("圣水"):
                 有圣水图标 = False
             if not 有金币图标 and not 有圣水图标:
+                if self._整行买不起改逐块(上下文, "整行金币和圣水价格字都发红"):
+                    return False
                 self._标记资源不足并返回主世界(上下文, "城墙金币和圣水价格字都发红，资源不够")
                 return False
 
@@ -2978,6 +2998,8 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                 允许资源=允许资源,
             )
             if 安全资源 is None:
+                if self._整行买不起改逐块(上下文, "整行费用超过余额"):
+                    return False
                 self._标记资源不足并返回主世界(
                     上下文,
                     "没有确认到足够的城墙升级资源或升级费用",
