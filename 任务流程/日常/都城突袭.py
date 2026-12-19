@@ -235,6 +235,47 @@ def _有效区域(区):
     )
 
 
+def _不可进攻(文):
+    return any(
+        词 in 日常公共.规范文本(文)
+        for 词 in (
+            "锁",
+            "鎖",
+            "进攻中",
+            "正在进攻",
+            "正在攻擊",
+            "正在攻击",
+            "正在進攻",
+            "观战",
+            "觀戰",
+            "摧毁",
+            "摧毀",
+            "已完成",
+            "被占用",
+        )
+    )
+
+
+def 选中栏星数(图):
+    """800×600 选中战区栏。OCR 会将亮星和暗星都读成 ★，单独检查三个星心。"""
+    if getattr(图, "shape", ()) != (600, 800, 3):
+        return None
+    # 灰色底栏和星心应形成明显反差，排除遮挡、转场与错位。
+    底色 = 图[510:521, 318:330].mean()
+    if not 150 <= 底色 <= 225:
+        return None
+    亮星 = 0
+    for 序, x in enumerate((261, 282, 304)):
+        星心 = 图[511:519, x - 3 : x + 3]
+        if (星心.min(axis=2) >= 225).mean() >= 0.85:
+            if 亮星 != 序:
+                return None
+            亮星 += 1
+        elif (星心.max(axis=2) <= 100).mean() < 0.85:
+            return None
+    return 亮星
+
+
 def _禁发起(文):
     文 = 日常公共.规范文本(文)
     return any(
@@ -479,8 +520,11 @@ class 都城突袭任务(都城导航):
         return None
 
     def _选中战区相符(self, 图, 目标):
+        星数 = 选中栏星数(图)
+        if 星数 is None or 星数 == 3 or not 0 <= 目标[1] < 100:
+            return False
         行 = self.OCR或空(图, (165, 475, 640, 592))
-        if any(_禁发起(文) for 文, _ in 行):
+        if any(_禁发起(文) or _不可进攻(文) for 文, _ in 行):
             return False
         文本 = [
             "飞龙悬崖" if 文 == "飞成悬崖" else 文
@@ -521,7 +565,7 @@ class 都城突袭任务(都城导航):
                     for 文, 心 in 行
                     if 心 and abs(心[0] - x) < 55 and 8 < y - 心[1] < 40
                 ]
-                if any(_禁发起(文) or "锁" in 文 or "进攻" in 文 for 文 in 附近):
+                if any(_禁发起(文) or _不可进攻(文) or "进攻" in 文 for 文 in 附近):
                     continue
                 数 = [
                     int(m[1])
@@ -659,7 +703,8 @@ class 都城突袭任务(都城导航):
             图 = self.截图()
             if self.参数.get("新版突袭地图"):
                 if not self._选中战区相符(图, 目标) or self._读剩余次数(图) != 剩余:
-                    return "失败"
+                    self.日志("战区已变化、已打满或未确认可进攻，退出地图稍后再看")
+                    return "无次数"
             elif not any(
                 文 == 日常公共.规范文本(self._战区)
                 for 文, _ in self.OCR或空(图, self.参数["突袭页确认区域"])
