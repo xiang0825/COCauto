@@ -382,7 +382,10 @@ class 搜索目标敌人任务(基础任务):
 
     def 执行单次搜索(self, 上下文: 任务上下文, 搜索次数: int, 最小资源: int) -> bool:
         """执行单次搜索流程，返回是否找到合适目标"""
+        self._本次重连回营 = False
         if not self.等待下一个按钮出现(上下文):
+            if self._本次重连回营:
+                return True
             if getattr(self, "_搜索等待已进入结算", False):
                 上下文._入口已进入结算 = True
                 上下文.置脚本状态(
@@ -1357,6 +1360,15 @@ class 搜索目标敌人任务(基础任务):
                 上下文._连续匹配卡住次数 = 0
                 return True
 
+            状态 = 匹配等待.处理上场等待(上下文, 屏幕图像, time.monotonic())
+            if 状态 == "已回营":
+                self._本次重连回营 = True
+                return False
+            if 状态 == "等待":
+                连续战斗无下一场帧 = 连续结算帧 = 0
+                在匹配等待页 = False
+                截止时间 = max(截止时间, min(time.time() + 20, 开始时间 + self.匹配等待最长秒))
+                continue
             在匹配等待页 = self._是匹配等待页(屏幕图像)
             if 在匹配等待页:
                 连续战斗无下一场帧 = 0

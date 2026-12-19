@@ -85,3 +85,44 @@ def 从匹配等待页回营(上下文, 等了秒: float) -> bool:
     except Exception:
         记录当前异常()
         return False
+
+
+def 仍在上场战斗(上下文, 图, 现在: float) -> bool:
+    """仅在成功点过重新登入后的短窗口内识别。提示只能阻止输入。"""
+    截止 = getattr(上下文, "_重连复核截止", 0)
+    if type(截止) not in (int, float) or 现在 >= 截止:
+        return False
+    try:
+        返回 = 上下文.获取OCR引擎()(图[95:500, 50:750])
+        项们 = (返回[0] if isinstance(返回, tuple) else 返回) or []
+        文 = "".join(str(项[1]) for 项 in 项们 if len(项) >= 2)
+    except Exception:
+        return False
+    文 = "".join(文.split()).lower().translate(str.maketrans(
+        "場戰鬥結束進對搜尋請後開敵擊", "场战斗结束进对搜寻请后开敌击"
+    ))
+    if any(词 in 文 for 词 in _危险词):
+        return False
+    if "previousbattle" in 文:
+        return "wait" in 文 and ("finish" in 文 or "end" in 文)
+    上场 = any(词 in 文 for 词 in ("上一场", "上场战斗", "上一局", "上一次进攻", "上一次战斗"))
+    等待 = any(词 in 文 for 词 in ("等待", "请等", "才能", "仍在进行", "尚未结束", "还未结束"))
+    return 上场 and 等待 and any(词 in 文 for 词 in ("战斗", "进攻", "搜索对手", "搜寻对手"))
+
+
+def 处理上场等待(上下文, 图, 现在: float) -> str | None:
+    if not 仍在上场战斗(上下文, 图, 现在):
+        return None
+    from 任务流程.主世界打鱼.打开进攻页面 import 打开进攻页面任务
+
+    上下文.置脚本状态("断线重连后上一场战斗尚未结束，等待重新匹配，不点击")
+    if 打开进攻页面任务._确认主世界主页(上下文):
+        请求 = getattr(上下文, "请求任务计划等待", None)
+        if callable(请求):
+            请求(30, "等待上一场战斗结束")
+        else:
+            上下文.脚本延时(30000)
+        上下文._搜索阶段自然回营 = True
+        return "已回营"
+    上下文.脚本延时(1500)
+    return "等待"

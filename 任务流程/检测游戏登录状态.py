@@ -94,6 +94,7 @@ class 检测游戏登录状态任务(基础任务):
             if 停止事件 is not None:
                 停止事件.set()
             return False
+        上下文._重连复核截止 = time.monotonic() + 210
         上下文.脚本延时(等待毫秒)
         return True
 
