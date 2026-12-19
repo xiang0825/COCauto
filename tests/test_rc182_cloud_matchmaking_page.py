@@ -103,6 +103,11 @@ class 入口匹配等待测试(unittest.TestCase):
         self.assertTrue(结果, 日志)
         self.assertGreater(用时, 45.0)
         self.assertTrue(any("匹配等待页" in m for m in 日志))
+        self.assertTrue(any(
+            "主循环采样 20 次（云层 18 次）" in m
+            and "取图" in m and "按钮识别" in m and "页面识别" in m
+            for m in 日志
+        ))
         上下文.点击.assert_not_called()
         上下文.点击已确认安全按钮.assert_not_called()
 
