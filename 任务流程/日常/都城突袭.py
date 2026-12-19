@@ -184,6 +184,23 @@ def 本周末标识(时刻: datetime | None = None, 参数: dict | None = None) 
     return 开始.strftime("%Y-%m-%d")
 
 
+def 活动时间表(时刻=None, 参数=None):
+    """例行窗口按 UTC 配置计算，并按吉隆坡时间记账。特例仍由活动日历判定。"""
+    参数 = 参数 or 默认参数
+    开始 = datetime.fromisoformat(本周末标识(时刻, 参数)).replace(
+        tzinfo=timezone.utc, hour=int(参数["周末开始UTC小时"])
+    )
+    结束 = 开始.replace(hour=int(参数["周末结束UTC小时"])) + timedelta(
+        days=(int(参数["周末结束周几"]) - 开始.weekday()) % 7
+    )
+    if 结束 <= 开始:
+        结束 += timedelta(days=7)
+    return tuple(
+        t.astimezone(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M")
+        for t in (开始, 结束, 开始 + timedelta(days=7))
+    )
+
+
 def 距突袭周末开始秒(时刻: datetime | None = None, 参数: dict | None = None) -> float:
     参数 = 参数 or 默认参数
     时刻 = (时刻 or datetime.now(timezone.utc)).astimezone(timezone.utc)
@@ -250,6 +267,7 @@ class 都城突袭任务(都城导航):
         self._战区 = None
         self._起点 = None
         self._未开启 = False
+        self.本周受限 = False
         self.次数用完 = False
         # 本轮是否真正读到过有效次数，以及“最后一次读到之后”连续读不出的次数。
         # 记录里的读不出计数只在真正读到有效数字时清零，读失败绝不写成 0。
@@ -268,7 +286,7 @@ class 都城突袭任务(都城导航):
                 "出击次数": 0,
                 "次数用完": False,
                 "读不出次数": 0,
-                "下次检查时间": 记录.get("下次检查时间", 0),
+                "下次检查时间": 0,
             }
         return 记录
 
@@ -289,6 +307,9 @@ class 都城突袭任务(都城导航):
             self._等待(剩余, "等待突袭周末")
             return False
         记录 = self.读取记录()
+        if 记录.get("资格受限"):
+            self.日志("本周不具备突袭资格，下周再检查")
+            return False
         if 记录.get("次数用完") or int(记录.get("出击次数", 0)) >= 6:
             self.日志("本周末免费出击次数已用完")
             self._等待(3600, "都城突袭次数用完")
@@ -408,10 +429,14 @@ class 都城突袭任务(都城导航):
             return False
         if not self.点击(*按钮[1], "打开突袭页"):
             return False
-        if not self._突袭页在(self.截图()):
-            self.日志("点了突袭入口但未确认突袭页，停止并保留画面")
-            return False
-        return True
+        for _ in range(4):
+            if self.已停止():
+                return False
+            if self._突袭页在(self.截图()):
+                return True
+            self.上下文.脚本延时(500)
+        self.日志("点了突袭入口但未确认突袭页，停止并保留画面")
+        return False
 
     def _读剩余次数(self, 图) -> int | None:
         行 = self.OCR或空(图, self.参数["剩余次数区域"])
@@ -457,7 +482,11 @@ class 都城突袭任务(都城导航):
         行 = self.OCR或空(图, (165, 475, 640, 592))
         if any(_禁发起(文) for 文, _ in 行):
             return False
-        文本 = [文 for 文, _ in 行]
+        文本 = [
+            "飞龙悬崖" if 文 == "飞成悬崖" else 文
+            for 文, 点 in 行
+            if 点 and 183 <= 点[0] <= 616
+        ]
         return (
             文本.count(目标[0]) == 1
             and all(文本.count(词) == 1 for 词 in ("侦察", "进攻", "详细信息"))
@@ -470,6 +499,17 @@ class 都城突袭任务(都城导航):
     def _候选战区(self, 图):
         if self.参数.get("新版突袭地图"):
             行 = self.OCR或空(图, (100, 152, 648, 477))
+            # 右下角第二排名称有时被整图裁切，仅补这一块，仍须底栏独立复核。
+            右下 = self.OCR或空(图, (470, 395, 640, 490))
+            if any(文 in ("飞龙悬座", "飞龙悬崖") for 文, _ in 右下):
+                行 = [
+                    (文, 点)
+                    for 文, 点 in 行
+                    if not (点 and 470 <= 点[0] <= 640 and 395 <= 点[1] <= 490)
+                ]
+                行.extend(
+                    ("飞龙悬崖" if 文 == "飞龙悬座" else 文, 点) for 文, 点 in 右下
+                )
             允许 = {项["名称"] for 项 in self.参数["战区列表"]}
             候选 = []
             for 名, 点 in 行:
@@ -483,8 +523,15 @@ class 都城突袭任务(都城导航):
                 ]
                 if any(_禁发起(文) or "锁" in 文 or "进攻" in 文 for 文 in 附近):
                     continue
-                数 = [int(文[:-1]) for 文 in 附近 if re.fullmatch(r"\d{1,3}%", 文)]
-                if len(数) == 1 and y + 42 < 470:
+                数 = [
+                    int(m[1])
+                    for 文 in 附近
+                    if (m := re.fullmatch(r"(\d{1,3})%[★☆]*", 文))
+                ]
+                if len(数) == 1 and (
+                    y + 42 < 470
+                    or (名 == "飞龙悬崖" and 525 <= x <= 615 and 445 <= y <= 470)
+                ):
                     候选.append((名, 数[0], (x, y + 42)))
             return 选择区域(候选)
         候选 = []
@@ -503,6 +550,64 @@ class 都城突袭任务(都城导航):
             if len(进度) == len(点) == 1:
                 候选.append((项["名称"], 进度[0], 点[0]))
         return 选择区域(候选)
+
+    def _资格受限(self, 图):
+        文 = "".join(字 for 字, _ in self.OCR或空(图, (118, 128, 676, 192))).replace(
+            "周未", "周末"
+        )
+        if "突袭周末开始前" in 文 and "加入部落" in 文 and "进攻" in 文:
+            self.本周受限 = True
+            self.日志("部落成员加入时间不符合本周突袭条件，停止尝试，不扣本地次数")
+            return True
+        return False
+
+    def _立即进攻点(self, 图):
+        if not any(
+            文.rstrip("?？") == "要立即进攻吗"
+            for 文, _ in self.OCR或空(图, (300, 50, 520, 122))
+        ):
+            return None
+        if not any(
+            "做好准备再发动进攻" in 文
+            for 文, _ in self.OCR或空(图, (65, 450, 746, 524))
+        ):
+            return None
+        行 = self.OCR或空(图, (60, 120, 360, 330))
+        for 类 in ("部队", "法术"):
+            数 = [
+                m.groups()
+                for 文, _ in 行
+                if (m := re.fullmatch(类 + r"[:：](\d+)/(\d+)", 文))
+            ]
+            if len(数) != 1 or 数[0][0] != 数[0][1] or not int(数[0][0]):
+                return None
+        区 = (580, 301, 731, 379)
+        按钮 = self._唯一按钮(图, 区, {"进攻", "進攻"})
+        if not 按钮 or not self.点击前护栏(图, 区, "立即进攻"):
+            return None
+        色 = cv2.cvtColor(图[323:369, 610:708], cv2.COLOR_BGR2HSV)
+        if (cv2.inRange(色, (32, 85, 120), (78, 255, 255)) > 0).mean() < 0.45:
+            return None
+        return 按钮[1]
+
+    def _确认出击(self):
+        点 = self._立即进攻点(self.截图())
+        if not 点 or self.已停止() or self._立即进攻点(self.截图()) != 点:
+            return "失败"
+        if not self.点击(*点, "立即进攻", 等待毫秒=350):
+            return "失败"
+        截止 = time.monotonic() + 20
+        while not self.已停止() and time.monotonic() < 截止:
+            图 = self.截图()
+            if self._资格受限(图):
+                return "无次数"
+            if self._战斗页在(图):
+                return "完成"
+            if self._突袭页在(图):
+                self.日志("进攻后仍在地图，未确认进入战斗，本轮不重试")
+                return "无次数"
+            self.上下文.脚本延时(400)
+        return "失败"
 
     def _出击一次(self) -> str:
         """返回 "完成" / "无次数"（含读不出次数、护栏拒绝等不出击情形）/ "失败"。"""
@@ -591,7 +696,11 @@ class 都城突袭任务(都城导航):
                 return "无次数"
         if not self.点击(*按钮[1], f"开始出击（剩余 {剩余} 次）"):
             return "无次数" if not self.已停止() else "完成"
-        if not self._战斗页在(self.截图()):
+        if self.参数.get("新版突袭地图"):
+            结果 = self._确认出击()
+            if 结果 != "完成":
+                return 结果
+        elif not self._战斗页在(self.截图()):
             self.日志("点了进攻但未确认进入战斗，停止并保留画面")
             return "失败"
         self._上次剩余 = 剩余
@@ -744,6 +853,12 @@ class 都城突袭任务(都城导航):
 
     def _保存(self, 完成: bool) -> None:
         记录 = self.读取记录()
+        开始, 结束, 下次 = 活动时间表(self.现在, self.参数)
+        记录.update(
+            例行开始=开始, 例行结束=结束, 下周开始=下次, 时区="Asia/Kuala_Lumpur"
+        )
+        if self.本周受限:
+            记录["资格受限"] = True
         记录["战果"] = (记录.get("战果", []) + self.本轮战果)[-30:]
         记录["出击次数"] = int(记录.get("出击次数", 0)) + self.本轮出击
         if self.本轮读到过次数:
