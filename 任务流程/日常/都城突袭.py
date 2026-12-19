@@ -305,6 +305,11 @@ class 都城突袭任务(都城导航):
         self.本轮出击 = 0
         self.本轮战果 = []
         self._上次剩余 = None
+        self._首次清区待核对 = False
+        self._已清区 = False
+        self._已核对奖励 = False
+        self._战前进度 = None
+        self._战前星数 = None
         self._战区 = None
         self._起点 = None
         self._未开启 = False
@@ -661,9 +666,29 @@ class 都城突袭任务(都城导航):
             self.日志("剩余出击次数读不出来，不出击")
             self.读到后连续读不出 += 1
             return "无次数"
+        if self._上次剩余 is None:
+            记录 = self.读取记录()
+            self._上次剩余 = 记录.get("战前剩余")
+            self._已清区 = 记录.get("已清区", False)
+            self._首次清区待核对 = 记录.get("首次清区待核对", False)
+            self._已核对奖励 = 记录.get("已核对奖励", False)
+        持平 = 剩余 == self._上次剩余
         if self._上次剩余 is not None and 剩余 >= self._上次剩余:
-            self.日志("上次出击后免费次数没有减少，停止本轮复查")
-            return "无次数"
+            # 只接受首次清区后游戏实际显示的余额，绝不在本地加一次。
+            if not (
+                持平
+                and 0 < 剩余 <= 5
+                and self._首次清区待核对
+                and not self._已核对奖励
+                and self._突袭页在(图)
+                and not self._发起风险(图)
+            ):
+                self.日志("免费次数未扣减且无法确认首次清区奖励，停止复查")
+                return "无次数"
+            self.上下文.脚本延时(400)
+            图 = self.截图()
+            if self.已停止() or self._读剩余次数(图) != 剩余:
+                return "无次数"
         self.本轮读到过次数 = True
         self.读到后连续读不出 = 0
         if 剩余 <= 0:
@@ -695,7 +720,7 @@ class 都城突袭任务(都城导航):
                 or 目标 != self._候选战区(图)
             ):
                 return "无次数"
-            self._战区, _, 点 = 目标
+            self._战区, self._战前进度, 点 = 目标
             if not self.点击前护栏(
                 图, 日常公共.扩展区域(点, 40, 22), "选择战区"
             ) or not self.点击(*点, "选择战区"):
@@ -739,6 +764,7 @@ class 都城突袭任务(都城导航):
                 )
             ):
                 return "无次数"
+            self._战前星数 = 选中栏星数(新图)
         if not self.点击(*按钮[1], f"开始出击（剩余 {剩余} 次）"):
             return "无次数" if not self.已停止() else "完成"
         if self.参数.get("新版突袭地图"):
@@ -748,6 +774,9 @@ class 都城突袭任务(都城导航):
         elif not self._战斗页在(self.截图()):
             self.日志("点了进攻但未确认进入战斗，停止并保留画面")
             return "失败"
+        if 持平:
+            self._已核对奖励 = True
+        self._首次清区待核对 = False
         self._上次剩余 = 剩余
         self.本轮出击 += 1
         self._下兵()
@@ -796,7 +825,9 @@ class 都城突袭任务(都城导航):
         if self._战区:
             for 记录 in self.读取记录().get("战果", []):
                 if 记录.get("战区") == self._战区 and 记录.get("方案") == self._方案:
-                    历史.setdefault(记录["起点"], []).append(记录["摧毁率"])
+                    # 开荒只与开荒比较。旧记录没有基线，不参与排序。
+                    if self._战前进度 == 记录.get("战前进度") == 0 and "新增摧毁率" in 记录:
+                        历史.setdefault(记录["起点"], []).append(记录["新增摧毁率"])
         下兵点 = 战术顺序(下兵点, 防御, 历史)
         self._起点 = None
         次数 = min(100, max(1, int(self.参数["每格下兵次数"])))
@@ -853,11 +884,26 @@ class 都城突袭任务(都城导航):
                         for 文, _ in self.OCR或空(图, 区)
                         if re.fullmatch(r"\d{1,3}%", 文)
                     ]
-                    if len(数) == 1 and 数[0] <= 100:
+                    if (
+                        len(数) == 1
+                        and self._战前进度 is not None
+                        and self._战前进度 <= 数[0] <= 100
+                    ):
+                        if 数[0] == 100 and not self._已清区:
+                            self._已清区 = True
+                            self._首次清区待核对 = True
                         self.本轮战果.append(
                             dict(
                                 战区=self._战区,
                                 起点=self._起点,
+                                战前星数=self._战前星数,
+                                新增星数=(
+                                    3 - self._战前星数
+                                    if 数[0] == 100 and self._战前星数 is not None
+                                    else None
+                                ),
+                                战前进度=self._战前进度,
+                                新增摧毁率=数[0] - self._战前进度,
                                 摧毁率=数[0],
                                 方案=self._方案,
                             )
@@ -902,6 +948,13 @@ class 都城突袭任务(都城导航):
         记录.update(
             例行开始=开始, 例行结束=结束, 下周开始=下次, 时区="Asia/Kuala_Lumpur"
         )
+        if self.本轮出击:
+            记录.update(
+                战前剩余=self._上次剩余,
+                已清区=self._已清区,
+                首次清区待核对=self._首次清区待核对,
+                已核对奖励=self._已核对奖励,
+            )
         if self.本周受限:
             记录["资格受限"] = True
         记录["战果"] = (记录.get("战果", []) + self.本轮战果)[-30:]
