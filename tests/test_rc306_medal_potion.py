@@ -201,3 +201,44 @@ def test_价格读成两百带个点也认(引擎):
     assert 换.确认窗价格(图, 字, "研究药水") == 200
     带点 = [("200." if 文.startswith("200") and 360 <= y <= 396 and x < 420 else 文, (x, y)) for 文, (x, y) in 字]
     assert 换.确认窗价格(图, 带点, "研究药水") == 200
+
+
+class 购买后错位的店(假店):
+    def __init__(self, 读):
+        super().__init__(读)
+        self.回顶次数 = 0
+
+    def 点击已确认安全按钮(self, x, y, **kw):
+        购买前 = self.剩
+        super().点击已确认安全按钮(x, y, **kw)
+        if self.剩 < 购买前:
+            self.页 = "下方"
+        return True
+
+    def 看(self, _ctx=None):
+        if self.页 == "下方":
+            return None, [("每周精选", (400, 60)), ("战宠药水", (400, 220)), (str(self.奖章), (130, 540))]
+        return super().看(_ctx)
+
+    def 滑动(self, 起, 终, 时长):
+        if 起[1] < 终[1]:
+            self.回顶次数 += 1
+            self.页 = "奖章栏_第一页"
+        elif self.页 != "下方":
+            self.页 = "奖章栏_研究药水"
+
+
+def test_买完列表跳到下方仍能换第三瓶(读, tmp_path, monkeypatch):
+    店 = 购买后错位的店(读)
+    成, _, 药水, _ = _跑(店, tmp_path, monkeypatch)
+    assert 成 and 店.奖章 == 28 and 店.剩 == 0 and 店.回顶次数 >= 2
+    assert 店.点过.count(换.确认按钮坐标) == 3 and 药水["下次检查时间"] == 0
+
+
+def test_只买到一瓶也唤醒用药(读, tmp_path, monkeypatch):
+    店 = 购买后错位的店(读)
+    原滑动 = 店.滑动
+    店.滑动 = lambda *a: 原滑动(*a) if 店.剩 == 3 else None
+    成, 记录, 药水, _ = _跑(店, tmp_path, monkeypatch)
+    assert 成 and 店.剩 == 2 and 药水["下次检查时间"] == 0
+    assert "换了 1 瓶" in 记录["上次"]
