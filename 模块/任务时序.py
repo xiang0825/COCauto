@@ -61,4 +61,25 @@ def 等待英雄秒(档, 现在, 距重置):
         x.完成时间 - 现在 for x in 档.某类("英雄") if (x.完成时间 or 0) > 现在
     )
     等待 = 回归[0] if 回归 else 0
-    return 等待 if 0 < 等待 <= 3600 and 等待 + 1800 < 距重置 else 0
+    return 等待 if 0 < 等待 <= 3 * 3600 and 等待 + 1800 < 距重置 else 0
+
+
+def 夜世界批次上限(资源, 工人, *, 现在, 常规, 硬上限):
+    """主世界双满且全忙才延长；每场重算，随时让位给临近完成项目。"""
+    原上限 = min(常规, 硬上限)
+    if not isinstance(资源, dict) or 资源.get("识别成功") is not True:
+        return 原上限
+    try:
+        if (int(工人["空闲工人"]) != 0 or not 1 <= int(工人["工人总数"]) <= 7
+                or not 0 <= 现在 - float(工人["更新时间"]) <= 900):
+            return 原上限
+        for 币 in ("金币", "圣水"):
+            上限 = int(资源["储罐参考上限"][币])
+            占比 = 资源.get(币 + "进度条占比")
+            if 上限 <= 0 or not 上限 * 0.98 <= int(资源[币]) <= 上限 * 1.05:
+                return 原上限
+            if 占比 is not None and not 0.95 <= float(占比) <= 1:
+                return 原上限
+    except (TypeError, KeyError, ValueError, OverflowError):
+        return 原上限
+    return min(硬上限, 常规 * 2)
