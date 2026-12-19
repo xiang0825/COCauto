@@ -11,9 +11,11 @@
   「宝石/购买/跳过/重置/加速」等文字一律拒绝点击。
 - 任何一步页面未确认：已进入都城时标记页面不可信（安全待命），不乱点。
 """
+
 from __future__ import annotations
 
 import time
+import re
 
 from 任务流程.日常 import 日常公共
 
@@ -46,14 +48,21 @@ from 任务流程.日常 import 日常公共
 
 
 def 有效都城坐标(点):
-    return (isinstance(点, (list, tuple)) and len(点) == 2
-            and all(type(v) is int for v in 点) and tuple(点) != (0, 0)
-            and 0 <= 点[0] < 800 and 0 <= 点[1] < 600)
+    return (
+        isinstance(点, (list, tuple))
+        and len(点) == 2
+        and all(type(v) is int for v in 点)
+        and tuple(点) != (0, 0)
+        and 0 <= 点[0] < 800
+        and 0 <= 点[1] < 600
+    )
 
 
 def 资源缺项(参数):
     if not 日常公共.已校准(参数):
         return "资源/日常/都城.json 尚未实机校准（calibrated=false）"
+    if 参数.get("城区名称") and not 有效都城坐标(参数.get("城区返回点")):
+        return "城区返回点未校准"
     路径 = str(参数.get("都城金币图标模板") or "").strip()
     if not 路径 or 日常公共.读取图片(路径) is None:
         return "未配置或找不到都城金币图标模板"
@@ -65,6 +74,17 @@ def 资源缺项(参数):
 
 def 读取参数() -> dict:
     return 日常公共.加载日常参数("都城", 默认参数)
+
+
+def 定位飞艇(图):
+    模板 = 日常公共.读取图片("日常/都城模板/飞艇.png")
+    命中 = 日常公共.匹配模板(
+        图, 模板, (60, 180, 715, 565), 0.90, 缩放=(0.90, 1.0, 1.10)
+    )
+    if not 命中:
+        开放 = 日常公共.读取图片("日常/都城模板/飞艇_开放.png")
+        命中 = 日常公共.匹配模板(图, 开放, (65,180,715,565), .92)
+    return 命中[:2] if 命中 else None
 
 
 class 都城导航(日常公共.日常面板任务基类):
@@ -80,6 +100,13 @@ class 都城导航(日常公共.日常面板任务基类):
         if (x, y) == (0, 0):
             self.日志("都城入口坐标未配置，跳过")
             return "跳过"
+        if self.参数.get("匹配飞艇"):
+            位置 = 定位飞艇(图)
+            图 = self.截图()
+            if not 位置 or 定位飞艇(图) != 位置:
+                self.日志("两帧未确认都城飞艇，跳过")
+                return "跳过"
+            x, y = 位置
         if not self.点击前护栏(图, 日常公共.扩展区域((x, y), 40, 40), "都城入口"):
             return "跳过"
         if not self.点击(x, y, "进入都城"):
@@ -91,13 +118,26 @@ class 都城导航(日常公共.日常面板任务基类):
         return "已进入"
 
     def 都城页在(self, 图) -> bool:
-        return self.区域有关键词(图, self.参数["都城页确认区域"], self.参数["都城页关键词"]) is not None
+        return (
+            self.区域有关键词(
+                图, self.参数["都城页确认区域"], self.参数["都城页关键词"]
+            )
+            is not None
+        )
 
     def _返回(self) -> bool:
         图 = self.截图()
-        按钮 = self.区域有关键词(图, self.参数["返回按钮区域"], self.参数["返回按钮关键词"])
-        if 按钮 is None or 按钮[1] is None:
+        按钮 = self.区域有关键词(
+            图, self.参数["返回按钮区域"], self.参数["返回按钮关键词"]
+        )
+        if (
+            not 按钮
+            or 按钮[0] not in ("返回", "回家", "回营", "回營")
+            or 按钮[1] is None
+        ):
             self.日志("没找到返回按钮，保留画面")
+            return False
+        if self.参数.get("匹配飞艇") and not self.都城页在(图):
             return False
         if not self.点击前护栏(图, 日常公共.扩展区域(按钮[1], 50, 22), "返回按钮"):
             return False
@@ -124,6 +164,9 @@ class 都城捐金币任务(都城导航):
             日常公共.请求等待(self.上下文, 3600, 原因)
             return False
         记录 = 日常公共.今日记录(self.数据库, 任务键)
+        if 记录.get("待复核") or 记录.get("今日捐献次数", 0):
+            self.日志("今天已提交捐献，不重复点击")
+            return False
         剩余 = 日常公共.冷却剩余秒(记录)
         if 剩余 > 0:
             日常公共.请求等待(self.上下文, 剩余, "都城捐献检查间隔")
@@ -167,14 +210,32 @@ class 都城捐金币任务(都城导航):
         else:
             if not self._捐献(余额):
                 return False
+        if self.参数.get("城区名称"):
+            新图 = self.截图()
+            if any(
+                文 == self.参数["城区名称"]
+                for 文, _ in self.OCR或空(新图, (200, 0, 600, 80))
+            ):
+                if not self.安全关闭(
+                    self.参数["城区返回点"],
+                    (200, 0, 600, 80),
+                    [self.参数["城区名称"]],
+                    "返回都城",
+                ):
+                    return False
         return self._返回()
 
     def _读余额(self, 图) -> int | None:
-        for 文本, _ in self.OCR或空(图, self.参数["都城金币余额区域"]):
-            数量 = 日常公共.解析数量(文本)
-            if 数量 is not None:
-                return 数量
-        return None
+        if self.参数.get("核对余额图标"):
+            模板 = 日常公共.读取图片("日常/都城模板/余额图标.png")
+            if not 日常公共.匹配模板(图, 模板, (680, 0, 800, 68), 0.90):
+                return None
+        数字 = [
+            int(文.replace(",", ""))
+            for 文, _ in self.OCR或空(图, self.参数["都城金币余额区域"])
+            if re.fullmatch(r"(?:[0-9]{1,6}|[0-9]{1,3},[0-9]{3})", 文)
+        ]
+        return 数字[0] if len(数字) == 1 else None
 
     def _捐献(self, 余额: int) -> bool:
         """False 仅表示页面不可信。"""
@@ -183,38 +244,83 @@ class 都城捐金币任务(都城导航):
             self.日志("捐献目标点未配置，不捐")
             return True
         图 = self.截图()
+        城区 = self.参数.get("城区名称")
+        if 城区:
+            地点 = [
+                点
+                for 文, 点 in self.OCR或空(图, (100, 100, 710, 520))
+                if 文 == 城区 and 点
+            ]
+            if len(地点) != 1 or not self.点击前护栏(
+                图, 日常公共.扩展区域(地点[0], 50, 22), "城区"
+            ):
+                return True
+            if not self.点击(*地点[0], "进入指定城区"):
+                return False
+            图 = self.截图()
+            if not any(文 == 城区 for 文, _ in self.OCR或空(图, (200, 0, 600, 80))):
+                return False
         if not self.点击前护栏(图, 日常公共.扩展区域((x, y), 40, 40), "捐献目标"):
             return True
         if not self.点击(x, y, "选中捐献目标"):
             return True
         图 = self.截图()
-        按钮 = self.区域有关键词(图, self.参数["捐献按钮区域"], self.参数["捐献按钮关键词"])
+        按钮 = self.区域有关键词(
+            图, self.参数["捐献按钮区域"], self.参数["捐献按钮关键词"]
+        )
         if 按钮 is None or 按钮[1] is None:
             self.日志("没找到捐献按钮（目标可能未在升级），不捐")
             return True
-        if 日常公共.含危险词(按钮[0]) or not self.点击前护栏(图, 日常公共.扩展区域(按钮[1], 60, 22), "捐献按钮"):
+        if 日常公共.含危险词(按钮[0]) or not self.点击前护栏(
+            图, 日常公共.扩展区域(按钮[1], 60, 22), "捐献按钮"
+        ):
             return True
         if not self.点击(*按钮[1], "打开捐献弹窗"):
             return True
         图 = self.截图()
-        if not self.区域有关键词(图, self.参数["捐献弹窗确认区域"], self.参数["捐献弹窗关键词"]):
+        if not self.区域有关键词(
+            图, self.参数["捐献弹窗确认区域"], self.参数["捐献弹窗关键词"]
+        ):
             self.日志("未确认捐献弹窗，停止并保留画面")
             return False
         确认区 = tuple(self.参数["确认捐献按钮区域"])
         确认 = self.区域有关键词(图, 确认区, self.参数["确认捐献按钮关键词"])
-        if 确认 is None or 确认[1] is None:
+        if (
+            not 确认
+            or 确认[0] not in ("捐献", "贡献", "确定", "确认")
+            or 确认[1] is None
+        ):
             self.日志("捐献弹窗里没找到确认按钮，不捐")
             return self._关闭弹窗()
-        if 日常公共.匹配模板(图, self._金币模板(), 确认区, float(self.参数["都城金币图标阈值"]),
-                        缩放=(0.8, 1.0, 1.2)) is None:
+        if (
+            日常公共.匹配模板(
+                图,
+                self._金币模板(),
+                确认区,
+                float(self.参数["都城金币图标阈值"]),
+                缩放=(0.8, 1.0, 1.2),
+            )
+            is None
+        ):
             self.日志("确认按钮附近没有都城金币图标，无法确认只用都城金币，拒绝点击")
             return self._关闭弹窗()
         if 日常公共.含危险词(确认[0]) or not self.点击前护栏(图, 确认区, "确认捐献"):
             return self._关闭弹窗()
         if not self.点击(*确认[1], "确认捐献"):
             return self._关闭弹窗()
+        记录 = 日常公共.今日记录(self.数据库, 任务键)
+        记录.update(待复核=True, 捐前余额=余额)
+        日常公共.写入任务记录(self.数据库, 任务键, 记录)
+        if self.已停止():
+            return True
+        新余额 = self._读余额(self.截图())
+        if 新余额 is None or 新余额 >= 余额 or self._读余额(self.截图()) != 新余额:
+            self.日志("已提交但未确认余额下降，今天不再重复捐献")
+            return True
         self.已捐献 = True
-        self.日志(f"已捐献都城金币（捐前余额 {余额}）")
+        记录.update(待复核=False, 本次捐献=余额 - 新余额)
+        日常公共.写入任务记录(self.数据库, 任务键, 记录)
+        self.日志(f"已核实捐献都城金币 {余额 - 新余额}")
         return True
 
     def _关闭弹窗(self) -> bool:
@@ -225,13 +331,21 @@ class 都城捐金币任务(都城导航):
             self.日志("未配置关闭捐献弹窗点，保留画面")
             return False
         return self.安全关闭(
-            (x, y), self.参数["捐献弹窗确认区域"], self.参数["捐献弹窗关键词"], "关闭捐献弹窗",
+            (x, y),
+            self.参数["捐献弹窗确认区域"],
+            self.参数["捐献弹窗关键词"],
+            "关闭捐献弹窗",
         )
 
     def 记录完成(self) -> None:
-        间隔 = max(30, int(getattr(self.上下文.设置, "都城捐献检查间隔分钟", 360) or 360)) * 60
+        间隔 = (
+            max(30, int(getattr(self.上下文.设置, "都城捐献检查间隔分钟", 360) or 360))
+            * 60
+        )
         记录 = 日常公共.今日记录(self.数据库, 任务键)
-        记录["今日捐献次数"] = int(记录.get("今日捐献次数", 0)) + (1 if self.已捐献 else 0)
+        记录["今日捐献次数"] = int(记录.get("今日捐献次数", 0)) + (
+            1 if self.已捐献 else 0
+        )
         记录["下次检查时间"] = time.time() + 间隔
         日常公共.写入任务记录(self.数据库, 任务键, 记录)
         日常公共.请求等待(self.上下文, 间隔, "都城捐献检查间隔")

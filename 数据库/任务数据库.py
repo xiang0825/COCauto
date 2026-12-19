@@ -666,6 +666,10 @@ class 玩家设置(_设置快照):
     都城金币捐献起点: int = field(default=0, metadata={"显示名称": "都城金币达到多少才捐", "描述": "", "UI类型": "hidden"})
     都城捐献检查间隔分钟: int = field(default=360, metadata={"显示名称": "都城捐献检查间隔（分钟）", "描述": "", "UI类型": "hidden"})
 
+    托管参加已开启突袭: bool = field(
+        default=True,
+        metadata={"显示名称": "托管参加已开启的都城突袭", "描述": "仅托管生效，需要已校准的突袭资源，只用本人免费次数，不发起突袭", "UI类型": "bool"},
+    )
     是否都城突袭出击: bool = field(
         default=False,
         metadata={"显示名称": "都城突袭出击", "描述": "突袭周末用免费次数自动出击（需实机校准）", "UI类型": "bool"},

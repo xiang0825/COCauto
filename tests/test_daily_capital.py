@@ -115,8 +115,20 @@ class 都城流程测试(unittest.TestCase):
     def _点(self, ctx):
         return [c.args[:2] for c in ctx.点击.call_args_list]
 
+    def test_没扣款不算已捐献(self):
+        任务, ctx = self._任务()
+        任务.执行()
+        self.assertFalse(任务.已捐献)
+        self.assertEqual(self._点(ctx).count((400,450)),1)
+
     def test_完整流程(self):
         任务, ctx = self._任务()
+        原 = 任务.OCR
+        def OCR(图, 区):
+            if tuple(区)==tuple(self.参数["都城金币余额区域"]) and (400,450) in self._点(ctx):
+                return [("11,000",(700,30))]
+            return 原(图,区)
+        任务.OCR = OCR
         self.assertTrue(任务.执行())
         self.assertEqual(self._点(ctx), [(100, 450), (400, 300), (400, 520), (400, 450), (60, 560)])
         self.assertTrue(任务.已捐献)

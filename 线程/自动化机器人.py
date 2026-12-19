@@ -3319,6 +3319,24 @@ class 自动化机器人:
             # 任务计划是否启用，只勾托管时一项都不打，12/17 13:45 起一场仗都没打。
             if 键 not in 外层启用 and 任务开关已打开(设置, 键)
         ]
+        # 独立任务优先。托管内的突袭检查不把冷却传给其他日常或打鱼。
+        if ("capital_raid" not in 外层启用 and getattr(上下文, "数据库", None) is not None
+                and getattr(设置, "是否开启账号托管", False) is True
+                and getattr(设置, "托管参加已开启突袭", False) is True):
+            from 任务流程.日常.都城突袭 import 都城突袭任务
+            突袭 = 都城突袭任务(上下文)
+            突袭.托管检查 = True
+            if 突袭.可以运行():
+                if 已停止():
+                    return True
+                if not self._日常任务前确认主世界(上下文, 检测登录, "托管都城突袭前"):
+                    return False
+                if not 突袭.执行() or getattr(上下文, "页面恢复失败", False):
+                    return False
+                if 已停止():
+                    return True
+                if not self._日常任务前确认主世界(上下文, 检测登录, "托管都城突袭后"):
+                    return False
         if not 托管全包顺序:
             return True
 
