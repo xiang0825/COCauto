@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
 _繁简表 = str.maketrans({
     "寶": "宝", "購": "购", "買": "买", "馬": "马", "過": "过",
@@ -87,9 +88,21 @@ _疑似价格正则 = re.compile(r"^[a-z]{0,3}\s*\d{1,6}[.,]\d{2}$", re.IGNORECA
 
 def 匹配真钱价格(文本, *, 严格: bool = False) -> str | None:
     """文字像真钱价格时返回命中部分。``严格`` 连丢了货币符号的 4.99 也算。"""
-    原始 = str(文本 or "").strip()
+    原始 = unicodedata.normalize("NFKC", str(文本 or "")).strip()
     命中 = _真钱价格正则.search(原始) or (_疑似价格正则.search(原始) if 严格 else None)
     return 命中.group(0) if 命中 else None
+
+
+def 免费按钮有价格风险(文本) -> bool:
+    """仅用于免费按钮周围。OCR 可能把币种、价格和小数点拆为不同框。"""
+    文 = unicodedata.normalize("NFKC", str(文本 or "")).strip()
+    return bool(
+        匹配真钱价格(文, 严格=True)
+        or re.fullmatch(rf"(?:{_货币代码}|[{_货币符号}])", 文, re.IGNORECASE)
+        or any(词 in _规范文本(文) for 词 in (
+            "购买", "宝石", "钻石", "充值", "特惠", "礼包", "付费", "gem", "buy", "bundle",
+        ))
+    )
 
 
 def 识别宝石购买页面(文字片段) -> str | None:

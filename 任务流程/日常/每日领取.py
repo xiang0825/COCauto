@@ -18,7 +18,7 @@ import numpy as np
 
 from 任务流程.日常 import 日常公共
 from 任务流程.日常.战斗糕点 import _截图, _是主世界主页, _读文字
-from 工具包.商店安全词 import 匹配真钱价格
+from 工具包.商店安全词 import 免费按钮有价格风险
 
 图片库 = Path(__file__).resolve().parents[2] / "img"
 全屏 = (0, 0, 800, 600)
@@ -461,7 +461,11 @@ def 免费货品(文字们) -> tuple[int, int] | None:
     """价格栏恰好是“免费”、同一格没有“售罄”的货品。"""
     for 文, (x, y) in 文字们:
         if 文 == "免费" and 235 <= x <= 705 and 130 <= y <= 585 and not any(
-            "售" in 别 and abs(点[0] - x) < 75 and 0 < y - 点[1] < 190 for 别, 点 in 文字们
+            abs(点[0] - x) < 75 and (
+                ("售" in 别 and 0 < y - 点[1] < 190)
+                or (abs(y - 点[1]) <= 30 and (免费按钮有价格风险(别) or re.search(r"\d", 别)))
+            )
+            for 别, 点 in 文字们
         ):
             return int(x), int(y)
     return None
@@ -470,7 +474,7 @@ def 免费货品(文字们) -> tuple[int, int] | None:
 def 商人免费货品(上下文) -> bool:
     if not _打开(上下文, "商人帐篷"):
         return False
-    _, 文字们 = _读(上下文)
+    图, 文字们 = _读(上下文)
     if not 有标题(文字们, "每周精选", 90):
         上下文.置脚本状态("商人：没读到“每周精选”，跳过")
         return False
@@ -478,19 +482,34 @@ def 商人免费货品(上下文) -> bool:
     if 货品 is None:
         _记(上下文, "trader_free", 20 * 3600)
         return True
-    _点(上下文, 货品, 1800)
-    _, 之后 = _读(上下文)
-    if 有标题(之后, "每周精选", 90) and 免费货品(之后) is None:
-        上下文.置脚本状态("商人：领到本周免费货品")
-        _记(上下文, "trader_free", 20 * 3600)
+
+    def 安全领取(图, 点, 延时):
+        if getattr(图, "shape", ()) != (600, 800, 3):
+            return False
+        if 日常公共.区域含宝石图标(图, 日常公共.扩展区域(点, 75, 30)):
+            return False
+        if 上下文.点击已确认安全按钮(*点) is False:
+            return False
+        上下文.脚本延时(延时)
         return True
-    # 还没见过点开后的确认窗口：只认“免费/领取/确定”三个字样，出现价格就不点。
-    确认 = next((按 for 字 in ("免费", "领取", "确定", "确认")
-                if (按 := 找按钮(之后, 字, (230, 330, 620, 540)))), None)
-    if 确认 is None or any(匹配真钱价格(文, 严格=True) for 文, _ in 之后):
-        上下文.置脚本状态("商人：点了免费货品，出现没见过的窗口，不再点：" + "、".join(文 for 文, _ in 之后)[:80])
+
+    if not 安全领取(图, 货品, 1800):
         return False
-    _点(上下文, 确认, 2000)
+    图, 之后 = _读(上下文)
+    if not 有标题(之后, "每周精选", 90):
+        # 未实拍的弹窗不接受“确定/确认”，也不允许含价格或歧义按钮。
+        候选 = [(x, y) for 文, (x, y) in 之后
+              if 文 == "免费" and 230 <= x <= 620 and 330 <= y <= 540]
+        if len(候选) != 1 or any(免费按钮有价格风险(文) for 文, _ in 之后):
+            return False
+        x, y = 候选[0]
+        if any(abs(a-x) <= 75 and abs(b-y) <= 30 and 文 != "免费" for 文, (a, b) in 之后):
+            return False
+        if not 安全领取(图, (x, y), 2000):
+            return False
+        _, 之后 = _读(上下文)
+    if not 有标题(之后, "每周精选", 90) or 免费货品(之后) is not None:
+        return False
     上下文.置脚本状态("商人：已领取本周免费货品")
     _记(上下文, "trader_free", 20 * 3600)
     return True

@@ -242,3 +242,13 @@ def test_只买到一瓶也唤醒用药(读, tmp_path, monkeypatch):
     成, 记录, 药水, _ = _跑(店, tmp_path, monkeypatch)
     assert 成 and 店.剩 == 2 and 药水["下次检查时间"] == 0
     assert "换了 1 瓶" in 记录["上次"]
+
+
+@pytest.mark.parametrize("页面", ["宝石栏", "奖章栏_第一页", "奖章栏_研究药水", "购买窗_研究药水"])
+def test_T11_商人实拍不能当白银轨或免费确认页(读, 页面):
+    from 任务流程.日常.战令免费奖励 import 查找战令安全免费领取按钮
+
+    图, 字 = 读(页面)
+    assert 字
+    assert not 查找战令安全免费领取按钮(图, 字)
+    assert 每日领取.免费货品(字) is None

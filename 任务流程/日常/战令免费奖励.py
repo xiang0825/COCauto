@@ -18,7 +18,7 @@ import numpy as np
 from 任务流程.日常 import 日常公共
 from 任务流程.日常.战斗糕点 import _截图, _是主世界主页, _读文字
 from 任务流程.日常.每日领取 import _收下活动宝箱, 关到主页, 找按钮, 有标题
-from 工具包.商店安全词 import 匹配真钱价格
+from 工具包.商店安全词 import 免费按钮有价格风险
 
 任务键 = "season_pass_free"
 战令入口坐标 = (135, 535)
@@ -79,7 +79,7 @@ def 确认战令页面(文字们) -> bool:
 
 def 查找战令安全免费领取按钮(图像, 文字们) -> list[tuple[int, int]]:
     """严格筛选下排免费白银轨的「领取」按钮，零概率碰黄金令牌与真钱按钮。"""
-    if not 文字们 or not 确认战令页面(文字们):
+    if getattr(图像, "shape", ()) != (600, 800, 3) or not 文字们 or not 确认战令页面(文字们):
         return []
 
     左, 上, 右, 下 = 免费轨区域
@@ -96,7 +96,7 @@ def 查找战令安全免费领取按钮(图像, 文字们) -> list[tuple[int, i
             abs(int(o点[0]) - x) <= 95
             and abs(int(o点[1]) - y) <= 55
             and (
-                匹配真钱价格(o文)
+                免费按钮有价格风险(o文)
                 or any(危 in str(o文 or "").lower() for 危 in _禁点危险词)
             )
             for o文, o点 in 文字们
