@@ -74,7 +74,8 @@ def 更新(上下文, 图像, 现在: float | None = None) -> dict | None:
     现在 = time.time() if 现在 is None else float(现在)
     try:
         旧 = 日常公共.读取任务记录(数据库, 状态键)
-        if 旧 and 旧.get("来源") != 来源名 and 现在 - float(旧.get("时间") or 0) < 6 * 3600:
+        地图已过期 = 旧.get("来源") == "部落战地图" and 0 < float(旧.get("截止") or 0) <= 现在
+        if 旧 and not 地图已过期 and 旧.get("来源") != 来源名 and 现在 - float(旧.get("时间") or 0) < 6 * 3600:
             return None                     # 部落战任务自己刚写过，比这里准
         读到 = 读主页(图像, 取引擎())
         if 读到 is not None and 读到["剩余秒"] is None:
@@ -86,7 +87,7 @@ def 更新(上下文, 图像, 现在: float | None = None) -> dict | None:
             打 = 读到["还能打"]
             新 = {
                 "状态": (前缀 + ("战斗" if 打 else "准备")) if 前缀 else ("战斗日" if 打 else "准备日"),
-                "截止": 现在 + 读到["剩余秒"] + 余量秒, "剩余进攻": int(打),
+                "截止": 现在 + 读到["剩余秒"] + 余量秒, "剩余进攻": None, "有进攻提示": 打,
             }
         新.update(时间=现在, 来源=来源名)
         日常公共.写入任务记录(数据库, 状态键, 新)

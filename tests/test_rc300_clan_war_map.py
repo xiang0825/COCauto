@@ -86,7 +86,9 @@ def test_观战的这场不用留王_参战的要留(环境, monkeypatch):
     monkeypatch.setattr(战, "读地图", lambda *a: {"状态": "战斗日", "剩余秒": 80000, "观战": False})
     战.看地图(ctx)
     assert 英雄保留.排位或部落战期间(库) == (True, "部落战战斗日")
-    assert "在名单里" in ctx.置脚本状态.call_args.args[0]
+    assert "未确认个人进攻次数" in ctx.置脚本状态.call_args.args[0]
+    assert "在名单里" not in ctx.置脚本状态.call_args.args[0]
+    assert 日常公共.读取任务记录(库, 战.状态键)["剩余进攻"] is None
 
 
 def test_没认出地图就回主页_不改状态(环境, monkeypatch):
@@ -105,3 +107,37 @@ def test_没有部落战或开关没开不进去(环境):
     日常公共.写入任务记录(库, 战.状态键, {"状态": "无", "截止": 0})
     assert 战.看地图(ctx) is None
     ctx.点击已确认安全按钮.assert_not_called()
+
+
+@pytest.mark.parametrize("文", [(), ("观战模式",), ("准备日",), ("战斗日", "准备日", "20分钟"), ("已结束", "20分钟")])
+def test_横幅缺失或冲突不清空状态(文):
+    assert 战.读地图(_图("敌方地图_准备日_观战"), _字(*文)) is None
+
+
+@pytest.mark.parametrize("文,余", [
+    (("我的剩余进攻次数：2/2",), 2), (("個人剩餘進攻次數：1",), 1), (("本人剩余进攻0次",), 0),
+    (("全团剩余进攻次数：1",), None), (("剩余进攻次数：1",), None), (("本人剩余进攻2/1",), None),
+    (("我的剩余进攻：1", "我的剩余进攻：0"), None), (("本人剩余进攻", "2"), None),
+])
+def test_个人次数只采明确记录(文, 余):
+    assert 战.个人进攻次数(_字(*文)) == 余
+
+
+@pytest.mark.parametrize("余", [0, 1, 2])
+def test_次数明确只提醒不攻击(环境, monkeypatch, 余):
+    ctx, 库 = 环境
+    monkeypatch.setattr(战, "_截图", lambda *_: _图("敌方地图_准备日_观战"))
+    monkeypatch.setattr(战, "_读文字", lambda *_: _字("战斗日", "12小時", "5分钟", f"本人剩余进攻次数：{余}"))
+    assert 战.看地图(ctx)["剩余秒"] == 43500
+    assert 日常公共.读取任务记录(库, 战.状态键)["剩余进攻"] == 余
+    assert ("请手动进攻" in ctx.置脚本状态.call_args.args[0]) == bool(余)
+    assert [调.args for 调 in ctx.点击已确认安全按钮.call_args_list] == [战.图标坐标, 战.回营坐标]
+
+
+def test_横幅空白仍能从确认地图回营且保留旧状态(环境, monkeypatch):
+    ctx, 库 = 环境
+    旧 = 日常公共.读取任务记录(库, 战.状态键)
+    monkeypatch.setattr(战, "_截图", lambda *_: _图("敌方地图_准备日_观战"))
+    assert 战.看地图(ctx) is None
+    assert 日常公共.读取任务记录(库, 战.状态键) == 旧
+    assert [调.args for 调 in ctx.点击已确认安全按钮.call_args_list] == [战.图标坐标, 战.回营坐标]
