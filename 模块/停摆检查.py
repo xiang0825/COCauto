@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import math
 import time
 
 from 工具包.异常记录 import 记录当前异常
@@ -60,19 +61,34 @@ def 找停摆(账本: dict, 日常记录: dict, 设置, 模式, *, 现在: float
         if not _开着(键, 设置, 模式):
             continue
         条 = 事项.get(键) if isinstance(事项.get(键), dict) else {}
-        if 键 == "keep_busy":
-            上次 = float(((日常记录 or {}).get(键) or {}).get("上次检查") or 0.0)
-            计划 = 上次 + 3600 if 上次 else 0.0
-        else:
-            上次 = float(条.get("上次执行时间戳") or 0.0)
-            计划 = float(条.get("下次计划时间戳") or 0.0)
+        try:
+            次数 = int(条.get("连续失败次数") or 0)
+            说明 = 条.get("上次摘要")
+            if 键 == "keep_busy":
+                # 工人和研究段由托管守护独立退避，失败不写日常事项账本。
+                记录 = (日常记录 or {}).get(键) or {}
+                上次 = float(记录.get("上次检查") or 0.0)
+                计划 = 上次 + 3600 if 上次 else 0.0
+                自救 = 记录.get("托管自救") or {}
+                失败 = (自救.get("任务失败") or {}).get(键) or {}
+                if 上次 <= float(失败.get("上次失败") or 0) <= 现在 and 失败:
+                    次数 = int(失败.get("失败次数") or 0)
+                    说明 = 失败.get("原因")
+            else:
+                上次 = float(条.get("上次执行时间戳") or 0.0)
+                计划 = float(条.get("下次计划时间戳") or 0.0)
+        except (TypeError, ValueError, OverflowError, AttributeError):
+            # 单项资料不足时不触发它的重试，也不阻断其他任务检查。
+            continue
+        if not math.isfinite(计划) or not math.isfinite(上次):
+            continue
         if 现在 - max(计划, 开机) > 宽限:
             多久 = f"{(现在 - 上次) / 3600:.0f} 小时没做" if 上次 else "从没做过"
             结果.append({"键": 键, "名称": 名称, "原因": 多久})
-        elif int(条.get("连续失败次数") or 0) >= 连续失败几次算:
+        elif 次数 >= 连续失败几次算:
             结果.append({
                 "键": 键, "名称": 名称,
-                "原因": f"连续失败 {int(条['连续失败次数'])} 次（{str(条.get('上次摘要') or '没写原因')[:40]}）",
+                "原因": f"连续失败 {次数} 次（{str(说明 or '没写原因')[:40]}）",
             })
     return 结果
 
@@ -114,7 +130,7 @@ def 查一遍(上下文, 现在: float | None = None) -> list[dict]:
         for 项 in 名单:
             if 项["键"] in 催过:
                 continue
-            上下文.置脚本状态(f"[停摆] {项['名称']}：{项['原因']}，清掉冷却马上重做一次")
+            上下文.置脚本状态(f"[停摆] {项['名称']}：{项['原因']}，清除例行冷却，保留安全退避")
             _催一次(上下文, 项["键"])
             催过[项["键"]] = 现在
         日常公共.写入任务记录(上下文.数据库, 记录键, {"时间": 现在, "开机": 开机, "名单": 名单, "催过": 催过})
@@ -133,11 +149,30 @@ def 摘要(日常记录: dict | None, 现在: float | None = None) -> str:
     return "停摆：" + "；".join(f"{项['名称']} {项['原因']}" for 项 in 记["名单"][:4])
 
 
-def 读库摘要(数据库) -> str:
-    try:
-        from 任务流程.日常 import 日常公共
+def 读库摘要(数据库, 现在: float | None = None) -> str:
+    """战报既可传运行中的数据库对象，也可传只读路径。按报表时刻判断时效。"""
+    import json
+    import sqlite3
+    from contextlib import closing
+    from pathlib import Path
+    from 任务流程.日常 import 日常公共
 
+    try:
+        if 数据库 is None:
+            from 数据库.任务数据库 import 任务数据库
+
+            数据库 = 任务数据库.默认数据库路径()
+        if isinstance(数据库, (str, Path)):
+            文件 = Path(数据库)
+            if not 文件.is_file():
+                return ""
+            with closing(sqlite3.connect(文件.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)) as 库:
+                行 = 库.execute(
+                    "SELECT 状态值 FROM 运行时状态 WHERE 状态类型 = ? ORDER BY 记录ID DESC LIMIT 1",
+                    (日常公共.记录状态类型,),
+                ).fetchone()
+            return 摘要(json.loads(行[0]), 现在) if 行 else ""
         状态 = getattr(数据库.获取最新完整状态(), "状态数据", None) or {}
-        return 摘要(状态.get(日常公共.记录状态类型))
-    except Exception:
+        return 摘要(状态.get(日常公共.记录状态类型), 现在)
+    except (sqlite3.Error, OSError, TypeError, ValueError, AttributeError, KeyError):
         return ""

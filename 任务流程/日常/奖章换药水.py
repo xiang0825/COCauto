@@ -20,7 +20,8 @@ from 工具包.商店安全词 import 匹配真钱价格
 任务键 = "medal_potion"
 想换 = "研究药水"
 最高单价 = 240           # 实机 200；涨价太多就不换
-每次最多 = 3
+每周限额 = 3
+每次最多 = 每周限额
 确认按钮坐标 = (398, 378)
 确认窗关闭坐标 = (562, 182)
 # rc307：一次只翻大半行（一行高 256）。rc306 一次翻一整行，挂机时手机忙、惯性滑得更远，
@@ -31,11 +32,12 @@ from 工具包.商店安全词 import 匹配真钱价格
 
 def 余额(文字们) -> int | None:
     """左下角奖章数。"""
+    候选 = []
     for 文, (x, y) in 文字们:
         数 = re.sub(r"[\s,.]", "", 文)
         if 95 <= x <= 190 and 530 <= y <= 560 and re.fullmatch(r"\d{1,5}", 数):
-            return int(数)
-    return None
+            候选.append(int(数))
+    return 候选[0] if len(候选) == 1 else None
 
 
 def 距刷新秒(文字们) -> int | None:
@@ -58,14 +60,18 @@ def 是奖章栏(文字们) -> bool:
 
 def 找货(文字们, 名: str) -> tuple[tuple[int, int], int] | None:
     """返回 (点哪里, 本周还能换几瓶)。整格没露全（名字太靠下）时返回 None，先翻页。"""
+    候选 = []
     for 文, (x, y) in 文字们:
         if 文 != 名 or not (230 <= x <= 705 and 115 <= y <= 455):
             continue
         for 别, (bx, by) in 文字们:
             中 = re.fullmatch(r"(\d)/(\d)", 别)
             if 中 and abs(bx - x) <= 30 and 20 <= by - y <= 45:
-                return (int(x), int(y) + 85), int(中[1])
-    return None
+                剩余, 上限 = int(中[1]), int(中[2])
+                if 上限 <= 0 or 剩余 > 上限 or (名 == 想换 and 上限 != 每周限额):
+                    return None
+                候选.append(((int(x), int(y) + 85), 剩余))
+    return 候选[0] if len(候选) == 1 else None
 
 
 def 确认窗价格(图像, 文字们, 名: str) -> int | None:
@@ -172,6 +178,13 @@ def 换药水(上下文) -> bool:
         关到主页(上下文)
         上下文.置脚本状态("奖章换药水：没进到奖章栏，跳过")
         return False
+
+    def 中止(说明):
+        上下文.置脚本状态(f"奖章换药水：{说明}，停止兑换")
+        if not _停止(上下文):
+            关到主页(上下文)
+        return False
+
     换了, 剩 = 0, None
     while 换了 < 每次最多:
         if 换了 and not _回到开头(上下文, _读):
@@ -187,15 +200,17 @@ def 换药水(上下文) -> bool:
         if not 是奖章栏(文字们) or 找货(文字们, 想换) != 货 or (换了 and 有 != 剩):
             关到主页(上下文)
             return 记(7200, f"换了 {换了} 瓶{想换}，商品位置或余额变化，稍后复查")
+        if 有 is None:
+            return 中止("未读到唯一的奖章余额")
         剩 = 有
-        if 还能换 <= 0 or 有 is None or 有 < 100:
+        if 还能换 <= 0 or 有 < 100:
             break
         if not _点(上下文, 点, 1500):
-            break
+            return 中止("商品点击未通过")
         图像, 文字们 = _读(上下文)
         价 = 确认窗价格(图像, 文字们, 想换)
-        if 价 is None or 价 > 最高单价 or 价 > 有:
-            买不起 = 价 is not None and 价 > 有
+        if 价 is None or not 0 < 价 <= 最高单价 or 价 > 有:
+            买不起 = 价 is not None and 有 < 价 <= 最高单价
             _点(上下文, 确认窗关闭坐标, 900)
             if not 买不起:
                 关到主页(上下文)
@@ -203,7 +218,7 @@ def 换药水(上下文) -> bool:
                 return False
             break
         if not _点(上下文, 确认按钮坐标, 2200):
-            break
+            return 中止("确认点击未通过")
         _, 文字们 = _读(上下文)
         新 = 余额(文字们)
         if 新 != 有 - 价:
@@ -212,7 +227,8 @@ def 换药水(上下文) -> bool:
             return False
         换了, 剩 = 换了 + 1, 新
         if 换了 == 1:
-            日常公共.写入任务记录(上下文.数据库, "magic_potions", {"下次检查时间": 0})
+            # 同一轮托管已经读过旧账本。只清数据库冷却仍会被上次成功的计划拦截。
+            日常公共.写入任务记录(上下文.数据库, "magic_potions", {"下次检查时间": 0, "马上做": True})
         上下文.置脚本状态(f"奖章换药水：换到 1 瓶{想换}，奖章 {有} → {新}")
         if 还能换 == 1 or 新 < 100:
             break

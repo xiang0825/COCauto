@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import math
 import time
 
 from 模块 import 账号档案, 账号模式
@@ -107,7 +108,11 @@ def 记录任务失败(
     冷却秒 = 0.0
     if 次数 >= max(1, int(阈值)):
         步 = 次数 - max(1, int(阈值))
-        冷却秒 = min(float(最大冷却秒), float(基础冷却秒) * (2 ** 步))
+        # 长期失败仍需记次数，避免先算出巨大的整数再转浮点溢出。
+        try:
+            冷却秒 = min(float(最大冷却秒), math.ldexp(float(基础冷却秒), 步))
+        except OverflowError:
+            冷却秒 = float(最大冷却秒)
     冷却至 = 现在 + 冷却秒 if 冷却秒 > 0 else 0.0
     记录 = {
         "任务": 任务键,
