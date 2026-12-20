@@ -1017,6 +1017,8 @@ class 下兵(夜世界基础任务):
                 if 新帧 is not None and not self._兵卡仍可用(新帧, 槽位x):
                     已用完 = True
                     已确认方向序号 = 方向序号
+                    if not getattr(self, "第二场", False):
+                        self._夜世界本场兵栏().setdefault("首个用完兵卡方向", 方向序号 % len(self.可下兵点))
                     self._记录方向投放结果(方向序号, True)
                     break
                 if 新帧 is None:

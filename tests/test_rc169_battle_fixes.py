@@ -336,6 +336,8 @@ class 夜世界批量下兵测试(unittest.TestCase):
         self.assertEqual(上下文.鼠标.连续点击多点.call_count, 1)
         self.assertEqual(上下文._夜世界本场兵栏["已用完兵卡数"], 1)
 
+        self.assertIn("首个用完兵卡方向", 上下文._夜世界本场兵栏)
+
     def test_第二场同位置剩余兵卡不重复计投放(self):
         上下文 = SimpleNamespace(当前兵栏清单=[], _本场已确认投放数量=0)
         任务 = _下兵任务(上下文)
@@ -415,6 +417,7 @@ class 夜世界学习规则测试(unittest.TestCase):
         self.assertEqual(记录["可部署单位数量"], 7)
         self.assertEqual(记录["实际投放数量"], 7)
         self.assertEqual(记录["兵卡用完率"], 100.0)
+        self.assertIn("用完兵卡6/6，英雄1，首卡方向未知", 学习["本场部署摘要"])
         self.assertTrue(记录["策略样本有效"])
         self.assertTrue(战斗记录可用于策略学习(记录))
         self.assertEqual(学习["下一场建议"], "保持当前下兵")

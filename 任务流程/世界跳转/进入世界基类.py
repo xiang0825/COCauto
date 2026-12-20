@@ -1214,10 +1214,9 @@ class 进入世界任务基类(基础任务):
             铸币坊框 = self._铸币坊排除框(屏幕图像) if 目标夜世界 else []
             最佳候选 = None
             最高分数 = 0.0
-            for 路径 in 路径列表:
-                模板 = 加载模板(路径.strip())
-                if 模板 is None or 模板.size == 0:
-                    continue
+
+            def 匹配各尺度(模板):
+                结果 = []
                 模板高, 模板宽 = 模板.shape[:2]
                 for 比例 in self.世界入口多尺度比例:
                     模板宽度 = max(5, int(round(模板宽 * 比例)))
@@ -1232,7 +1231,28 @@ class 进入世界任务基类(基础任务):
                         区域, 缩放模板, cv2.TM_CCOEFF_NORMED
                     )
                     _, 分数, _, 位置 = cv2.minMaxLoc(匹配图)
-                    分数 = float(分数)
+                    结果.append((float(分数), 位置, 模板宽度, 模板高度))
+                return 结果
+
+            # 在当前线程读取模板缓存，工作线程只做 OpenCV 计算。按原顺序
+            # 复核所有候选，保持同分取首个、全区最高点和 HUD 排除规则。
+            模板组 = []
+            for 路径 in 路径列表:
+                模板 = 加载模板(路径.strip())
+                if 模板 is not None and 模板.size:
+                    模板组.append(模板)
+            if 目标主世界 and len(模板组) >= 3:
+                from concurrent.futures import ThreadPoolExecutor
+                try:
+                    with ThreadPoolExecutor(max_workers=3) as 池:
+                        匹配组 = list(池.map(匹配各尺度, 模板组))
+                except RuntimeError:
+                    # 系统无法再创建线程时仍可逐个匹配。
+                    匹配组 = map(匹配各尺度, 模板组)
+            else:
+                匹配组 = map(匹配各尺度, 模板组)
+            for 各尺度 in 匹配组:
+                for 分数, 位置, 模板宽度, 模板高度 in 各尺度:
                     if 分数 < self.世界入口多尺度最低分数:
                         continue
                     中心x = 左 + int(位置[0]) + 模板宽度 // 2

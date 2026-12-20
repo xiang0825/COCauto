@@ -723,6 +723,10 @@ class 战报服务:
                     ).fetchall()
                 except sqlite3.Error:
                     行列表 = []
+                # 停机清空任务日志后，前一段战绩仍在按日归档中。
+                from 数据库.日志统计归档 import 读取归档行
+                已有 = {(时间, 内容) for 时间, 内容 in 行列表}
+                行列表.extend(项 for 项 in 读取归档行(conn, 起始时间, 截止时间) if 项 not in 已有)
                 for _ts, 内容 in 行列表:
                     匹配 = _夜世界战绩正则.search(str(内容 or ""))
                     if 匹配:
