@@ -4,7 +4,6 @@ import math
 import time
 
 import cv2
-import numpy as np
 
 from 任务流程.基础任务框架 import 基础任务
 
@@ -406,49 +405,6 @@ class 打开研究面板任务(基础任务):
             文本 = 文本.replace(错误, 正确)
         return 文本
 
-    @classmethod
-    def _查找研究文字(cls, 识别结果, 区域: tuple[int, int, int, int]):
-        """在指定参考区域中找“研究”文字并返回其中心点。"""
-        x最小, y最小, x最大, y最大 = 区域
-        候选 = []
-        for 项 in 识别结果 or []:
-            if not isinstance(项, (list, tuple)) or len(项) < 2:
-                continue
-            框, 文本 = 项[0], cls._规范化文本(项[1])
-            if "研究" not in 文本 or not 框:
-                continue
-            try:
-                x坐标 = [float(点[0]) for 点 in 框]
-                y坐标 = [float(点[1]) for 点 in 框]
-                中心 = (sum(x坐标) / len(x坐标), sum(y坐标) / len(y坐标))
-            except (TypeError, ValueError, IndexError, ZeroDivisionError):
-                continue
-            if not (x最小 <= 中心[0] <= x最大 and y最小 <= 中心[1] <= y最大):
-                continue
-            置信度 = float(项[2]) if len(项) >= 3 else 0.0
-            候选.append((置信度, 中心[0], 中心[1]))
-        if not 候选:
-            return None
-        # 地图布局在缩放后仍可能出现多个“研究”字样；优先靠近当前
-        # 实验室标签/研究按钮的参考位置，并用 OCR 置信度打破平局。
-        目标x = 450 if y最大 <= 460 else 460
-        目标y = 375 if y最大 <= 460 else 445
-        return min(
-            候选,
-            key=lambda 项: (
-                math.hypot(项[1] - 目标x, 项[2] - 目标y),
-                -项[0],
-            ),
-        )[1:]
-
-    def _读取研究文字(self, 区域):
-        try:
-            识别结果 = self.执行OCR识别(self.全屏区域)
-        except Exception:
-            记录当前异常()
-            return None
-        return self._查找研究文字(识别结果, 区域)
-
     def _执行局部放大OCR(self, 区域, 颜色通道=None):
         """对小型建筑标签做一次放大 OCR，并保留参考画布坐标。"""
         try:
@@ -677,14 +633,6 @@ class 打开研究面板任务(基础任务):
             return False
         return True
 
-    def _等待研究文字(self, 区域, 截止时间):
-        while time.monotonic() < 截止时间:
-            位置 = self._读取研究文字(区域)
-            if 位置 is not None:
-                return 位置
-            self.上下文.脚本延时(250)
-        return None
-
     def _打开研究入口(self) -> bool:
         """通过视觉候选和建筑标题确认后打开研究面板。"""
         self.上下文.置脚本状态("正在定位实验室研究入口")
@@ -790,32 +738,6 @@ class 打开研究面板任务(基础任务):
         if 已确认 and getattr(self, "上下文", None) is not None:
             setattr(self.上下文, "_研究面板已确认", True)
         return 已确认
-
-    def _获取全屏画面(self):
-        操作 = getattr(self.上下文, "op", None)
-        获取 = getattr(操作, "获取屏幕图像cv", None)
-        if not callable(获取):
-            return None
-        try:
-            return 获取(*self.全屏区域)
-        except Exception:
-            记录当前异常()
-            return None
-
-    def _画面变化明显(self, 旧画面) -> bool:
-        if 旧画面 is None:
-            # 兼容无截图适配器的单元测试；正式 ADB 上一定会有基准画面。
-            return True
-        try:
-            新画面 = self._获取全屏画面()
-            if 新画面 is None or getattr(旧画面, "shape", None) != getattr(新画面, "shape", None):
-                return False
-            差异 = np.abs(
-                新画面.astype(np.int16) - 旧画面.astype(np.int16)
-            )
-            return float(np.mean(差异)) >= 4.0
-        except (AttributeError, TypeError, ValueError):
-            return False
 
     @staticmethod
     def 解析实验室计数(识别结果) -> tuple[int, int]:

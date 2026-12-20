@@ -1118,10 +1118,6 @@ class 页面识别器:
         except (AttributeError, TypeError, ValueError, cv2.error):
             return None
 
-    def _圣水车弹窗分数(self, 图像: np.ndarray) -> float:
-        """返回圣水车弹窗几何置信度，不授权输入。"""
-        return 0.97 if self._检测圣水车弹窗按钮(图像) is not None else 0.0
-
     def 定位圣水车弹窗按钮(self, 图像: np.ndarray):
         """仅在已确认圣水车弹窗时返回收集/关闭框和空车标志。"""
         return self._检测圣水车弹窗按钮(图像)

@@ -1523,15 +1523,6 @@ class 搜索目标敌人任务(基础任务):
             结果.append(实际位数 == int(期望位数))
         return tuple(结果)
 
-    def _读取单帧资源数值(
-        self, 上下文, 屏幕图像=None, *, 强制刷新: bool = False
-    ) -> tuple[int, int, int]:
-        """截取资源栏并执行单次 OCR，返回 (金币, 圣水, 黑油)。"""
-        数值, _ = self._读取单帧资源与位数校验(
-            上下文, 屏幕图像, 强制刷新=强制刷新
-        )
-        return 数值
-
     def _读取单帧资源与位数校验(
         self, 上下文, 屏幕图像=None, *, 强制刷新: bool = False
     ) -> tuple[tuple[int, int, int], tuple]:

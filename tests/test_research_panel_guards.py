@@ -278,7 +278,6 @@ class 研究面板OCR护栏测试(unittest.TestCase):
         任务._查找实验室标签候选 = Mock(return_value=[(455, 352, 0.99, "研究")])
         任务._选中后是否为实验室 = Mock(return_value=True)
         任务._查找选中实验室研究按钮 = Mock(return_value=(490, 470))
-        任务._获取全屏画面 = Mock(return_value=None)
         任务._研究面板已确认 = Mock(return_value=True)
         任务.最大入口等待秒 = 0.01
 
@@ -303,7 +302,6 @@ class 研究面板OCR护栏测试(unittest.TestCase):
         任务._查找实验室标签候选 = Mock(return_value=[(455, 352, 0.99, "研究")])
         任务._选中后是否为实验室 = Mock(return_value=True)
         任务._查找选中实验室研究按钮 = Mock(return_value=(490, 470))
-        任务._获取全屏画面 = Mock(return_value=None)
         任务._研究面板已确认 = Mock(return_value=False)
         任务._安全取消建筑选中 = Mock(wraps=任务._安全取消建筑选中)
 
@@ -328,7 +326,6 @@ class 研究面板OCR护栏测试(unittest.TestCase):
         任务._查找实验室标签候选 = Mock(return_value=[(455, 352, 0.99, "研究")])
         任务._选中后是否为实验室 = Mock(return_value=True)
         任务._查找选中实验室研究按钮 = Mock(return_value=(490, 470))
-        任务._获取全屏画面 = Mock(return_value=None)
         任务._研究面板已确认 = Mock(side_effect=[False, False, True])
 
         self.assertTrue(任务._打开研究入口())
@@ -351,7 +348,6 @@ class 研究面板OCR护栏测试(unittest.TestCase):
         任务._查找实验室标签候选 = Mock(return_value=[(455, 352, 0.99, "研究")])
         任务._选中后是否为实验室 = Mock(return_value=True)
         任务._查找选中实验室研究按钮 = Mock(return_value=(490, 470))
-        任务._获取全屏画面 = Mock(return_value=None)
 
         self.assertFalse(任务._打开研究入口())
         self.assertEqual(
