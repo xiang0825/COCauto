@@ -70,9 +70,9 @@ def 从设置读取配置(设置: Any) -> dict[str, Any]:
     模型 = str(getattr(设置, "本地模型名称", "") or "").strip()
     密钥 = str(getattr(设置, "本地模型API密钥", "") or "").strip()
     try:
-        超时秒 = max(5, min(120, int(getattr(设置, "本地模型超时秒", 25) or 25)))
+        超时秒 = max(5, min(120, int(getattr(设置, "本地模型超时秒", 40) or 40)))
     except (TypeError, ValueError):
-        超时秒 = 25
+        超时秒 = 40
     return {
         "启用": 启用,
         "地址": 地址,
@@ -84,10 +84,14 @@ def 从设置读取配置(设置: Any) -> dict[str, Any]:
     }
 
 
-def _含红线词(文本: Any) -> str | None:
+def _含红线词(文本: Any, *, 忽略否定声明: bool = False) -> str | None:
     低 = str(文本 or "").replace(" ", "").lower()
     if not 低:
         return None
+    if 忽略否定声明:
+        # 模型常在安全理由里写「不涉及任何宝石或货币消耗」「不花宝石」，去掉这类明确否定声明再做校验；
+        # 真正坐标与周边 OCR 校验仍严格走 忽略否定声明=False，绝不放松！
+        低 = re.sub(r"(?:不涉及|未涉及|不含|没有|无|不消耗|不花费|不碰|绝不点|避开|远离|无关)[^，。；,.;]{0,16}", "", 低)
     for 词 in 硬红线危险词:
         if 词 in 低:
             return 词
@@ -242,14 +246,25 @@ def 调用聊天补全(
         "messages": 消息列表,
         "temperature": 0.1,
         "max_tokens": int(最大token),
+        # 2026-12-21 M1 实测：LM Studio 加载 qwen3.5-9b 等推理模型时，默认不关思考会耗时 26s+ 且
+        # 耗尽 max_tokens 输出空 content；传 reasoning_effort="none" 后直降到 3.3s 且直出纯 JSON。
+        # 若旧版 Ollama/兼容端不认该字段返回 HTTP 400，则自动去掉该字段回退重试一次。
+        "reasoning_effort": "none",
     }
     try:
-        响应 = _请求JSON(f"{地址}/chat/completions", payload=payload, 密钥=密钥, 超时秒=超时秒)
+        try:
+            响应 = _请求JSON(f"{地址}/chat/completions", payload=payload, 密钥=密钥, 超时秒=超时秒)
+        except urllib.error.HTTPError as 异常:
+            if 异常.code == 400 and "reasoning_effort" in payload:
+                精简载荷 = {k: v for k, v in payload.items() if k != "reasoning_effort"}
+                响应 = _请求JSON(f"{地址}/chat/completions", payload=精简载荷, 密钥=密钥, 超时秒=超时秒)
+            else:
+                raise
         选 = (响应.get("choices") or [{}])[0]
         消息 = 选.get("message") or {}
         内容 = str(消息.get("content") or "").strip()
         if not 内容 and 消息.get("reasoning_content"):
-            # 某些推理模型 max_tokens 偏紧时只写了 reasoning_content
+            # 某些推理模型不支持关思考且 max_tokens 偏紧时只写了 reasoning_content
             内容 = str(消息.get("reasoning_content") or "").strip()
         return {"模型": 模型名, "内容": 内容, "JSON": 提取JSON对象(内容)}
     except (urllib.error.URLError, TimeoutError, OSError):
@@ -384,7 +399,7 @@ def 分析未知画面安全建议(
     涉及付费 = bool(数据.get("involves_gem_or_money", False))
     原因 = str(数据.get("reason") or "")
     场景 = str(数据.get("scene") or "未知界面")
-    if 涉及付费 or _含红线词(原因) or _含红线词(场景):
+    if 涉及付费 or _含红线词(原因, 忽略否定声明=True) or _含红线词(场景, 忽略否定声明=True):
         return {"允许执行": False, "动作": "wait", "场景": 场景, "原因": f"红线拦截：{原因}"}
     if 动作 not in ("close", "tap"):
         return {"允许执行": False, "动作": "wait", "场景": 场景, "原因": 原因 or "模型建议保守等待"}

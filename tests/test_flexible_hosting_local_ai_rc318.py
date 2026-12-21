@@ -112,10 +112,20 @@ def test_本地模型助手红线护栏_JSON解析_语义匹配_视觉救场与�
     with patch.object(
         本地模型助手,
         "调用聊天补全",
-        return_value={"模型": "qwen3.5-9b", "JSON": {"scene": "更新公告", "action": "close", "x": 680, "y": 75, "involves_gem_or_money": False, "reason": "关闭公告"}},
+        return_value={"模型": "qwen3.5-9b", "JSON": {"scene": "更新公告", "action": "close", "x": 680, "y": 75, "involves_gem_or_money": False, "reason": "点击右上角关闭按钮，不涉及任何宝石消耗"}},
     ):
         建议2 = 本地模型助手.分析未知画面安全建议(设置, 假图, [("维护公告", (400, 75))], 最小间隔秒=0.0)
     assert 建议2 is not None and 建议2["允许执行"] is True and 建议2["坐标"] == (680, 75)
+
+    # 理由里真正建议花宝石/购买时仍必须硬拦截
+    本地模型助手.重置运行状态()
+    with patch.object(
+        本地模型助手,
+        "调用聊天补全",
+        return_value={"模型": "qwen3.5-9b", "JSON": {"scene": "弹窗", "action": "tap", "x": 400, "y": 300, "involves_gem_or_money": False, "reason": "点击使用宝石加速完成"}},
+    ):
+        建议3 = 本地模型助手.分析未知画面安全建议(设置, 假图, [("确定", (400, 300))], 最小间隔秒=0.0)
+    assert 建议3 is not None and 建议3["允许执行"] is False
 
     # 5) 宏观托管参谋：拒绝白名单外幻觉，放行白名单内建议
     本地模型助手.重置运行状态()
