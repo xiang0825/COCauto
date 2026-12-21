@@ -407,6 +407,27 @@ class 下兵区域Mixin:
                     continue
                 结果.append(点)
                 break  # 每档外扩距离只取一个切向位置，控制尝试次数
+        # 2026-12-22 rc332：当目标靠近底角/兵栏（如 (394,476)）时，沿底角外扩会掉进底部兵栏禁区
+        # 导致结果为空或只剩 1 个红区点，整支大军 0% 发呆。结果不足 3 个时沿同一条边向上/中段爬升补点。
+        if len(结果) < 3:
+            for 备用比例 in (0.50, 0.25, 0.72, 0.12, 0.85):
+                for 法向偏移 in self.外扩下兵法向偏移:
+                    边界x = 起点.x + 边x * 备用比例
+                    边界y = 起点.y + 边y * 备用比例
+                    点 = (
+                        round(边界x + 法向x * 法向偏移),
+                        round(边界y + 法向y * 法向偏移),
+                    )
+                    if 点 in 结果:
+                        continue
+                    if 计划方向 and 取进攻方向(坐标(*点)) not in 计划方向:
+                        continue
+                    if not self.下兵点是否位于可下兵区域(上下文, 点, 允许外扩=True):
+                        continue
+                    结果.append(点)
+                    break
+                if len(结果) >= 4:
+                    break
         # 左右顶点外侧是离建筑最远的屏幕边缘（rc170 被接受的 777,318 /
         # 773,320 都在右顶点外侧）。目标靠近左/右顶点时补一个角点。
         最近顶点 = 起点 if 投影比例 < 0.5 else 终点
@@ -425,6 +446,48 @@ class 下兵区域Mixin:
                 and self.下兵点是否位于可下兵区域(上下文, 角点, 允许外扩=True)
             ):
                 结果.append(角点)
+        return 结果
+
+    def 生成全图安全兜底下兵点(
+        self,
+        上下文: 任务上下文,
+        优先方向: str | None = None,
+    ) -> list[tuple[int, int]]:
+        """当计划侧目标全部贴近底栏/红区无法下兵时，放宽方向限制扫描四边外围安全草地，彻底杜绝 0% 不下兵。"""
+        self.准备可下兵区域(上下文)
+        地图中心x = sum(点.x for 点 in self.地图边界顶点) / len(self.地图边界顶点)
+        地图中心y = sum(点.y for 点 in self.地图边界顶点) / len(self.地图边界顶点)
+        计划们 = [str(d) for d in (getattr(上下文, "本场进攻方向", None) or ()) if str(d) in self.地图边界边]
+        方向顺序: list[str] = []
+        for d in ([str(优先方向)] if 优先方向 else []) + 计划们 + list(self.地图边界边.keys()):
+            if d in self.地图边界边 and d not in 方向顺序:
+                方向顺序.append(d)
+
+        结果: list[tuple[int, int]] = []
+        # 两轮扫描：首轮每条边取 2 个中段外草地点（前 8 点覆盖全图四边，绝不在单一被堵红边耗尽预算），
+        # 次轮再补角段点，上限 12 点。
+        for 比例组 in ((0.35, 0.65), (0.18, 0.82)):
+            for 方向 in 方向顺序:
+                起点, 终点 = self.地图边界边[方向]
+                边x, 边y = 终点.x - 起点.x, 终点.y - 起点.y
+                边长 = max(1.0, math.hypot(边x, 边y))
+                法向x, 法向y = 边y / 边长, -边x / 边长
+                if (起点.x + 边x * 0.5 - 地图中心x) * 法向x + (起点.y + 边y * 0.5 - 地图中心y) * 法向y < 0:
+                    法向x, 法向y = -法向x, -法向y
+                for 比例 in 比例组:
+                    for 偏移 in (26, 48, 70):
+                        点 = (
+                            round(起点.x + 边x * 比例 + 法向x * 偏移),
+                            round(起点.y + 边y * 比例 + 法向y * 偏移),
+                        )
+                        if 点 in 结果:
+                            continue
+                        if not self.下兵点是否位于可下兵区域(上下文, 点, 允许外扩=True):
+                            continue
+                        结果.append(点)
+                        break
+                    if len(结果) >= 12:
+                        return 结果
         return 结果
 
     def 记录可下兵点标记(self, 上下文: 任务上下文, 目标候选点缓存: list[list[tuple[int, int]]]) -> None:

@@ -679,3 +679,96 @@ def test_rc331_排位不死等援军_商人留突袭奖章给援军_排位补援
     assert 本地模型助手._含红线词("点击可安全退出当前商店界面", 忽略否定声明=True, 允许安全关窗描述=True) is None
     assert 本地模型助手._含红线词("点击50宝石立即完成", 忽略否定声明=True, 允许安全关窗描述=True) is not None
     assert 本地模型助手._含红线词("点击商店图标", 忽略否定声明=True, 允许安全关窗描述=False) is not None
+
+
+def test_rc332_底角红区夹死自动沿边爬升与全图安全草地兜底防0摧毁():
+    import numpy as np
+    from 任务流程.主世界打鱼.进攻 import 进攻任务
+    from 任务流程.主世界打鱼.进攻坐标逻辑计算 import 取进攻方向, 坐标
+
+    任务 = 进攻任务.__new__(进攻任务)
+    绿草地图 = np.full((600, 800, 3), (40, 140, 60), dtype=np.uint8)
+    状态们: list[str] = []
+    已点击: list[tuple[int, int]] = []
+
+    def _点击(x, y, **_kw):
+        已点击.append((int(x), int(y)))
+        return True
+
+    假ctx = SimpleNamespace(
+        op=SimpleNamespace(获取屏幕图像cv=lambda *a, **kw: 绿草地图 if not a else 绿草地图[a[1]:a[3], a[0]:a[2]]),
+        设置=玩家设置(是否启用高速下兵=False, 下兵间隔毫秒=5),
+        停止事件=SimpleNamespace(is_set=lambda: False),
+        本场进攻方向=["左下"],
+        点击=_点击,
+        脚本延时=lambda _ms=0: None,
+        置脚本状态=状态们.append,
+        保活心跳=lambda *_a, **_kw: None,
+        识别点击画面=lambda **_kw: SimpleNamespace(页面="战斗中", 可信度=0.95),
+    )
+    任务.准备可下兵区域(假ctx, 绿草地图)
+
+    # 1) 复现 02:15:40 实机底角目标 (394, 476)：同侧沿边爬升后必须给出 >=2 个避开底栏的安全外扩点
+    底角目标 = 坐标(394, 476)
+    外扩们 = 任务.生成外扩下兵候选点(假ctx, 底角目标)
+    assert len(外扩们) >= 2
+    assert all(y < 490 for _, y in 外扩们)
+    assert all(取进攻方向(坐标(x, y)) == "左下" for x, y in 外扩们)
+
+    # 2) 全图四边安全兜底：前 8 点覆盖全部四边，且全部避开底部兵栏与顶部 HUD
+    兜底们 = 任务.生成全图安全兜底下兵点(假ctx, 优先方向="左下")
+    assert len(兜底们) >= 8
+    assert all(y < 490 for _, y in 兜底们)
+    前8方向 = {取进攻方向(坐标(x, y)) for x, y in 兜底们[:8]}
+    assert 前8方向 >= {"左下", "左上", "右上", "右下"}
+
+    # 3) 局部候选列表为空时，尝试下兵至可用位置仍必须走 外扩候选点列表 而不提前 return False
+    项 = {"槽位": 1, "名称": "兵种_飞龙", "类别": "兵种", "数量": 1, "区域": (56, 493, 112, 594)}
+    with patch.object(任务, "读取兵栏槽位图像", return_value=np.zeros((20, 20, 3), dtype=np.uint8)), \
+         patch.object(任务, "判断下兵反馈", return_value=True):
+        ok, 落点 = 任务.尝试下兵至可用位置(假ctx, 项, 底角目标, [], 5, 外扩候选点列表=外扩们)
+    assert ok is True and 落点 in 外扩们
+    assert getattr(假ctx, "_本场外扩落点有效", False) is True
+
+    # 4) 端到端：当所有局部与同侧外扩点都被游戏拒收（例如整条底边全是红区），
+    #    执行下兵流程必须通过全图安全兜底切到另一条安全边把兵放下，绝不 0% 发呆
+    假ctx2 = SimpleNamespace(
+        op=SimpleNamespace(获取屏幕图像cv=lambda *a, **kw: 绿草地图 if not a else 绿草地图[a[1]:a[3], a[0]:a[2]]),
+        设置=玩家设置(是否启用高速下兵=False, 下兵间隔毫秒=5, 是否自动配兵=False, 是否自动配置军队=False),
+        停止事件=SimpleNamespace(is_set=lambda: False),
+        本场进攻方向=["左下"],
+        当前兵栏清单=[{"槽位": 1, "名称": "兵种_飞龙", "类别": "兵种", "数量": 1, "区域": (56, 493, 112, 594)}],
+        点击=lambda x, y, **_kw: True,
+        脚本延时=lambda _ms=0: None,
+        置脚本状态=状态们.append,
+        保活心跳=lambda *_a, **_kw: None,
+        识别点击画面=lambda **_kw: SimpleNamespace(页面="战斗中", 可信度=0.95),
+    )
+    # 模拟“左下侧全红拒收，只有右上侧接受下兵”
+    def _模拟只认右上(_前, _后, _项):
+        return False
+
+    点击坐标记录: list[tuple[int, int]] = []
+    原点击 = lambda x, y, **_kw: (点击坐标记录.append((int(x), int(y))) or True)
+    假ctx2.点击 = 原点击
+
+    def _按落点判断反馈(_前, _后, _项):
+        if not 点击坐标记录:
+            return False
+        return 取进攻方向(坐标(*点击坐标记录[-1])) == "右上"
+
+    with patch.object(任务, "战中画面检查", return_value=None), \
+         patch.object(任务, "处理待放英雄技能", return_value=None), \
+         patch.object(任务, "战斗是否仍在进行", return_value=True), \
+         patch.object(任务, "是否为灰色图片", return_value=False), \
+         patch.object(任务, "刷新选中兵种后的下兵边界", return_value=None), \
+         patch.object(任务, "复核兵栏槽位选择", return_value=True), \
+         patch.object(任务, "生成可下兵候选点", return_value=[]), \
+         patch.object(任务, "生成外扩下兵候选点", return_value=[]), \
+         patch.object(任务, "读取兵栏槽位图像", return_value=np.zeros((20, 20, 3), dtype=np.uint8)), \
+         patch.object(任务, "判断下兵反馈", side_effect=_按落点判断反馈), \
+         patch.object(任务, "_重新选中丢失的卡片", return_value=False):
+        落点们 = 任务.执行下兵流程(假ctx2, [{"中心坐标": 底角目标, "靠近边缘": True}], 绿草地图)
+    assert len(落点们) == 1
+    assert 取进攻方向(坐标(*落点们[0])) == "右上"
+    assert any("全图外围安全草地兜底成功下兵" in s for s in 状态们)
