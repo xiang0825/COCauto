@@ -13,18 +13,14 @@ from __future__ import annotations
 from 工具包.异常记录 import 记录当前异常
 from datetime import datetime
 import json
-import os
 from pathlib import Path
 import re
-import tempfile
 import threading
 import time
 from typing import Any
 
 import cv2
 import numpy as np
-
-from 工具包 import 运行路径
 
 最大截图留存数 = 200
 默认截图节流秒 = 900.0
@@ -45,14 +41,12 @@ _时长排除词 = ("钻石", "宝石", "寶石", "金币", "圣水", "黑油", 
 
 
 def 巡检目录(根目录: str | Path | None = None, *, 创建: bool = True) -> Path:
-    """返回当前账号隔离的托管巡检目录。"""
+    """返回当前激活游戏账号隔离的托管巡检目录（显式传根目录时优先使用显式路径）。"""
     if 根目录 is not None:
         基准 = Path(根目录)
-    elif os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("COCAUTO_DATA_ROOT"):
-        基准 = Path(tempfile.gettempdir()) / "cocauto-pytest-audit"
     else:
-        默认根 = 运行路径.可写数据根目录(创建=创建)
-        基准 = Path(默认根) if 默认根 is not None else Path.cwd()
+        from 模块 import 多账号隔离
+        基准 = 多账号隔离.当前账号数据目录(创建=创建)
     目录 = 基准 / "托管巡检"
     if 创建:
         目录.mkdir(parents=True, exist_ok=True)

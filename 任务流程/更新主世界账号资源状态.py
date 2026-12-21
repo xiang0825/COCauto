@@ -509,6 +509,11 @@ class 更新家乡资源状态任务(基础任务):
                 )
                 return False
         上下文.脚本延时(random.randint(500, 1000))#等待资源界面数字固定再执行识别
+        try:
+            from 模块 import 多账号隔离
+            多账号隔离.检测并自动切换主页账号(上下文)
+        except Exception:
+            记录当前异常()
         资源字典=self.识别当前资源(上下文)
         首次快照 = self._取可信资源快照(资源字典)
         旧资源快照 = None

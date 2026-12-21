@@ -457,3 +457,78 @@ def test_rc324_基础认知手册预灌注_实战优先_全场景提示词注入
         "战宠装备", "闪枭 → 独角", 输入摘要="实战空军", 理由="空军先升闪枭", 反馈="生效", 根目录=tmp_path
     )
     assert "本账号实战经验参考" in AI经验库.提取少样本提示("战宠装备", 仅实战=True, 根目录=tmp_path)
+
+
+def test_rc325_多账号识别自动分槽_防抖2帧_DB状态快照与全目录隔离(tmp_path, monkeypatch):
+    import numpy as np
+    from 数据库.任务数据库 import 任务数据库
+    from 模块 import AI经验库, 多账号隔离, 托管决策脑, 托管巡检日志, 账号档案
+
+    monkeypatch.setenv("COCAUTO_DATA_ROOT", str(tmp_path))
+    多账号隔离.重置内存状态()
+    AI经验库.重置预灌注缓存()
+
+    db = 任务数据库(str(tmp_path / "test.db"))
+    设置 = db.获取设置()
+    设置.刷墙起始金币 = 4_000_000
+    设置.刷墙起始圣水 = 4_000_000
+    db.保存设置(设置, 仅字段=("刷墙起始金币", "刷墙起始圣水"))
+    db.更新状态("储罐容量档案", {"主世界": {"金币": {"上限": 22_500_000}}})
+    db.更新状态("城墙最低价格", {"金币": 4_000_000, "日期": "2026-12-21"})
+
+    # 1) 首个账号原地绑定到 default 槽（原有根目录零迁移）
+    r0 = 多账号隔离.切换或绑定账号("AlphaKing", 数据库=db, 设置=设置)
+    assert r0.get("首次绑定") is True and r0.get("槽键") == "default"
+    assert 托管巡检日志.巡检目录(创建=False) == tmp_path / "托管巡检"
+    assert 账号档案.档案目录() == tmp_path / "数据集" / "账号档案"
+    托管决策脑.记录事项执行("daily_free", "成功", "大号已领日常")
+    AI经验库.记录AI经验("宏观参谋", "优先=wall", 理由="大号满仓", 反馈="生效")
+
+    # 2) 1 字 OCR 抖动仍识别为同一账号，不误建假槽位
+    r_jitter = 多账号隔离.切换或绑定账号("AlphaKinq", 数据库=db, 设置=设置)
+    assert r_jitter.get("切换") is False and not r_jitter.get("待复核") and r_jitter.get("槽键") == "default"
+
+    # 3) 检测到新账号：第 1 帧待复核不切，第 2 帧一致确认后正式分槽隔离
+    r1 = 多账号隔离.切换或绑定账号("BetaAlt", 数据库=db, 设置=设置)
+    assert r1.get("切换") is False and r1.get("待复核") is True
+    assert 多账号隔离.当前激活槽键() == "default"
+
+    r2 = 多账号隔离.切换或绑定账号("BetaAlt", 数据库=db, 设置=设置)
+    assert r2.get("切换") is True and r2.get("是新账号") is True
+    新槽 = r2["槽键"]
+    assert 新槽.startswith("acc_")
+    assert 托管巡检日志.巡检目录(创建=False) == tmp_path / "账号分档" / 新槽 / "托管巡检"
+    assert 账号档案.档案目录() == tmp_path / "账号分档" / 新槽 / "数据集" / "账号档案"
+
+    # 新账号 DB 运行态与墙价已干净重置，绝不串用大号 2250 万储罐 / 400 万墙价 / 已领日常账本
+    新态 = db.获取最新完整状态().状态数据
+    assert 新态.get("储罐容量档案") == {}
+    assert 新态.get("城墙最低价格") is None
+    assert db.获取设置().刷墙起始金币 == 100_000
+    assert (托管决策脑.读取档案().get("事项账本") or {}).get("daily_free") is None
+    assert AI经验库.统计摘要()["实战新增经验数"] == 0
+
+    # 写入新账号自己的储罐上限与账本
+    db.更新状态("储罐容量档案", {"主世界": {"金币": {"上限": 6_000_000}}})
+    托管决策脑.记录事项执行("daily_free", "成功", "小号已领日常")
+
+    # 4) 切回旧号 AlphaKing（2 帧确认）：大号 2250 万储罐、400 万墙价、大号账本与 AI 实战经验完整恢复
+    assert 多账号隔离.切换或绑定账号("AlphaKing", 数据库=db, 设置=设置).get("待复核") is True
+    r_back = 多账号隔离.切换或绑定账号("AlphaKing", 数据库=db, 设置=设置)
+    assert r_back.get("切换") is True and r_back.get("槽键") == "default" and r_back.get("已恢复快照") is True
+    大号态 = db.获取最新完整状态().状态数据
+    assert 大号态["储罐容量档案"]["主世界"]["金币"]["上限"] == 22_500_000
+    assert 大号态["城墙最低价格"]["金币"] == 4_000_000
+    assert db.获取设置().刷墙起始金币 == 4_000_000
+    assert 托管决策脑.读取档案()["事项账本"]["daily_free"]["上次摘要"] == "大号已领日常"
+    assert AI经验库.统计摘要()["实战新增经验数"] == 1
+
+    # 5) 主页玩家名 OCR 精准截取第一行（避开下方部落名与界面噪声词）
+    假图 = np.zeros((600, 800, 3), dtype=np.uint8)
+    假ocr = lambda _img: ([
+        ([[10, 12], [180, 12], [180, 42], [10, 42]], "进攻", 0.99),
+        ([[20, 24], [190, 24], [190, 54], [20, 54]], "PlayerTwo", 0.92),
+        ([[20, 78], [190, 78], [190, 108], [20, 108]], "ClanRowIgnored", 0.98),
+    ], None)
+    assert 多账号隔离.识别主世界主页玩家名(假图, ocr引擎=假ocr) == "PlayerTwo"
+    多账号隔离.重置内存状态()

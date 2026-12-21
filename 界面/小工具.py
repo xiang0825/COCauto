@@ -615,16 +615,18 @@ class AI决策页(QWidget):
         self.刷新()
 
     def 刷新(self):
-        from 模块 import AI经验库
+        from 模块 import AI经验库, 多账号隔离
 
         设置 = getattr(getattr(self._控制器, "数据库", None), "获取设置", lambda: None)()
         启用 = bool(getattr(设置, "是否启用本地模型辅助", False)) if 设置 is not None else False
         模型 = str(getattr(设置, "本地模型名称", "") or "自动探测") if 设置 is not None else "未配置"
         地址 = str(getattr(设置, "本地模型服务地址", "http://127.0.0.1:1234/v1")) if 设置 is not None else ""
+        账号信息 = 多账号隔离.当前账号信息()
         统计 = AI经验库.统计摘要()
         self.概况.setText(
             f"状态：{'已开启' if 启用 else '未开启（高级设置 → 本地 AI 助手可开启）'} ｜ "
-            f"模型：{模型} ｜ 地址：{地址}\n"
+            f"模型：{模型} ｜ 地址：{地址} ｜ "
+            f"当前账号槽：{账号信息['显示名']}（共 {账号信息['槽位总数']} 档自动隔离）\n"
             f"基础认知手册：{统计.get('基础手册场景数', 0)} 场景 / {统计.get('内置种子数', 0)} 条预训经验 ｜ "
             f"实战新增：{统计.get('实战新增经验数', 0)} 条 ｜ "
             f"可导出 LoRA 样本：{统计['可训练样本数']} 条 ｜ 零延迟语义规则：{统计['沉淀语义规则数']} 条"

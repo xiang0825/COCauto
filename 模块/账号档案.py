@@ -12,7 +12,6 @@ from functools import lru_cache
 from pathlib import Path
 
 from 工具包.识别参数 import 资源候选目录
-from 工具包.运行路径 import 解析数据子路径
 
 _来源键 = (
     "buildings", "traps", "heroes", "units", "siege_machines", "spells", "pets", "equipment",
@@ -186,7 +185,8 @@ def 变化(旧: 档案, 新: 档案) -> list[str]:
 
 # ---------------------------------------------------------------- 保存
 def 档案目录() -> Path:
-    return 解析数据子路径("数据集", "账号档案")
+    from 模块 import 多账号隔离
+    return 多账号隔离.当前账号档案目录(创建=False)
 
 
 def 保存(文本: str, 目录: Path | None = None) -> 档案:
