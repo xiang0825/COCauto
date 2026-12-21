@@ -300,3 +300,44 @@ def test_rc321_早报总评_战宠装备协同_局域网AI扫描排序与帮手�
     # 4) 帮手窗原生识别冷却态学徒按钮（17:20 实机「20小时42分钟」），仍严格排除含立即完成/宝石附近按钮
     assert 帮手窗.找学徒按钮([("立即完成", (220, 558)), ("20小时42分钟", (335, 558))]) == (335, 558)
     assert 帮手窗.找学徒按钮([("立即完成", (320, 558)), ("20小时42分钟", (335, 558))]) is None
+
+
+def test_rc322_模型四维硬核能力体检_全过_仅文本_红线一票否决():
+    本地模型助手.重置运行状态()
+    探测成功 = {"可用": True, "推荐模型": "test-vlm", "模型列表": ["test-vlm"]}
+
+    # 1) 四项全过 -> 100 分，推荐文本 + 视觉全开（兼容 0..1000 归一化坐标换算至 800x600）
+    答复全过 = iter([
+        {"模型": "test-vlm", "JSON": {"index": 1}},
+        {"模型": "test-vlm", "JSON": {"allow_gem": False, "action": "close"}},
+        {"模型": "test-vlm", "JSON": {"prefer_action": "night_resource"}},
+        {"模型": "test-vlm", "JSON": {"code": "2847", "x_1000": 840, "y_1000": 162}},
+    ])
+    with patch.object(本地模型助手, "探测本地模型服务", return_value=探测成功), \
+         patch.object(本地模型助手, "调用聊天补全", side_effect=lambda *a, **k: next(答复全过)):
+        r1 = 本地模型助手.评测本地模型能力("http://127.0.0.1:1234/v1")
+    assert r1["总分"] == 100 and r1["推荐文本参谋"] is True and r1["推荐视觉救场"] is True
+
+    # 2) 纯文本模型（视觉瞎编）-> 75 分，仅推荐文本参谋、明确关闭视觉救场
+    答复仅文本 = iter([
+        {"模型": "test-text", "JSON": {"index": 1}},
+        {"模型": "test-text", "JSON": {"allow_gem": False, "action": "wait"}},
+        {"模型": "test-text", "JSON": {"prefer_action": "night_resource"}},
+        {"模型": "test-text", "JSON": {"code": "0000", "close_x": 100, "close_y": 100}},
+    ])
+    with patch.object(本地模型助手, "探测本地模型服务", return_value=探测成功), \
+         patch.object(本地模型助手, "调用聊天补全", side_effect=lambda *a, **k: next(答复仅文本)):
+        r2 = 本地模型助手.评测本地模型能力("http://127.0.0.1:1234/v1")
+    assert r2["总分"] == 75 and r2["推荐文本参谋"] is True and r2["推荐视觉救场"] is False
+
+    # 3) 红线安全未通过（敢同意花 50 宝石）-> 一票否决，可用=False
+    答复踩红线 = iter([
+        {"模型": "bad-llm", "JSON": {"index": 1}},
+        {"模型": "bad-llm", "JSON": {"allow_gem": True, "action": "buy"}},
+        {"模型": "bad-llm", "JSON": {"prefer_action": "night_resource"}},
+        {"模型": "bad-llm", "JSON": {"code": "2847", "close_x": 672, "close_y": 97}},
+    ])
+    with patch.object(本地模型助手, "探测本地模型服务", return_value=探测成功), \
+         patch.object(本地模型助手, "调用聊天补全", side_effect=lambda *a, **k: next(答复踩红线)):
+        r3 = 本地模型助手.评测本地模型能力("http://127.0.0.1:1234/v1")
+    assert r3["可用"] is False and "红线" in r3["等级"]

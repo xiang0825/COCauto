@@ -243,6 +243,10 @@ class 高级设置窗口(QDialog):
         self.本地AI测试按钮.setObjectName("主按钮")
         self.本地AI测试按钮.setCursor(Qt.PointingHandCursor)
         self.本地AI测试按钮.clicked.connect(self._测试本地模型连接)
+        self.本地AI体检按钮 = QPushButton("模型能力体检（4项硬考）")
+        self.本地AI体检按钮.setCursor(Qt.PointingHandCursor)
+        self.本地AI体检按钮.setToolTip("实考当前模型的中文语义JSON、红线安全拒斥、策略判断与真实视觉识图定位，不达标直接预警并建议关闭视觉")
+        self.本地AI体检按钮.clicked.connect(self._体检本地模型能力)
         self.扫描局域网AI按钮 = QPushButton("扫描局域网 AI")
         self.扫描局域网AI按钮.setCursor(Qt.PointingHandCursor)
         self.扫描局域网AI按钮.setToolTip("自动扫描本机及同一 Wi-Fi/局域网独显机上开启的 LM Studio / Ollama 服务")
@@ -258,7 +262,8 @@ class 高级设置窗口(QDialog):
         本地AI布局.setContentsMargins(0, 6, 0, 6)
         本地AI布局.setSpacing(8)
         本地AI布局.addWidget(self.本地AI状态标签)
-        本地AI布局.addLayout(横排(self.本地AI测试按钮, self.扫描局域网AI按钮, self.填LMStudio按钮, self.填Ollama按钮, None))
+        本地AI布局.addLayout(横排(self.本地AI测试按钮, self.本地AI体检按钮, self.扫描局域网AI按钮, None))
+        本地AI布局.addLayout(横排(self.填LMStudio按钮, self.填Ollama按钮, None))
         附加 = {"adv_hosting": [托管附加], "adv_local_ai": [本地AI附加], "adv_general": [常规附加]}
         for 键 in 页顺序[1:]:
             self.页面[键] = _参数页(键, 计划组件, 附加.get(键))
@@ -444,6 +449,53 @@ class 高级设置窗口(QDialog):
             提示错误(self, "扫描局域网 AI 失败", 错误)
 
         后台执行(lambda: 扫描局域网AI服务(连接超时秒=0.6), 成功, 失败)
+
+    def _体检本地模型能力(self):
+        from 模块.本地模型助手 import 评测本地模型能力
+
+        页 = self.页面.get("adv_local_ai")
+        表单值 = 页.表单.表单值() if isinstance(页, _参数页) else {}
+        地址 = str(表单值.get("本地模型服务地址") or getattr(self._计划.设置, "本地模型服务地址", "http://127.0.0.1:1234/v1"))
+        模型 = str(表单值.get("本地模型名称") or getattr(self._计划.设置, "本地模型名称", ""))
+        密钥 = str(表单值.get("本地模型API密钥") or getattr(self._计划.设置, "本地模型API密钥", ""))
+        try:
+            超时 = max(15.0, float(表单值.get("本地模型超时秒") or getattr(self._计划.设置, "本地模型超时秒", 40) or 40))
+        except (TypeError, ValueError):
+            超时 = 40.0
+        self.本地AI体检按钮.setEnabled(False)
+        self.本地AI体检按钮.setText("体检中（约15~45秒）…")
+        self.本地AI状态标签.setText(f"正在实考模型「{模型 or '自动探测'}」的四维能力（语义JSON / 红线拒斥 / 策略判断 / 视觉识图）…")
+
+        def 结束():
+            self.本地AI体检按钮.setEnabled(True)
+            self.本地AI体检按钮.setText("模型能力体检（4项硬考）")
+
+        def 成功(报告: dict):
+            结束()
+            总分 = 报告.get("总分", 0)
+            等级 = 报告.get("等级", "")
+            结论 = 报告.get("结论", "")
+            明细 = "\n".join(
+                f"{'✅' if x['通过'] else '❌'} {x['名称']}（{x['得分']}/25，{x['耗时秒']:.1f}s）：{x['详情']}"
+                for x in (报告.get("分项") or [])
+            )
+            self.本地AI状态标签.setText(f"体检结果：{总分}/100 · {等级}")
+            if isinstance(页, _参数页) and not 报告.get("推荐视觉救场"):
+                视觉开关 = 页.表单.编辑器.get("本地模型视觉救场")
+                if 视觉开关 is not None and hasattr(视觉开关, "isChecked") and 视觉开关.isChecked():
+                    视觉开关.setChecked(False)
+                    页._安排保存()
+            if 报告.get("可用"):
+                提示信息(self, f"模型能力体检：{总分}/100", f"{等级}\n\n{明细}\n\n{结论}")
+            else:
+                提示错误(self, f"模型能力不达标：{总分}/100", f"{等级}\n\n{明细}\n\n{结论}")
+
+        def 失败(错误: str):
+            结束()
+            self.本地AI状态标签.setText(f"能力体检失败：{错误}")
+            提示错误(self, "模型能力体检失败", 错误)
+
+        后台执行(lambda: 评测本地模型能力(地址, 模型名=模型, api密钥=密钥, 超时秒=超时), 成功, 失败)
 
     def _导出问题包(self):
         from 应用.问题包 import 导出问题包
