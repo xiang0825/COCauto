@@ -3326,6 +3326,24 @@ class 自动化机器人:
                     return True
                 if not self._日常任务前确认主世界(上下文, 检测登录, "托管都城突袭后"):
                     return False
+        # 突袭打完或平时有都城金币时，由托管顺手把都城金币捐掉（不阻塞其他任务）。
+        if ("capital_donate" not in 外层启用 and getattr(上下文, "数据库", None) is not None
+                and getattr(设置, "是否开启账号托管", False) is True
+                and getattr(设置, "托管自动捐都城金币", False) is True):
+            from 任务流程.日常.都城捐金币 import 都城捐金币任务
+            捐献 = 都城捐金币任务(上下文)
+            捐献.托管检查 = True
+            if 捐献.可以运行():
+                if 已停止():
+                    return True
+                if not self._日常任务前确认主世界(上下文, 检测登录, "托管都城捐金币前"):
+                    return False
+                if not 捐献.执行() or getattr(上下文, "页面恢复失败", False):
+                    return False
+                if 已停止():
+                    return True
+                if not self._日常任务前确认主世界(上下文, 检测登录, "托管都城捐金币后"):
+                    return False
         if not 托管全包顺序:
             return True
 
