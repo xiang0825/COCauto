@@ -8,7 +8,7 @@ from 工具包.异常记录 import 记录当前异常
 import sys
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QPushButton, QSplitter, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QPushButton, QSplitter, QStackedWidget, QVBoxLayout, QWidget
 
 from 应用.日志模型 import 筛选模式列表
 from 界面.任务计划组件 import 任务计划组件
@@ -167,12 +167,25 @@ class 运行页(页面基类):
         self.账本按钮.setObjectName("分段")
         self.账本按钮.setToolTip("打开 24 小时托管账本与巡检截图目录")
         self.账本按钮.clicked.connect(self.打开托管巡检目录)
+
+        self._右栏组 = QButtonGroup(self)
+        self._右栏组.setExclusive(True)
+        self.日志页按钮 = QPushButton("日志")
+        self.日志页按钮.setObjectName("分段")
+        self.日志页按钮.setCheckable(True)
+        self.日志页按钮.setChecked(True)
+        self.AI对话按钮 = QPushButton("AI 对话")
+        self.AI对话按钮.setObjectName("分段")
+        self.AI对话按钮.setCheckable(True)
+        self.AI对话按钮.setToolTip("直接在主页与本地 AI 对话、查看近期决策记录与记住本号规则")
+        self._右栏组.addButton(self.日志页按钮, 0)
+        self._右栏组.addButton(self.AI对话按钮, 1)
         日志卡.布局.addLayout(横排(
-            标签("日志", "卡片标题"), None, self.看板按钮, self.账本按钮, 悬浮, 间距=4,
+            self.日志页按钮, self.AI对话按钮, None, self.看板按钮, self.账本按钮, 悬浮, 间距=4,
         ))
         self.视图 = 日志视图(上下文.配色)
         self.视图.自动跟随 = True
-        for 工具 in (self.看板按钮, self.账本按钮, 悬浮):
+        for 工具 in (self.日志页按钮, self.AI对话按钮, self.看板按钮, self.账本按钮, 悬浮):
             工具.setCursor(Qt.PointingHandCursor)
         最新 = QPushButton("↓")
         最新.setObjectName("回到底部")
@@ -189,7 +202,12 @@ class 运行页(页面基类):
         滚动条.rangeChanged.connect(更新跟随按钮)
         最新.clicked.connect(lambda: 滚动条.setValue(滚动条.maximum()))
         更新跟随按钮()
-        日志卡.布局.addLayout(横排(*self.模式按钮.values(), None, 最新, 间距=4))
+
+        日志子页 = QWidget()
+        日志子布局 = QVBoxLayout(日志子页)
+        日志子布局.setContentsMargins(0, 0, 0, 0)
+        日志子布局.setSpacing(6)
+        日志子布局.addLayout(横排(*self.模式按钮.values(), None, 最新, 间距=4))
         self.视图.setContextMenuPolicy(Qt.CustomContextMenu)
         self.视图.customContextMenuRequested.connect(self._右键菜单)
         # 异常行“现场图”链接：按日志时间就近匹配 数据集/待命现场、低星复盘 的截图。
@@ -227,9 +245,25 @@ class 运行页(页面基类):
         self.托管账本标签 = 标签("托管账本：待启动", "次要")
         self.托管账本标签.setWordWrap(True)
         self.托管账本标签.setVisible(False)
-        日志卡.布局.addWidget(self.托管账本标签)
-        日志卡.布局.addWidget(self.看板区)
-        日志卡.布局.addWidget(self.视图, 1)
+        日志子布局.addWidget(self.托管账本标签)
+        日志子布局.addWidget(self.看板区)
+        日志子布局.addWidget(self.视图, 1)
+
+        from 界面.小工具 import AI决策页
+
+        self.主页AI面板 = AI决策页(getattr(上下文, "控制器", None), 紧凑=True)
+        self.右栏栈 = QStackedWidget()
+        self.右栏栈.addWidget(日志子页)
+        self.右栏栈.addWidget(self.主页AI面板)
+
+        def _切右栏(索引: int):
+            self.右栏栈.setCurrentIndex(索引)
+            if 索引 == 1:
+                self.主页AI面板.刷新()
+
+        self.日志页按钮.clicked.connect(lambda: _切右栏(0))
+        self.AI对话按钮.clicked.connect(lambda: _切右栏(1))
+        日志卡.布局.addWidget(self.右栏栈, 1)
         self.分栏.addWidget(日志卡)
         self.分栏.setStretchFactor(0, 4)
         self.分栏.setStretchFactor(1, 6)

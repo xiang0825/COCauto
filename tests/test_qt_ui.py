@@ -100,6 +100,14 @@ class 主窗口测试(unittest.TestCase):
         self.应用.processEvents()
         工具 = self.窗口._工具窗
         self.assertEqual([工具.导航.item(行).text() for 行 in range(工具.导航.count())], ["玩家数据", "今日活动", "学习", "AI 决策", "兵种搭配", "新手号"])
+        # 主页右侧栏可直接一键切换「AI 对话」而无需打开小工具弹窗
+        self.assertEqual(self.窗口.运行页.右栏栈.currentIndex(), 0)
+        self.窗口.运行页.AI对话按钮.click()
+        self.应用.processEvents()
+        self.assertEqual(self.窗口.运行页.右栏栈.currentIndex(), 1)
+        self.窗口.运行页.日志页按钮.click()
+        self.应用.processEvents()
+        self.assertEqual(self.窗口.运行页.右栏栈.currentIndex(), 0)
         搭配 = 工具.页面["兵种搭配"]
         搭配.等级.setCurrentIndex(搭配.等级.findData(7))
         self.assertIn("飞龙 ×10", 搭配.推荐.text())

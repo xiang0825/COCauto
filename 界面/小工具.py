@@ -597,18 +597,20 @@ class _本地AI对话线程(QThread):
 class AI决策页(QWidget):
     """集中提供本地 AI 气泡聊天界面、近期决策记录、在线经验记忆库统计与 LoRA 微调集导出。"""
 
-    def __init__(self, 控制器=None):
+    def __init__(self, 控制器=None, *, 紧凑: bool = False):
         super().__init__()
         self._控制器 = 控制器
+        self._紧凑 = bool(紧凑)
         self._对话历史: list[dict[str, str]] = []
         self._气泡Html: list[str] = []
         self._对话线程: _本地AI对话线程 | None = None
 
         外层 = QVBoxLayout(self)
-        外层.setContentsMargins(22, 16, 22, 16)
-        外层.setSpacing(10)
-        外层.addWidget(标签("本地 AI 对话与经验库", "卡片标题"))
-        self.概况 = 标签("正在读取本地 AI 配置与经验记忆库…", 换行=True)
+        外层.setContentsMargins(0, 6, 0, 0) if self._紧凑 else 外层.setContentsMargins(22, 16, 22, 16)
+        外层.setSpacing(6 if self._紧凑 else 10)
+        if not self._紧凑:
+            外层.addWidget(标签("本地 AI 对话与经验库", "卡片标题"))
+        self.概况 = 标签("正在读取本地 AI 配置与经验记忆库…", "次要" if self._紧凑 else None, 换行=True)
         外层.addWidget(self.概况)
 
         self.子页签 = QTabWidget()
@@ -617,8 +619,8 @@ class AI决策页(QWidget):
         # ---- Tab 1: 气泡聊天窗 ----
         聊页 = QWidget()
         聊布局 = QVBoxLayout(聊页)
-        聊布局.setContentsMargins(8, 10, 8, 8)
-        聊布局.setSpacing(8)
+        聊布局.setContentsMargins(4 if self._紧凑 else 8, 6 if self._紧凑 else 10, 4 if self._紧凑 else 8, 4 if self._紧凑 else 8)
+        聊布局.setSpacing(6 if self._紧凑 else 8)
 
         self.聊天区 = QTextBrowser()
         self.聊天区.setOpenExternalLinks(False)
@@ -627,14 +629,26 @@ class AI决策页(QWidget):
         )
         聊布局.addWidget(self.聊天区, 1)
 
-        快捷行 = QHBoxLayout()
-        快捷行.setSpacing(6)
-        for 文 in ("刚才AI做了什么？", "现在该优先升什么？", "主/夜资源和工人现状？", "最近战斗怎么提星？"):
-            按钮 = QPushButton(文)
-            按钮.clicked.connect(lambda _=False, t=文: self._快捷提问(t))
-            快捷行.addWidget(按钮)
-        快捷行.addStretch(1)
-        聊布局.addLayout(快捷行)
+        快捷列表 = ("刚才AI做了什么？", "现在该优先升什么？", "主/夜资源和工人现状？", "最近战斗怎么提星？")
+        if self._紧凑:
+            for 起 in (0, 2):
+                行 = QHBoxLayout()
+                行.setSpacing(6)
+                for 文 in 快捷列表[起:起 + 2]:
+                    按钮 = QPushButton(文)
+                    按钮.clicked.connect(lambda _=False, t=文: self._快捷提问(t))
+                    行.addWidget(按钮)
+                行.addStretch(1)
+                聊布局.addLayout(行)
+        else:
+            快捷行 = QHBoxLayout()
+            快捷行.setSpacing(6)
+            for 文 in 快捷列表:
+                按钮 = QPushButton(文)
+                按钮.clicked.connect(lambda _=False, t=文: self._快捷提问(t))
+                快捷行.addWidget(按钮)
+            快捷行.addStretch(1)
+            聊布局.addLayout(快捷行)
 
         self.输入框 = QLineEdit()
         self.输入框.setPlaceholderText("直接问本地 AI（自动带上本号资源、账本与近期决策），或输入偏好点「记住为本号规则」…")
