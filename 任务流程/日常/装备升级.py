@@ -402,6 +402,23 @@ def 升级英雄装备(上下文) -> bool:
             日常公共.写入任务记录(数据库, 任务键, {"下次检查时间": time.time() + 失败间隔秒})
         上下文.置脚本状态("装备升级：档案暂无待升英雄装备，跳过")
         return False
+    if len(队列) >= 2 and getattr(getattr(上下文, "设置", None), "是否启用本地模型辅助", False):
+        try:
+            from 模块 import 本地模型助手
+
+            排优 = 本地模型助手.协同排优战宠与装备(
+                getattr(上下文, "设置", None),
+                "英雄装备",
+                [项["名称"] for 项 in 队列],
+                主力阵容=str(getattr(上下文, "_主世界当前配兵阵容", "") or getattr(getattr(上下文, "设置", None), "阵容预设", "") or ""),
+            )
+            if 排优 is not None:
+                新序, 理由 = 排优
+                映射 = {项["名称"]: 项 for 项 in 队列}
+                队列 = [映射[名] for 名 in 新序 if 名 in 映射] + [项 for 项 in 队列 if 项["名称"] not in 新序]
+                上下文.置脚本状态(f"装备升级（本地AI协同排优）：{' → '.join(项['名称'] for 项 in 队列[:4])}（{理由}）")
+        except Exception:
+            记录当前异常()
 
     if not _是主世界主页(上下文, _截图(上下文)):
         return False

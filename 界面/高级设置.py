@@ -243,6 +243,10 @@ class 高级设置窗口(QDialog):
         self.本地AI测试按钮.setObjectName("主按钮")
         self.本地AI测试按钮.setCursor(Qt.PointingHandCursor)
         self.本地AI测试按钮.clicked.connect(self._测试本地模型连接)
+        self.扫描局域网AI按钮 = QPushButton("扫描局域网 AI")
+        self.扫描局域网AI按钮.setCursor(Qt.PointingHandCursor)
+        self.扫描局域网AI按钮.setToolTip("自动扫描本机及同一 Wi-Fi/局域网独显机上开启的 LM Studio / Ollama 服务")
+        self.扫描局域网AI按钮.clicked.connect(self._扫描局域网AI)
         self.填LMStudio按钮 = QPushButton("填入 LM Studio 地址")
         self.填LMStudio按钮.setCursor(Qt.PointingHandCursor)
         self.填LMStudio按钮.clicked.connect(lambda: self._填入本地模型地址("http://127.0.0.1:1234/v1"))
@@ -254,7 +258,7 @@ class 高级设置窗口(QDialog):
         本地AI布局.setContentsMargins(0, 6, 0, 6)
         本地AI布局.setSpacing(8)
         本地AI布局.addWidget(self.本地AI状态标签)
-        本地AI布局.addLayout(横排(self.本地AI测试按钮, self.填LMStudio按钮, self.填Ollama按钮, None))
+        本地AI布局.addLayout(横排(self.本地AI测试按钮, self.扫描局域网AI按钮, self.填LMStudio按钮, self.填Ollama按钮, None))
         附加 = {"adv_hosting": [托管附加], "adv_local_ai": [本地AI附加], "adv_general": [常规附加]}
         for 键 in 页顺序[1:]:
             self.页面[键] = _参数页(键, 计划组件, 附加.get(键))
@@ -399,6 +403,47 @@ class 高级设置窗口(QDialog):
             提示错误(self, "本地模型连接失败", 错误)
 
         后台执行(lambda: 探测本地模型服务(地址, api密钥=密钥, 超时秒=6.0), 成功, 失败)
+
+    def _扫描局域网AI(self):
+        from 模块.本地模型助手 import 扫描局域网AI服务
+
+        self.扫描局域网AI按钮.setEnabled(False)
+        self.扫描局域网AI按钮.setText("扫描中…")
+        self.本地AI状态标签.setText("正在扫描本机与局域网 LM Studio(:1234) / Ollama(:11434)…")
+
+        def 结束():
+            self.扫描局域网AI按钮.setEnabled(True)
+            self.扫描局域网AI按钮.setText("扫描局域网 AI")
+
+        def 成功(列表: list):
+            结束()
+            if not 列表:
+                self.本地AI状态标签.setText("未发现可用的本机或局域网 AI 服务，请先开启 LM Studio / Ollama 服务。")
+                提示信息(self, "未发现本地/局域网 AI 服务", "请确认本机或局域网独显电脑已开启 LM Studio（允许局域网访问）或 Ollama 服务。")
+                return
+            首选 = 列表[0]
+            页 = self.页面.get("adv_local_ai")
+            if isinstance(页, _参数页):
+                地址框 = 页.表单.编辑器.get("本地模型服务地址")
+                模型框 = 页.表单.编辑器.get("本地模型名称")
+                if isinstance(地址框, QLineEdit):
+                    地址框.setText(str(首选["地址"]))
+                if isinstance(模型框, QLineEdit) and 首选.get("推荐模型"):
+                    模型框.setText(str(首选["推荐模型"]))
+                页._安排保存()
+            摘要行 = "\n".join(
+                f"• {x['来源']}：{x['地址']}（推荐：{x.get('推荐模型') or '未加载模型'}，{x.get('耗时秒', 0):.2f}s）"
+                for x in 列表[:5]
+            )
+            self.本地AI状态标签.setText(f"已自动选用 {首选['来源']}：{首选['地址']}（{首选.get('推荐模型') or '未加载'}）")
+            提示信息(self, f"发现 {len(列表)} 个可用 AI 服务", f"已自动填入最优服务：\n\n{摘要行}")
+
+        def 失败(错误: str):
+            结束()
+            self.本地AI状态标签.setText(f"局域网扫描失败：{错误}")
+            提示错误(self, "扫描局域网 AI 失败", 错误)
+
+        后台执行(lambda: 扫描局域网AI服务(连接超时秒=0.6), 成功, 失败)
 
     def _导出问题包(self):
         from 应用.问题包 import 导出问题包

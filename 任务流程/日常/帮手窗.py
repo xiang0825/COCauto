@@ -198,19 +198,23 @@ def 进行中建筑行(ocr结果) -> tuple[str, tuple[int, int]] | None:
 
 
 def 找学徒按钮(文字们) -> tuple[int, int] | None:
-    """选中正在升级的建筑后，底栏第二排的「建筑工人学徒」/「指派学徒」（OCR 常读成「建筑工人学往」）。"""
+    """选中正在升级的建筑后，底栏第二排的「建筑工人学徒」/「指派学徒」或学徒冷却时长按钮。
+
+    2026-12-21 17:20 实机：当建筑工人学徒已指派进入冷却时，底栏按钮文字变为剩余冷却时长（如「20小时42分钟」），
+    点击该按钮依然能打开帮手窗去免费指派空闲的「实验助手」；严格排除含危险词（立即完成/宝石/取消等）的按钮。
+    """
+    冷却兜底 = None
     for 文, (x, y) in 文字们 or []:
         文本 = str(文 or "").replace(" ", "")
-        if (
-            not 文本.startswith(("建筑工人学", "指派学徒", "指派學徒"))
-            or "加速" in 文本
-            or _危险词(文本)
-            or re.search(r"\d", 文本)
-        ):
+        if not _在((x, y), 选中栏第二排区域) or "加速" in 文本 or _危险词(文本):
             continue
-        if _在((x, y), 选中栏第二排区域):
+        if 文本.startswith(("建筑工人学", "指派学徒", "指派學徒")) and not re.search(r"\d", 文本):
             return int(x), int(y)
-    return None
+        if 冷却兜底 is None and re.fullmatch(r"\d+(?:小时|小時)\d*(?:分钟|分鐘)?|\d+(?:分钟|分鐘)\d*秒?", 文本):
+            # 确保该冷却时长按钮附近没有「立即完成/宝石」危险按钮重叠
+            if not any(_危险词(o文) and abs(ox - x) <= 55 and abs(oy - y) <= 22 for o文, (ox, oy) in (文字们 or [])):
+                冷却兜底 = (int(x), int(y))
+    return 冷却兜底
 
 
 def 经小屋打开(上下文, 截图, 读文字, 找入口, 优先词: tuple[str, ...] = ()) -> bool:

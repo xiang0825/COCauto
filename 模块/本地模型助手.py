@@ -11,8 +11,11 @@
 from __future__ import annotations
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import json
 import re
+import socket
+import subprocess
 import threading
 import time
 import urllib.error
@@ -54,6 +57,7 @@ _最近复盘时间: float = 0.0
 _最近药水评估时间: float = 0.0
 _最近竞赛评估时间: float = 0.0
 _最近故障诊断时间: float = 0.0
+_最近协同排优缓存: dict[str, tuple[float, tuple[str, ...], list[str], str]] = {}
 
 
 def 规范服务地址(地址: str | None) -> str:
@@ -234,6 +238,7 @@ def 重置运行状态() -> None:
         _最近药水评估时间 = 0.0
         _最近竞赛评估时间 = 0.0
         _最近故障诊断时间 = 0.0
+        _最近协同排优缓存.clear()
 
 
 def 调用聊天补全(
@@ -726,3 +731,159 @@ def 生成故障人话诊断(
     if isinstance(数据, dict) and str(数据.get("summary") or "").strip():
         return str(数据["summary"]).strip()[:90]
     return None
+
+
+def 生成早报总评(
+    设置: Any,
+    早报摘要: dict[str, Any],
+) -> str | None:
+    """每日早报生成时调用一次纯文本模型，输出一句通俗中文总评与重点建议。"""
+    配置 = 从设置读取配置(设置)
+    if not 配置.get("启用") or not 配置.get("托管参谋") or not 早报摘要:
+        return None
+    结果 = 调用聊天补全(
+        配置,
+        [
+            {"role": "system", "content": "你是部落冲突过夜挂机总评助手。用一句不超过65字的通俗中文总结昨晚效率、主要瓶颈与今天建议，只输出严格JSON：{\"summary\":\"...\"}"},
+            {"role": "user", "content": f"过夜早报数据：{json.dumps(早报摘要, ensure_ascii=False)}"},
+        ],
+        最大token=220,
+    )
+    数据 = 结果.get("JSON") if isinstance(结果, dict) else None
+    if isinstance(数据, dict) and str(数据.get("summary") or "").strip():
+        return str(数据["summary"]).strip()[:120]
+    return None
+
+
+def 协同排优战宠与装备(
+    设置: Any,
+    类别: str,
+    候选名称列表: list[str],
+    *,
+    主力阵容: str = "",
+    当前资源: dict[str, Any] | None = None,
+    最小间隔秒: float = 1800.0,
+) -> tuple[list[str], str] | None:
+    """按主力流派（空军/地面）与资源余量，在本地安全白名单内重排战宠或英雄装备升级优先级。"""
+    配置 = 从设置读取配置(设置)
+    列表 = [str(x).strip() for x in (候选名称列表 or []) if str(x).strip()]
+    if not 配置.get("启用") or not 配置.get("托管参谋") or len(列表) < 2:
+        return None
+    分类键 = str(类别 or "装备")
+    候选键 = tuple(列表[:12])
+    现在 = time.monotonic()
+    with _锁:
+        缓存 = _最近协同排优缓存.get(分类键)
+        if 缓存 and 缓存[1] == 候选键 and (现在 - 缓存[0]) < max(60.0, float(最小间隔秒)):
+            return list(缓存[2]), 缓存[3]
+    提示 = (
+        f"升级类别：{分类键}\n"
+        f"主力阵容：{主力阵容 or '雷龙气球空军'}\n"
+        f"当前资源：{json.dumps(当前资源 or {}, ensure_ascii=False)}\n"
+        f"白名单可升项：{json.dumps(list(候选键), ensure_ascii=False)}\n"
+        "请结合主力流派协同强度（严禁建议花宝石、严禁输出白名单外名称），给出最优先升的 1~5 项排序。\n"
+        "只输出严格JSON：{\"ordered\":[\"项1\",\"项2\"],\"reason\":\"25字内理由\"}"
+    )
+    结果 = 调用聊天补全(
+        配置,
+        [
+            {"role": "system", "content": "你是部落冲突战宠与英雄装备升级顾问。只从白名单选择并输出严格JSON。"},
+            {"role": "user", "content": 提示},
+        ],
+        最大token=220,
+    )
+    数据 = 结果.get("JSON") if isinstance(结果, dict) else None
+    if not isinstance(数据, dict) or not isinstance(数据.get("ordered"), list):
+        return None
+    白名单集 = set(列表)
+    前置: list[str] = []
+    for 名 in 数据["ordered"]:
+        s = str(名 or "").strip()
+        if s in 白名单集 and s not in 前置:
+            前置.append(s)
+    if not 前置:
+        return None
+    重排后 = 前置 + [x for x in 列表 if x not in 前置]
+    理由 = str(数据.get("reason") or "按主力流派协同排优")[:80]
+    with _锁:
+        _最近协同排优缓存[分类键] = (现在, 候选键, list(重排后), 理由)
+    return 重排后, 理由
+
+
+def _收集局域网候选主机() -> list[str]:
+    """从本机与系统 ARP 表提取局域网活跃 IPv4 主机（毫秒级，不做 254 段洪泛扫描）。"""
+    主机们 = ["127.0.0.1"]
+    已见 = {"127.0.0.1"}
+    try:
+        输出 = subprocess.check_output(
+            ["arp", "-a"],
+            stderr=subprocess.DEVNULL,
+            timeout=2.0,
+            text=True,
+            errors="ignore",
+        )
+        for ip in re.findall(r"\b((?:192\.168|10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3})\b", 输出):
+            if ip.endswith(".255") or ip.endswith(".0") or ip in 已见:
+                continue
+            已见.add(ip)
+            主机们.append(ip)
+            if len(主机们) >= 28:
+                break
+    except Exception:
+        pass
+    return 主机们
+
+
+def _检测单端口AI服务(主机: str, 端口: int, 名称: str, 连接超时秒: float) -> dict[str, Any] | None:
+    try:
+        with socket.create_connection((主机, 端口), timeout=连接超时秒):
+            pass
+    except OSError:
+        return None
+    地址 = f"http://{主机}:{端口}/v1"
+    探测 = 探测本地模型服务(地址, 超时秒=max(2.0, 连接超时秒 * 3.0))
+    if not 探测.get("可用"):
+        return None
+    return {
+        "来源": ("本机" if 主机 == "127.0.0.1" else "局域网") + f" {名称}",
+        "主机": 主机,
+        "端口": 端口,
+        "地址": 地址,
+        "模型列表": 探测.get("模型列表") or [],
+        "推荐模型": 探测.get("推荐模型") or "",
+        "耗时秒": 探测.get("耗时秒") or 0.0,
+    }
+
+
+def 扫描局域网AI服务(
+    *,
+    额外主机: list[str] | None = None,
+    连接超时秒: float = 0.6,
+) -> list[dict[str, Any]]:
+    """并行扫描本机与局域网活跃主机的 LM Studio(:1234) / Ollama(:11434) 服务。
+
+    优先把「局域网独显机（非 127.0.0.1）」且已加载模型的服务排在最前面。
+    """
+    主机表 = _收集局域网候选主机()
+    for h in 额外主机 or ():
+        s = str(h or "").strip()
+        if s and s not in 主机表:
+            主机表.append(s)
+    目标们 = [
+        (主机, 端口, 名称)
+        for 主机 in 主机表
+        for 端口, 名称 in ((1234, "LM Studio"), (11434, "Ollama"))
+    ]
+    发现: list[dict[str, Any]] = []
+    with ThreadPoolExecutor(max_workers=min(16, max(2, len(目标们)))) as 池:
+        任务们 = [池.submit(_检测单端口AI服务, h, p, n, float(连接超时秒)) for h, p, n in 目标们]
+        for fut in 任务们:
+            try:
+                项 = fut.result()
+                if 项 is not None:
+                    发现.append(项)
+            except Exception:
+                continue
+    # 优先：有模型 > 无模型；局域网独显机 > 本机（省本机内存）；延迟低 > 延迟高
+    发现.sort(key=lambda x: (not bool(x.get("推荐模型")), x.get("主机") == "127.0.0.1", float(x.get("耗时秒") or 9.9)))
+    return 发现
