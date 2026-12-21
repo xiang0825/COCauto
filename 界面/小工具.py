@@ -581,11 +581,14 @@ class AI决策页(QWidget):
 
         self.刷新按钮 = QPushButton("刷新记录")
         self.刷新按钮.clicked.connect(self.刷新)
+        self.灌注按钮 = QPushButton("灌注/刷新基础认知库")
+        self.灌注按钮.setToolTip("将内置 CoC 2025~2026 核心机制与脚本协作黄金经验写入记忆库（不会覆盖你的实战记录）")
+        self.灌注按钮.clicked.connect(self._灌注基础经验)
         self.导出按钮 = QPushButton("导出 LoRA 微调训练集 (.jsonl)")
         self.导出按钮.setObjectName("主按钮")
         self.导出按钮.setToolTip("把已验证的高质量 AI 决策导出为标准 OpenAI ChatML 格式，可直接给 MLX-LM / Unsloth 微调")
         self.导出按钮.clicked.connect(self._导出微调集)
-        外层.addLayout(横排(self.刷新按钮, self.导出按钮, None))
+        外层.addLayout(横排(self.刷新按钮, self.灌注按钮, self.导出按钮, None))
 
         self.表 = QTableWidget(0, 5)
         self.表.setHorizontalHeaderLabels(["时间", "场景", "决策内容", "理由", "反馈"])
@@ -622,14 +625,16 @@ class AI决策页(QWidget):
         self.概况.setText(
             f"状态：{'已开启' if 启用 else '未开启（高级设置 → 本地 AI 助手可开启）'} ｜ "
             f"模型：{模型} ｜ 地址：{地址}\n"
-            f"经验库累计：{统计['总经验条数']} 条 ｜ 可导出 LoRA 训练样本：{统计['可训练样本数']} 条 ｜ "
-            f"已沉淀零延迟语义规则：{统计['沉淀语义规则数']} 条"
+            f"基础认知手册：{统计.get('基础手册场景数', 0)} 场景 / {统计.get('内置种子数', 0)} 条预训经验 ｜ "
+            f"实战新增：{统计.get('实战新增经验数', 0)} 条 ｜ "
+            f"可导出 LoRA 样本：{统计['可训练样本数']} 条 ｜ 零延迟语义规则：{统计['沉淀语义规则数']} 条"
         )
         行们 = 统计.get("近期记录") or []
         self.表.setRowCount(len(行们))
         for 行, 项 in enumerate(行们):
+            时间列 = "基础预训" if 项.get("来源") == "内置种子" else str(项.get("时间") or "")[5:19]
             值们 = (
-                str(项.get("时间") or "")[5:19],
+                时间列,
                 str(项.get("场景") or ""),
                 str(项.get("决策") or ""),
                 str(项.get("理由") or ""),
@@ -637,6 +642,16 @@ class AI决策页(QWidget):
             )
             for 列, 值 in enumerate(值们):
                 self.表.setItem(行, 列, QTableWidgetItem(值))
+
+    def _灌注基础经验(self):
+        from 模块 import AI经验库
+
+        结果 = AI经验库.确保已预灌注基础经验(强制=True)
+        self.刷新()
+        self.提示.setText(
+            f"基础认知经验库已刷新：灌注 {结果.get('新增经验', 0)} 条黄金种子经验、"
+            f"同步 {结果.get('新增规则', 0)} 条默认语义规则（全部实战经验已保留）。"
+        )
 
     def _导出微调集(self):
         from 模块 import AI经验库
