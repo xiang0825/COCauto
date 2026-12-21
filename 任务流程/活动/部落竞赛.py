@@ -1684,6 +1684,30 @@ class 部落竞赛任务(基础任务):
                 if (候选.页, tuple(候选.位置)) not in 跳过位置
             ]
             最佳 = 选择任务(可选候选, 启用, 配置)
+            if 最佳 is None and getattr(getattr(self.上下文, "设置", None), "是否启用本地模型辅助", False):
+                try:
+                    from 模块 import 本地模型助手
+
+                    未匹配卡 = [
+                        (索引, 候选)
+                        for 索引, 候选 in enumerate(可选候选)
+                        if not 候选.冷却 and not 候选.禁点原因 and not 是墙类任务(候选.文本, 候选.类型, 配置=配置)
+                    ]
+                    if 未匹配卡:
+                        ai卡选 = 本地模型助手.评估竞赛任务卡片(
+                            getattr(self.上下文, "设置", None),
+                            [{"文本": 候选.文本, "积分": 候选.积分} for _, 候选 in 未匹配卡],
+                            当前阵容=str(getattr(self.上下文, "_主世界当前配兵阵容", "") or ""),
+                        )
+                        if ai卡选 is not None:
+                            最佳 = 未匹配卡[int(ai卡选["原始序号"])][1]
+                            if not 最佳.类型:
+                                最佳.类型 = "本地AI动态挑单"
+                            self._日志(
+                                f"部落竞赛（本地AI动态挑单）：选中「{最佳.文本[:30]}」（{最佳.积分 or '?'}分，{ai卡选.get('理由','')}）"
+                            )
+                except Exception:
+                    记录当前异常()
             if 最佳 is None:
                 if not 失败原因:
                     if self._扫描中止原因 == "扫描未完成":

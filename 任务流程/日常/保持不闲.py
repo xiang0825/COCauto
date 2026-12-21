@@ -674,6 +674,31 @@ class 保持不闲任务(基础任务):
         if not 优先级 and not 建议兜底:
             self.上下文.置脚本状态("工人不闲：未配置建筑优先级且未开启建议兜底，跳过")
             return True
+        if self._托管自救启用() and len(优先级) >= 2 and getattr(设置, "是否启用本地模型辅助", False):
+            try:
+                from 模块 import 托管决策脑, 本地模型助手
+
+                档案 = 托管决策脑.读取档案(getattr(self.上下文, "_托管巡检根目录", None))
+                到期扫描 = 托管决策脑.扫描到期项目(档案)
+                在建主世界 = [
+                    {"名称": 项.get("名称"), "剩余分钟": max(1, int(float(项.get("剩余秒") or 0) // 60))}
+                    for 项 in (到期扫描.get("进行中") or [])
+                    if isinstance(项, dict) and 项.get("世界") == "主世界"
+                ]
+                选升结果 = 本地模型助手.智能选升排序(
+                    设置,
+                    优先级,
+                    当前资源=self._当前资源快照(),
+                    在建工期=在建主世界,
+                    策略模式=str(getattr(设置, "托管策略模式", "均衡发育") or "均衡发育"),
+                )
+                if 选升结果 is not None:
+                    优先级, 选升理由 = 选升结果
+                    self.上下文.置脚本状态(
+                        f"本地AI智能选升：优先「{' → '.join(优先级[:4])}」（{选升理由}）"
+                    )
+            except Exception:
+                记录当前异常()
         建筑类 = self.建筑任务类
         if 建筑类 is None:
             from 任务流程.建筑升级 import 建筑升级任务 as 建筑类

@@ -21,6 +21,7 @@ import numpy as np
 from 任务流程.日常 import 日常公共
 from 任务流程.日常.战斗糕点 import _截图, _是主世界主页, _读文字
 from 工具包.商店安全词 import 匹配真钱价格
+from 工具包.异常记录 import 记录当前异常
 
 任务键 = "magic_potions"
 背包坐标 = (666, 557)
@@ -173,6 +174,25 @@ def 用加速药水(上下文) -> bool:
     名单 = 该用的药水(工人, 账本)
     if not 名单:
         return 记(3600, "现在用不划算（工人有空或研究快好了）")
+    if getattr(getattr(上下文, "设置", None), "是否启用本地模型辅助", False):
+        try:
+            from 模块 import 本地模型助手
+
+            评估 = 本地模型助手.评估魔法物品时机(
+                getattr(上下文, "设置", None),
+                "加速药水",
+                名单,
+                上下文摘要={"工人状态": 工人 or {}, "在建数": len((账本 or {}).get("进行中项目") or {})},
+            )
+            if isinstance(评估, dict):
+                if not 评估.get("建议使用"):
+                    return 记(3600, f"本地AI建议暂存药水（{评估.get('理由') or '留待长工期再用'}）")
+                推荐 = 评估.get("推荐项") or []
+                if 推荐:
+                    名单 = 推荐
+                    上下文.置脚本状态(f"加速药水（本地AI评估）：建议立即使用 {'、'.join(名单)}（{评估.get('理由','')}）")
+        except Exception:
+            记录当前异常()
     if not _是主世界主页(上下文, _截图(上下文)) or not _点(上下文, 背包坐标, 1800):
         return False
     结果 = {}

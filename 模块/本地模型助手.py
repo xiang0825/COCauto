@@ -48,6 +48,12 @@ _离线退避截止: dict[str, float] = {}
 _模型缓存: dict[str, tuple[float, str]] = {}
 _最近视觉救场时间: float = 0.0
 _最近参谋时间: float = 0.0
+_最近选升时间: float = 0.0
+_最近选升缓存: tuple[tuple[str, ...], list[str], str] | None = None
+_最近复盘时间: float = 0.0
+_最近药水评估时间: float = 0.0
+_最近竞赛评估时间: float = 0.0
+_最近故障诊断时间: float = 0.0
 
 
 def 规范服务地址(地址: str | None) -> str:
@@ -215,12 +221,19 @@ def _标记离线退避(地址: str, 秒: float = 300.0) -> None:
 
 def 重置运行状态() -> None:
     """仅供测试重置节流与离线缓存。"""
-    global _最近视觉救场时间, _最近参谋时间
+    global _最近视觉救场时间, _最近参谋时间, _最近选升时间, _最近选升缓存
+    global _最近复盘时间, _最近药水评估时间, _最近竞赛评估时间, _最近故障诊断时间
     with _锁:
         _离线退避截止.clear()
         _模型缓存.clear()
         _最近视觉救场时间 = 0.0
         _最近参谋时间 = 0.0
+        _最近选升时间 = 0.0
+        _最近选升缓存 = None
+        _最近复盘时间 = 0.0
+        _最近药水评估时间 = 0.0
+        _最近竞赛评估时间 = 0.0
+        _最近故障诊断时间 = 0.0
 
 
 def 调用聊天补全(
@@ -464,3 +477,252 @@ def 宏观托管参谋(
         "理由": str(数据.get("reason") or "")[:80],
         "模型": 结果.get("模型", ""),
     }
+
+
+def 智能选升排序(
+    设置: Any,
+    候选建筑: list[str],
+    *,
+    当前资源: dict[str, Any] | None = None,
+    在建工期: list[dict[str, Any]] | None = None,
+    策略模式: str = "均衡发育",
+    最小间隔秒: float = 1800.0,
+) -> tuple[list[str], str] | None:
+    """从本地已过安全过滤的候选建筑白名单中，由本地AI按资源比例与工人错峰排班重排优先级。
+
+    严格只做白名单内重排，绝不新增清单外目标；同候选列表 30 分钟内复用缓存。
+    """
+    global _最近选升时间, _最近选升缓存
+    配置 = 从设置读取配置(设置)
+    列表 = [str(x).strip() for x in (候选建筑 or []) if str(x).strip()]
+    if not 配置.get("启用") or not 配置.get("托管参谋") or len(列表) < 2:
+        return None
+    键 = tuple(列表[:12])
+    现在 = time.monotonic()
+    with _锁:
+        if _最近选升缓存 is not None and _最近选升缓存[0] == 键 and (现在 - _最近选升时间) < max(60.0, float(最小间隔秒)):
+            return list(_最近选升缓存[1]), _最近选升缓存[2]
+        if (现在 - _最近选升时间) < max(60.0, float(最小间隔秒)):
+            return None
+        _最近选升时间 = 现在
+    摘要 = {
+        "策略模式": str(策略模式 or "均衡发育"),
+        "当前资源": 当前资源 or {},
+        "当前在建": (在建工期 or [])[:6],
+        "可升候选白名单": list(键),
+    }
+    结果 = 调用聊天补全(
+        配置,
+        [
+            {"role": "system", "content": "你是部落冲突建筑升级排班顾问。严禁建议花宝石，严禁输出白名单外建筑名。只输出严格JSON。"},
+            {"role": "user", "content": (
+                f"当前状态：{json.dumps(摘要, ensure_ascii=False)}\n"
+                "请结合当前金/水/黑油余额与在建完工错峰（避免多个工人同时扎堆完工空转），"
+                "从可升候选白名单中挑出最优先的 1~5 个建筑按先后排序。\n"
+                "只输出严格JSON：{\"ordered\":[\"建筑1\",\"建筑2\"],\"reason\":\"25字内理由\"}"
+            )},
+        ],
+        最大token=220,
+    )
+    数据 = 结果.get("JSON") if isinstance(结果, dict) else None
+    if not isinstance(数据, dict) or not isinstance(数据.get("ordered"), list):
+        return None
+    白名单集 = set(列表)
+    前置: list[str] = []
+    for 名 in 数据["ordered"]:
+        s = str(名 or "").strip()
+        if s in 白名单集 and s not in 前置:
+            前置.append(s)
+    if not 前置:
+        return None
+    重排后 = 前置 + [x for x in 列表 if x not in 前置]
+    理由 = str(数据.get("reason") or "按资源与工期错峰优化")[:80]
+    with _锁:
+        _最近选升缓存 = (键, list(重排后), 理由)
+    return 重排后, 理由
+
+
+def 评估魔法物品时机(
+    设置: Any,
+    物品类型: str,
+    候选列表: list[str],
+    *,
+    上下文摘要: dict[str, Any] | None = None,
+    最小间隔秒: float = 1800.0,
+) -> dict[str, Any] | None:
+    """评估免费加速药水或建筑之锤当前是否值得使用，及优先用在哪个白名单目标上。"""
+    global _最近药水评估时间
+    配置 = 从设置读取配置(设置)
+    候选 = [str(x).strip() for x in (候选列表 or []) if str(x).strip()]
+    if not 配置.get("启用") or not 配置.get("托管参谋") or not 候选:
+        return None
+    现在 = time.monotonic()
+    with _锁:
+        if (现在 - _最近药水评估时间) < max(60.0, float(最小间隔秒)):
+            return None
+        _最近药水评估时间 = 现在
+    提示 = (
+        f"免费魔法物品类型：{物品类型}\n"
+        f"可选白名单：{json.dumps(候选[:10], ensure_ascii=False)}\n"
+        f"当前状态：{json.dumps(上下文摘要 or {}, ensure_ascii=False)}\n"
+        "判断现在使用是否划算（例如：工人药水应在多名工人长工期在建时用、研究药水应在研究剩余>23小时用、建筑之锤留给高价值长工期大件）。\n"
+        "只输出严格JSON：{\"use_now\":true/false,\"selected\":[\"白名单中要用的项\"],\"reason\":\"25字内理由\"}"
+    )
+    结果 = 调用聊天补全(
+        配置,
+        [
+            {"role": "system", "content": "你是部落冲突免费魔法物品时机顾问，严禁建议花宝石购买。只输出严格JSON。"},
+            {"role": "user", "content": 提示},
+        ],
+        最大token=220,
+    )
+    数据 = 结果.get("JSON") if isinstance(结果, dict) else None
+    if not isinstance(数据, dict):
+        return None
+    白名单集 = set(候选)
+    选中 = [str(x).strip() for x in (数据.get("selected") or []) if str(x).strip() in 白名单集]
+    建议用 = bool(数据.get("use_now", True))
+    if 建议用 and not 选中:
+        选中 = list(候选)
+    return {
+        "建议使用": 建议用,
+        "推荐项": 选中 if 建议用 else [],
+        "理由": str(数据.get("reason") or "")[:80],
+        "模型": 结果.get("模型", ""),
+    }
+
+
+def 复盘近期战斗(
+    设置: Any,
+    战报摘要: dict[str, Any],
+    *,
+    最小间隔秒: float = 1800.0,
+) -> dict[str, Any] | None:
+    """每 10 场战后纯文本复盘，输出一句人话诊断与白名单调优建议。"""
+    global _最近复盘时间
+    配置 = 从设置读取配置(设置)
+    if not 配置.get("启用") or not 配置.get("托管参谋") or not 战报摘要:
+        return None
+    现在 = time.monotonic()
+    with _锁:
+        if (现在 - _最近复盘时间) < max(60.0, float(最小间隔秒)):
+            return None
+        _最近复盘时间 = 现在
+    允许建议 = ("保持当前", "优先试选边", "探索新阵容", "放宽搜敌门槛")
+    提示 = (
+        f"近期战斗统计：{json.dumps(战报摘要, ensure_ascii=False)}\n"
+        f"可选建议白名单：{json.dumps(list(允许建议), ensure_ascii=False)}\n"
+        "请用一句简洁中文诊断近期胜率/星数表现，并从白名单选一项调优方向。\n"
+        "只输出严格JSON：{\"diagnosis\":\"35字内诊断\",\"suggestion\":\"白名单中一项\"}"
+    )
+    结果 = 调用聊天补全(
+        配置,
+        [
+            {"role": "system", "content": "你是部落冲突战斗复盘教练。只输出严格JSON。"},
+            {"role": "user", "content": 提示},
+        ],
+        最大token=200,
+    )
+    数据 = 结果.get("JSON") if isinstance(结果, dict) else None
+    if not isinstance(数据, dict):
+        return None
+    建议 = str(数据.get("suggestion") or "保持当前").strip()
+    if 建议 not in 允许建议:
+        建议 = "保持当前"
+    诊断 = str(数据.get("diagnosis") or "").strip()[:100]
+    if not 诊断:
+        return None
+    return {"诊断": 诊断, "建议": 建议, "模型": 结果.get("模型", "")}
+
+
+_竞赛禁接硬词 = (
+    "城墙", "城牆", "块墙", "段墙", "拆墙",
+    "夜世界", "建筑大师", "建築大師", "战争机器", "战争直升机",
+    "捐", "援军", "增援", "宝石", "寶石", "购买", "商店", "部落战", "超级", "超級",
+)
+
+
+def 评估竞赛任务卡片(
+    设置: Any,
+    候选卡片列表: list[dict[str, Any]],
+    *,
+    当前阵容: str = "",
+    最小间隔秒: float = 300.0,
+) -> dict[str, Any] | None:
+    """部落竞赛静态白名单未命中时，请本地AI从安全主世界卡片里挑一张顺手能做的任务卡。
+
+    代码层先硬过滤所有拆墙、夜世界、捐兵、增援、超级兵、宝石/商店相关卡片。
+    """
+    global _最近竞赛评估时间
+    配置 = 从设置读取配置(设置)
+    if not 配置.get("启用") or not 配置.get("托管参谋") or not 候选卡片列表:
+        return None
+    安全卡: list[tuple[int, dict[str, Any]]] = []
+    for 原始序号, 卡 in enumerate(候选卡片列表):
+        文 = str(卡.get("文本") or "").strip()
+        if not 文 or any(词 in 文 for 词 in _竞赛禁接硬词) or _含红线词(文):
+            continue
+        安全卡.append((原始序号, 卡))
+    if not 安全卡:
+        return None
+    现在 = time.monotonic()
+    with _锁:
+        if (现在 - _最近竞赛评估时间) < max(30.0, float(最小间隔秒)):
+            return None
+        _最近竞赛评估时间 = 现在
+    描述 = "\n".join(
+        f"{idx}: [{卡.get('积分') or '?'}分] {str(卡.get('文本') or '')[:60]}"
+        for idx, (_, 卡) in enumerate(安全卡[:10])
+    )
+    结果 = 调用聊天补全(
+        配置,
+        [
+            {"role": "system", "content": "你是部落冲突部落竞赛挑单助手。绝不选拆墙、夜世界、捐兵、冷门兵种任务。只输出严格JSON。"},
+            {"role": "user", "content": (
+                f"当前主世界常规阵容：{当前阵容 or '空军常规打鱼'}\n"
+                f"以下卡片未命中固定白名单，请判断是否有靠常规主世界打鱼就能顺手轻松完成的卡片（没有就返回 null）：\n{描述}\n"
+                "只输出严格JSON：{\"index\":整数或null,\"reason\":\"20字内理由\"}"
+            )},
+        ],
+        最大token=180,
+    )
+    数据 = 结果.get("JSON") if isinstance(结果, dict) else None
+    if not isinstance(数据, dict):
+        return None
+    idx = 数据.get("index")
+    if isinstance(idx, int) and 0 <= idx < len(安全卡):
+        原始序号, 卡 = 安全卡[idx]
+        return {"原始序号": 原始序号, "卡片": 卡, "理由": str(数据.get("reason") or "")[:60]}
+    return None
+
+
+def 生成故障人话诊断(
+    设置: Any,
+    任务名: str,
+    最近日志行: list[str],
+    *,
+    最小间隔秒: float = 600.0,
+) -> str | None:
+    """支线连续故障触发局部熔断时，由本地AI生成一句简明中文根因诊断记入巡检摘要。"""
+    global _最近故障诊断时间
+    配置 = 从设置读取配置(设置)
+    if not 配置.get("启用") or not 配置.get("托管参谋") or not 最近日志行:
+        return None
+    现在 = time.monotonic()
+    with _锁:
+        if (现在 - _最近故障诊断时间) < max(60.0, float(最小间隔秒)):
+            return None
+        _最近故障诊断时间 = 现在
+    日志文 = "\n".join(str(x)[:120] for x in 最近日志行[-8:])
+    结果 = 调用聊天补全(
+        配置,
+        [
+            {"role": "system", "content": "你是自动化挂机故障诊断助手。用一句不超过40字的通俗中文概括失败原因，只输出严格JSON：{\"summary\":\"...\"}"},
+            {"role": "user", "content": f"任务「{任务名}」连续失败被局部熔断，最近日志：\n{日志文}"},
+        ],
+        最大token=160,
+    )
+    数据 = 结果.get("JSON") if isinstance(结果, dict) else None
+    if isinstance(数据, dict) and str(数据.get("summary") or "").strip():
+        return str(数据["summary"]).strip()[:90]
+    return None

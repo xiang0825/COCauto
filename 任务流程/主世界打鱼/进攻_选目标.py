@@ -459,9 +459,14 @@ class 选目标Mixin:
         设置 = getattr(上下文, "设置", None)
         from 任务流程.军队配置.阵容预设 import 生效玩法
         自动配兵, 玩法 = 生效玩法(设置, 上下文)
-        self._当前战利品优先级 = str(
-            getattr(设置, "战利品优先级", "均衡") or "均衡"
-        )
+        import time as _time
+        ai焦点 = getattr(上下文, "_AI建议战利品优先级", None)
+        if isinstance(ai焦点, tuple) and len(ai焦点) == 2 and _time.monotonic() < float(ai焦点[1] or 0.0) and ai焦点[0]:
+            self._当前战利品优先级 = str(ai焦点[0]).strip()
+        else:
+            self._当前战利品优先级 = str(
+                getattr(设置, "战利品优先级", "均衡") or "均衡"
+            )
         集中目标上限 = self._获取集中主力目标上限(上下文)
 
         # 主世界刷资源仍需覆盖多个方向，但不能把本场可部署兵力平均摊到

@@ -146,6 +146,29 @@ def 有空就用(上下文, 方案: list[str]) -> str:
         档 = None
     首选列表 = _按档案过滤可升建筑(list(首选), 档)
     其他 = _按档案过滤可升建筑([名 for 名 in 方案 if 名 not in 首选][:8], 档)
+    if getattr(getattr(上下文, "设置", None), "是否启用本地模型辅助", False) and (len(首选列表) + len(其他)) >= 2:
+        try:
+            from 模块 import 本地模型助手
+
+            全候选 = 首选列表 + [名 for 名 in 其他 if 名 not in 首选列表]
+            锤评估 = 本地模型助手.评估魔法物品时机(
+                getattr(上下文, "设置", None),
+                "建筑之锤",
+                全候选,
+                上下文摘要={"大本营": getattr(档, "大本营", None)},
+            )
+            if isinstance(锤评估, dict):
+                if not 锤评估.get("建议使用"):
+                    上下文.置脚本状态(f"建筑之锤（本地AI建议暂留）：{锤评估.get('理由') or '留给更长工期关键建筑'}")
+                    日常公共.写入任务记录(库, 任务键, {"下次检查时间": time.time() + 6 * 3600, "上次": "AI建议暂留"})
+                    return "AI建议暂留"
+                推荐项 = 锤评估.get("推荐项") or []
+                if 推荐项:
+                    首选列表 = [名 for 名 in 推荐项 if 名 in 首选列表] + [名 for 名 in 首选列表 if 名 not in 推荐项]
+                    其他 = [名 for 名 in 推荐项 if 名 in 其他] + [名 for 名 in 其他 if 名 not in 推荐项]
+                    上下文.置脚本状态(f"建筑之锤（本地AI选定高价值目标）：{' → '.join(推荐项[:3])}（{锤评估.get('理由','')}）")
+        except Exception:
+            记录当前异常()
     结果 = ""
     try:
         for 目标们, 只要长工期 in ((首选列表, False), (其他, True)):

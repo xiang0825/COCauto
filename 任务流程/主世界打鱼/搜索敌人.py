@@ -457,9 +457,14 @@ class 搜索目标敌人任务(基础任务):
             return False
         self._记录战利品评分(上下文, 资源数据.get("战利品评分"))
         设置 = getattr(上下文, "设置", None)
-        战利品优先级 = str(
-            getattr(设置, "战利品优先级", "") or ""
-        ).strip()
+        ai焦点 = getattr(上下文, "_AI建议战利品优先级", None)
+        战利品优先级 = ""
+        if isinstance(ai焦点, tuple) and len(ai焦点) == 2 and time.monotonic() < float(ai焦点[1] or 0.0):
+            战利品优先级 = str(ai焦点[0] or "").strip()
+        if not 战利品优先级:
+            战利品优先级 = str(
+                getattr(设置, "战利品优先级", "") or ""
+            ).strip()
         if not 战利品优先级:
             try:
                 战利品优先级 = str(
@@ -1682,11 +1687,17 @@ class 搜索目标敌人任务(基础任务):
                 )
 
             设置 = 上下文.数据库.获取设置()
+            ai焦点 = getattr(上下文, "_AI建议战利品优先级", None)
+            生效优先级 = (
+                str(ai焦点[0]).strip()
+                if isinstance(ai焦点, tuple) and len(ai焦点) == 2 and time.monotonic() < float(ai焦点[1] or 0.0) and ai焦点[0]
+                else 设置.战利品优先级
+            )
             战利品评分 = self.计算战利品评分(
                 金币,
                 圣水,
                 黑油,
-                设置.战利品优先级,
+                生效优先级,
             )
             return {
                 "金币": 金币,
