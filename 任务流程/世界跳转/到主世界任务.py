@@ -564,7 +564,10 @@ class 到主世界任务(建造菜单公共Mixin, 进入世界任务基类):
         关闭升级面板 = getattr(上下文, "关闭升级详情弹窗", None)
         if callable(关闭升级面板):
             try:
-                关闭升级面板()
+                try:
+                    关闭升级面板(允许目标世界="夜世界")
+                except TypeError:
+                    关闭升级面板()
             except Exception:
                 记录当前异常()
         关闭英雄详情 = getattr(上下文, "关闭意外英雄升级详情弹窗", None)

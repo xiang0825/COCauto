@@ -68,7 +68,8 @@ class 都城前置测试(unittest.TestCase):
         任务 = 都城捐金币任务(ctx, dict(都城模块.默认参数))
         self.assertTrue(任务.执行())
         ctx.点击.assert_not_called()
-        self.assertFalse(日常公共.已校准(都城模块.读取参数()))
+        self.assertFalse(日常公共.已校准(都城模块.默认参数))
+        self.assertEqual(都城模块.资源缺项(都城模块.读取参数()), "")
 
     def test_已校准但没有都城金币模板也拒绝(self):
         ctx = 上下文()

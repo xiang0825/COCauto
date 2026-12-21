@@ -136,6 +136,7 @@ class 运行页(页面基类):
         主体.addWidget(self.计划.任务卡, 0)
         # 参数栏与日志栏之间可拖动：想多看日志就把分隔条往左拖。
         self.分栏 = QSplitter(Qt.Horizontal)
+        self.分栏.setObjectName("运行分栏")
         self.分栏.setChildrenCollapsible(False)
         self.分栏.setHandleWidth(10)
         self.分栏.addWidget(self.计划.设置卡)
@@ -148,6 +149,7 @@ class 运行页(页面基类):
         for 模式 in 筛选模式列表:
             按钮 = QPushButton(模式)
             按钮.setObjectName("分段")
+            按钮.setCursor(Qt.PointingHandCursor)
             按钮.setCheckable(True)
             按钮.setChecked(模式 == self._模式)
             按钮.clicked.connect(lambda _=False, 名=模式: self.切换模式(名))
@@ -166,10 +168,28 @@ class 运行页(页面基类):
         self.账本按钮.setToolTip("打开 24 小时托管账本与巡检截图目录")
         self.账本按钮.clicked.connect(self.打开托管巡检目录)
         日志卡.布局.addLayout(横排(
-            标签("日志", "卡片标题"), None, *self.模式按钮.values(), self.看板按钮, self.账本按钮, 悬浮, 间距=4,
+            标签("日志", "卡片标题"), None, self.看板按钮, self.账本按钮, 悬浮, 间距=4,
         ))
         self.视图 = 日志视图(上下文.配色)
         self.视图.自动跟随 = True
+        for 工具 in (self.看板按钮, self.账本按钮, 悬浮):
+            工具.setCursor(Qt.PointingHandCursor)
+        最新 = QPushButton("↓")
+        最新.setObjectName("回到底部")
+        最新.setAccessibleName("回到最新日志")
+        最新.setToolTip("回到最新日志并恢复自动跟随")
+        最新.setCursor(Qt.PointingHandCursor)
+        最新.setFixedSize(28, 28)
+        滚动条 = self.视图.verticalScrollBar()
+
+        def 更新跟随按钮(*_):
+            最新.setEnabled(滚动条.value() < 滚动条.maximum() - 4)
+
+        滚动条.valueChanged.connect(更新跟随按钮)
+        滚动条.rangeChanged.connect(更新跟随按钮)
+        最新.clicked.connect(lambda: 滚动条.setValue(滚动条.maximum()))
+        更新跟随按钮()
+        日志卡.布局.addLayout(横排(*self.模式按钮.values(), None, 最新, 间距=4))
         self.视图.setContextMenuPolicy(Qt.CustomContextMenu)
         self.视图.customContextMenuRequested.connect(self._右键菜单)
         # 异常行“现场图”链接：按日志时间就近匹配 数据集/待命现场、低星复盘 的截图。

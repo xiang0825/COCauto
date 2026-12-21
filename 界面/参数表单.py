@@ -295,18 +295,21 @@ class 参数表单(QWidget):
         控件.setFrameShape(QFrame.NoFrame)
         控件.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         行数 = -(-len(字段.选项) // self._多选列数)
-        控件.setFixedHeight(min(行数, 7) * 28 + 6)
+        控件.setFixedHeight((行数 if 行数 <= 12 else 7) * 28 - 2 if 行数 else 0)
         内容 = QWidget()
         内容.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         网格 = QGridLayout(内容)
         网格.setContentsMargins(0, 0, 8, 0)
         网格.setHorizontalSpacing(14)
-        网格.setVerticalSpacing(6)
+        网格.setVerticalSpacing(2)
         控件.setWidget(内容)
         控件.勾选框 = {}
         已选 = set(值 or [])
         for 序号, 名称 in enumerate(字段.选项):
             框 = QCheckBox(兵种资料.显示名(名称))
+            框.setObjectName("多选项")
+            框.setMinimumHeight(26)
+            框.setCursor(Qt.PointingHandCursor)
             职责 = 兵种资料.职责(名称)
             法术职责 = 兵种资料.法术职责(名称)
             if 职责:

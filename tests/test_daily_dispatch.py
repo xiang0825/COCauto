@@ -140,8 +140,8 @@ class 日常任务打包测试(unittest.TestCase):
         import pathlib
 
         根 = pathlib.Path(__file__).resolve().parents[1] / "资源" / "日常"
-        # 夜世界星星 2026-12-11 已实机校准；都城两项仍未校准（拒绝运行）。
-        for 名称, 已校准 in (("夜世界星星", True), ("都城", False), ("都城突袭", False)):
+        # 夜世界星星 2026-12-11 已实机校准；都城与都城突袭 2026-12-21 已实机校准。
+        for 名称, 已校准 in (("夜世界星星", True), ("都城", True), ("都城突袭", True)):
             数据 = json.loads((根 / f"{名称}.json").read_text(encoding="utf-8"))
             self.assertIs(数据["calibrated"], 已校准, 名称)
 

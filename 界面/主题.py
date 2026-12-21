@@ -292,11 +292,23 @@ QFrame#提醒条 {{
     border: 1px solid {"rgba(245, 158, 11, 0.28)" if 暗 else "#f3dfb5"}; border-radius: 8px;
 }}
 QLabel#提醒文字 {{ color: {色.警告}; }}
+QCheckBox#多选项 {{ padding: 0 4px; border-radius: 5px; }}
+QCheckBox#多选项:hover {{ background: {色.强调浅}; color: {色.强调文字}; }}
+QSplitter#运行分栏::handle:horizontal {{
+    background: {色.卡片描边}; margin: 32px 4px; border-radius: 1px;
+}}
+QSplitter#运行分栏::handle:horizontal:hover {{ background: {色.强调}; }}
+QPushButton#回到底部 {{
+    padding: 0; min-height: 0; min-width: 0; border-radius: 14px;
+    background: {色.强调浅}; color: {色.强调文字}; border: 1px solid {色.强调}; font-size: 17px;
+}}
+QPushButton#回到底部:hover {{ background: {色.强调}; color: {色.卡片}; }}
+QPushButton#回到底部:disabled {{ background: transparent; color: {色.弱文字}; border-color: {色.分隔}; }}
 QPushButton#分段 {{ padding: 3px 9px; border-radius: 6px; font-size: 12px; min-height: 14px; }}
 QPushButton#分段:checked {{
     background: {色.强调浅}; color: {色.强调文字}; border-color: {色.强调}; font-weight: 600;
 }}
-QListWidget#任务列表::item {{ padding: 2px 4px; margin: 0; }}
+QListWidget#任务列表::item {{ padding: 9px 6px; margin: 2px 0; }}
 QListWidget#设置导航::item {{ padding: 7px 10px; }}
 QTableWidget {{
     background: {色.卡片}; color: {色.文字}; gridline-color: {色.分隔};

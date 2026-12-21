@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import cv2
+import numpy as np
 from 工具包.异常记录 import 记录当前异常
 import re
 import time
@@ -276,6 +277,120 @@ def 选中栏星数(图):
     return 亮星
 
 
+_战区别名表 = {
+    "飞龙悬崖": "飞龙悬崖",
+    "飞龙悬座": "飞龙悬崖",
+    "龙悬崖": "飞龙悬崖",
+    "龙悬座": "飞龙悬崖",
+    "飞成悬崖": "飞龙悬崖",
+    "飞龙悬星": "飞龙悬崖",
+    "野蛮人兵营": "野蛮人兵营",
+    "野童人兵营": "野蛮人兵营",
+    "野童大兵营": "野蛮人兵营",
+    "野蛮大兵营": "野蛮人兵营",
+    "气球环礁": "气球环礁",
+    "气球环雅": "气球环礁",
+    "气球环递": "气球环礁",
+    "气球环滩": "气球环礁",
+    "建筑工人工坊": "建筑工人工坊",
+    "建筑工": "建筑工人工坊",
+    "工人工坊": "建筑工人工坊",
+    "戈仑石场": "戈仑石场",
+    "戈伦石场": "戈仑石场",
+    "都城之巅": "都城之巅",
+    "都城之顶": "都城之巅",
+    "法师山谷": "法师山谷",
+    "骷髅公园": "骷髅公园",
+    "哥布林矿井": "哥布林矿井",
+}
+
+
+def 规范战区名(文: str) -> str:
+    标 = 日常公共.规范文本(文)
+    return _战区别名表.get(标, 标)
+
+
+def 扫描都城兵栏(图) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    """按 800×600 战斗底栏顶部色带识别当前仍有余量的兵种格（蓝）与法术格（紫）。"""
+    if not isinstance(图, np.ndarray) or 图.shape != (600, 800, 3):
+        return [], []
+    兵格: list[tuple[int, int]] = []
+    法术格: list[tuple[int, int]] = []
+    for 序 in range(11):
+        cx = 93 + 序 * 63
+        if cx + 22 > 800:
+            break
+        带 = 图[496:512, cx - 22 : cx + 22]
+        饱和度 = float(cv2.cvtColor(带, cv2.COLOR_BGR2HSV)[:, :, 1].mean())
+        if 饱和度 < 35.0:
+            continue
+        蓝占比 = float(((带[:, :, 0] > 165) & (带[:, :, 2] < 105)).mean())
+        紫占比 = float(
+            ((带[:, :, 0] > 165) & (带[:, :, 2] > 105) & (带[:, :, 1] < 105)).mean()
+        )
+        if 紫占比 >= 0.22:
+            法术格.append((cx, 540))
+        elif 蓝占比 >= 0.35:
+            兵格.append((cx, 540))
+    return 兵格, 法术格
+
+
+def 槽位仍有余量(图, 格: tuple[int, int], *, 是法术: bool = False) -> bool:
+    if not isinstance(图, np.ndarray) or 图.shape != (600, 800, 3):
+        return False
+    cx = int(格[0])
+    if cx - 22 < 0 or cx + 22 > 800:
+        return False
+    带 = 图[496:512, cx - 22 : cx + 22]
+    饱和度 = float(cv2.cvtColor(带, cv2.COLOR_BGR2HSV)[:, :, 1].mean())
+    if 饱和度 < 35.0:
+        return False
+    if 是法术:
+        return float(
+            ((带[:, :, 0] > 165) & (带[:, :, 2] > 105) & (带[:, :, 1] < 105)).mean()
+        ) >= 0.18
+    return float(((带[:, :, 0] > 165) & (带[:, :, 2] < 105)).mean()) >= 0.25
+
+
+def 探测都城可下兵点(图, 最多点数: int = 20) -> list[tuple[int, int]]:
+    """从都城战斗图白虚线外围可下兵草地采样落点（避开顶栏、底栏与红区）。"""
+    if not isinstance(图, np.ndarray) or 图.shape != (600, 800, 3):
+        return []
+    区 = 图[110:445, 90:700]
+    hsv = cv2.cvtColor(区, cv2.COLOR_BGR2HSV)
+    白边 = (hsv[:, :, 1] < 55) & (hsv[:, :, 2] > 195)
+    草地 = (
+        (hsv[:, :, 0] >= 36)
+        & (hsv[:, :, 0] <= 51)
+        & (hsv[:, :, 1] >= 70)
+        & (hsv[:, :, 1] <= 185)
+        & (hsv[:, :, 2] >= 95)
+        & (hsv[:, :, 2] <= 185)
+    )
+    闭合 = cv2.morphologyEx(草地.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
+    去噪 = cv2.morphologyEx(闭合, cv2.MORPH_OPEN, np.ones((11, 11), np.uint8)) > 0
+    近白 = cv2.dilate(
+        白边.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (61, 61))
+    ) > 0
+    候选 = 去噪 & 近白
+    点们: list[tuple[int, int]] = []
+    for gy in range(0, 335, 24):
+        for gx in range(0, 610, 28):
+            子 = 候选[gy : gy + 24, gx : gx + 28]
+            if 子.mean() > 0.45:
+                sy, sx = np.where(子)
+                x = int(90 + gx + float(sx.mean()))
+                y = int(110 + gy + float(sy.mean()))
+                # 避开左下「结束战斗」按钮区
+                if x < 145 and y > 400:
+                    continue
+                点们.append((x, y))
+    if len(点们) > 最多点数:
+        步长 = len(点们) / 最多点数
+        点们 = [点们[int(i * 步长)] for i in range(最多点数)]
+    return 点们
+
+
 def _禁发起(文):
     文 = 日常公共.规范文本(文)
     return any(
@@ -506,13 +621,59 @@ class 都城突袭任务(都城导航):
         标记 = 日常公共.读取图片("日常/都城模板/免费次数5.png")
         if 标记 is None or 标记.shape != (29, 46, 3):
             return None
-        剑 = 图[448:477, 747:769]
-        if cv2.matchTemplate(剑, 标记[:, 24:], cv2.TM_CCOEFF_NORMED)[0, 0] < 0.93:
+        剑区 = 图[446:479, 745:771]
+        普通剑分 = float(
+            cv2.matchTemplate(剑区, 标记[:, 24:], cv2.TM_CCOEFF_NORMED).max()
+        )
+        剑命中 = 普通剑分 >= 0.90
+        if not 剑命中:
+            奖励剑 = 日常公共.读取图片("日常/都城模板/免费次数_奖励剑.png")
+            # 首次清区获得 +1 奖励攻击后，角标带动态金光脉冲；结合红橙底色与
+            # 彩色/灰度模板双通道校验，既抗金光动画又避免无角标时误判。
+            角标带 = 图[448:477, 723:769]
+            红橙底 = (
+                float(角标带[:, :, 2].mean()) >= 140.0
+                and float(角标带[:, :, 2].mean() - 角标带[:, :, 0].mean()) >= 75.0
+            )
+            if 红橙底 and 奖励剑 is not None and 奖励剑.shape == (29, 22, 3):
+                彩分 = float(
+                    cv2.matchTemplate(剑区, 奖励剑, cv2.TM_CCOEFF_NORMED).max()
+                )
+                灰分 = float(
+                    cv2.matchTemplate(
+                        cv2.cvtColor(剑区, cv2.COLOR_BGR2GRAY),
+                        cv2.cvtColor(奖励剑, cv2.COLOR_BGR2GRAY),
+                        cv2.TM_CCOEFF_NORMED,
+                    ).max()
+                )
+                剑命中 = max(彩分, 灰分) >= 0.72
+        if not 剑命中:
             return None
         文字 = self.OCR或空(图, (695, 426, 800, 600))
         值 = [
             文 for 文, 点 in 文字 if 点 and 723 <= 点[0] <= 750 and 445 <= 点[1] <= 478
         ]
+        if (
+            (len(值) != 1 or 值[0] not in ("0", "1", "2", "3", "4", "5", "6", "s", "S"))
+            and getattr(图, "shape", ()) == (600, 800, 3)
+        ):
+            # 单数字 0/1/2/3/4/6 在大裁切里易被漏读或误读成 d，放大 3 倍复读红底角标数字。
+            try:
+                放大 = cv2.resize(
+                    图[446:479, 722:752], None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC
+                )
+                引擎 = self.上下文.获取OCR引擎()
+                结果, _ = 引擎(放大)
+                值 = [
+                    日常公共.规范文本(项[1])
+                    for 项 in (结果 or [])
+                    if isinstance(项, (list, tuple))
+                    and len(项) >= 3
+                    and float(项[2] or 0) >= 0.55
+                    and 日常公共.规范文本(项[1])
+                ]
+            except Exception:
+                记录当前异常()
         if len(值) != 1:
             return None
         if 值[0] in ("s", "S", "5"):
@@ -532,12 +693,12 @@ class 都城突袭任务(都城导航):
         if any(_禁发起(文) or _不可进攻(文) for 文, _ in 行):
             return False
         文本 = [
-            "飞龙悬崖" if 文 == "飞成悬崖" else 文
+            规范战区名(文)
             for 文, 点 in 行
             if 点 and 183 <= 点[0] <= 616
         ]
         return (
-            文本.count(目标[0]) == 1
+            文本.count(规范战区名(目标[0])) == 1
             and all(文本.count(词) == 1 for 词 in ("侦察", "进攻", "详细信息"))
             and [
                 int(m[1]) for 文 in 文本 if (m := re.fullmatch(r"(\d{1,3})%[★☆]*", 文))
@@ -550,18 +711,17 @@ class 都城突袭任务(都城导航):
             行 = self.OCR或空(图, (100, 152, 648, 477))
             # 右下角第二排名称有时被整图裁切，仅补这一块，仍须底栏独立复核。
             右下 = self.OCR或空(图, (470, 395, 640, 490))
-            if any(文 in ("飞龙悬座", "飞龙悬崖") for 文, _ in 右下):
+            if any(规范战区名(文) == "飞龙悬崖" for 文, _ in 右下):
                 行 = [
                     (文, 点)
                     for 文, 点 in 行
                     if not (点 and 470 <= 点[0] <= 640 and 395 <= 点[1] <= 490)
                 ]
-                行.extend(
-                    ("飞龙悬崖" if 文 == "飞龙悬座" else 文, 点) for 文, 点 in 右下
-                )
-            允许 = {项["名称"] for 项 in self.参数["战区列表"]}
+                行.extend((规范战区名(文), 点) for 文, 点 in 右下)
+            允许 = {规范战区名(项["名称"]) for 项 in self.参数["战区列表"]}
             候选 = []
-            for 名, 点 in 行:
+            for 原始名, 点 in 行:
+                名 = 规范战区名(原始名)
                 if 名 not in 允许 or not 点:
                     continue
                 x, y = map(round, 点)
@@ -643,9 +803,11 @@ class 都城突袭任务(都城导航):
         点 = self._立即进攻点(self.截图())
         if not 点 or self.已停止() or self._立即进攻点(self.截图()) != 点:
             return "失败"
-        if not self.点击(*点, "立即进攻", 等待毫秒=350):
+        if not self.点击(*点, "立即进攻", 等待毫秒=600):
             return "失败"
-        截止 = time.monotonic() + 20
+        点击时刻 = time.monotonic()
+        截止 = 点击时刻 + 30
+        连续地图帧 = 0
         while not self.已停止() and time.monotonic() < 截止:
             图 = self.截图()
             if self._资格受限(图):
@@ -653,9 +815,15 @@ class 都城突袭任务(都城导航):
             if self._战斗页在(图):
                 return "完成"
             if self._突袭页在(图):
-                self.日志("进攻后仍在地图，未确认进入战斗，本轮不重试")
-                return "无次数"
-            self.上下文.脚本延时(400)
+                # 点击「立即进攻」后服务器拉取对手战区常需 5~12 秒，期间仍显示
+                # 顶部「突袭进攻中」；至少等满 16 秒且连续多帧停留在地图才放弃。
+                连续地图帧 += 1
+                if time.monotonic() - 点击时刻 >= 16.0 and 连续地图帧 >= 4:
+                    self.日志("进攻后仍在地图，未确认进入战斗，本轮不重试")
+                    return "无次数"
+            else:
+                连续地图帧 = 0
+            self.上下文.脚本延时(500)
         return "失败"
 
     def _出击一次(self) -> str:
@@ -712,6 +880,14 @@ class 都城突袭任务(都城导航):
                 if self._发起风险(图) or self._读剩余次数(图) != 剩余:
                     return "失败"
                 目标 = self._候选战区(图)
+                if not 目标:
+                    # 下方全满时向上滑回顶部，查找已解锁的都城之巅。
+                    self.上下文.鼠标._设备.滑动((420, 202), (430, 458), 650)
+                    self.上下文.脚本延时(1700)
+                    图 = self.截图()
+                    if self._发起风险(图) or self._读剩余次数(图) != 剩余:
+                        return "失败"
+                    目标 = self._候选战区(图)
             图 = self.截图()
             if (
                 not 目标
@@ -834,6 +1010,57 @@ class 都城突袭任务(都城导航):
         间隔 = int(self.参数["下兵间隔毫秒"])
         半宽, 半高 = int(self.参数["格子护栏半宽"]), int(self.参数["格子护栏半高"])
         半径 = int(self.参数["下兵点护栏半径"])
+        if self.参数.get("智能都城下兵"):
+            图 = self.截图()
+            动点 = 探测都城可下兵点(图)
+            合并点: list[tuple[int, int]] = []
+            for 点 in list(动点) + list(下兵点):
+                if 点 not in 合并点:
+                    合并点.append(点)
+            兵格们, 法术格们 = 扫描都城兵栏(图)
+            if not 兵格们:
+                兵格们 = [tuple(格) for 格 in self.参数["兵种栏格子"]]
+            序号 = 0
+            for _轮 in range(2):
+                本轮有活格 = False
+                for 格 in 兵格们:
+                    if not 槽位仍有余量(self.截图(), 格, 是法术=False):
+                        continue
+                    本轮有活格 = True
+                    结果 = self._战斗中安全点击(格, 半宽, 半高, "选中兵种", 180)
+                    if 结果 == "停止":
+                        return
+                    if 结果 == "跳过":
+                        continue
+                    for 步 in range(max(次数, len(合并点))):
+                        点 = 合并点[序号 % len(合并点)]
+                        序号 += 1
+                        结果 = self._战斗中安全点击(点, 半径, 半径, "下兵", 间隔)
+                        if 结果 == "停止":
+                            return
+                        if 结果 == "已点" and self._起点 is None:
+                            self._起点 = f"{点[0]},{点[1]}"
+                        if 步 % 4 == 3 and not 槽位仍有余量(self.截图(), 格, 是法术=False):
+                            break
+                if not 本轮有活格:
+                    break
+            法术落点 = [
+                tuple(项["落点"])
+                for 项 in self.参数.get("法术计划", [])
+                if isinstance(项, dict) and 有效都城坐标(项.get("落点"))
+            ] or [(240, 220), (300, 250), (220, 190), (340, 220)]
+            if self._起点 and 法术格们:
+                for 格 in 法术格们:
+                    if not 槽位仍有余量(self.截图(), 格, 是法术=True):
+                        continue
+                    if self._战斗中安全点击(格, 半宽, 半高, "选中法术", 180) != "已点":
+                        return
+                    for 落点 in 法术落点:
+                        if not 槽位仍有余量(self.截图(), 格, 是法术=True):
+                            break
+                        if self._战斗中安全点击(落点, 半径, 半径, "施放法术", 260) != "已点":
+                            return
+            return
         序号 = 0
         for 格 in self.参数["兵种栏格子"]:
             结果 = self._战斗中安全点击(tuple(格), 半宽, 半高, "选中兵种", None)
@@ -875,9 +1102,19 @@ class 都城突袭任务(都城导航):
                     图, 日常公共.扩展区域(按钮[1], 60, 24), "回营按钮"
                 ):
                     return False
-                if 按钮[0] not in ("返回", "回营", "回營"):
+                if 按钮[0] not in ("返回", "回营", "回營", "地图", "地圖"):
                     return False
+                # 结算页刚出现时摧毁率数字会从战前进度滚动上涨约 1.5 秒；
+                # 新版地图下稍等动画停稳再读战果，避免把 99%/100% 误记成战前旧值。
                 区 = self.参数.get("战果区域")
+                if 区 and self.参数.get("新版突袭地图"):
+                    self.上下文.脚本延时(1500)
+                    稳定图 = self.截图()
+                    稳定按钮 = self.区域有关键词(
+                        稳定图, self.参数["结算区域"], self.参数["结算关键词"]
+                    )
+                    if 稳定按钮 is not None and 稳定按钮[1] is not None:
+                        图, 按钮 = 稳定图, 稳定按钮
                 if 区 and self._起点:
                     数 = [
                         int(文[:-1])
@@ -908,7 +1145,17 @@ class 都城突袭任务(都城导航):
                                 方案=self._方案,
                             )
                         )
-                return self.点击(*按钮[1], "结算回营")
+                if not self.点击(*按钮[1], "结算回营", 等待毫秒=2500):
+                    return False
+                if self.参数.get("新版突袭地图"):
+                    # 点「地图」返回突袭地图会经过约 3~5 秒白屏云层过渡，等地图真正载入。
+                    回图截止 = time.monotonic() + 14.0
+                    while not self.已停止() and time.monotonic() < 回图截止:
+                        回图 = self.截图()
+                        if self._突袭页在(回图) or self.都城页在(回图):
+                            break
+                        self.上下文.脚本延时(800)
+                return True
             延时 = getattr(self.上下文, "脚本延时", None)
             停止事件 = getattr(self.上下文, "停止事件", None)
             if callable(延时):

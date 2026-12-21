@@ -102,6 +102,22 @@ class 都城导航(日常公共.日常面板任务基类):
             return "跳过"
         if self.参数.get("匹配飞艇"):
             位置 = 定位飞艇(图)
+            if not 位置 and self.参数.get("搜寻飞艇拖动"):
+                设备 = getattr(getattr(self.上下文, "鼠标", None), "_设备", None)
+                滑动 = getattr(设备, "滑动", None)
+                if callable(滑动):
+                    for 轨 in self.参数.get("搜寻飞艇拖动") or ():
+                        if self.已停止() or not isinstance(轨, (list, tuple)) or len(轨) != 4:
+                            continue
+                        try:
+                            滑动((int(轨[0]), int(轨[1])), (int(轨[2]), int(轨[3])), 550)
+                            self.上下文.脚本延时(1200)
+                        except Exception:
+                            break
+                        图 = self.截图()
+                        位置 = 定位飞艇(图)
+                        if 位置:
+                            break
             图 = self.截图()
             if not 位置 or 定位飞艇(图) != 位置:
                 self.日志("两帧未确认都城飞艇，跳过")
@@ -260,6 +276,36 @@ class 都城捐金币任务(都城导航):
             图 = self.截图()
             if not any(文 == 城区 for 文, _ in self.OCR或空(图, (200, 0, 600, 80))):
                 return False
+        列表入口 = self.参数.get("升级列表入口")
+        if 有效都城坐标(列表入口):
+            if not self.点击前护栏(图, 日常公共.扩展区域(tuple(列表入口), 45, 20), "城区升级列表"):
+                return True
+            if not self.点击(int(列表入口[0]), int(列表入口[1]), "打开城区升级列表"):
+                return True
+            图 = self.截图()
+            # 优先点「升级中：」下方第一项，其次点「其他升级：」下方第一项，保证建筑完工后依然自动切下一项。
+            列表项 = self.OCR或空(图, (280, 90, 520, 470))
+            锚点y = [
+                点[1]
+                for 文, 点 in 列表项
+                if 点 and ("升级中" in 文 or "升級中" in 文)
+            ] or [
+                点[1]
+                for 文, 点 in 列表项
+                if 点 and ("其他升级" in 文 or "其他升級" in 文)
+            ]
+            if 锚点y:
+                基y = min(锚点y)
+                条目 = [
+                    点
+                    for 文, 点 in 列表项
+                    if 点
+                    and 基y + 15 <= 点[1] <= 基y + 65
+                    and 点[0] <= 410
+                    and not any(k in 文 for k in ("升级中", "其他升级", "升級中", "其他升級"))
+                ]
+                if 条目:
+                    x, y = int(round(条目[0][0])), int(round(条目[0][1]))
         if not self.点击前护栏(图, 日常公共.扩展区域((x, y), 40, 40), "捐献目标"):
             return True
         if not self.点击(x, y, "选中捐献目标"):
@@ -306,15 +352,30 @@ class 都城捐金币任务(都城导航):
             return self._关闭弹窗()
         if 日常公共.含危险词(确认[0]) or not self.点击前护栏(图, 确认区, "确认捐献"):
             return self._关闭弹窗()
-        if not self.点击(*确认[1], "确认捐献"):
+        if not self.点击(*确认[1], "确认捐献", 等待毫秒=2500):
             return self._关闭弹窗()
         记录 = 日常公共.今日记录(self.数据库, 任务键)
         记录.update(待复核=True, 捐前余额=余额)
         日常公共.写入任务记录(self.数据库, 任务键, 记录)
         if self.已停止():
             return True
-        新余额 = self._读余额(self.截图())
-        if 新余额 is None or 新余额 >= 余额 or self._读余额(self.截图()) != 新余额:
+        新图 = self.截图()
+        新余额 = self._读余额(新图)
+        if 新余额 is None and self.参数.get("升级列表入口"):
+            # 捐光全部都城金币时，顶部余额数字清空（游戏不再显示 0），但右上都城金币图标仍在。
+            模板 = 日常公共.读取图片("日常/都城模板/余额图标.png")
+            if 日常公共.匹配模板(新图, 模板, (680, 0, 800, 68), 0.70):
+                数字 = [
+                    文
+                    for 文, _ in self.OCR或空(新图, self.参数["都城金币余额区域"])
+                    if re.fullmatch(r"(?:[0-9]{1,6}|[0-9]{1,3},[0-9]{3})", 文)
+                ]
+                if not 数字:
+                    新余额 = 0
+        if 新余额 is None or 新余额 >= 余额:
+            self.日志("已提交但未确认余额下降，今天不再重复捐献")
+            return True
+        if 新余额 > 0 and self._读余额(self.截图()) != 新余额:
             self.日志("已提交但未确认余额下降，今天不再重复捐献")
             return True
         self.已捐献 = True

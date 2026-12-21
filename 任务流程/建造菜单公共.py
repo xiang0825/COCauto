@@ -287,6 +287,28 @@ def _复位前确认主页(上下文, 场景: str, 日志) -> bool:
                 检查危险页(强制=True)  # 只做护栏内的安全 ESC，不点击任何按钮
             except Exception as 异常:
                 日志(f"{场景}后宝石提示安全退出失败：{异常}")
+    elif 页面 == "升级详情弹窗":
+        关闭详情 = getattr(上下文, "关闭升级详情弹窗", None)
+        if callable(关闭详情):
+            try:
+                if "夜世界" in str(场景):
+                    try:
+                        已关闭 = bool(关闭详情(允许目标世界="夜世界"))
+                    except TypeError:
+                        已关闭 = bool(关闭详情())
+                else:
+                    已关闭 = bool(关闭详情())
+                if 已关闭 and not bool(getattr(上下文, "页面恢复失败", False)):
+                    return True
+            except Exception as 异常:
+                日志(f"{场景}后关闭升级详情弹窗失败：{异常}")
+        else:
+            返回 = getattr(上下文, "安全返回键", None)
+            if callable(返回):
+                try:
+                    返回(f"{场景}后关闭{页面}", 已确认可关闭面板=True)
+                except Exception as 异常:
+                    日志(f"{场景}后关闭{页面}失败：{异常}")
     elif 页面 in _复位可ESC关闭面板:
         返回 = getattr(上下文, "安全返回键", None)
         if callable(返回):

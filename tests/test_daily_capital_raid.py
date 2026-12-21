@@ -138,7 +138,8 @@ class 前置拒绝测试(unittest.TestCase):
         任务, ctx, _ = 构造(游戏参数=dict(突袭模块.默认参数))
         self.assertTrue(任务.执行())
         ctx.点击.assert_not_called()
-        self.assertFalse(日常公共.已校准(突袭模块.读取参数()))
+        self.assertFalse(日常公共.已校准(突袭模块.默认参数))
+        self.assertEqual(突袭模块.资源缺项(突袭模块.读取参数()), "")
 
     def test_下兵点未配置拒绝运行(self):
         任务, ctx, _ = 构造(游戏参数=参数(下兵点=[]))

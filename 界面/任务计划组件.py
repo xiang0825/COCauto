@@ -199,7 +199,7 @@ class 任务计划组件:
     def _刷新运行标记(self):
         配色 = getattr(self.上下文, "配色", None)
         强调 = getattr(配色, "强调", "#F59E0B")
-        弱文字 = getattr(配色, "弱文字", "#6B7280")
+        弱文字 = getattr(配色, "次要文字", "#6B7280")
         运行组 = 子任务所属组.get(self._运行任务键, self._运行任务键)
         self.任务列表.blockSignals(True)
         try:
