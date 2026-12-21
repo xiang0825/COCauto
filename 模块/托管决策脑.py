@@ -654,3 +654,227 @@ def 生成本轮托管决策(
         }
         保存档案(新档案, 根目录, 现在=时间戳)
     return 决策
+
+
+# ======================================================================
+# rc318：动态局势评分调度、冲缺口连打判定与单任务局部熔断隔离
+# ======================================================================
+
+托管策略模式们 = (
+    "均衡发育",
+    "冲本速升",
+    "满防稳发育",
+    "冲第6工人优先夜世界",
+    "纯刷墙刷资源",
+)
+
+_支线熔断记录: dict[str, dict[str, Any]] = {}
+
+
+def 重置支线熔断状态() -> None:
+    """仅供测试重置内存级单任务熔断表。"""
+    with _锁:
+        _支线熔断记录.clear()
+
+
+def 任务是否熔断中(任务键: str, *, 现在: float | None = None) -> tuple[bool, str]:
+    时间戳 = time.monotonic() if 现在 is None else float(现在)
+    with _锁:
+        项 = _支线熔断记录.get(str(任务键))
+        if not 项:
+            return False, ""
+        到期 = float(项.get("熔断截止", 0.0) or 0.0)
+        if 时间戳 < 到期:
+            剩分 = max(1, int(round((到期 - 时间戳) / 60.0)))
+            return True, f"已局部熔断隔离（剩余约{剩分}分钟，原因：{项.get('原因') or '连续未完成'}）"
+    return False, ""
+
+
+def 记录支线故障与熔断(
+    任务键: str,
+    原因: str = "",
+    *,
+    连续阈值: int = 2,
+    熔断秒: float = 3600.0,
+    现在: float | None = None,
+) -> tuple[bool, int]:
+    """记录单个托管支线任务连续失败；达到阈值后仅隔离该支线，避免拖死整机。"""
+    时间戳 = time.monotonic() if 现在 is None else float(现在)
+    键 = str(任务键)
+    with _锁:
+        项 = dict(_支线熔断记录.get(键) or {})
+        次数 = int(项.get("连续失败", 0) or 0) + 1
+        已熔断 = 次数 >= max(1, int(连续阈值))
+        项["连续失败"] = 次数
+        项["原因"] = str(原因 or "")[:80]
+        if 已熔断:
+            项["熔断截止"] = 时间戳 + max(60.0, float(熔断秒))
+            项["连续失败"] = 0
+        _支线熔断记录[键] = 项
+    return 已熔断, 次数
+
+
+def 重置支线故障(任务键: str) -> None:
+    with _锁:
+        _支线熔断记录.pop(str(任务键), None)
+
+
+def _主世界最早完工剩余秒(决策: dict[str, Any] | None) -> float | None:
+    进行中 = (决策 or {}).get("进行中项目") or []
+    候选 = [
+        float(项.get("剩余秒"))
+        for 项 in 进行中
+        if isinstance(项, dict) and str(项.get("世界") or "") == "主世界" and 项.get("剩余秒") is not None
+    ]
+    return min(候选) if 候选 else None
+
+
+def 检查是否锁定冲缺口连打(
+    *,
+    决策: dict[str, Any] | None = None,
+    策略模式: str = "均衡发育",
+    默认单批场次: int = 3,
+) -> tuple[int, str]:
+    """根据当前局势动态决定主世界单批连打场次，避免机械打满 3 场硬切世界。"""
+    基础 = max(1, int(默认单批场次 or 3))
+    模式 = str(策略模式 or "均衡发育")
+    if (决策 or {}).get("资源满仓"):
+        return 基础, ""
+    if 模式 == "纯刷墙刷资源":
+        return max(基础, 6), "纯刷墙刷资源模式：未满仓连续冲刺"
+    最早剩秒 = _主世界最早完工剩余秒(决策)
+    if 最早剩秒 is not None and 0 < 最早剩秒 <= 45 * 60:
+        return max(基础, 5), f"主世界最早项目 {max(1, int(最早剩秒 // 60))} 分钟内完工，扩大连打场次提前攒齐缺口"
+    if 模式 == "冲本速升":
+        return max(基础, 5), "冲本速升模式：主世界未满仓优先连打攒升级费"
+    return 基础, ""
+
+
+def 动态排序托管作业(
+    候选作业: list[str],
+    *,
+    决策: dict[str, Any] | None = None,
+    策略模式: str = "均衡发育",
+    主世界资源: dict[str, Any] | None = None,
+    主世界工人: dict[str, Any] | None = None,
+    夜世界资源: dict[str, Any] | None = None,
+    夜世界工人: dict[str, Any] | None = None,
+    参谋建议: dict[str, Any] | None = None,
+    现在: float | None = None,
+) -> tuple[list[str], str, list[str]]:
+    """按实时资源、工人空闲/完工时间、托管策略模式与可选本地AI参谋对托管作业动态打分排序。
+
+    返回 ``(排序后的可执行作业列表, 人类可读评分摘要, 被局部熔断跳过的任务说明列表)``。
+    """
+    模式 = str(策略模式 or "均衡发育")
+    if 模式 not in 托管策略模式们:
+        模式 = "均衡发育"
+    决策 = 决策 or {}
+    主满 = bool(决策.get("资源满仓", False))
+    夜双满 = bool(决策.get("夜世界双满仓", False))
+    夜任满 = bool(决策.get("夜世界任一满仓", False))
+    最早主剩秒 = _主世界最早完工剩余秒(决策)
+
+    主空闲 = None
+    if isinstance(主世界工人, dict) and 主世界工人.get("空闲工人") is not None:
+        try:
+            主空闲 = int(主世界工人.get("空闲工人"))
+        except (TypeError, ValueError):
+            主空闲 = None
+    夜空闲 = None
+    if isinstance(夜世界工人, dict) and 夜世界工人.get("空闲") is not None:
+        try:
+            夜空闲 = int(夜世界工人.get("空闲"))
+        except (TypeError, ValueError):
+            夜空闲 = None
+
+    参谋优先 = str((参谋建议 or {}).get("优先动作") or "").strip()
+    评分项: list[tuple[int, int, str, str]] = []
+    熔断跳过: list[str] = []
+
+    任务简称 = {
+        "event": "部落竞赛",
+        "main_star_bonus": "主世界拿星",
+        "ranked_battle": "排位赛",
+        "main_resource": "主世界打鱼",
+        "night_star_bonus": "夜世界拿星",
+        "night_resource": "夜世界打鱼",
+    }
+
+    for 序号, 键 in enumerate(候选作业 or []):
+        熔断中, 熔断原因 = 任务是否熔断中(键, 现在=现在)
+        if 熔断中:
+            熔断跳过.append(f"{任务简称.get(键, 键)}{熔断原因}")
+            continue
+        分 = 50
+        理由们: list[str] = []
+        if 键 == "event":
+            分 = 88
+            理由们.append("限时竞赛")
+        elif 键 == "ranked_battle":
+            分 = 84
+            理由们.append("周排位次数")
+            if 主满:
+                分 += 8
+                理由们.append("满仓优先清排位")
+        elif 键 == "main_star_bonus":
+            分 = 80 if not 主满 else 76
+            理由们.append("每日胜利之星")
+        elif 键 == "main_resource":
+            if 主满:
+                分 = 40
+                理由们.append("主世界已满")
+            else:
+                分 = 78
+                if 主空闲 is not None and 主空闲 > 0:
+                    分 += 14
+                    理由们.append(f"有{主空闲}空闲工人急需资源")
+                elif 最早主剩秒 is not None and 0 < 最早主剩秒 <= 45 * 60:
+                    分 += 12
+                    理由们.append(f"工人{max(1, int(最早主剩秒 // 60))}分内完工冲缺口")
+                if 模式 in ("冲本速升", "纯刷墙刷资源"):
+                    分 += 8
+                    理由们.append(模式)
+        elif 键 == "night_star_bonus":
+            分 = 68 if not 夜双满 else 38
+            if 模式 == "冲第6工人优先夜世界" and not 夜双满:
+                分 += 22
+                理由们.append("冲6工人优先")
+            elif 主满 and not 夜双满:
+                分 += 16
+                理由们.append("主满转夜世界")
+        elif 键 == "night_resource":
+            if 夜双满:
+                分 = 30
+                理由们.append("夜世界双满")
+            elif 夜任满 and 夜空闲 == 0:
+                分 = 36
+                理由们.append("夜单满且无大师")
+            else:
+                分 = 64
+                if 夜空闲 is not None and 夜空闲 > 0:
+                    分 += 16
+                    理由们.append(f"夜有{夜空闲}空闲大师")
+                if 模式 == "冲第6工人优先夜世界":
+                    分 += 20
+                    理由们.append("冲6工人优先")
+                elif 主满:
+                    分 += 16
+                    理由们.append("主满转夜世界")
+                elif 模式 == "纯刷墙刷资源":
+                    分 -= 14
+
+        if 参谋优先 and 键 == 参谋优先:
+            分 += 12
+            理由们.append("本地AI参谋加权")
+
+        理由 = "、".join(理由们[:2]) if 理由们 else "常规调度"
+        评分项.append((分, -序号, 键, 理由))
+
+    评分项.sort(reverse=True)
+    排序后 = [项[2] for 项 in 评分项]
+    摘要 = (
+        f"[动态调度·{模式}] "
+        + " > ".join(f"{任务简称.get(键, 键)}({分}分:{理由})" for 分, _, 键, 理由 in 评分项[:4])
+    ) if 评分项 else f"[动态调度·{模式}] 当前无可执行作业"
+    return 排序后, 摘要, 熔断跳过

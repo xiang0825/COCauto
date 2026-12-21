@@ -1661,8 +1661,12 @@ class 自动化机器人:
                 except Exception:
                     记录当前异常()
                     让出原因 = None
-                if 让出原因 is None and 主世界进攻次数 >= self.托管主世界单批最大场次:
-                    让出原因 = f"托管主世界本批已打 {主世界进攻次数} 场，回到循环头复查障碍物/收菜/工人/研究所"
+                单批上限 = int(
+                    getattr(上下文, "_托管本轮主世界单批上限", None)
+                    or self.托管主世界单批最大场次
+                )
+                if 让出原因 is None and 主世界进攻次数 >= 单批上限:
+                    让出原因 = f"托管主世界本批已打 {主世界进攻次数}/{单批上限} 场，回到循环头复查障碍物/收菜/工人/研究所"
                 if 让出原因 is not None:
                     上下文._资源计划已打满 = False
                     上下文._内层让出外层调度 = True
@@ -3372,6 +3376,69 @@ class 自动化机器人:
         if not 托管全包顺序:
             return True
 
+        # rc318：动态局势评分调度（按当前资源/工人完工倒计时/托管策略模式/可选本地AI参谋实时排序，不再机械固定队列）
+        策略模式 = str(getattr(设置, "托管策略模式", "均衡发育") or "均衡发育")
+        if getattr(设置, "托管动态优先级调度", True) is not False:
+            try:
+                from 模块 import 托管决策脑, 本地模型助手
+
+                最新全态 = self.数据库.获取最新完整状态() if getattr(self, "数据库", None) is not None else None
+                全态数据 = (getattr(最新全态, "状态数据", None) or {}) if 最新全态 is not None else {}
+                当前主资 = self._取已确认家乡资源(最新全态) if 最新全态 is not None else None
+                当前夜资 = self._取已确认夜世界资源(最新全态) if 最新全态 is not None else None
+                当前主工 = 全态数据.get("工人状态") if isinstance(全态数据, dict) else None
+                当前夜工 = 全态数据.get("夜世界工人状态") if isinstance(全态数据, dict) else None
+                本轮决策 = locals().get("决策") if isinstance(locals().get("决策"), dict) else {}
+
+                参谋建议 = None
+                if getattr(设置, "是否启用本地模型辅助", False) and getattr(设置, "本地模型托管参谋", True):
+                    局势摘要 = {
+                        "策略模式": 策略模式,
+                        "主世界资源": 当前主资 or {},
+                        "主世界满仓": bool(本轮决策.get("资源满仓", False)),
+                        "主世界工人": 当前主工 or {},
+                        "夜世界资源": 当前夜资 or {},
+                        "夜世界双满仓": bool(本轮决策.get("夜世界双满仓", False)),
+                        "夜世界工人": 当前夜工 or {},
+                        "进行中项目数": len(本轮决策.get("进行中项目") or []),
+                    }
+                    参谋建议 = 本地模型助手.宏观托管参谋(设置, 局势摘要, list(托管全包顺序))
+                    if 参谋建议:
+                        上下文.置脚本状态(
+                            f"本地AI托管参谋[{参谋建议.get('模型','')}]：优先「{参谋建议['优先动作']}」"
+                            f"（资源焦点：{参谋建议['资源焦点']}，理由：{参谋建议['理由']}）"
+                        )
+
+                动态顺序, 评分摘要, 熔断跳过 = 托管决策脑.动态排序托管作业(
+                    托管全包顺序,
+                    决策=本轮决策,
+                    策略模式=策略模式,
+                    主世界资源=当前主资,
+                    主世界工人=当前主工,
+                    夜世界资源=当前夜资,
+                    夜世界工人=当前夜工,
+                    参谋建议=参谋建议,
+                )
+                if 熔断跳过:
+                    上下文.置脚本状态("账号托管局部熔断跳过：" + "；".join(熔断跳过))
+                if 动态顺序:
+                    托管全包顺序 = 动态顺序
+                上下文.置脚本状态(评分摘要)
+
+                动态单批, 单批说明 = 托管决策脑.检查是否锁定冲缺口连打(
+                    决策=本轮决策,
+                    策略模式=策略模式,
+                    默认单批场次=self.托管主世界单批最大场次,
+                )
+                上下文._托管本轮主世界单批上限 = 动态单批
+                if 单批说明:
+                    上下文.置脚本状态(f"动态连打调节（本批上限 {动态单批} 场）：{单批说明}")
+            except Exception:
+                记录当前异常()
+                上下文._托管本轮主世界单批上限 = self.托管主世界单批最大场次
+        else:
+            上下文._托管本轮主世界单批上限 = self.托管主世界单批最大场次
+
         上下文.置脚本状态(
             "账号托管全包接管作业：" + " → ".join(托管全包顺序)
         )
@@ -3489,6 +3556,26 @@ class 自动化机器人:
                     冷却表 = getattr(上下文, "_外层任务下次检查时间", None)
                     if isinstance(冷却表, dict):
                         冷却表[子键] = time.monotonic() + max(1800.0, 请求等待秒)
+                # rc318：单任务局部熔断——非核心支线连续失败 2 次时只隔离该支线 60 分钟，
+                # 不让单个支线问题反复触发整机安全待命停机。
+                try:
+                    from 模块 import 托管决策脑
+
+                    if 成功:
+                        托管决策脑.重置支线故障(子键)
+                    elif not 打满 and 请求等待秒 <= 0.0 and 子键 in {"night_star_bonus", "night_resource", "event", "ranked_battle"}:
+                        已熔断, 失败次 = 托管决策脑.记录支线故障与熔断(
+                            子键,
+                            原因="本轮执行未完成",
+                            连续阈值=2,
+                            熔断秒=3600.0,
+                        )
+                        if 已熔断:
+                            上下文.置脚本状态(
+                                f"托管支线[{任务名}]连续失败 {失败次} 次，已局部熔断隔离 60 分钟，继续执行其余托管作业"
+                            )
+                except Exception:
+                    记录当前异常()
                 if not 成功 and getattr(上下文, "页面恢复失败", False):
                     return False
 
@@ -5090,13 +5177,61 @@ class 自动化机器人:
                 # 弹窗。只在允许游戏内恢复（非满仓只读待命）时，由剧情引导
                 # 识别给出两帧一致的箭头/对话/升级面板 X 才点击；其余保持只读。
                 推进剧情 = getattr(上下文, "推进剧情引导", None)
+                已推进剧情 = False
                 if 允许断线重连 and callable(推进剧情):
                     try:
-                        推进剧情()
+                        已推进剧情 = bool(推进剧情())
                     except Exception as 异常:
                         上下文.置脚本状态(
                             f"安全待命剧情引导识别异常，保持只读待命：{异常}"
                         )
+                # rc318：可选本地AI视觉救场——仅当用户主动开启本地模型辅助、常规弹窗/剧情清理
+                # 均未恢复且已待命超 25 秒、未触发宝石保护时调用，所有坐标必过本地红线护栏。
+                if (
+                    允许断线重连
+                    and not 已推进剧情
+                    and 非战斗待命已累计秒 >= 25.0
+                    and not bool(getattr(上下文, "_宝石保护已触发", False))
+                    and getattr(getattr(上下文, "设置", None), "是否启用本地模型辅助", False)
+                    and getattr(getattr(上下文, "设置", None), "本地模型视觉救场", True)
+                    and getattr(上下文, "op", None) is not None
+                ):
+                    try:
+                        from 模块 import 本地模型助手
+
+                        救场图 = 上下文.op.获取屏幕图像cv(0, 0, 800, 600)
+                        ocr项们: list[tuple[str, tuple[int, int]]] = []
+                        获取ocr = getattr(上下文, "获取OCR引擎", None)
+                        if callable(获取ocr) and 救场图 is not None:
+                            原始ocr = 获取ocr()(救场图)
+                            原始ocr = 原始ocr[0] if isinstance(原始ocr, tuple) else 原始ocr
+                            for 项 in 原始ocr or []:
+                                if isinstance(项, (list, tuple)) and len(项) >= 2:
+                                    框 = 项[0]
+                                    cx = int(round(sum(float(p[0]) for p in 框) / max(1, len(框))))
+                                    cy = int(round(sum(float(p[1]) for p in 框) / max(1, len(框))))
+                                    ocr项们.append((str(项[1] or ""), (cx, cy)))
+                        建议 = 本地模型助手.分析未知画面安全建议(
+                            getattr(上下文, "设置", None),
+                            救场图,
+                            ocr项们,
+                            当前说明=f"安全待命已{int(非战斗待命已累计秒)}秒，当前识别页面={页面}",
+                        )
+                        if isinstance(建议, dict):
+                            if 建议.get("允许执行") and 建议.get("坐标"):
+                                rx, ry = 建议["坐标"]
+                                上下文.置脚本状态(
+                                    f"安全待命本地AI视觉救场[{建议.get('场景','')}]：通过红线校验，安全点击({rx},{ry})（{建议.get('原因','')}）"
+                                )
+                                点击安全 = getattr(上下文, "点击已确认安全按钮", None)
+                                if callable(点击安全):
+                                    点击安全(rx, ry, 延时=900)
+                            else:
+                                上下文.置脚本状态(
+                                    f"安全待命本地AI视觉分析[{建议.get('场景','')}]：{建议.get('原因','保守等待')}"
+                                )
+                    except Exception as 异常:
+                        上下文.置脚本状态(f"安全待命本地AI视觉救场跳过：{异常}")
 
             # 即使页面被判为主世界/夜世界主页，新功能解锁教学箭头（HUD 可见型，如夜世界6本奥仔哨站）
             # 也会把视角锁在特定区域；安全待命期间检测到后自动连续跟跑完教学再恢复挂机。

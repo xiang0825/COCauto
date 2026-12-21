@@ -1,0 +1,174 @@
+"""rc318：灵活托管（动态局势评分调度、冲缺口连打、单任务局部熔断）与本地 AI 模型助手入口回归测试。"""
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import numpy as np
+
+from 数据库.任务数据库 import 玩家设置
+from 模块 import 托管决策脑, 本地模型助手
+
+
+def test_动态评分调度按实时局势与托管策略模式灵活排序():
+    托管决策脑.重置支线熔断状态()
+    候选 = ["event", "main_star_bonus", "ranked_battle", "main_resource", "night_star_bonus", "night_resource"]
+
+    # 场景1：主世界有空闲工人且未满仓，主世界打鱼应排到最前（高于夜世界与常规顺序）
+    排序1, 摘要1, 跳过1 = 托管决策脑.动态排序托管作业(
+        候选,
+        决策={"资源满仓": False, "夜世界双满仓": False, "夜世界任一满仓": False, "进行中项目": []},
+        策略模式="均衡发育",
+        主世界工人={"空闲工人": 1, "工人总数": 5},
+        夜世界工人={"空闲": 0, "总数": 2},
+    )
+    assert not 跳过1
+    assert 排序1[0] == "main_resource"
+    assert "动态调度·均衡发育" in 摘要1
+
+    # 场景2：主世界已满仓 + 「冲第6工人优先夜世界」+ 夜世界有空闲大师，夜世界拿星/打鱼应反超主世界打鱼
+    排序2, 摘要2, _ = 托管决策脑.动态排序托管作业(
+        候选,
+        决策={"资源满仓": True, "夜世界双满仓": False, "夜世界任一满仓": False, "进行中项目": []},
+        策略模式="冲第6工人优先夜世界",
+        主世界工人={"空闲工人": 0, "工人总数": 5},
+        夜世界工人={"空闲": 1, "总数": 2},
+    )
+    assert 排序2.index("night_star_bonus") < 排序2.index("main_resource")
+    assert 排序2.index("night_resource") < 排序2.index("main_resource")
+    assert "冲第6工人优先夜世界" in 摘要2
+
+    # 场景3：主世界最早项目 25 分钟内完工且未满仓 → 动态扩大主世界连打单批上限（3 -> 5）
+    上限, 说明 = 托管决策脑.检查是否锁定冲缺口连打(
+        决策={"资源满仓": False, "进行中项目": [{"世界": "主世界", "名称": "兵营", "剩余秒": 25 * 60}]},
+        策略模式="均衡发育",
+        默认单批场次=3,
+    )
+    assert 上限 >= 5
+    assert "完工" in 说明
+
+
+def test_单任务局部熔断隔离故障支线不拖死整机():
+    托管决策脑.重置支线熔断状态()
+    t0 = 1000.0
+    # 失败 1 次未熔断
+    已熔1, 次1 = 托管决策脑.记录支线故障与熔断("night_resource", "未找到入口", 连续阈值=2, 熔断秒=3600.0, 现在=t0)
+    assert 已熔1 is False and 次1 == 1
+    assert 托管决策脑.任务是否熔断中("night_resource", 现在=t0 + 10)[0] is False
+
+    # 连续失败 2 次 → 仅隔离 night_resource，main_resource 照常执行
+    已熔2, 次2 = 托管决策脑.记录支线故障与熔断("night_resource", "未找到入口", 连续阈值=2, 熔断秒=3600.0, 现在=t0 + 20)
+    assert 已熔2 is True and 次2 == 2
+    assert 托管决策脑.任务是否熔断中("night_resource", 现在=t0 + 60)[0] is True
+
+    排序, _, 熔断跳过 = 托管决策脑.动态排序托管作业(
+        ["main_resource", "night_resource"],
+        决策={"资源满仓": False},
+        现在=t0 + 60,
+    )
+    assert 排序 == ["main_resource"]
+    assert any("夜世界打鱼" in s for s in 熔断跳过)
+    托管决策脑.重置支线故障("night_resource")
+    assert 托管决策脑.任务是否熔断中("night_resource", 现在=t0 + 60)[0] is False
+
+
+def test_本地模型助手红线护栏_JSON解析_语义匹配_视觉救场与宏观参谋():
+    本地模型助手.重置运行状态()
+    # 1) 兼容思维链 <think> 与 markdown 代码块提取 JSON
+    解析 = 本地模型助手.提取JSON对象("<think>先分析一下</think>\n```json\n{\"action\":\"close\",\"x\":680,\"y\":70}\n```")
+    assert 解析 == {"action": "close", "x": 680, "y": 70}
+
+    # 2) 硬红线护栏：商店区、宝石区、以及附近带宝石/购买/立即完成/真钱/发起突袭的坐标全部一票否决
+    assert 本地模型助手.校验模型点击安全(740, 320)[0] is False  # 商店 HUD
+    assert 本地模型助手.校验模型点击安全(700, 120)[0] is False  # 右上宝石+
+    assert 本地模型助手.校验模型点击安全(400, 300, [("立即完成 50宝石", (410, 305))])[0] is False
+    assert 本地模型助手.校验模型点击安全(400, 300, [("¥30 购买礼包", (380, 295))])[0] is False
+    assert 本地模型助手.校验模型点击安全(400, 300, [("发起突袭", (405, 300))])[0] is False
+    assert 本地模型助手.校验模型点击安全(680, 75, [("活动公告", (400, 75))])[0] is True
+
+    设置 = 玩家设置(是否启用本地模型辅助=True, 本地模型服务地址="http://127.0.0.1:1234/v1", 本地模型名称="qwen3.5-9b")
+
+    # 3) 语义匹配安全按钮：先过滤掉「立即完成」，模型选索引 1 精准命中「指派学徒」
+    with patch.object(本地模型助手, "调用聊天补全", return_value={"模型": "qwen3.5-9b", "JSON": {"index": 1, "reason": "学徒入口"}}):
+        命中 = 本地模型助手.语义匹配安全按钮(
+            设置,
+            "打开建筑工人学徒的免费按钮",
+            [("立即完成", (320, 535)), ("配制", (410, 535)), ("指派学徒", (505, 535))],
+        )
+    assert 命中 == ("指派学徒", (505, 535))
+
+    # 4) 视觉救场：模型推荐点到宝石区时被本地红线否决；推荐安全关闭 X 时放行
+    假图 = np.zeros((600, 800, 3), dtype=np.uint8)
+    本地模型助手.重置运行状态()
+    with patch.object(
+        本地模型助手,
+        "调用聊天补全",
+        return_value={"模型": "qwen3.5-9b", "JSON": {"scene": "特惠弹窗", "action": "tap", "x": 400, "y": 300, "involves_gem_or_money": False, "reason": "点按钮"}},
+    ):
+        建议1 = 本地模型助手.分析未知画面安全建议(设置, 假图, [("立即购买 ¥18", (405, 300))], 最小间隔秒=0.0)
+    assert 建议1 is not None and 建议1["允许执行"] is False
+
+    本地模型助手.重置运行状态()
+    with patch.object(
+        本地模型助手,
+        "调用聊天补全",
+        return_value={"模型": "qwen3.5-9b", "JSON": {"scene": "更新公告", "action": "close", "x": 680, "y": 75, "involves_gem_or_money": False, "reason": "关闭公告"}},
+    ):
+        建议2 = 本地模型助手.分析未知画面安全建议(设置, 假图, [("维护公告", (400, 75))], 最小间隔秒=0.0)
+    assert 建议2 is not None and 建议2["允许执行"] is True and 建议2["坐标"] == (680, 75)
+
+    # 5) 宏观托管参谋：拒绝白名单外幻觉，放行白名单内建议
+    本地模型助手.重置运行状态()
+    with patch.object(
+        本地模型助手,
+        "调用聊天补全",
+        return_value={"模型": "qwen3.5-9b", "JSON": {"prefer_action": "buy_gems", "loot_focus": "圣水", "reason": "幻觉"}},
+    ):
+        assert 本地模型助手.宏观托管参谋(设置, {}, ["main_resource", "night_resource"], 最小间隔秒=0.0) is None
+
+    本地模型助手.重置运行状态()
+    with patch.object(
+        本地模型助手,
+        "调用聊天补全",
+        return_value={"模型": "qwen3.5-9b", "JSON": {"prefer_action": "night_resource", "loot_focus": "圣水", "reason": "夜世界有空闲大师"}},
+    ):
+        参谋 = 本地模型助手.宏观托管参谋(设置, {}, ["main_resource", "night_resource"], 最小间隔秒=0.0)
+    assert 参谋 is not None and 参谋["优先动作"] == "night_resource" and 参谋["资源焦点"] == "圣水"
+
+    # 6) 探测服务：自动过滤 embedding 模型推荐聊天/视觉模型
+    with patch.object(
+        本地模型助手,
+        "_请求JSON",
+        return_value={"data": [{"id": "text-embedding-nomic"}, {"id": "qwen/qwen3.5-9b"}]},
+    ):
+        探测 = 本地模型助手.探测本地模型服务("127.0.0.1:1234")
+    assert 探测["可用"] is True and 探测["推荐模型"] == "qwen/qwen3.5-9b"
+
+
+def test_高级设置包含本地AI助手独立入口与托管策略模式():
+    from 应用 import 任务计划 as 计划
+    from 界面 import 高级设置
+
+    assert "adv_local_ai" in 计划.高级参数表
+    assert "adv_local_ai" in 高级设置.页顺序
+    assert set(计划.高级参数表) - set(高级设置.页顺序) == set()
+
+    托管字段 = {项.字段 for 项 in 计划.高级参数表["adv_hosting"].字段}
+    assert {"托管策略模式", "托管动态优先级调度"} <= 托管字段
+
+    本地AI字段 = {项.字段 for 项 in 计划.高级参数表["adv_local_ai"].字段}
+    assert {
+        "是否启用本地模型辅助",
+        "本地模型服务地址",
+        "本地模型名称",
+        "本地模型API密钥",
+        "本地模型超时秒",
+        "本地模型视觉救场",
+        "本地模型托管参谋",
+    } <= 本地AI字段
+
+    # 默认必须关闭本地模型辅助，不影响不开本地模型的用户
+    默认 = 玩家设置()
+    assert 默认.是否启用本地模型辅助 is False
+    assert 默认.托管动态优先级调度 is True
+    assert 默认.托管策略模式 == "均衡发育"

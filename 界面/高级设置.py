@@ -30,7 +30,7 @@ from 界面.组件 import 后台执行, 提示信息, 提示错误, 标签, 横�
     "event": "adv_event",
 }
 共享刷墙字段 = ("满仓自动顺手刷墙", "夜世界满仓自动刷墙")
-页顺序 = (连接页键, "adv_hosting", "adv_daily", "adv_search", "adv_combat", "adv_event", "adv_evidence", "adv_official", "adv_general")
+页顺序 = (连接页键, "adv_hosting", "adv_local_ai", "adv_daily", "adv_search", "adv_combat", "adv_event", "adv_evidence", "adv_official", "adv_general")
 
 
 class _参数页(QWidget):
@@ -238,7 +238,24 @@ class 高级设置窗口(QDialog):
         托管布局.setSpacing(8)
         托管布局.addWidget(self.托管状态提示)
         托管布局.addLayout(横排(self.一键托管按钮, self.切回大号按钮, None))
-        附加 = {"adv_hosting": [托管附加], "adv_general": [常规附加]}
+        self.本地AI状态标签 = 标签("点击「测试连接并探测模型」可检查本机 LM Studio / Ollama 是否就绪。", "弱", 换行=True)
+        self.本地AI测试按钮 = QPushButton("测试连接并探测模型")
+        self.本地AI测试按钮.setObjectName("主按钮")
+        self.本地AI测试按钮.setCursor(Qt.PointingHandCursor)
+        self.本地AI测试按钮.clicked.connect(self._测试本地模型连接)
+        self.填LMStudio按钮 = QPushButton("填入 LM Studio 地址")
+        self.填LMStudio按钮.setCursor(Qt.PointingHandCursor)
+        self.填LMStudio按钮.clicked.connect(lambda: self._填入本地模型地址("http://127.0.0.1:1234/v1"))
+        self.填Ollama按钮 = QPushButton("填入 Ollama 地址")
+        self.填Ollama按钮.setCursor(Qt.PointingHandCursor)
+        self.填Ollama按钮.clicked.connect(lambda: self._填入本地模型地址("http://127.0.0.1:11434/v1"))
+        本地AI附加 = QWidget()
+        本地AI布局 = QVBoxLayout(本地AI附加)
+        本地AI布局.setContentsMargins(0, 6, 0, 6)
+        本地AI布局.setSpacing(8)
+        本地AI布局.addWidget(self.本地AI状态标签)
+        本地AI布局.addLayout(横排(self.本地AI测试按钮, self.填LMStudio按钮, self.填Ollama按钮, None))
+        附加 = {"adv_hosting": [托管附加], "adv_local_ai": [本地AI附加], "adv_general": [常规附加]}
         for 键 in 页顺序[1:]:
             self.页面[键] = _参数页(键, 计划组件, 附加.get(键))
         for 键 in 页顺序:
@@ -334,6 +351,54 @@ class 高级设置窗口(QDialog):
     @property
     def 当前页键(self) -> str:
         return 页顺序[self.导航.currentRow()]
+
+    def _填入本地模型地址(self, 地址: str):
+        页 = self.页面.get("adv_local_ai")
+        if not isinstance(页, _参数页):
+            return
+        编辑器 = 页.表单.编辑器.get("本地模型服务地址")
+        if isinstance(编辑器, QLineEdit):
+            编辑器.setText(地址)
+            页._安排保存()
+            self.本地AI状态标签.setText(f"已填入默认地址：{地址}（可点击「测试连接并探测模型」验证）")
+
+    def _测试本地模型连接(self):
+        from 模块.本地模型助手 import 探测本地模型服务
+
+        页 = self.页面.get("adv_local_ai")
+        表单值 = 页.表单.表单值() if isinstance(页, _参数页) else {}
+        地址 = str(表单值.get("本地模型服务地址") or getattr(self._计划.设置, "本地模型服务地址", "http://127.0.0.1:1234/v1"))
+        密钥 = str(表单值.get("本地模型API密钥") or getattr(self._计划.设置, "本地模型API密钥", ""))
+        self.本地AI测试按钮.setEnabled(False)
+        self.本地AI测试按钮.setText("探测中…")
+        self.本地AI状态标签.setText(f"正在连接 {地址} …")
+
+        def 结束():
+            self.本地AI测试按钮.setEnabled(True)
+            self.本地AI测试按钮.setText("测试连接并探测模型")
+
+        def 成功(结果: dict):
+            结束()
+            说明 = str(结果.get("说明") or "")
+            self.本地AI状态标签.setText(说明)
+            推荐 = str(结果.get("推荐模型") or "").strip()
+            if 结果.get("可用") and 推荐 and isinstance(页, _参数页):
+                模型框 = 页.表单.编辑器.get("本地模型名称")
+                if isinstance(模型框, QLineEdit) and not 模型框.text().strip():
+                    模型框.setText(推荐)
+                    页._安排保存()
+            if 结果.get("可用"):
+                模型表 = "、".join((结果.get("模型列表") or [])[:6]) or "（尚未加载模型）"
+                提示信息(self, "本地模型连接成功", f"{说明}\n\n检测到模型：{模型表}")
+            else:
+                提示错误(self, "本地模型连接失败", f"{说明}\n\n请确认 LM Studio / Ollama 已开启本地服务后再试。")
+
+        def 失败(错误: str):
+            结束()
+            self.本地AI状态标签.setText(f"探测失败：{错误}")
+            提示错误(self, "本地模型连接失败", 错误)
+
+        后台执行(lambda: 探测本地模型服务(地址, api密钥=密钥, 超时秒=6.0), 成功, 失败)
 
     def _导出问题包(self):
         from 应用.问题包 import 导出问题包
