@@ -609,3 +609,73 @@ def test_rc330_实测储罐上限防1400万档误判满仓_多账号op全屏取�
     assert 结果.get("首次绑定") is True and 结果.get("显示名") == "HeroMain"
     assert any("HeroMain" in s for s in 状态日志)
     多账号隔离.重置内存状态()
+
+
+def test_rc331_排位不死等援军_商人留突袭奖章给援军_排位补援安全核验与AI关商店窗(tmp_path):
+    import time
+    import cv2
+    from unittest.mock import Mock
+    from 任务流程.主世界打鱼 import 排位状态, 排位补援军
+    from 任务流程.主世界打鱼.打开进攻页面 import 打开进攻页面任务
+    from 任务流程.日常 import 奖章换药水 as 换, 日常公共 as 公, 每日领取 as 领
+    from 数据库.任务数据库 import 任务数据库
+    from 模块 import 本地模型助手
+    from 模块.检测.OCR识别器 import 安全OCR引擎
+    from 线程.自动化机器人 import 自动化机器人
+
+    # 1) 真实玩家设置默认 排位要求满援军=False：不再因缺部落援军卡死排位
+    设置 = 玩家设置(排位部落战保留英雄数=2)
+    assert 设置.排位要求满援军 is False
+    assert 设置.排位自动奖章补援军 is True
+    assert 设置.突袭奖章援军预留 == 400
+
+    db = 任务数据库(str(tmp_path / "r.db"))
+    公.写入任务记录(db, 排位状态.任务键, {"状态": "可进攻", "场次": 0, "总场次": 12, "截止": time.time() + 6 * 86400})
+    引擎 = 安全OCR引擎()
+    ctx = SimpleNamespace(数据库=db, 设置=设置, op=SimpleNamespace(最近截图耗时秒=0.15), 获取OCR引擎=lambda: 引擎)
+    图 = cv2.imread("tests/fixtures/rc290/排位军队页_两个王.png")
+    assert 打开进攻页面任务._排位就绪检查(ctx, 图, time.monotonic()) == ""
+
+    # 显式打开 排位要求满援军=True 时仍严格拦截缺援军
+    ctx_strict = SimpleNamespace(
+        数据库=db, 设置=玩家设置(排位部落战保留英雄数=2, 排位要求满援军=True),
+        op=SimpleNamespace(最近截图耗时秒=0.15), 获取OCR引擎=lambda: 引擎,
+    )
+    assert "援军" in 打开进攻页面任务._排位就绪检查(ctx_strict, 图, time.monotonic())
+
+    # 2) 排位军队页灰钮（1/3）绝不被误判成突袭奖章补援按钮
+    assert 排位补援军.识别军队页奖章补援按钮(图, 引擎) is None
+
+    # 3) 排位未就绪 15 分钟冷却期内，_执行排位赛计划直接早退，不再白白开关模式页
+    机 = 自动化机器人.__new__(自动化机器人)
+    机.数据库 = db
+    机._进入并确认主世界 = Mock(side_effect=AssertionError("冷却期内不应进入主页/模式页"))
+    日志们: list[str] = []
+    ctx_cd = SimpleNamespace(_排位没就绪到=time.monotonic() + 300.0, 置脚本状态=日志们.append)
+    assert 机._执行排位赛计划(ctx_cd, None) is True
+    assert any("冷却期内跳过" in x for x in 日志们)
+
+    # 4) 商人「奖章换药水」严格遵守 突袭奖章援军预留=400：余额 550 扣 200 剩 350 < 400，必须停手不买
+    假ctx = SimpleNamespace(
+        数据库=db,
+        设置=玩家设置(是否自动奖章换药水=True, 突袭奖章援军预留=400),
+        账号模式="新手号",
+        停止事件=SimpleNamespace(is_set=lambda: False),
+        点击已确认安全按钮=Mock(return_value=True),
+        脚本延时=Mock(),
+        置脚本状态=Mock(),
+    )
+    货架 = [("每周精选", (400, 60)), ("突袭奖章", (110, 210)), ("研究药水", (310, 170)), ("3/3", (310, 203)), ("550", (110, 540))]
+    with patch.object(领, "_打开", return_value=True), \
+         patch.object(领, "_读", return_value=(None, 货架)), \
+         patch.object(领, "关到主页", return_value=True), \
+         patch.object(换, "确认窗价格", return_value=200):
+        assert 换.换药水(假ctx) is True
+    assert 换.确认按钮坐标 not in [c.args for c in 假ctx.点击已确认安全按钮.call_args_list]
+    assert "留足 400 奖章" in (公.读取任务记录(db, "medal_potion") or {}).get("上次", "")
+
+    # 5) 本地 AI 视觉救场 action="close" 时，场景/理由描述「退出当前商店界面」不再自伤误拦
+    assert 本地模型助手._含红线词("部落冲突 - 部落商店界面", 忽略否定声明=True, 允许安全关窗描述=True) is None
+    assert 本地模型助手._含红线词("点击可安全退出当前商店界面", 忽略否定声明=True, 允许安全关窗描述=True) is None
+    assert 本地模型助手._含红线词("点击50宝石立即完成", 忽略否定声明=True, 允许安全关窗描述=True) is not None
+    assert 本地模型助手._含红线词("点击商店图标", 忽略否定声明=True, 允许安全关窗描述=False) is not None

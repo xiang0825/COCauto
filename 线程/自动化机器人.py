@@ -3201,6 +3201,9 @@ class 自动化机器人:
 
     def _执行排位赛计划(self, 上下文, 检测登录) -> bool:
         """独立排位赛任务：按守门规则执行主世界排位报名与出击，不误打常规战。"""
+        if time.monotonic() < float(getattr(上下文, "_排位没就绪到", 0.0) or 0.0):
+            上下文.置脚本状态("[排位赛] 刚检查过排位军队未就绪，15 分钟冷却期内跳过（不再反复开模式页）")
+            return True
         设置 = getattr(self, "设置", None)
         if 设置 is None and getattr(self, "数据库", None) is not None:
             try:
