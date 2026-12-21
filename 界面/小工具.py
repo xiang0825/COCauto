@@ -566,6 +566,90 @@ class 学习页(QWidget):
             )
 
 
+class AI决策页(QWidget):
+    """集中展示本地 AI 近期决策记录、在线经验记忆库统计，并支持一键导出 LoRA 微调训练集。"""
+
+    def __init__(self, 控制器=None):
+        super().__init__()
+        self._控制器 = 控制器
+        外层 = QVBoxLayout(self)
+        外层.setContentsMargins(22, 16, 22, 16)
+        外层.setSpacing(10)
+        外层.addWidget(标签("本地 AI 决策与经验库", "卡片标题"))
+        self.概况 = 标签("正在读取本地 AI 配置与经验记忆库…", 换行=True)
+        外层.addWidget(self.概况)
+
+        self.刷新按钮 = QPushButton("刷新记录")
+        self.刷新按钮.clicked.connect(self.刷新)
+        self.导出按钮 = QPushButton("导出 LoRA 微调训练集 (.jsonl)")
+        self.导出按钮.setObjectName("主按钮")
+        self.导出按钮.setToolTip("把已验证的高质量 AI 决策导出为标准 OpenAI ChatML 格式，可直接给 MLX-LM / Unsloth 微调")
+        self.导出按钮.clicked.connect(self._导出微调集)
+        外层.addLayout(横排(self.刷新按钮, self.导出按钮, None))
+
+        self.表 = QTableWidget(0, 5)
+        self.表.setHorizontalHeaderLabels(["时间", "场景", "决策内容", "理由", "反馈"])
+        self.表.verticalHeader().setVisible(False)
+        self.表.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.表.setSelectionMode(QTableWidget.NoSelection)
+        头 = self.表.horizontalHeader()
+        头.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        头.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        头.setSectionResizeMode(2, QHeaderView.Stretch)
+        头.setSectionResizeMode(3, QHeaderView.Stretch)
+        头.setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        外层.addWidget(self.表, 1)
+
+        self.提示 = 标签(
+            "越用越聪明机制：① 每次有效决策自动存入经验库并在同场景少样本注入（0 显存额外开销）；"
+            "② 识别到的新版按钮自动沉淀为本地秒配规则；③ 攒够样本后可一键导出标准 ChatML 训练集做 LoRA 微调。",
+            "弱", 换行=True,
+        )
+        外层.addWidget(self.提示)
+
+    def showEvent(self, 事件):
+        super().showEvent(事件)
+        self.刷新()
+
+    def 刷新(self):
+        from 模块 import AI经验库
+
+        设置 = getattr(getattr(self._控制器, "数据库", None), "获取设置", lambda: None)()
+        启用 = bool(getattr(设置, "是否启用本地模型辅助", False)) if 设置 is not None else False
+        模型 = str(getattr(设置, "本地模型名称", "") or "自动探测") if 设置 is not None else "未配置"
+        地址 = str(getattr(设置, "本地模型服务地址", "http://127.0.0.1:1234/v1")) if 设置 is not None else ""
+        统计 = AI经验库.统计摘要()
+        self.概况.setText(
+            f"状态：{'已开启' if 启用 else '未开启（高级设置 → 本地 AI 助手可开启）'} ｜ "
+            f"模型：{模型} ｜ 地址：{地址}\n"
+            f"经验库累计：{统计['总经验条数']} 条 ｜ 可导出 LoRA 训练样本：{统计['可训练样本数']} 条 ｜ "
+            f"已沉淀零延迟语义规则：{统计['沉淀语义规则数']} 条"
+        )
+        行们 = 统计.get("近期记录") or []
+        self.表.setRowCount(len(行们))
+        for 行, 项 in enumerate(行们):
+            值们 = (
+                str(项.get("时间") or "")[5:19],
+                str(项.get("场景") or ""),
+                str(项.get("决策") or ""),
+                str(项.get("理由") or ""),
+                str(项.get("反馈") or ""),
+            )
+            for 列, 值 in enumerate(值们):
+                self.表.setItem(行, 列, QTableWidgetItem(值))
+
+    def _导出微调集(self):
+        from 模块 import AI经验库
+        from 界面.组件 import 提示信息
+
+        路径, 条数 = AI经验库.导出微调数据集()
+        self.提示.setText(f"已导出 {条数} 条标准 ChatML 训练样本至：{路径}")
+        提示信息(
+            self, "微调训练集已导出",
+            f"已导出 {条数} 条有效样本至：\n{路径}\n\n可直接用于 MLX-LM / Unsloth / LLaMA-Factory 的 LoRA 微调。",
+        )
+
+
 class 小工具窗口(QDialog):
     def __init__(self, 父=None, 取资源=None, 控制器=None, 取活动=None):
         super().__init__(父)
@@ -587,7 +671,14 @@ class 小工具窗口(QDialog):
         横.addWidget(侧栏)
         self.栈 = QStackedWidget()
         横.addWidget(self.栈, 1)
-        self.页面 = {"玩家数据": 玩家数据页(取资源, 控制器=控制器), "今日活动": 今日活动页(取活动, 控制器), "学习": 学习页(控制器), "兵种搭配": 兵种搭配页(), "新手号": 新手号页()}
+        self.页面 = {
+            "玩家数据": 玩家数据页(取资源, 控制器=控制器),
+            "今日活动": 今日活动页(取活动, 控制器),
+            "学习": 学习页(控制器),
+            "AI 决策": AI决策页(控制器),
+            "兵种搭配": 兵种搭配页(),
+            "新手号": 新手号页(),
+        }
         for 名称, 页 in self.页面.items():
             self.导航.addItem(名称)
             self.栈.addWidget(页)

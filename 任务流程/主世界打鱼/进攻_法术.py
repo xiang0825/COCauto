@@ -237,8 +237,17 @@ class 法术Mixin:
             一, 二 = self.地图边界边.get(方向) or self.地图边界边["左上"]
             入口 = getattr(上下文, "本场进攻入口", None)
             大本营 = getattr(上下文, "本场大本营", None)
-            按路线 = (getattr(上下文, "本场闪电顺序", "") == 防空顺序.去大本营路上
-                     and 入口 is not None and 大本营 is not None)
+            策略文 = str(getattr(上下文, "本场进攻策略", "") or "")
+            打法文 = str(getattr(上下文, "本场打法", "") or "")
+            按路线 = (
+                入口 is not None
+                and 大本营 is not None
+                and (
+                    getattr(上下文, "本场闪电顺序", "") == 防空顺序.去大本营路上
+                    or 打法文 == "从大本营近侧打"
+                    or "稳健三星" in 策略文
+                )
+            )
             找到 = 防空顺序.排序(
                 找到, 防空顺序.去大本营路上 if 按路线 else 防空顺序.进攻侧最近, ((一.x, 一.y), (二.x, 二.y)),
                 入口, 大本营)

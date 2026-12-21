@@ -325,11 +325,12 @@ def 语义匹配安全按钮(
     设置: Any,
     目标说明: str,
     ocr项列表: list[tuple[str, tuple[int, int]]],
+    *,
+    目标键: str = "",
 ) -> tuple[str, tuple[int, int]] | None:
-    """当按钮文案改名时，从预先过滤掉红线词的 OCR 候选中请本地模型挑出对应按钮。"""
-    配置 = 从设置读取配置(设置)
-    if not 配置.get("启用") or not 配置.get("托管参谋"):
-        return None
+    """当按钮文案改名时，先查已沉淀的本地安全规则，再请本地模型从安全 OCR 候选中挑出对应按钮。"""
+    from 模块 import AI经验库
+
     安全候选: list[tuple[int, str, tuple[int, int]]] = []
     for 项 in ocr项列表 or []:
         try:
@@ -344,12 +345,21 @@ def 语义匹配安全按钮(
             安全候选.append((len(安全候选), 文, (px, py)))
     if not 安全候选:
         return None
+    键名 = str(目标键 or 目标说明[:20]).strip()
+    已沉淀 = AI经验库.查询沉淀语义按钮(键名, [(文, 点) for _, 文, 点 in 安全候选])
+    if 已沉淀 is not None:
+        return 已沉淀
+    配置 = 从设置读取配置(设置)
+    if not 配置.get("启用") or not 配置.get("托管参谋"):
+        return None
     列表文 = "\n".join(f"{idx}: 「{文}」@({pt[0]},{pt[1]})" for idx, 文, pt in 安全候选[:16])
+    系统词 = "你是部落冲突UI文案助手。严格只输出JSON：{\"index\":整数或null,\"reason\":\"简短理由\"}。禁止猜测不存在的编号。"
+    用户词 = f"目标按钮：{目标说明}\n当前可见安全候选列表：\n{列表文}\n请选出最匹配目标的编号，没有匹配则返回 null。"
     结果 = 调用聊天补全(
         配置,
         [
-            {"role": "system", "content": "你是部落冲突UI文案助手。严格只输出JSON：{\"index\":整数或null,\"reason\":\"简短理由\"}。禁止猜测不存在的编号。"},
-            {"role": "user", "content": f"目标按钮：{目标说明}\n当前可见安全候选列表：\n{列表文}\n请选出最匹配目标的编号，没有匹配则返回 null。"},
+            {"role": "system", "content": 系统词},
+            {"role": "user", "content": 用户词},
         ],
         最大token=180,
     )
@@ -358,6 +368,13 @@ def 语义匹配安全按钮(
     idx = 结果["JSON"].get("index")
     if isinstance(idx, int) and 0 <= idx < len(安全候选):
         _, 文, 点 = 安全候选[idx]
+        AI经验库.沉淀语义按钮规则(键名, 文)
+        AI经验库.记录AI经验(
+            "语义按钮", f"匹配「{文}」@{点}",
+            输入摘要=目标说明, 理由=str(结果["JSON"].get("reason") or ""),
+            反馈="已沉淀规则", 模型=str(结果.get("模型") or ""),
+            原始问答={"system": 系统词, "user": 用户词, "assistant": str(结果.get("内容") or "")},
+        )
         return 文, 点
     return None
 
@@ -434,12 +451,16 @@ def 分析未知画面安全建议(
     else:
         x, y = 数据.get("x"), 数据.get("y")
     安全, 校验说明 = 校验模型点击安全(x, y, ocr项列表)
+    from 模块 import AI经验库
     if not 安全:
+        AI经验库.记录AI经验("视觉救场", f"拦截({x},{y})", 输入摘要=场景, 理由=校验说明, 反馈="红线拦截", 模型=str(结果.get("模型") or ""))
         return {"允许执行": False, "动作": "wait", "场景": 场景, "原因": f"本地红线否决：{校验说明}"}
+    目标点 = (int(round(float(x))), int(round(float(y))))
+    AI经验库.记录AI经验("视觉救场", f"{动作}@{目标点}", 输入摘要=场景, 理由=原因, 反馈="通过红线", 模型=str(结果.get("模型") or ""))
     return {
         "允许执行": True,
         "动作": 动作,
-        "坐标": (int(round(float(x))), int(round(float(y)))),
+        "坐标": 目标点,
         "场景": 场景,
         "原因": 原因,
         "模型": 结果.get("模型", ""),
@@ -464,16 +485,22 @@ def 宏观托管参谋(
             return None
         _最近参谋时间 = 现在
     候选表 = [str(x) for x in 候选动作 if str(x)]
+    from 模块 import AI经验库
+
+    经验提示 = AI经验库.提取少样本提示("宏观参谋", 最多条数=3)
+    系统词 = "你是部落冲突24小时托管策略参谋，严禁建议花宝石。主世界资源焦点只看主世界资源缺口，绝不能把夜世界缺口混到主世界。只输出严格JSON。"
     提示 = (
+        f"{经验提示}"
         f"当前账号实时状态：{json.dumps(局势摘要, ensure_ascii=False)}\n"
-        f"可选动作白名单：{json.dumps(候选表, ensure_ascii=False)}\n"
-        "请结合资源缺口、工人空闲与完工时间，先用15字写出关键原因，再从白名单中选出最值得最先执行的一项，并说明优先攒哪种资源(金币/圣水/黑油/均衡)。\n"
-        "只输出严格JSON（reason必须写在前面）：{\"reason\":\"15字内分析\",\"prefer_action\":\"白名单中一项\",\"loot_focus\":\"金币|圣水|黑油|均衡\"}"
+        f"当前真正可执行白名单（已过滤冷却与不可进入项）：{json.dumps(候选表, ensure_ascii=False)}\n"
+        "请结合主/夜世界各自资源缺口、工人空闲与完工时间，先用15字写出关键原因，"
+        "再从白名单中选出最值得最先执行的一项，并单独说明【主世界】优先攒哪种资源(金币/圣水/黑油/均衡)。\n"
+        "只输出严格JSON（reason必须写在前面）：{\"reason\":\"15字内分析\",\"prefer_action\":\"白名单中一项\",\"main_loot_focus\":\"金币|圣水|黑油|均衡\"}"
     )
     结果 = 调用聊天补全(
         配置,
         [
-            {"role": "system", "content": "你是部落冲突24小时托管策略参谋，严禁建议花宝石。只输出严格JSON。"},
+            {"role": "system", "content": 系统词},
             {"role": "user", "content": 提示},
         ],
         最大token=220,
@@ -484,13 +511,20 @@ def 宏观托管参谋(
     偏好 = str(数据.get("prefer_action") or "").strip()
     if 偏好 not in 候选表:
         return None
-    焦点 = str(数据.get("loot_focus") or "均衡").strip()
+    焦点 = str(数据.get("main_loot_focus") or 数据.get("loot_focus") or "均衡").strip()
     if 焦点 not in ("金币", "圣水", "黑油", "均衡"):
         焦点 = "均衡"
+    理由 = str(数据.get("reason") or "")[:80]
+    AI经验库.记录AI经验(
+        "宏观参谋", f"优先={偏好} / 主世界焦点={焦点}",
+        输入摘要=f"候选={候选表}", 理由=理由, 反馈="已采纳",
+        模型=str(结果.get("模型") or ""),
+        原始问答={"system": 系统词, "user": 提示, "assistant": str(结果.get("内容") or "")},
+    )
     return {
         "优先动作": 偏好,
         "资源焦点": 焦点,
-        "理由": str(数据.get("reason") or "")[:80],
+        "理由": 理由,
         "模型": 结果.get("模型", ""),
     }
 
@@ -555,6 +589,12 @@ def 智能选升排序(
     理由 = str(数据.get("reason") or "按资源与工期错峰优化")[:80]
     with _锁:
         _最近选升缓存 = (键, list(重排后), 理由)
+    from 模块 import AI经验库
+    AI经验库.记录AI经验(
+        "智能选升", " → ".join(重排后[:4]),
+        输入摘要=f"策略={策略模式}", 理由=理由, 反馈="已采纳",
+        模型=str(结果.get("模型") or ""),
+    )
     return 重排后, 理由
 
 
@@ -648,6 +688,12 @@ def 复盘近期战斗(
     诊断 = str(数据.get("diagnosis") or "").strip()[:100]
     if not 诊断:
         return None
+    from 模块 import AI经验库
+    AI经验库.记录AI经验(
+        "战后复盘", 建议,
+        输入摘要=f"均星={战报摘要.get('均星')}/胜率={战报摘要.get('胜率%')}%",
+        理由=诊断, 反馈="已记录", 模型=str(结果.get("模型") or ""),
+    )
     return {"诊断": 诊断, "建议": 建议, "模型": 结果.get("模型", "")}
 
 

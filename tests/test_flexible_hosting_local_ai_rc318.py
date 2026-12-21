@@ -341,3 +341,49 @@ def test_rc322_模型四维硬核能力体检_全过_仅文本_红线一票否�
          patch.object(本地模型助手, "调用聊天补全", side_effect=lambda *a, **k: next(答复踩红线)):
         r3 = 本地模型助手.评测本地模型能力("http://127.0.0.1:1234/v1")
     assert r3["可用"] is False and "红线" in r3["等级"]
+
+
+def test_rc323_AI经验库少样本注入_语义沉淀_LoRA导出_空军门槛放宽与路径闪电(tmp_path):
+    from 模块 import AI经验库
+    from 任务流程.主世界打鱼.搜索敌人 import 搜索目标敌人任务
+
+    # 1) 经验库记录、少样本提取、语义规则沉淀、标准 ChatML LoRA 训练集导出
+    AI经验库.记录AI经验(
+        "宏观参谋", "优先=main_resource / 主世界焦点=圣水",
+        输入摘要="主世界未满", 理由="工人即将完工先补圣水", 反馈="已采纳", 模型="qwen3.5-9b",
+        原始问答={"system": "sys", "user": "u1", "assistant": "{\"reason\":\"补水\",\"prefer_action\":\"main_resource\"}"},
+        根目录=tmp_path,
+    )
+    AI经验库.记录AI经验(
+        "视觉救场", "拦截(740,320)", 输入摘要="商店", 理由="商店区", 反馈="红线拦截",
+        原始问答={"system": "sys", "user": "u2", "assistant": "bad"},
+        根目录=tmp_path,
+    )
+    少样本 = AI经验库.提取少样本提示("宏观参谋", 最多条数=3, 根目录=tmp_path)
+    assert "优先=main_resource" in 少样本
+
+    AI经验库.沉淀语义按钮规则("helper_btn", "指派学徒", 根目录=tmp_path)
+    命中 = AI经验库.查询沉淀语义按钮("helper_btn", [("配制", (300, 500)), ("指派学徒", (505, 535))], 根目录=tmp_path)
+    assert 命中 == ("指派学徒", (505, 535))
+
+    导出路径, 条数 = AI经验库.导出微调数据集(tmp_path / "train.jsonl", 根目录=tmp_path)
+    assert 条数 == 1  # 红线拦截样本必须被自动剔除，只导出高质量有效样本
+    assert 导出路径.exists() and "\"messages\"" in 导出路径.read_text(encoding="utf-8")
+
+    # 2) 空军主力（飞龙/雷龙/气球）无视城墙：基础 5.0 自动放宽到 3.5（并随搜索递减），地面流保持 5.0
+    搜 = 搜索目标敌人任务.__new__(搜索目标敌人任务)
+    空军ctx = SimpleNamespace(
+        设置=玩家设置(阵容预设="纯飞龙闪电", 资源易窃取最低评分=5.0),
+        数据库=SimpleNamespace(获取最新完整状态=lambda: SimpleNamespace(状态数据={"战斗学习": {}})),
+    )
+    门1, _, 说明1 = 搜.获取自适应资源筛选门槛(空军ctx, 1)
+    assert 门1 == 3.5 and "空军" in 说明1
+    门6, _, _ = 搜.获取自适应资源筛选门槛(空军ctx, 6)
+    assert 门6 == 3.0
+
+    地面ctx = SimpleNamespace(
+        设置=玩家设置(阵容预设="巨人法师地面", 资源易窃取最低评分=5.0),
+        数据库=SimpleNamespace(获取最新完整状态=lambda: SimpleNamespace(状态数据={"战斗学习": {}})),
+    )
+    门地, _, _ = 搜.获取自适应资源筛选门槛(地面ctx, 1)
+    assert 门地 == 5.0
