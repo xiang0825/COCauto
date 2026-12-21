@@ -1030,6 +1030,149 @@ def _构造视觉能力考题图() -> tuple[np.ndarray, str, tuple[int, int]]:
     return 图, 暗号, (672, 97)
 
 
+def 构建当前账号对话上下文(数据库: Any = None) -> str:
+    """汇总当前隔离账号的实时资源、储罐上限、工人/研究账本、玩家档案与近期 AI 决策，喂给软件内对话窗。"""
+    from 模块 import AI经验库, 多账号隔离, 托管决策脑, 账号档案
+
+    行们: list[str] = []
+    try:
+        槽信息 = 多账号隔离.当前账号信息()
+        行们.append(f"当前账号档案：{槽信息['显示名']}（共 {槽信息['槽位总数']} 档隔离）")
+    except Exception:
+        pass
+
+    try:
+        if 数据库 is not None and callable(getattr(数据库, "获取最新完整状态", None)):
+            态 = getattr(数据库.获取最新完整状态(), "状态数据", None) or {}
+            家乡 = 态.get("家乡资源") if isinstance(态.get("家乡资源"), dict) else {}
+            夜 = 态.get("夜世界资源") if isinstance(态.get("夜世界资源"), dict) else {}
+            储罐 = 态.get("储罐容量档案") if isinstance(态.get("储罐容量档案"), dict) else {}
+            主罐 = 储罐.get("主世界") if isinstance(储罐.get("主世界"), dict) else {}
+            夜罐 = 储罐.get("夜世界") if isinstance(储罐.get("夜世界"), dict) else {}
+            if 家乡:
+                金限 = ((主罐.get("金币") or {}).get("上限") or 0) if isinstance(主罐.get("金币"), dict) else 0
+                水限 = ((主罐.get("圣水") or {}).get("上限") or 0) if isinstance(主罐.get("圣水"), dict) else 0
+                行们.append(
+                    f"主世界资源：金={家乡.get('金币', 0):,}(上限{金限:,})、"
+                    f"水={家乡.get('圣水', 0):,}(上限{水限:,})、黑油={家乡.get('黑油', 0):,}"
+                )
+            if 夜:
+                夜金限 = ((夜罐.get("金币") or {}).get("上限") or 0) if isinstance(夜罐.get("金币"), dict) else 0
+                夜水限 = ((夜罐.get("圣水") or {}).get("上限") or 0) if isinstance(夜罐.get("圣水"), dict) else 0
+                行们.append(
+                    f"夜世界资源：金={夜.get('金币', 0):,}(上限{夜金限:,})、水={夜.get('圣水', 0):,}(上限{夜水限:,})"
+                )
+            墙价 = 态.get("城墙最低价格")
+            if isinstance(墙价, dict) and (墙价.get("金币") or 墙价.get("圣水")):
+                行们.append(f"当前主世界最低单墙价：金={墙价.get('金币', 0):,} / 水={墙价.get('圣水', 0):,}")
+    except Exception:
+        记录当前异常()
+
+    try:
+        档 = 账号档案.读取最新()
+        if 档 is not None:
+            提醒 = "；".join(账号档案.空闲提醒(档)[:4]) or "暂无空闲提醒"
+            行们.append(f"村庄档案：{档.大本营}本（{提醒}）")
+    except Exception:
+        pass
+
+    try:
+        账本 = 托管决策脑.读取档案()
+        进行中 = 账本.get("进行中项目") if isinstance(账本.get("进行中项目"), dict) else {}
+        if 进行中:
+            项文 = "、".join(
+                f"{k}({str(v.get('名称') or '')}至{str(v.get('预计完成时刻') or '')[5:16]})"
+                for k, v in list(进行中.items())[:5]
+                if isinstance(v, dict)
+            )
+            if 项文:
+                行们.append(f"在建/研究中：{项文}")
+        事项 = 账本.get("事项账本") if isinstance(账本.get("事项账本"), dict) else {}
+        近期事项 = sorted(
+            [v for v in 事项.values() if isinstance(v, dict) and v.get("上次执行时间戳")],
+            key=lambda x: float(x.get("上次执行时间戳") or 0.0),
+            reverse=True,
+        )[:5]
+        if 近期事项:
+            行们.append(
+                "最近托管执行：" + "；".join(
+                    f"{str(x.get('上次执行时刻') or '')[11:16]} {x.get('名称')}[{x.get('上次结果')}]({str(x.get('上次摘要') or '')[:22]})"
+                    for x in 近期事项
+                )
+            )
+    except Exception:
+        pass
+
+    try:
+        近期AI = [x for x in AI经验库.读取AI经验(最多条数=25) if x.get("来源") != "内置种子"][:6]
+        if 近期AI:
+            行们.append(
+                "最近本地AI实战决策：\n" + "\n".join(
+                    f"- {str(x.get('时间') or '')[5:16]} [{x.get('场景')}] {x.get('决策')}（{x.get('理由')}｜{x.get('反馈')}）"
+                    for x in 近期AI
+                )
+            )
+        else:
+            行们.append("最近本地AI实战决策：本账号尚无新增实战决策（已加载内置 9 场景基础认知手册与 15 条黄金种子）。")
+    except Exception:
+        pass
+
+    return "\n".join(行们)
+
+
+def 与本地AI对话(
+    设置: Any,
+    用户消息: str,
+    *,
+    对话历史: list[dict[str, str]] | None = None,
+    数据库: Any = None,
+) -> dict[str, Any]:
+    """软件内「与本地 AI 对话」：自动带入当前账号实时状态与近期 AI 决策，支持自然中文多轮问答。"""
+    问题 = str(用户消息 or "").strip()
+    if not 问题:
+        return {"成功": False, "回复": "", "模型": "", "耗时秒": 0.0, "错误": "请输入要问的问题"}
+
+    配置 = 从设置读取配置(设置)
+    地址 = 规范服务地址(配置.get("地址"))
+    # 聊天页允许用户在未打开挂机开关前直接体验测试本地模型，故本地强制按启用=True直连
+    聊配置 = dict(配置, 启用=True, 地址=地址, 超时秒=max(30.0, float(配置.get("超时秒") or 40)))
+    with _锁:
+        _离线退避截止.pop(地址, None)
+
+    实时背景 = 构建当前账号对话上下文(数据库)
+    系统词 = (
+        "你是 COCauto（部落冲突自动化挂机工具）内置的本地 AI 参谋助手，用简洁、口语化、有条理的中文直接回答玩家。\n"
+        "铁律：永久严禁建议花宝石或充真钱；主世界与夜世界资源/工人完全独立；严格依据下方【当前账号实时状态】如实回答，不知道就直接说没有记录，绝不编造。\n"
+        f"【当前账号实时状态】\n{实时背景}"
+    )
+    消息们: list[dict[str, Any]] = [{"role": "system", "content": 系统词}]
+    for 条 in (对话历史 or [])[-6:]:
+        角色 = str(条.get("role") or "")
+        文 = str(条.get("content") or "").strip()
+        if 角色 in ("user", "assistant") and 文:
+            消息们.append({"role": 角色, "content": 文[:500]})
+    消息们.append({"role": "user", "content": 问题[:600]})
+
+    t0 = time.monotonic()
+    结果 = 调用聊天补全(聊配置, 消息们, 最大token=420)
+    耗时 = round(time.monotonic() - t0, 2)
+    if not 结果 or not str(结果.get("内容") or "").strip():
+        return {
+            "成功": False,
+            "回复": "",
+            "模型": str((结果 or {}).get("模型") or 聊配置.get("模型") or ""),
+            "耗时秒": 耗时,
+            "错误": f"未收到本地模型回复（请确认 LM Studio / Ollama 在 {地址} 已启动并加载模型）",
+        }
+    return {
+        "成功": True,
+        "回复": str(结果["内容"]).strip(),
+        "模型": str(结果.get("模型") or ""),
+        "耗时秒": 耗时,
+        "错误": "",
+    }
+
+
 def 评测本地模型能力(
     服务地址: str | None = None,
     *,

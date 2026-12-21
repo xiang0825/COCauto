@@ -5,14 +5,16 @@
 """
 from __future__ import annotations
 
+import html
 from 工具包.异常记录 import 记录当前异常
 import time
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QHBoxLayout, QHeaderView, QListWidget, QListWidgetItem, QPushButton,
-    QScrollArea, QFrame, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
+    QScrollArea, QFrame, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser,
+    QVBoxLayout, QWidget,
 )
 
 from 界面.组件 import 卡片, 标签, 横排
@@ -566,18 +568,93 @@ class 学习页(QWidget):
             )
 
 
+class _本地AI对话线程(QThread):
+    收到回复 = Signal(dict)
+
+    def __init__(self, 设置, 问题: str, 历史: list[dict[str, str]], 数据库, 父=None):
+        super().__init__(父)
+        self._设置 = 设置
+        self._问题 = 问题
+        self._历史 = list(历史)
+        self._数据库 = 数据库
+
+    def run(self):
+        from 模块 import 本地模型助手
+
+        try:
+            结果 = 本地模型助手.与本地AI对话(
+                self._设置,
+                self._问题,
+                对话历史=self._历史,
+                数据库=self._数据库,
+            )
+        except Exception as 异常:
+            记录当前异常()
+            结果 = {"成功": False, "回复": "", "模型": "", "耗时秒": 0.0, "错误": str(异常)}
+        self.收到回复.emit(结果)
+
+
 class AI决策页(QWidget):
-    """集中展示本地 AI 近期决策记录、在线经验记忆库统计，并支持一键导出 LoRA 微调训练集。"""
+    """集中提供本地 AI 气泡聊天界面、近期决策记录、在线经验记忆库统计与 LoRA 微调集导出。"""
 
     def __init__(self, 控制器=None):
         super().__init__()
         self._控制器 = 控制器
+        self._对话历史: list[dict[str, str]] = []
+        self._气泡Html: list[str] = []
+        self._对话线程: _本地AI对话线程 | None = None
+
         外层 = QVBoxLayout(self)
         外层.setContentsMargins(22, 16, 22, 16)
         外层.setSpacing(10)
-        外层.addWidget(标签("本地 AI 决策与经验库", "卡片标题"))
+        外层.addWidget(标签("本地 AI 对话与经验库", "卡片标题"))
         self.概况 = 标签("正在读取本地 AI 配置与经验记忆库…", 换行=True)
         外层.addWidget(self.概况)
+
+        self.子页签 = QTabWidget()
+        外层.addWidget(self.子页签, 1)
+
+        # ---- Tab 1: 气泡聊天窗 ----
+        聊页 = QWidget()
+        聊布局 = QVBoxLayout(聊页)
+        聊布局.setContentsMargins(8, 10, 8, 8)
+        聊布局.setSpacing(8)
+
+        self.聊天区 = QTextBrowser()
+        self.聊天区.setOpenExternalLinks(False)
+        self.聊天区.setStyleSheet(
+            "QTextBrowser { background: #F7F8FA; border: 1px solid #E2E6EC; border-radius: 8px; padding: 8px; }"
+        )
+        聊布局.addWidget(self.聊天区, 1)
+
+        快捷行 = QHBoxLayout()
+        快捷行.setSpacing(6)
+        for 文 in ("刚才AI做了什么？", "现在该优先升什么？", "主/夜资源和工人现状？", "最近战斗怎么提星？"):
+            按钮 = QPushButton(文)
+            按钮.clicked.connect(lambda _=False, t=文: self._快捷提问(t))
+            快捷行.addWidget(按钮)
+        快捷行.addStretch(1)
+        聊布局.addLayout(快捷行)
+
+        self.输入框 = QLineEdit()
+        self.输入框.setPlaceholderText("直接问本地 AI（自动带上本号资源、账本与近期决策），或输入偏好点「记住为本号规则」…")
+        self.输入框.returnPressed.connect(self._发送对话)
+        self.发送按钮 = QPushButton("发送")
+        self.发送按钮.setObjectName("主按钮")
+        self.发送按钮.clicked.connect(self._发送对话)
+        self.记住按钮 = QPushButton("记住为本号规则")
+        self.记住按钮.setToolTip("把输入框里的偏好直接写入当前账号的经验记忆库，下次挂机决策立刻优先遵守")
+        self.记住按钮.clicked.connect(self._记住为本号规则)
+        self.清空对话按钮 = QPushButton("清空")
+        self.清空对话按钮.clicked.connect(self._清空对话)
+        聊布局.addLayout(横排(self.输入框, self.发送按钮, self.记住按钮, self.清空对话按钮))
+        self.子页签.addTab(聊页, "AI 对话")
+
+        # ---- Tab 2: 决策记录与经验库 ----
+        库页 = QWidget()
+        库布局 = QVBoxLayout(库页)
+        库布局.setContentsMargins(8, 10, 8, 8)
+        库布局.setSpacing(8)
 
         self.刷新按钮 = QPushButton("刷新记录")
         self.刷新按钮.clicked.connect(self.刷新)
@@ -588,7 +665,7 @@ class AI决策页(QWidget):
         self.导出按钮.setObjectName("主按钮")
         self.导出按钮.setToolTip("把已验证的高质量 AI 决策导出为标准 OpenAI ChatML 格式，可直接给 MLX-LM / Unsloth 微调")
         self.导出按钮.clicked.connect(self._导出微调集)
-        外层.addLayout(横排(self.刷新按钮, self.灌注按钮, self.导出按钮, None))
+        库布局.addLayout(横排(self.刷新按钮, self.灌注按钮, self.导出按钮, None))
 
         self.表 = QTableWidget(0, 5)
         self.表.setHorizontalHeaderLabels(["时间", "场景", "决策内容", "理由", "反馈"])
@@ -601,18 +678,107 @@ class AI决策页(QWidget):
         头.setSectionResizeMode(2, QHeaderView.Stretch)
         头.setSectionResizeMode(3, QHeaderView.Stretch)
         头.setSectionResizeMode(4, QHeaderView.ResizeToContents)
-        外层.addWidget(self.表, 1)
+        库布局.addWidget(self.表, 1)
 
         self.提示 = 标签(
             "越用越聪明机制：① 每次有效决策自动存入经验库并在同场景少样本注入（0 显存额外开销）；"
             "② 识别到的新版按钮自动沉淀为本地秒配规则；③ 攒够样本后可一键导出标准 ChatML 训练集做 LoRA 微调。",
             "弱", 换行=True,
         )
-        外层.addWidget(self.提示)
+        库布局.addWidget(self.提示)
+        self.子页签.addTab(库页, "决策记录与经验库")
+
+        self._追加气泡(
+            "system",
+            "你好！我是你本机的 COCauto AI 参谋（已接入当前隔离账号的实时资源、储罐上限、工人/研究账本与近期决策）。"
+            "点上方快捷问题或直接打字就能聊；也可以输入偏好点「记住为本号规则」直接教我。",
+        )
 
     def showEvent(self, 事件):
         super().showEvent(事件)
         self.刷新()
+
+    def _追加气泡(self, 角色: str, 文本: str, 副标题: str = ""):
+        安全文 = html.escape(str(文本 or "")).replace("\n", "<br>")
+        时间文 = html.escape(副标题 or time.strftime("%H:%M:%S"))
+        if 角色 == "user":
+            块 = (
+                "<div style='margin:6px 0 6px 60px; text-align:right;'>"
+                f"<div style='font-size:11px; color:#7A8494; margin-bottom:2px;'>你 · {时间文}</div>"
+                f"<div style='display:inline-block; background:#2563EB; color:#FFFFFF; padding:8px 12px; "
+                f"border-radius:10px; text-align:left;'>{安全文}</div></div>"
+            )
+        elif 角色 == "assistant":
+            块 = (
+                "<div style='margin:6px 60px 6px 0; text-align:left;'>"
+                f"<div style='font-size:11px; color:#7A8494; margin-bottom:2px;'>本地 AI · {时间文}</div>"
+                f"<div style='display:inline-block; background:#FFFFFF; color:#1E293B; border:1px solid #E2E8F0; "
+                f"padding:8px 12px; border-radius:10px; text-align:left;'>{安全文}</div></div>"
+            )
+        else:
+            块 = (
+                "<div style='margin:6px 12px; text-align:left;'>"
+                f"<div style='background:#EEF2FF; color:#334155; padding:7px 11px; border-radius:8px; font-size:12px;'>"
+                f"{安全文}</div></div>"
+            )
+        self._气泡Html.append(块)
+        self.聊天区.setHtml("".join(self._气泡Html))
+        条 = self.聊天区.verticalScrollBar()
+        条.setValue(条.maximum())
+
+    def _快捷提问(self, 问题: str):
+        self.输入框.setText(问题)
+        self._发送对话()
+
+    def _发送对话(self):
+        问题 = self.输入框.text().strip()
+        if not 问题:
+            return
+        if self._对话线程 is not None and self._对话线程.isRunning():
+            return
+        self.输入框.clear()
+        self._追加气泡("user", 问题)
+        self.发送按钮.setEnabled(False)
+        self.发送按钮.setText("思考中…")
+        数据库 = getattr(self._控制器, "数据库", None)
+        设置 = getattr(数据库, "获取设置", lambda: None)() if 数据库 is not None else None
+        线程 = _本地AI对话线程(设置, 问题, self._对话历史, 数据库, self)
+        self._对话线程 = 线程
+        线程.收到回复.connect(lambda 结果, q=问题: self._处理对话回复(q, 结果))
+        线程.finished.connect(线程.deleteLater)
+        线程.start()
+
+    def _处理对话回复(self, 问题: str, 结果: dict):
+        self.发送按钮.setEnabled(True)
+        self.发送按钮.setText("发送")
+        self._对话线程 = None
+        if 结果.get("成功"):
+            回复 = str(结果.get("回复") or "")
+            模型 = str(结果.get("模型") or "")
+            耗时 = 结果.get("耗时秒") or 0
+            self._对话历史.append({"role": "user", "content": 问题})
+            self._对话历史.append({"role": "assistant", "content": 回复})
+            self._对话历史 = self._对话历史[-12:]
+            self._追加气泡("assistant", 回复, f"{模型} · {耗时}s · {time.strftime('%H:%M:%S')}")
+        else:
+            self._追加气泡("system", f"调用失败：{结果.get('错误') or '本地模型暂不可用'}")
+
+    def _记住为本号规则(self):
+        from 模块 import AI经验库
+
+        偏好 = self.输入框.text().strip()
+        if not 偏好:
+            self._追加气泡("system", "请先在下方输入框写一句想让本账号记住的规则，例如：「本号优先攒黑油升英雄」。")
+            return
+        AI经验库.记录用户偏好经验(偏好)
+        self.输入框.clear()
+        self._追加气泡("system", f"已记住到当前账号经验库：「{偏好}」（下次 AI 决策将自动优先参考）。")
+        self.刷新()
+
+    def _清空对话(self):
+        self._对话历史.clear()
+        self._气泡Html.clear()
+        self._追加气泡("system", "已清空本次聊天记录（账号经验记忆库完整保留）。")
 
     def 刷新(self):
         from 模块 import AI经验库, 多账号隔离
