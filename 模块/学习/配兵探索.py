@@ -268,6 +268,81 @@ def 配不出的阵容(状态: dict, 世界: str, 现在: float | None = None) -
     }
 
 
+def 估算签名兵种人口(签名: str) -> int | None:
+    """按兵种人口估算本场兵栏签名里的普通兵总人口；含未知兵种或空签名返回 None。"""
+    from 任务流程.军队配置 import 兵种资料
+
+    if not 签名:
+        return None
+    英雄名 = {"野蛮人之王", "弓箭女皇", "大守护者", "飞盾战神", "亡灵王子", "飞龙公爵"}
+    总人口 = 0
+    识别到兵种 = False
+    for 段 in str(签名).split("+"):
+        段 = 段.strip()
+        if not 段:
+            continue
+        名, 隔, 数文 = 段.partition("x")
+        名 = _档案名转预设名.get(名.strip(),名.strip())
+        if 名 in 英雄名 or 名 in 兵种资料.攻城列表 or "攻城" in 名:
+            continue
+        if 名 not in 兵种资料.兵种映射:
+            return None
+        try:
+            数 = int(数文) if 隔 else 1
+        except ValueError:
+            return None
+        总人口 += 兵种资料.人口(名) * max(1, 数)
+        识别到兵种 = True
+    return 总人口 if 识别到兵种 else None
+
+
+def 预期军营人口(数据库=None, 档: 账号档案.档案 | None = None) -> int | None:
+    """优先从自动配兵记录读取当前账号实测军营容量上限，兜底从账号档案兵营推算。"""
+    try:
+        if 数据库 is not None and hasattr(数据库, "获取最新完整状态"):
+            数据 = (getattr(数据库.获取最新完整状态(), "状态数据", None) or {}).get("自动配兵") or {}
+            人口 = 数据.get("人口")
+            if isinstance(人口, (list, tuple)) and len(人口) == 2 and int(人口[1] or 0) >= 80:
+                return int(人口[1])
+    except Exception:
+        pass
+    try:
+        if 档 is None:
+            档 = 账号档案.读取最新()
+        if 档 is not None and 档.大本营 > 0:
+            from 模块 import 知识库
+
+            上限表 = getattr(知识库, "大本营上限", {}) or {}
+            项 = 上限表.get(int(档.大本营))
+            if isinstance(项, dict) and int(项.get("军营", 0) or 0) >= 80:
+                return int(项["军营"])
+    except Exception:
+        pass
+    return None
+
+
+def 描述阵容构成(世界: str, 阵容名: str) -> str:
+    """把阵容名称展开成易懂的配兵构成（兵种 / 法术 / 攻城），供小工具学习页直接展示。"""
+    if 世界 == "夜世界":
+        方案 = 夜世界阵容映射.get(阵容名)
+        if 方案 is None:
+            return "—"
+        return " + ".join(f"{兵}×{权}" for 兵, 权 in 方案.兵种占比.items())
+    方案 = 阵容预设.预设映射.get(阵容名)
+    if 方案 is None:
+        return "—"
+    from 任务流程.军队配置 import 兵种资料
+
+    兵 = "+".join(兵种资料.显示名(名).split("（")[0] for 名 in 方案.兵种权重)
+    法 = "+".join(f"{兵种资料.显示名(名).replace('法术', '')}×{数}" for 名, 数 in 方案.法术个数.items())
+    段 = [兵]
+    if 法:
+        段.append(f"法术:{法}")
+    if 方案.攻城:
+        段.append(方案.攻城)
+    return " / ".join(段)
+
+
 def 记录本场阵容战果(
     数据库,
     世界: str,
@@ -276,14 +351,24 @@ def 记录本场阵容战果(
     *,
     星数: int,
     摧毁率: float,
+    预期容量: int | None = None,
 ) -> str:
     """读出探索状态、记一场、存回去；返回要写进日志的说明（没有就是空串）。
 
     ``实际签名`` 为 None 表示不核对（夜世界）；空串表示兵栏没认出来，这场不记。
+    主世界若明确未带满兵（实测人口 < 预期容量 90%），不污染阵容胜率对比。
     """
     探索态 = 读取探索状态(数据库)
     记入, 说明 = str(选中阵容 or ""), ""
     if 实际签名 is not None:
+        if 世界 == "主世界":
+            容量上限 = 预期容量 if (预期容量 and 预期容量 >= 80) else 预期军营人口(数据库)
+            实测人口 = 估算签名兵种人口(实际签名)
+            if 容量上限 and 实测人口 is not None and 实测人口 < 容量上限 * 0.90:
+                return (
+                    f"自主学习：本场未带满兵（实测约 {实测人口}/{容量上限} 人口，签名 {实际签名}），"
+                    "不计入阵容胜率对比"
+                )
         实际 = 按实际兵种认阵容(实际签名)
         if 实际 is None:
             记入 = ""
@@ -596,4 +681,163 @@ def 检查待学习探索(数据库, 档: 账号档案.档案 | None = None) -> 
         "已打场次": int(主选.get("已打场次", 0) or 0),
         "目标场次": int(主选.get("目标场次", 默认试打场次) or 默认试打场次),
         "摘要": f"主世界已锁定【{主选.get('阵容名', '')}】，夜世界已锁定【{夜选.get('阵容名', '')}】",
+    }
+
+
+def 生成学习界面数据(
+    数据库=None,
+    档: 账号档案.档案 | None = None,
+    战斗记录们: list[dict] | None = None,
+) -> dict:
+    """整理小工具「学习」页所需的全量记录：主/夜世界试过的所有阵容、实战出战阵容、技能学习与英雄战宠战力。"""
+    from 模块 import 知识库
+
+    if 档 is None:
+        try:
+            档 = 账号档案.读取最新()
+        except Exception:
+            档 = None
+
+    探索态 = 读取探索状态(数据库) if 数据库 is not None else {}
+    状态数据 = {}
+    if 数据库 is not None and hasattr(数据库, "获取最新完整状态"):
+        try:
+            状态数据 = getattr(数据库.获取最新完整状态(), "状态数据", None) or {}
+        except Exception:
+            状态数据 = {}
+
+    探索行: list[dict] = []
+    for 世界, 取候选 in (("主世界", 候选主世界阵容), ("夜世界", 候选夜世界阵容)):
+        节点 = 探索态.get(世界) if isinstance(探索态.get(世界), dict) else {}
+        统计表 = 节点.get("阵容统计") if isinstance(节点.get("阵容统计"), dict) else {}
+        锁定 = str(节点.get("锁定最佳") or "")
+        当前 = str(节点.get("当前阵容") or "")
+        配不出表 = 配不出的阵容(探索态, 世界)
+        候选 = 取候选(档)
+        # 所有试过的阵容 + 当前账号候选阵容全部展示，不错过任何一条历史记录
+        所有名 = list(dict.fromkeys([*统计表.keys(), *候选]))
+        擂主近均 = _擂主近期均星(节点, 统计表)
+        早退阈值 = 默认早退均星阈值 if 世界 == "主世界" else 1.2
+        本世界行: list[dict] = []
+        for 名 in 所有名:
+            项 = 统计表.get(名) if isinstance(统计表.get(名), dict) else {}
+            场次 = int(项.get("场次", 0) or 0)
+            总星 = float(项.get("总星", 0.0) or 0.0)
+            总摧毁 = float(项.get("总摧毁", 0.0) or 0.0)
+            两星 = int(项.get("两星数", 0) or 0)
+            三星 = int(项.get("三星数", 0) or 0)
+            均星 = (总星 / 场次) if 场次 > 0 else 0.0
+            均摧 = (总摧毁 / 场次) if 场次 > 0 else 0.0
+            评分 = 计算阵容评分(项, 世界) if 场次 > 0 else 0.0
+            if 名 == 锁定 and 场次 > 0:
+                状态文 = "★ 当前最佳"
+            elif 名 in 配不出表:
+                状态文 = "配不出(暂跳过)"
+            elif 场次 == 0:
+                状态文 = "候选待试"
+            elif _该早退(场次, 均星, 默认早退场次, 早退阈值, 擂主近均):
+                状态文 = "已早退"
+            elif 场次 < 默认试打场次:
+                状态文 = f"试打中({场次}/{默认试打场次})"
+            elif 名 == 当前:
+                状态文 = "当前使用"
+            else:
+                状态文 = "已试完"
+            本世界行.append({
+                "世界": 世界,
+                "阵容名": 名,
+                "构成": 描述阵容构成(世界, 名),
+                "状态": 状态文,
+                "场次": 场次,
+                "均星": round(均星, 2),
+                "两星率": (两星 / 场次) if 场次 > 0 else 0.0,
+                "三星": 三星,
+                "均摧毁": round(均摧, 1),
+                "评分": 评分,
+            })
+        本世界行.sort(key=lambda r: (0 if r["状态"] == "★ 当前最佳" else 1, -r["评分"], -r["场次"]))
+        探索行.extend(本世界行)
+
+    # 实战真实出战阵容统计（按具体出战兵种+英雄签名汇总，便于对比带几个英雄/战宠的区别）
+    实打汇总: dict[str, dict] = {}
+    for 项 in 战斗记录们 or ():
+        签 = str(项.get("阵容") or "").strip()
+        if not 签:
+            continue
+        星 = 项.get("星数")
+        毁 = 项.get("摧毁率")
+        if 星 is None or 毁 is None:
+            continue
+        桶 = 实打汇总.setdefault(签, {
+            "阵容": 签, "归属预设": 按实际兵种认阵容(签) or "自定义/其他",
+            "场次": 0, "总星": 0.0, "两星": 0, "三星": 0, "总摧毁": 0.0,
+            "带战宠记录场": 0, "战宠均级和": 0.0,
+        })
+        桶["场次"] += 1
+        桶["总星"] += float(星)
+        桶["总摧毁"] += float(毁)
+        if int(星) >= 2:
+            桶["两星"] += 1
+        if int(星) >= 3:
+            桶["三星"] += 1
+        宠信息 = 项.get("英雄战宠") if isinstance(项.get("英雄战宠"), dict) else None
+        if 宠信息 and 宠信息.get("战宠均级") is not None:
+            桶["带战宠记录场"] += 1
+            桶["战宠均级和"] += float(宠信息.get("战宠均级") or 0.0)
+
+    # 若没有战斗档案但数据库里有「阵容学习」，补充展示
+    if not 实打汇总:
+        阵容学 = (状态数据.get("阵容学习") or {}).get("阵容") or {}
+        for 签, 统 in 阵容学.items():
+            if not isinstance(统, dict):
+                continue
+            场 = int(统.get("结果场次") or 统.get("场次") or 0)
+            if 场 <= 0:
+                continue
+            实打汇总[签] = {
+                "阵容": 签, "归属预设": 按实际兵种认阵容(签) or "自定义/其他",
+                "场次": 场, "总星": float(统.get("星数和", 0.0) or 0.0),
+                "两星": 0, "三星": 0, "总摧毁": float(统.get("摧毁率和", 0.0) or 0.0),
+                "带战宠记录场": 0, "战宠均级和": 0.0,
+            }
+
+    实打行 = []
+    for 桶 in 实打汇总.values():
+        场 = max(1, 桶["场次"])
+        宠文 = (
+            f"战宠均Lv{桶['战宠均级和'] / 桶['带战宠记录场']:.1f}"
+            if 桶["带战宠记录场"] > 0 else "旧记录无战宠快照"
+        )
+        实打行.append({
+            "阵容": 桶["阵容"],
+            "归属预设": 桶["归属预设"],
+            "场次": 桶["场次"],
+            "均星": round(桶["总星"] / 场, 2),
+            "两星率": 桶["两星"] / 场,
+            "三星": 桶["三星"],
+            "均摧毁": round(桶["总摧毁"] / 场, 1),
+            "战宠": 宠文,
+        })
+    实打行.sort(key=lambda r: (-r["场次"], -r["均星"]))
+
+    # 技能学习状态
+    技能数据 = 状态数据.get("技能学习") if isinstance(状态数据.get("技能学习"), dict) else {}
+    技能摘要们 = []
+    for 世界 in ("主世界", "夜世界"):
+        世 = 技能数据.get(世界) if isinstance(技能数据.get(世界), dict) else {}
+        统计 = 世.get("统计") if isinstance(世.get("统计"), dict) else {}
+        锁 = str(世.get("锁定") or "")
+        if 统计:
+            明细 = " / ".join(
+                f"{名}({int(v.get('场次', 0))}场,均{(float(v.get('总星', 0)) / max(1, int(v.get('场次', 0)))):.2f}★)"
+                for 名, v in sorted(统计.items(), key=lambda kv: -int(kv[1].get("场次", 0)))
+                if isinstance(v, dict) and int(v.get("场次", 0)) > 0
+            )
+            技能摘要们.append(f"{世界}技能：{'已锁定【' + 锁 + '】' if 锁 else '探索中'}（{明细}）")
+
+    return {
+        "探索行": 探索行,
+        "实打行": 实打行,
+        "技能摘要": "；".join(技能摘要们),
+        "英雄战宠": 知识库.英雄战宠战力摘要(档),
     }

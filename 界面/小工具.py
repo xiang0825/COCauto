@@ -12,7 +12,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QHBoxLayout, QHeaderView, QListWidget, QListWidgetItem, QPushButton,
-    QScrollArea, QFrame, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QScrollArea, QFrame, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from 界面.组件 import 卡片, 标签, 横排
@@ -241,6 +241,14 @@ class 玩家数据页(QWidget):
             if 夜段:
                 行.append("夜世界：" + "　".join(夜段))
         行.append("可用的王：" + ("、".join(f"{项.名称} {项.等级} 级" for 项 in 档.可用英雄(现在)) or "都在升级"))
+        战宠概 = 知识库.英雄战宠战力摘要(档, 现在)
+        if 战宠概.get("可用战宠") or 战宠概.get("升级中战宠"):
+            宠段 = [f"可用战宠：{'、'.join(战宠概['可用战宠']) or '无'}"]
+            if 战宠概.get("升级中战宠"):
+                宠段.append(f"升级中：{'、'.join(战宠概['升级中战宠'])}")
+            if 战宠概.get("推荐配宠"):
+                宠段.append("推荐配宠：" + "、".join(f"{英}+{宠}" for 英, 宠 in 战宠概["推荐配宠"].items()))
+            行.append("；".join(宠段))
         from 模块.装备建议 import 建议文字
         建议 = 建议文字(档, (资源 or {}).get("装备矿石"), 现在)
         if 建议:
@@ -376,16 +384,19 @@ class 新手号页(QWidget):
 
 
 class 学习页(QWidget):
-    """看程序从自己的战斗里学到什么；也从这里开始“记录我手动打”。"""
+    """看程序从自己的战斗里学到什么（试打阵容、实战出战、英雄战宠、技能与选边打法）；也从这里开始“记录我手动打”。"""
 
     列 = ("打法", "场数", "2 星以上", "3 星", "平均杯", "最近 20 场")
+    阵容列 = ("世界", "阵容名称", "配兵构成", "状态", "场数", "均星", "2 星以上", "3 星", "均摧毁", "评分")
+    实打列 = ("实际出战阵容（含兵种与英雄）", "归属预设", "场数", "均星", "2 星以上", "3 星", "均摧毁", "战宠状态")
 
-    def __init__(self, 控制器=None, 目录=None):
+    def __init__(self, 控制器=None, 目录=None, 数据库=None):
         super().__init__()
         self._控制器, self._目录 = 控制器, 目录
+        self._数据库 = 数据库
         外层 = QVBoxLayout(self)
         外层.setContentsMargins(22, 16, 22, 16)
-        外层.setSpacing(10)
+        外层.setSpacing(8)
         self.示范按钮 = QPushButton("记录我手动打")
         self.示范按钮.setObjectName("主按钮")
         self.示范按钮.setToolTip("你自己在模拟器里打，程序只截图，不点任何东西。用来学你怎么选边、什么时候下王")
@@ -397,17 +408,56 @@ class 学习页(QWidget):
         self.试打法.toggled.connect(self._切换试打法)
         self.试打法.setVisible(控制器 is not None)
         外层.addWidget(self.试打法)
-        self.进度 = 标签("", "次要", 换行=True)
-        外层.addWidget(self.进度)
         self.概况 = 标签("", 换行=True)
         外层.addWidget(self.概况)
+        self.战宠概况 = 标签("", "次要", 换行=True)
+        外层.addWidget(self.战宠概况)
+        self.技能概况 = 标签("", "次要", 换行=True)
+        外层.addWidget(self.技能概况)
+
+        self.标签页 = QTabWidget()
+        # 1) 试打阵容记录（主世界 + 夜世界，写明阵容名称与具体配兵）
+        阵容容器 = QWidget()
+        阵容布 = QVBoxLayout(阵容容器)
+        阵容布.setContentsMargins(0, 6, 0, 0)
+        self.阵容表 = QTableWidget(0, len(self.阵容列))
+        self.阵容表.setHorizontalHeaderLabels(self.阵容列)
+        self.阵容表.verticalHeader().setVisible(False)
+        self.阵容表.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.阵容表.setSelectionMode(QTableWidget.NoSelection)
+        self.阵容表.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        阵容布.addWidget(self.阵容表, 1)
+        self.标签页.addTab(阵容容器, "试打阵容记录")
+
+        # 2) 实战出战明细（按每场真实兵栏阵容统计，便于分辨带几个英雄/战宠对胜率的影响）
+        实打容器 = QWidget()
+        实打布 = QVBoxLayout(实打容器)
+        实打布.setContentsMargins(0, 6, 0, 0)
+        self.实打表 = QTableWidget(0, len(self.实打列))
+        self.实打表.setHorizontalHeaderLabels(self.实打列)
+        self.实打表.verticalHeader().setVisible(False)
+        self.实打表.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.实打表.setSelectionMode(QTableWidget.NoSelection)
+        self.实打表.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        实打布.addWidget(self.实打表, 1)
+        self.标签页.addTab(实打容器, "实战出战明细")
+
+        # 3) 选边打法对比（保留原有 self.表 / self.进度）
+        打法容器 = QWidget()
+        打法布 = QVBoxLayout(打法容器)
+        打法布.setContentsMargins(0, 6, 0, 0)
+        self.进度 = 标签("", "次要", 换行=True)
+        打法布.addWidget(self.进度)
         self.表 = QTableWidget(0, len(self.列))
         self.表.setHorizontalHeaderLabels(self.列)
         self.表.verticalHeader().setVisible(False)
         self.表.setEditTriggers(QTableWidget.NoEditTriggers)
         self.表.setSelectionMode(QTableWidget.NoSelection)
         self.表.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        外层.addWidget(self.表, 1)
+        打法布.addWidget(self.表, 1)
+        self.标签页.addTab(打法容器, "选边打法对比")
+
+        外层.addWidget(self.标签页, 1)
         self.提示 = 标签("", "弱", 换行=True)
         外层.addWidget(self.提示)
         self._计时 = QTimer(self)
@@ -441,7 +491,7 @@ class 学习页(QWidget):
 
     def 刷新(self):
         from 任务流程.主世界打鱼 import 战斗档案
-        from 模块.学习 import 打法库, 示范, 选择器, 评估
+        from 模块.学习 import 打法库, 示范, 配兵探索, 选择器, 评估
 
         self._刷新按钮()
         开 = self._控制器 is not None and self._控制器.自动试打法 is True
@@ -463,6 +513,40 @@ class 学习页(QWidget):
                 f"丢星：过了一半但大本营没掉 {丢.get('大本营没掉', 0)} 场；"
                 f"0 星 {丢.get('大本营没掉，也不到一半', 0)} 场；大本营掉了但不到一半 {丢.get('不到一半', 0)} 场",
             )))
+        数据库 = self._数据库 if self._数据库 is not None else getattr(self._控制器, "数据库", None)
+        界面数据 = 配兵探索.生成学习界面数据(数据库=数据库, 战斗记录们=打的)
+        战宠说明 = str((界面数据.get("英雄战宠") or {}).get("说明") or "")
+        self.战宠概况.setVisible(bool(战宠说明))
+        self.战宠概况.setText(f"英雄与战宠强度：{战宠说明}" if 战宠说明 else "")
+        技能说明 = str(界面数据.get("技能摘要") or "")
+        self.技能概况.setVisible(bool(技能说明))
+        self.技能概况.setText(技能说明)
+
+        探索行 = 界面数据.get("探索行") or []
+        self.阵容表.setRowCount(len(探索行))
+        for 行, 项 in enumerate(探索行):
+            值们 = (
+                项["世界"], 项["阵容名"], 项["构成"], 项["状态"],
+                项["场次"], f"{项['均星']:.2f}" if 项["场次"] else "—",
+                f"{项['两星率']:.0%}" if 项["场次"] else "—",
+                项["三星"] if 项["场次"] else "—",
+                f"{项['均摧毁']:.1f}%" if 项["场次"] else "—",
+                f"{项['评分']:.1f}" if 项["场次"] else "—",
+            )
+            for 列, 值 in enumerate(值们):
+                self.阵容表.setItem(行, 列, QTableWidgetItem(str(值)))
+
+        实打行 = 界面数据.get("实打行") or []
+        self.实打表.setRowCount(len(实打行))
+        for 行, 项 in enumerate(实打行):
+            值们 = (
+                项["阵容"], 项["归属预设"], 项["场次"],
+                f"{项['均星']:.2f}", f"{项['两星率']:.0%}", 项["三星"],
+                f"{项['均摧毁']:.1f}%", 项["战宠"],
+            )
+            for 列, 值 in enumerate(值们):
+                self.实打表.setItem(行, 列, QTableWidgetItem(str(值)))
+
         最近阵容 = next((项["阵容"] for 项 in reversed(打的) if 项.get("阵容")), "")
         self.进度.setVisible(开)
         self.进度.setText(选择器.进度说明(打法库.读取(), 打的, 最近阵容))
@@ -476,7 +560,10 @@ class 学习页(QWidget):
             for 列, 值 in enumerate(值们):
                 self.表.setItem(行, 列, QTableWidgetItem(str(值)))
         if not self.提示.text():
-            self.提示.setText("杯数按排位的算法换算，不是真的排位杯。两种打法刚好选同一侧的场次不拿来比较。")
+            self.提示.setText(
+                "「试打阵容记录」按主/夜世界记录每套试过阵容的配兵、场数与胜率；"
+                "「实战出战明细」记录真实上场兵种/英雄/战宠状态；未带满兵的异常场次不计入阵容对比。"
+            )
 
 
 class 小工具窗口(QDialog):
@@ -484,8 +571,8 @@ class 小工具窗口(QDialog):
         super().__init__(父)
         self.setWindowTitle("小工具")
         self.setObjectName("根")
-        self.setMinimumSize(680, 460)
-        self.resize(820, 580)
+        self.setMinimumSize(760, 500)
+        self.resize(940, 620)
         横 = QHBoxLayout(self)
         横.setContentsMargins(0, 0, 0, 0)
         横.setSpacing(0)

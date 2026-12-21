@@ -123,6 +123,29 @@ def _保存截图(目录: Path, 时间: int, 图像) -> None:
         旧图.unlink(missing_ok=True)
 
 
+def _当前英雄战宠快照(现在: float | None = None) -> dict | None:
+    """只读提取最新账号档案里的英雄与战宠战力快照，供后续复盘不同战宠配置下的星数变化。"""
+    try:
+        from 模块 import 知识库, 账号档案
+
+        档 = 账号档案.读取最新()
+        if 档 is None:
+            return None
+        摘要 = 知识库.英雄战宠战力摘要(档, 现在=现在)
+        if not 摘要.get("可用英雄") and not 摘要.get("可用战宠"):
+            return None
+        return {
+            "可用英雄": 摘要["可用英雄"],
+            "升级中英雄": 摘要["升级中英雄"],
+            "可用战宠": 摘要["可用战宠"],
+            "升级中战宠": 摘要["升级中战宠"],
+            "战宠均级": 摘要["战宠均级"],
+            "战宠满配": 摘要["战宠满配"],
+        }
+    except Exception:
+        return None
+
+
 def 保存(上下文, 学习记录: dict, 图片库=None) -> dict | None:
     """把本场结果和布局追加成一行；没有开战截图或目录时跳过。"""
     图像 = getattr(上下文, "_本场对手基地画面", None)
@@ -166,6 +189,9 @@ def 保存(上下文, 学习记录: dict, 图片库=None) -> dict | None:
         有线 = isinstance(线, 战斗时间线.战斗时间线)
         if 有线:
             记录.update(线.摘要(学习记录.get("摧毁率")))
+        英雄战宠 = _当前英雄战宠快照(记录["时间"])
+        if 英雄战宠:
+            记录["英雄战宠"] = 英雄战宠
         目录.mkdir(parents=True, exist_ok=True)
         with open(目录 / 文件名, "a", encoding="utf-8") as 句柄:
             句柄.write(json.dumps(记录, ensure_ascii=False) + "\n")
