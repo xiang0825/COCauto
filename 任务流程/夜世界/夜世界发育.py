@@ -212,6 +212,7 @@ def 解析建造菜单优先目标(
         return None
     排除 = {标准名(str(x)) for x in (排除集合 or ())}
     条目们: list[tuple[str, tuple[int, int]]] = []
+    新建角标们: list[tuple[int, int]] = []
     建议分界y: float | None = None
 
     for 项 in ocr结果:
@@ -237,6 +238,10 @@ def 解析建造菜单优先目标(
         # 过滤底部标签栏（y > 520）与顶部标题栏（y < 42）
         if 点[1] < 42 or 点[1] > 520:
             continue
+        # 单字「新」角标 OCR 置信度常在 0.5~0.79，须在 0.8 阈值过滤之前收集，避免漏滤未建建筑。
+        if len(无空) <= 3 and "新" in 无空:
+            新建角标们.append(点)
+            continue
         if len(项) >= 3 and isinstance(项[2], (float,int)) and not .8 <= 项[2] <= 1:
             continue
         条目们.append((文本, 点))
@@ -247,6 +252,8 @@ def 解析建造菜单优先目标(
         if 建议分界y is not None and 点[1] < 建议分界y - 4:
             continue
         if not _是菜单可点击候选文本(文, 跳过城墙=跳过城墙):
+            continue
+        if any(abs(nx - 点[0]) <= 40 and 6 <= ny - 点[1] <= 28 for nx, ny in 新建角标们):
             continue
         净名 = 标准名(_清洗菜单条目名(文))
         if 净名 and 净名 not in 排除:
@@ -416,7 +423,12 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
             return False
         行 = 名称识别.菜单行价格工期(菜单, 命中[1][1])
         窗 = 名称识别.窗内价格工期(窗结果)
-        return None not in 行 and 行 == 窗
+        if 行[0] is None or 窗[0] is None or 行[0] != 窗[0]:
+            return False
+        if 行[1] is not None:
+            return 行[1] == 窗[1]
+        # 菜单右侧「1天」等两字短工期贴近屏幕边缘偶发漏检时，仍须窗内价格完全一致且窗内存在工期。
+        return 窗[1] is not None
 
     def _识别直接升级确认弹窗(self, 期望名称=None) -> tuple[bool, tuple[int, int] | None, str]:
         """识别新版“将XXX升至N级？”/“确定升至N级吗？”升级确认弹窗并定位安全亮绿色资源按钮。

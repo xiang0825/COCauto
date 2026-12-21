@@ -2113,7 +2113,8 @@ class 弹窗清理Mixin:
                         self.点击已确认安全按钮(786, 18, 延时=350)
                     self._点击识别截图 = None
                     self._点击识别截图时间 = 0.0
-                    截止时间 = max(截止时间, time.monotonic() + 1.5)
+                    # 收起建造菜单后截图与页面识别本身可能耗时 2~3 秒，必须留足窗口完成双帧复核。
+                    截止时间 = max(截止时间, time.monotonic() + 5.0)
                     self.脚本延时(250)
                     continue
                 if 结果.页面 == 目标主页 and 剩余关闭点 is None:
@@ -2124,6 +2125,8 @@ class 弹窗清理Mixin:
                             f"升级详情弹窗已关闭，已确认回到{目标主页}（{结果.摘要()}）"
                         )
                         return True
+                    # 已拿到首帧目标主页确认，延长截止时间以完成第二帧复核，避免因慢帧误判恢复失败。
+                    截止时间 = max(截止时间, time.monotonic() + 3.0)
                 else:
                     主页确认计数 = 0
             except Exception as 异常:

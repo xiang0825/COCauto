@@ -262,13 +262,36 @@ def 菜单行价格工期(菜单结果, 行y: float) -> tuple[int | None, int | 
 
 def 窗内价格工期(结果) -> tuple[int | None, int | None]:
     价 = 期 = None
-    for x, y, 文 in _各行(结果):
+    行们 = list(_各行(结果))
+    for x, y, 文 in 行们:
         if x > 680:
             continue
         if 490 <= y <= 560 and x >= 240 and re.fullmatch(r"[\d,.]{3,}", 文):
             价 = int(re.sub(r"\D", "", 文))
         elif 430 <= y <= 480 and "升级时间" in 文:
             期 = _工期秒(文)
+    if 期 is None:
+        # 夜世界建筑确认窗（如金矿/储金罐/星空实验室）把「升级时间」和时长分两行
+        # 写在左侧建筑图标下方（约 x=182, y=250 与 y=274），不和研究窗一样在底部一行。
+        for x, y, 文 in 行们:
+            if 100 <= x <= 340 and 190 <= y <= 360 and "升级时间" in 文:
+                同格 = _工期秒(文)
+                if 同格 is not None:
+                    期 = 同格
+                    break
+                候选 = []
+                for cx, cy, t in 行们:
+                    if abs(cx - x) <= 65 and 6 <= cy - y <= 48:
+                        秒 = _工期秒(t)
+                        if 秒 is None and t == "天":
+                            # 细窄数字「1」在「1天」中常被 OCR 吞掉，仅在「升级时间」正下方接受。
+                            秒 = 86400
+                        if 秒 is not None:
+                            候选.append((abs(cy - y), 秒))
+                if 候选:
+                    候选.sort(key=lambda it: it[0])
+                    期 = 候选[0][1]
+                    break
     return 价, 期
 
 
