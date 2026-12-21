@@ -973,18 +973,42 @@ class 建造菜单公共Mixin:
         from 任务流程.世界跳转.新版界面坐标 import 主世界建造菜单, 获取建造菜单标签坐标, 锚定
 
         self._公共_重置建造菜单中断()
-        按钮点 = 锚定(主世界建造菜单)
-        if 上下文.点击(按钮点[0], 按钮点[1], 延时=900, 是否精确点击=True) is False:
-            return False, []
-        if self._公共_检测建造菜单中断弹窗(上下文):
-            return False, []
         读取 = 识别函数 if callable(识别函数) else (lambda: self._公共_识别建造菜单(上下文))
+        # M03（2026-12-21 12:35 实机）：若建造菜单本就处于展开态，盲点右下「建造」入口会把它点关，
+        # 导致紧接着的标签识别失败。先只读检测是否已展开；已展开则直接复用不再点入口。
+        结果 = None
         try:
-            结果 = 读取()
+            获取识别器 = getattr(上下文, "_获取点击页面识别器", None)
+            识别器 = 获取识别器() if callable(获取识别器) else None
+            最新图 = self._公共_取最新画面兼容(上下文)
+            if 识别器 is not None and 最新图 is not None and 识别器.定位建造菜单关闭按钮(最新图) is not None:
+                试读 = 读取()
+                if self._建造菜单任意标签已打开(试读):
+                    结果 = 试读
         except Exception:
-            记录当前异常()
-            self._公共_关闭建造菜单(上下文)
-            return False, []
+            结果 = None
+        if 结果 is None:
+            按钮点 = 锚定(主世界建造菜单)
+            if 上下文.点击(按钮点[0], 按钮点[1], 延时=900, 是否精确点击=True) is False:
+                return False, []
+            if self._公共_检测建造菜单中断弹窗(上下文):
+                return False, []
+            try:
+                结果 = 读取()
+            except Exception:
+                记录当前异常()
+                self._公共_关闭建造菜单(上下文)
+                return False, []
+        if not self._建造菜单任意标签已打开(结果):
+            # 动画慢帧时稍等 350ms 复读一帧，避免已展开但首帧文字未稳定就误关退出
+            try:
+                延时 = getattr(上下文, "脚本延时", None)
+                if callable(延时):
+                    延时(350)
+                结果 = 读取()
+            except Exception:
+                记录当前异常()
+                结果 = []
         if not self._建造菜单任意标签已打开(结果):
             # 防止 OCR 失败/读花时建造菜单实际已经展开却直接返回导致抽屉悬空
             try:
@@ -1022,6 +1046,14 @@ class 建造菜单公共Mixin:
             记录当前异常()
             self._公共_关闭建造菜单(上下文)
             return False, []
+        if not self._公共_包含危险词(结果) and not self._确认建造菜单目标标签(结果, 目标标签):
+            try:
+                延时 = getattr(上下文, "脚本延时", None)
+                if callable(延时):
+                    延时(350)
+                结果 = 读取()
+            except Exception:
+                记录当前异常()
         if self._公共_包含危险词(结果) or not self._确认建造菜单目标标签(结果, 目标标签):
             self._公共_关闭建造菜单(上下文)
             return False, []

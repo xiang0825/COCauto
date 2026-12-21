@@ -21,10 +21,26 @@ from 模块.学习.评估 import 排位杯数, 现在的打法
 抽签次数 = 2000
 
 
+_英雄集合 = frozenset({"野蛮人之王", "弓箭女皇", "大守护者", "飞盾战神", "亡灵王子", "飞龙公爵"})
+
+
+def 兵种核心签名(阵容: str) -> str:
+    """去掉英雄列表后只保留主力兵种签名，避免英雄轮流升级/回归把选边比较进度清零。"""
+    文本 = str(阵容 or "").strip()
+    if not 文本:
+        return ""
+    段们 = [段.strip() for 段 in 文本.split("+") if 段.strip()]
+    非英雄 = [段 for 段 in 段们 if 段 not in _英雄集合]
+    return "+".join(非英雄) if 非英雄 else 文本
+
+
 def 各打法杯数(候选们, 记录们, 阵容: str = "") -> dict[str, list[int]]:
     结果: dict[str, list[int]] = {名: [] for 名 in 候选们}
+    目标核心 = 兵种核心签名(阵容)
     for 项 in 记录们:
-        if not 项.get("参加比较") or 项.get("打法") not in 结果 or (阵容 and 项.get("阵容") != 阵容):
+        if not 项.get("参加比较") or 项.get("打法") not in 结果:
+            continue
+        if 目标核心 and 兵种核心签名(项.get("阵容")) != 目标核心:
             continue
         杯 = 排位杯数(项.get("星数"), 项.get("摧毁率"))
         if 杯 is not None:

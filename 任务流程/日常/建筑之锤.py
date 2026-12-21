@@ -99,11 +99,34 @@ def _对一座用(上下文, 目标们: list[str], 只要长工期: bool) -> str
     return f"用在{名}"
 
 
+def _按档案过滤可升建筑(目标们: list[str], 档, 现在: float | None = None) -> list[str]:
+    """M04：结合新鲜账号档案过滤已满本级上限或全部在升级中的建筑，避免白翻 7 屏耗时 74 秒。"""
+    if not 目标们 or 档 is None:
+        return list(目标们)
+    现在 = time.time() if 现在 is None else float(现在)
+    # 档案超过 6 小时不做强过滤，保留菜单兜底检查
+    if abs(现在 - float(getattr(档, "时间", 0) or 0)) > 6 * 3600:
+        return list(目标们)
+    建筑们 = 档.某类("建筑", "主世界")
+    if not 建筑们:
+        return list(目标们)
+    结果 = []
+    for 名 in 目标们:
+        同名 = [项 for 项 in 建筑们 if 项.名称 == 名]
+        if not 同名:
+            结果.append(名)
+            continue
+        # 只要有任一座该建筑未满当前本上限且未在升级中，就保留检查；全部已满上限或在建则直接跳过
+        if any((项.上限 is None or 项.还差 > 0) and (项.完成时间 or 0) <= 现在 for 项 in 同名):
+            结果.append(名)
+    return 结果
+
+
 def 有空就用(上下文, 方案: list[str]) -> str:
     """有空闲工人、没在冷却才试。返回一句结果；没试返回空串。"""
     from 任务流程.建筑升级.更新工人状态 import 更新工人状态任务
     from 任务流程.日常.每日领取 import 关到主页
-    from 模块 import 账号模式
+    from 模块 import 账号档案, 账号模式
 
     库 = 上下文.数据库
     if not 账号模式.可以升王(getattr(上下文, "账号模式", None)):
@@ -116,10 +139,16 @@ def 有空就用(上下文, 方案: list[str]) -> str:
     except Exception:
         记录当前异常()
         return ""
-    其他 = [名 for 名 in 方案 if 名 not in 首选][:8]
+    档 = None
+    try:
+        档 = 账号档案.读取最新()
+    except Exception:
+        档 = None
+    首选列表 = _按档案过滤可升建筑(list(首选), 档)
+    其他 = _按档案过滤可升建筑([名 for 名 in 方案 if 名 not in 首选][:8], 档)
     结果 = ""
     try:
-        for 目标们, 只要长工期 in ((list(首选), False), (其他, True)):
+        for 目标们, 只要长工期 in ((首选列表, False), (其他, True)):
             if not 目标们:
                 continue
             结果 = _对一座用(上下文, 目标们, 只要长工期)

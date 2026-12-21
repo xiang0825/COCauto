@@ -478,13 +478,13 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
         if not 顶部有升至:
             return False, None, ""
         from 模块.名称识别 import 标题相符
-        if 期望名称 and not 标题相符(期望名称, OCR结果) and not self._没名字的窗对得上(期望名称, OCR结果, 图):
-            return True, None, "详情标题与目标不符或无法确认"
         if any(
             禁 in 全文
             for 禁 in ("正在进行升级", "正在進行升級", "正在研究", "立即完成", "缺少资源", "缺少資源", "资源不足", "資源不足", "宝石补足", "寶石補足")
         ):
             return False, None, ""
+        if 期望名称 and not 标题相符(期望名称, OCR结果) and not self._没名字的窗对得上(期望名称, OCR结果, 图):
+            return True, None, "详情标题与目标不符或无法确认"
 
         高, 宽 = int(图.shape[0]), int(图.shape[1])
         hsv = cv2.cvtColor(图, cv2.COLOR_BGR2HSV)

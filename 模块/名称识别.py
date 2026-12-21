@@ -248,14 +248,16 @@ def _工期秒(文: str) -> int | None:
 
 
 def 菜单行价格工期(菜单结果, 行y: float) -> tuple[int | None, int | None]:
-    """建造菜单里一行：工期和名字同高，价格低约 14，都在右边。"""
+    """建造菜单里一行：工期和名字同高，价格低约 14，都在右侧列（x>=650）。"""
     价 = 期 = None
     for x, y, 文 in _各行(菜单结果):
-        if x < 700:
+        if x < 650:
             continue
-        if abs(y - 行y) <= 9 and re.search(r"\d+(?:天|小?时|分)", 文):
+        if abs(y - 行y) <= 11 and re.search(r"\d+(?:天|小?时|分)", 文):
             期 = _工期秒(文)
-        elif 4 <= y - 行y <= 24 and re.fullmatch(r"[\d,.]{3,}", 文):
+        elif abs(y - 行y) <= 11 and 文 == "天" and 期 is None:
+            期 = 86400
+        elif 2 <= y - 行y <= 30 and re.fullmatch(r"[\d,.]{3,}", 文):
             价 = int(re.sub(r"\D", "", 文))
     return 价, 期
 
