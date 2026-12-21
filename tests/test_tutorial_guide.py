@@ -105,11 +105,34 @@ class 剧情引导识别测试(unittest.TestCase):
         图像 = 读样本("tutorial_arrow_hud_visible_rc170")
         self.assertTrue(主界面HUD可见(图像))
         self.assertIsNone(识别剧情引导(图像))
+        # 显式开启 允许HUD可见=True 时可识别新功能/新建筑解锁教学箭头（2026-12-21 夜世界6本奥仔哨站同类）
+        解锁结果 = 识别剧情引导(图像, 允许HUD可见=True)
+        self.assertIsNotNone(解锁结果)
+        self.assertEqual(解锁结果["类型"], "解锁引导箭头")
         self.assertFalse(主界面HUD可见(读样本("tutorial_arrow_hud_hidden_rc170")))
+
+    def test_深色背景极短对白气泡也能识别(self):
+        """2026-12-21 夜世界6本奥仔教学实机：深色夜世界背景 + 奥仔仅说「......」的白色气泡。"""
+        import numpy as np
+
+        画面 = np.full((600, 800, 3), (45, 35, 25), dtype=np.uint8)
+        # 绘制带左侧尖尾、外框填充率约 0.71 的白色对话气泡（类似奥仔/建筑大师气泡）
+        cv2.rectangle(画面, (190, 290), (400, 392), (252, 252, 252), -1)
+        尖尾 = np.array([[166, 330], [190, 315], [190, 355]], dtype=np.int32)
+        cv2.fillPoly(画面, [尖尾], (252, 252, 252))
+        # 写入极短省略号（像素极少）
+        for i in range(6):
+            cv2.circle(画面, (275 + i * 7, 342), 2, (40, 40, 40), -1)
+        结果 = 识别剧情引导(画面, 允许HUD可见=True)
+        self.assertIsNotNone(结果)
+        self.assertEqual(结果["类型"], "剧情对话")
+        x, y = 结果["点击点"]
+        self.assertTrue(200 <= x <= 380 and 300 <= y <= 385)
 
     def test_其他实机样本不误报(self):
         剧情样本 = {
             "tutorial_arrow_hud_hidden_rc170",
+            "tutorial_arrow_hud_visible_rc170",
             "tutorial_dialog_builder_rc170",
             "tutorial_dialog_sound_rc170",
             "tutorial_cutscene_rc170",
@@ -125,6 +148,7 @@ class 剧情引导识别测试(unittest.TestCase):
             已检查 += 1
             with self.subTest(样本=路径.name):
                 self.assertIsNone(识别剧情引导(图像))
+                self.assertIsNone(识别剧情引导(图像, 允许HUD可见=True))
         self.assertGreaterEqual(已检查, 15)
 
 
@@ -166,6 +190,24 @@ class 推进剧情引导测试(unittest.TestCase):
         x, y = 上下文.点击.call_args.args[:2]
         self.assertLessEqual(abs(x - 400), 6)
         self.assertTrue(any("引导箭头" in 项 for 项 in 上下文.日志))
+
+    def test_解锁引导箭头连续推进与同位防死循环(self):
+        """箭头 -> 对白 -> 结束能一口气走完；同一位置箭头不动时最多点 2 次自动冷却。"""
+        箭头 = 读样本("tutorial_arrow_hud_visible_rc170")
+        对白 = 读样本("tutorial_dialog_builder_rc170")
+        普通主页 = 读样本("coc_army_config_live_ui")
+
+        # 1) 连续走完：箭头(2帧确认) -> 对白(2帧确认) -> 结束(1帧)
+        ctx = self._上下文([箭头, 箭头, 对白, 对白, 普通主页])
+        步数 = ctx.推进连续剧情引导(最多步数=8, 允许HUD可见=True)
+        self.assertEqual(步数, 2)
+        self.assertEqual(ctx.点击.call_count, 2)
+
+        # 2) 同位箭头原地不动：最多点 2 次，第 3 次自动跳过防死循环
+        ctx2 = self._上下文([箭头] * 10)
+        步数2 = ctx2.推进连续剧情引导(最多步数=8, 允许HUD可见=True)
+        self.assertEqual(步数2, 2)
+        self.assertEqual(ctx2.点击.call_count, 2)
 
     def test_第二帧已变化时不点击(self):
         上下文 = self._上下文([

@@ -2456,10 +2456,11 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         文本 = 文本.replace(" ", "")
         return "升级" in 文本 and any(词 in 文本 for 词 in ("大本营", "大本營", "本营", "本營"))
 
-    def 推进剧情引导(self, 屏幕图像=None) -> bool:
-        """识别大本营升级后的剧情引导并点击唯一安全的推进点。
+    def 推进剧情引导(self, 屏幕图像=None, *, 允许HUD可见: bool = False) -> bool:
+        """识别大本营升级或新功能解锁后的剧情引导并点击唯一安全的推进点。
 
-        只点击：HUD 隐藏时引导箭头指向的建筑、白色剧情对话气泡、
+        只点击：引导箭头指向的安全建筑（默认 HUD 隐藏；显式允许时也支持
+        HUD 可见的新功能解锁箭头并按同位冷却防死循环）、白色剧情对话气泡、
         “大本营已升级！”面板右上角红色 X。过场动画只等待，不点跳过；
         从不点击购买、宝石、跳过或加速按钮。识别需两张新帧一致，
         证据不足时返回 False，由调用方保持现有安全待命。
@@ -2474,7 +2475,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         try:
             if 屏幕图像 is None:
                 屏幕图像 = self._剧情引导新帧()
-            候选 = 识别剧情引导(屏幕图像)
+            候选 = 识别剧情引导(屏幕图像, 允许HUD可见=允许HUD可见)
         except Exception:
             记录当前异常()
             return False
@@ -2502,11 +2503,24 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                 )
             return False
 
-        # 第二张新帧必须给出同类型、同位置的点击点，排除转场残帧。
+        # HUD 可见型解锁箭头防死循环：同一坐标区域（±28px）30 分钟内最多尝试 2 次，
+        # 避免可选提示箭头原地不动时反复点击。
+        if 候选.get("类型") == "解锁引导箭头":
+            点表 = [
+                项 for 项 in (getattr(self, "_解锁引导点记录", None) or [])
+                if 现在 - 项[2] < 1800.0
+            ]
+            self._解锁引导点记录 = 点表
+            cx, cy = 候选["点击点"]
+            同位次数 = sum(1 for px, py, _ in 点表 if abs(px - cx) <= 28 and abs(py - cy) <= 28)
+            if 同位次数 >= 2:
+                return False
+
+        # 第二张新帧必须给出同类型、相近位置的点击点（兼容箭头轻微上下弹跳动画），排除转场残帧。
         self.脚本延时(400)
         try:
             复核图像 = self._剧情引导新帧()
-            复核 = 识别剧情引导(复核图像)
+            复核 = 识别剧情引导(复核图像, 允许HUD可见=允许HUD可见)
         except Exception:
             记录当前异常()
             return False
@@ -2518,7 +2532,8 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             return False
         x1, y1 = 候选["点击点"]
         x2, y2 = 复核["点击点"]
-        if abs(x1 - x2) > 12 or abs(y1 - y2) > 12:
+        最大漂移y = 24 if 复核["类型"] in {"引导箭头", "解锁引导箭头"} else 12
+        if abs(x1 - x2) > 14 or abs(y1 - y2) > 最大漂移y:
             return False
         if 复核["类型"] == "大本营升级完成" and not self._OCR确认大本营升级标题(
             复核图像, 复核.get("标题区域", (0, 0, 0, 0))
@@ -2543,9 +2558,26 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             return False
         记录.append(time.monotonic())
         self._剧情引导点击记录 = 记录
+        if 复核["类型"] == "解锁引导箭头":
+            点表 = list(getattr(self, "_解锁引导点记录", None) or [])
+            点表.append((x, y, time.monotonic()))
+            self._解锁引导点记录 = 点表[-12:]
         self._点击识别截图 = None
         self._点击识别截图时间 = 0.0
         return True
+
+    def 推进连续剧情引导(self, *, 最多步数: int = 12, 允许HUD可见: bool = True) -> int:
+        """检测到教学箭头或对白气泡后连续跟跑至本段引导结束，返回成功推进步数。"""
+        步数 = 0
+        for _ in range(max(1, int(最多步数))):
+            停止事件 = getattr(self, "停止事件", None)
+            if 停止事件 is not None and 停止事件.is_set():
+                break
+            if not self.推进剧情引导(允许HUD可见=允许HUD可见):
+                break
+            步数 += 1
+            self.脚本延时(900)
+        return 步数
 
     def 清理中央游戏提示(self, 屏幕图像=None) -> bool:
         """点击一页已确认的中央提示，返回是否确实处理了提示。"""
