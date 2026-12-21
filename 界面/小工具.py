@@ -568,14 +568,16 @@ class 学习页(QWidget):
 
 
 class _本地AI对话线程(QThread):
+    增量文本 = Signal(str)
     收到回复 = Signal(dict)
 
-    def __init__(self, 设置, 问题: str, 历史: list[dict[str, str]], 数据库, 父=None):
+    def __init__(self, 设置, 问题: str, 历史: list[dict[str, str]], 数据库, 固定系统词: str | None = None, 父=None):
         super().__init__(父)
         self._设置 = 设置
         self._问题 = 问题
         self._历史 = list(历史)
         self._数据库 = 数据库
+        self._固定系统词 = 固定系统词
 
     def run(self):
         from 模块 import 本地模型助手
@@ -586,6 +588,8 @@ class _本地AI对话线程(QThread):
                 self._问题,
                 对话历史=self._历史,
                 数据库=self._数据库,
+                固定系统词=self._固定系统词,
+                流式回调=self.增量文本.emit,
             )
         except Exception as 异常:
             记录当前异常()
@@ -601,8 +605,12 @@ class AI决策页(QWidget):
         self._控制器 = 控制器
         self._紧凑 = bool(紧凑)
         self._对话历史: list[dict[str, str]] = []
+        self._会话系统词: str | None = None
         self._对话线程: _本地AI对话线程 | None = None
         self._思考气泡: QWidget | None = None
+        self._流式头标签: QLabel | None = None
+        self._流式正文标签: QLabel | None = None
+        self._流式已收文本: str = ""
 
         外层 = QVBoxLayout(self)
         外层.setContentsMargins(0, 4, 0, 0) if self._紧凑 else 外层.setContentsMargins(20, 14, 20, 14)
@@ -878,6 +886,8 @@ class AI决策页(QWidget):
         )
         内.addWidget(头)
         内.addWidget(文)
+        行框._头标签 = 头
+        行框._正文标签 = 文
 
         if 角色 == "user":
             卡.setStyleSheet(
@@ -919,35 +929,58 @@ class AI决策页(QWidget):
             return
         self.输入框.clear()
         self._追加气泡("user", 问题)
-        self._思考气泡 = self._追加气泡("assistant", "正在结合当前账号资源、账本与近期决策思考…", "推理中")
+        self._思考气泡 = self._追加气泡("assistant", "正在连接本地模型…", "思考中")
+        self._流式头标签 = getattr(self._思考气泡, "_头标签", None)
+        self._流式正文标签 = getattr(self._思考气泡, "_正文标签", None)
+        self._流式已收文本 = ""
         self.发送按钮.setEnabled(False)
-        self.发送按钮.setText("思考中")
+        self.发送按钮.setText("生成中")
         数据库 = getattr(self._控制器, "数据库", None)
         设置 = getattr(数据库, "获取设置", lambda: None)() if 数据库 is not None else None
-        线程 = _本地AI对话线程(设置, 问题, self._对话历史, 数据库, self)
+        线程 = _本地AI对话线程(设置, 问题, self._对话历史, 数据库, self._会话系统词, self)
         self._对话线程 = 线程
+        线程.增量文本.connect(self._追加流式文本)
         线程.收到回复.connect(lambda 结果, q=问题: self._处理对话回复(q, 结果))
         线程.finished.connect(线程.deleteLater)
         线程.start()
 
+    def _追加流式文本(self, 片段: str):
+        if not 片段 or self._流式正文标签 is None:
+            return
+        self._流式已收文本 += 片段
+        self._流式正文标签.setText(self._流式已收文本)
+        if self._流式头标签 is not None:
+            self._流式头标签.setText("✦ 本地 AI · 输出中…")
+        self._滚到最底()
+
     def _处理对话回复(self, 问题: str, 结果: dict):
-        if self._思考气泡 is not None:
-            self._消息布局.removeWidget(self._思考气泡)
-            self._思考气泡.deleteLater()
-            self._思考气泡 = None
         self.发送按钮.setEnabled(True)
         self.发送按钮.setText("发送")
         self._对话线程 = None
+        if 结果.get("系统词") and not self._会话系统词:
+            self._会话系统词 = str(结果["系统词"])
         if 结果.get("成功"):
-            回复 = str(结果.get("回复") or "")
-            模型 = str(结果.get("模型") or "")
+            回复 = str(结果.get("回复") or self._流式已收文本 or "")
+            模型 = str(结果.get("模型") or "").split("/")[-1]
             耗时 = 结果.get("耗时秒") or 0
             self._对话历史.append({"role": "user", "content": 问题})
             self._对话历史.append({"role": "assistant", "content": 回复})
             self._对话历史 = self._对话历史[-12:]
-            self._追加气泡("assistant", 回复, f"{模型} · {耗时}s · {time.strftime('%H:%M')}")
+            if self._流式正文标签 is not None and self._流式头标签 is not None:
+                self._流式头标签.setText(f"✦ 本地 AI · {模型} · {耗时}s · {time.strftime('%H:%M')}")
+                self._流式正文标签.setText(回复)
+                self._滚到最底()
+            else:
+                self._追加气泡("assistant", 回复, f"{模型} · {耗时}s · {time.strftime('%H:%M')}")
         else:
+            if self._思考气泡 is not None:
+                self._消息布局.removeWidget(self._思考气泡)
+                self._思考气泡.deleteLater()
             self._追加气泡("system", f"连接失败：{结果.get('错误') or '本地模型暂不可用'}")
+        self._思考气泡 = None
+        self._流式头标签 = None
+        self._流式正文标签 = None
+        self._流式已收文本 = ""
 
     def _记住为本号规则(self):
         from 模块 import AI经验库
@@ -957,12 +990,14 @@ class AI决策页(QWidget):
             self._追加气泡("system", "请先在输入框写一句想让本账号记住的规则，例如：「本号优先攒黑油升英雄」。")
             return
         AI经验库.记录用户偏好经验(偏好)
+        self._会话系统词 = None
         self.输入框.clear()
         self._追加气泡("system", f"✓ 已写入当前账号记忆库：「{偏好}」（下次 AI 决策立即优先遵守）")
         self.刷新()
 
     def _清空对话(self):
         self._对话历史.clear()
+        self._会话系统词 = None
         while self._消息布局.count() > 1:
             项 = self._消息布局.takeAt(0)
             if 项 and 项.widget():

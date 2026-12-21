@@ -246,18 +246,20 @@ def 调用聊天补全(
     消息列表: list[dict[str, Any]],
     *,
     最大token: int = 320,
+    记录离线退避: bool = True,
 ) -> dict[str, Any] | None:
-    """调用本地 OpenAI 兼容 /chat/completions；失败返回 None 且写入离线退避。"""
+    """调用本地 OpenAI 兼容 /chat/completions；失败返回 None 且按需写入离线退避。"""
     if not 配置 or not 配置.get("启用"):
         return None
     地址 = 规范服务地址(配置.get("地址"))
-    if _检查离线退避(地址):
+    if 记录离线退避 and _检查离线退避(地址):
         return None
     超时秒 = float(配置.get("超时秒", 25) or 25)
     密钥 = str(配置.get("密钥") or "")
-    模型名 = _解析可用模型名(地址, str(配置.get("模型") or "").strip(), 密钥, 超时秒)
+    模型名 = _解析可用模型名(地址, str(配置.get("模型") or "").strip(), 密钥, min(10.0, 超时秒))
     if not 模型名:
-        _标记离线退避(地址, 180.0)
+        if 记录离线退避:
+            _标记离线退避(地址, 180.0)
         return None
     payload = {
         "model": 模型名,
@@ -286,7 +288,8 @@ def 调用聊天补全(
             内容 = str(消息.get("reasoning_content") or "").strip()
         return {"模型": 模型名, "内容": 内容, "JSON": 提取JSON对象(内容)}
     except (urllib.error.URLError, TimeoutError, OSError):
-        _标记离线退避(地址, 300.0)
+        if 记录离线退避:
+            _标记离线退避(地址, 300.0)
         return None
     except Exception:
         记录当前异常()
@@ -1030,14 +1033,26 @@ def _构造视觉能力考题图() -> tuple[np.ndarray, str, tuple[int, int]]:
     return 图, 暗号, (672, 97)
 
 
+def _简写万(数值: Any) -> str:
+    try:
+        n = int(数值 or 0)
+    except (TypeError, ValueError):
+        return "0"
+    if n >= 100_000:
+        return f"{n / 10_000:.0f}万"
+    if n >= 10_000:
+        return f"{n / 10_000:.1f}万"
+    return str(n)
+
+
 def 构建当前账号对话上下文(数据库: Any = None) -> str:
-    """汇总当前隔离账号的实时资源、储罐上限、工人/研究账本、玩家档案与近期 AI 决策，喂给软件内对话窗。"""
+    """精简汇总当前隔离账号核心状态（控制在 ~220 字以内，避免 M1 预填充 890 token 超时）。"""
     from 模块 import AI经验库, 多账号隔离, 托管决策脑, 账号档案
 
     行们: list[str] = []
     try:
         槽信息 = 多账号隔离.当前账号信息()
-        行们.append(f"当前账号档案：{槽信息['显示名']}（共 {槽信息['槽位总数']} 档隔离）")
+        行们.append(f"账号:{槽信息['显示名']}({槽信息['槽位总数']}档)")
     except Exception:
         pass
 
@@ -1053,26 +1068,24 @@ def 构建当前账号对话上下文(数据库: Any = None) -> str:
                 金限 = ((主罐.get("金币") or {}).get("上限") or 0) if isinstance(主罐.get("金币"), dict) else 0
                 水限 = ((主罐.get("圣水") or {}).get("上限") or 0) if isinstance(主罐.get("圣水"), dict) else 0
                 行们.append(
-                    f"主世界资源：金={家乡.get('金币', 0):,}(上限{金限:,})、"
-                    f"水={家乡.get('圣水', 0):,}(上限{水限:,})、黑油={家乡.get('黑油', 0):,}"
+                    f"主世界:金{_简写万(家乡.get('金币'))}/{_简写万(金限)} 水{_简写万(家乡.get('圣水'))}/{_简写万(水限)} 黑{_简写万(家乡.get('黑油'))}"
                 )
             if 夜:
                 夜金限 = ((夜罐.get("金币") or {}).get("上限") or 0) if isinstance(夜罐.get("金币"), dict) else 0
                 夜水限 = ((夜罐.get("圣水") or {}).get("上限") or 0) if isinstance(夜罐.get("圣水"), dict) else 0
                 行们.append(
-                    f"夜世界资源：金={夜.get('金币', 0):,}(上限{夜金限:,})、水={夜.get('圣水', 0):,}(上限{夜水限:,})"
+                    f"夜世界:金{_简写万(夜.get('金币'))}/{_简写万(夜金限)} 水{_简写万(夜.get('圣水'))}/{_简写万(夜水限)}"
                 )
             墙价 = 态.get("城墙最低价格")
             if isinstance(墙价, dict) and (墙价.get("金币") or 墙价.get("圣水")):
-                行们.append(f"当前主世界最低单墙价：金={墙价.get('金币', 0):,} / 水={墙价.get('圣水', 0):,}")
+                行们.append(f"最低墙:{_简写万(墙价.get('金币') or 墙价.get('圣水'))}")
     except Exception:
         记录当前异常()
 
     try:
         档 = 账号档案.读取最新()
         if 档 is not None:
-            提醒 = "；".join(账号档案.空闲提醒(档)[:4]) or "暂无空闲提醒"
-            行们.append(f"村庄档案：{档.大本营}本（{提醒}）")
+            行们.append(f"大本:{档.大本营}本")
     except Exception:
         pass
 
@@ -1081,39 +1094,34 @@ def 构建当前账号对话上下文(数据库: Any = None) -> str:
         进行中 = 账本.get("进行中项目") if isinstance(账本.get("进行中项目"), dict) else {}
         if 进行中:
             项文 = "、".join(
-                f"{k}({str(v.get('名称') or '')}至{str(v.get('预计完成时刻') or '')[5:16]})"
-                for k, v in list(进行中.items())[:5]
+                f"{str(v.get('名称') or k)}({str(v.get('预计完成时刻') or '')[11:16]})"
+                for k, v in list(进行中.items())[:3]
                 if isinstance(v, dict)
             )
             if 项文:
-                行们.append(f"在建/研究中：{项文}")
-        事项 = 账本.get("事项账本") if isinstance(账本.get("事项账本"), dict) else {}
-        近期事项 = sorted(
-            [v for v in 事项.values() if isinstance(v, dict) and v.get("上次执行时间戳")],
-            key=lambda x: float(x.get("上次执行时间戳") or 0.0),
-            reverse=True,
-        )[:5]
-        if 近期事项:
-            行们.append(
-                "最近托管执行：" + "；".join(
-                    f"{str(x.get('上次执行时刻') or '')[11:16]} {x.get('名称')}[{x.get('上次结果')}]({str(x.get('上次摘要') or '')[:22]})"
-                    for x in 近期事项
-                )
-            )
+                行们.append(f"在建:{项文}")
     except Exception:
         pass
 
     try:
-        近期AI = [x for x in AI经验库.读取AI经验(最多条数=25) if x.get("来源") != "内置种子"][:6]
-        if 近期AI:
-            行们.append(
-                "最近本地AI实战决策：\n" + "\n".join(
-                    f"- {str(x.get('时间') or '')[5:16]} [{x.get('场景')}] {x.get('决策')}（{x.get('理由')}｜{x.get('反馈')}）"
-                    for x in 近期AI
-                )
-            )
-        else:
-            行们.append("最近本地AI实战决策：本账号尚无新增实战决策（已加载内置 9 场景基础认知手册与 15 条黄金种子）。")
+        实战们 = [x for x in AI经验库.读取AI经验(最多条数=20) if x.get("来源") != "内置种子"]
+        规则们 = [str(x.get("理由") or "") for x in 实战们 if "用户指定" in str(x.get("反馈") or "")][:3]
+        if 规则们:
+            行们.append("用户规则:" + "；".join(规则们))
+        去重AI: list[str] = []
+        已见: set[tuple[str, str]] = set()
+        for x in 实战们:
+            if "用户指定" in str(x.get("反馈") or ""):
+                continue
+            键 = (str(x.get("场景") or ""), str(x.get("决策") or ""))
+            if 键 in 已见:
+                continue
+            已见.add(键)
+            去重AI.append(f"[{键[0]}]{键[1][:26]}")
+            if len(去重AI) >= 3:
+                break
+        if 去重AI:
+            行们.append("近AI决策:" + "；".join(去重AI))
     except Exception:
         pass
 
@@ -1126,35 +1134,112 @@ def 与本地AI对话(
     *,
     对话历史: list[dict[str, str]] | None = None,
     数据库: Any = None,
+    固定系统词: str | None = None,
+    流式回调: Any = None,
 ) -> dict[str, Any]:
-    """软件内「与本地 AI 对话」：自动带入当前账号实时状态与近期 AI 决策，支持自然中文多轮问答。"""
+    """软件内「与本地 AI 对话」：支持 SSE 流式打字机输出、精简实时上下文与会话级 KV 缓存复用。"""
     问题 = str(用户消息 or "").strip()
     if not 问题:
         return {"成功": False, "回复": "", "模型": "", "耗时秒": 0.0, "错误": "请输入要问的问题"}
 
     配置 = 从设置读取配置(设置)
     地址 = 规范服务地址(配置.get("地址"))
-    # 聊天页允许用户在未打开挂机开关前直接体验测试本地模型，故本地强制按启用=True直连
-    聊配置 = dict(配置, 启用=True, 地址=地址, 超时秒=max(30.0, float(配置.get("超时秒") or 40)))
-    with _锁:
-        _离线退避截止.pop(地址, None)
+    密钥 = str(配置.get("密钥") or "")
+    超时秒 = max(60.0, float(配置.get("超时秒") or 40))
 
-    实时背景 = 构建当前账号对话上下文(数据库)
-    系统词 = (
-        "你是 COCauto（部落冲突自动化挂机工具）内置的本地 AI 参谋助手，用简洁、口语化、有条理的中文直接回答玩家。\n"
-        "铁律：永久严禁建议花宝石或充真钱；主世界与夜世界资源/工人完全独立；严格依据下方【当前账号实时状态】如实回答，不知道就直接说没有记录，绝不编造。\n"
-        f"【当前账号实时状态】\n{实时背景}"
-    )
+    if 固定系统词:
+        系统词 = str(固定系统词)
+    else:
+        实时背景 = 构建当前账号对话上下文(数据库)
+        系统词 = (
+            "你是COCauto(部落冲突挂机工具)本地AI参谋，用3~5句简洁口语中文直接回答，别啰嗦。\n"
+            "能力:宏观托管参谋、建筑/战宠/装备选升、药水锤子时机、战后复盘、竞赛挑单、视觉救场。严禁花宝石/充钱，主夜世界独立。\n"
+            f"【本号实时状态】\n{实时背景}"
+        )
     消息们: list[dict[str, Any]] = [{"role": "system", "content": 系统词}]
     for 条 in (对话历史 or [])[-6:]:
         角色 = str(条.get("role") or "")
         文 = str(条.get("content") or "").strip()
         if 角色 in ("user", "assistant") and 文:
-            消息们.append({"role": 角色, "content": 文[:500]})
-    消息们.append({"role": "user", "content": 问题[:600]})
+            消息们.append({"role": 角色, "content": 文[:300]})
+    消息们.append({"role": "user", "content": 问题[:400]})
 
     t0 = time.monotonic()
-    结果 = 调用聊天补全(聊配置, 消息们, 最大token=420)
+    # 优先走 SSE 流式输出（单字实时刷进气泡，不因生成慢触发整包读超时）
+    if callable(流式回调):
+        模型名 = _解析可用模型名(地址, str(配置.get("模型") or "").strip(), 密钥, 8.0)
+        if not 模型名:
+            return {
+                "成功": False, "回复": "", "模型": "", "耗时秒": round(time.monotonic() - t0, 2),
+                "错误": f"未在 {地址} 检测到已加载的本地模型（请检查 LM Studio / Ollama）", "系统词": 系统词,
+            }
+        载荷: dict[str, Any] = {
+            "model": 模型名,
+            "messages": 消息们,
+            "temperature": 0.1,
+            "max_tokens": 220,
+            "reasoning_effort": "none",
+            "stream": True,
+        }
+        头 = {"Content-Type": "application/json"}
+        if 密钥:
+            头["Authorization"] = f"Bearer {密钥}"
+        片段们: list[str] = []
+        try:
+            def _打开流(body: dict[str, Any]):
+                req = urllib.request.Request(
+                    f"{地址}/chat/completions",
+                    data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+                    headers=头,
+                    method="POST",
+                )
+                return urllib.request.urlopen(req, timeout=超时秒)
+
+            try:
+                响应 = _打开流(载荷)
+            except urllib.error.HTTPError as 异常:
+                if 异常.code == 400 and "reasoning_effort" in 载荷:
+                    响应 = _打开流({k: v for k, v in 载荷.items() if k != "reasoning_effort"})
+                else:
+                    raise
+
+            with 响应:
+                for 原始行 in 响应:
+                    行 = 原始行.decode("utf-8", errors="ignore").strip()
+                    if not 行.startswith("data:"):
+                        continue
+                    数据文 = 行[5:].strip()
+                    if 数据文 == "[DONE]":
+                        break
+                    try:
+                        块 = json.loads(数据文)
+                    except Exception:
+                        continue
+                    选择 = (块.get("choices") or [{}])[0]
+                    增量 = (选择.get("delta") or {}).get("content")
+                    if 增量:
+                        片段们.append(str(增量))
+                        try:
+                            流式回调(str(增量))
+                        except Exception:
+                            pass
+            总文 = "".join(片段们).strip()
+            耗时 = round(time.monotonic() - t0, 2)
+            if 总文:
+                return {"成功": True, "回复": 总文, "模型": 模型名, "耗时秒": 耗时, "错误": "", "系统词": 系统词}
+            return {
+                "成功": False, "回复": "", "模型": 模型名, "耗时秒": 耗时,
+                "错误": f"本地模型返回空内容（耗时 {耗时}s）", "系统词": 系统词,
+            }
+        except Exception as 异常:
+            耗时 = round(time.monotonic() - t0, 2)
+            return {
+                "成功": False, "回复": "".join(片段们).strip(), "模型": 模型名, "耗时秒": 耗时,
+                "错误": f"本地模型连接中断或超时（{耗时}s：{异常}）", "系统词": 系统词,
+            }
+
+    聊配置 = dict(配置, 启用=True, 地址=地址, 超时秒=超时秒)
+    结果 = 调用聊天补全(聊配置, 消息们, 最大token=220, 记录离线退避=False)
     耗时 = round(time.monotonic() - t0, 2)
     if not 结果 or not str(结果.get("内容") or "").strip():
         return {
@@ -1162,7 +1247,8 @@ def 与本地AI对话(
             "回复": "",
             "模型": str((结果 or {}).get("模型") or 聊配置.get("模型") or ""),
             "耗时秒": 耗时,
-            "错误": f"未收到本地模型回复（请确认 LM Studio / Ollama 在 {地址} 已启动并加载模型）",
+            "错误": f"本地模型响应超时或未返回内容（耗时 {耗时}s，请确认 LM Studio 在 {地址} 空闲且已加载模型）",
+            "系统词": 系统词,
         }
     return {
         "成功": True,
@@ -1170,6 +1256,7 @@ def 与本地AI对话(
         "模型": str(结果.get("模型") or ""),
         "耗时秒": 耗时,
         "错误": "",
+        "系统词": 系统词,
     }
 
 
