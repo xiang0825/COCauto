@@ -706,7 +706,21 @@ class 保持不闲任务(基础任务):
                         优先级 = list(优先级) + 补充主力[:6]
             except Exception:
                 记录当前异常()
-        if self._托管自救启用() and len(优先级) >= 2 and getattr(设置, "是否启用本地模型辅助", False):
+        # 工人近期已确认 0 空闲（或仅剩 1 工且配置了留工刷墙）时，不必白白调本地 AI 选升推理
+        允许AI选升 = True
+        try:
+            最新态 = self.数据库.获取最新完整状态() if getattr(self, "数据库", None) is not None else None
+            工人态 = (getattr(最新态, "状态数据", None) or {}).get("工人状态") if 最新态 is not None else None
+            if isinstance(工人态, dict) and 工人态.get("空闲工人") is not None:
+                更新时间 = float(工人态.get("更新时间") or 0.0)
+                if 更新时间 <= 0 or (time.time() - 更新时间) <= 180.0:
+                    空闲工 = int(工人态.get("空闲工人") or 0)
+                    留工 = 1 if (getattr(设置, "留一个工人刷墙", False) and not getattr(设置, "开启账号托管", False)) else 0
+                    if 空闲工 <= 留工:
+                        允许AI选升 = False
+        except Exception:
+            记录当前异常()
+        if 允许AI选升 and self._托管自救启用() and len(优先级) >= 2 and getattr(设置, "是否启用本地模型辅助", False):
             try:
                 from 模块 import 托管决策脑, 本地模型助手
 

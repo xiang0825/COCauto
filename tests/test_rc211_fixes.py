@@ -171,7 +171,7 @@ class 建造菜单与升级恢复测试(unittest.TestCase):
         self.assertTrue(机器人._执行账号托管任务(ctx, object(), 1))
         self.assertEqual(
             执行过,
-            ["event", "main_star_bonus", "ranked_battle", "main_resource", "night_star_bonus", "night_resource"],
+            ["event", "ranked_battle", "main_star_bonus", "main_resource", "night_star_bonus", "night_resource"],
         )
 
         # 12/17 实机设置：主任务列表只勾托管，主世界/夜世界/都城三组都没勾。托管照样要替它们打仗

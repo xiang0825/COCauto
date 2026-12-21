@@ -120,6 +120,57 @@ def _资源接近已知上限(
     return abs(数值 - 最近上限) <= 容差
 
 
+def _单资源按实测或档位已满(
+    资源字典: dict,
+    字典键: str,
+    容量类型: str,
+    历史峰值: dict | None = None,
+    黑油储存上限=None,
+) -> bool:
+    """优先依据本账号实测的 ``储罐参考上限`` 与进度条占比判定是否满仓，避免把 1404万/2250万 误判成 1400万档已满。"""
+    当前值 = 资源字典.get(字典键, 0)
+    try:
+        当前数 = int(float(str(当前值).replace(",", "").strip()))
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if 当前数 <= 0:
+        return False
+
+    # 1) 若已知视觉进度条占比且明显未满（< 92%），绝不被低档位表误判为满仓
+    占比键 = f"{字典键}进度条占比"
+    if 占比键 in 资源字典 and 资源字典.get(占比键) is not None:
+        try:
+            占比 = float(资源字典.get(占比键))
+            if 0.0 < 占比 < 0.92:
+                return False
+        except (TypeError, ValueError):
+            pass
+
+    # 2) 若已有本账号实测/校准后的储罐参考上限，严格按该上限判定（不退回固定多档位表）
+    参考上限表 = 资源字典.get("储罐参考上限")
+    if isinstance(参考上限表, dict) and 参考上限表.get(字典键):
+        try:
+            实测上限 = int(float(参考上限表.get(字典键)))
+        except (TypeError, ValueError, OverflowError):
+            实测上限 = 0
+        if 实测上限 > 0:
+            容差 = max(_资源识别容差(实测上限, 容量类型), int(round(实测上限 * 0.01)))
+            return 当前数 >= 实测上限 - 容差
+
+    # 3) 兼容无参考上限时的历史峰值 + 固定档位表逻辑
+    if isinstance(历史峰值, dict):
+        try:
+            历史值 = int(历史峰值.get(字典键, 0))
+            if (
+                _资源接近已知上限(历史值, 容量类型, 黑油储存上限)
+                and 当前数 < 历史值 - _资源识别容差(历史值, 容量类型)
+            ):
+                return False
+        except (TypeError, ValueError, OverflowError):
+            return False
+    return _资源接近已知上限(当前数, 容量类型, 黑油储存上限)
+
+
 def 是否家乡资源打满(
     资源字典: dict,
     历史峰值: dict | None = None,
@@ -132,33 +183,14 @@ def 是否家乡资源打满(
     """
     if not isinstance(资源字典, dict) or 资源字典.get("识别成功") is False:
         return False
-    金币 = 资源字典.get("金币", 0)
-    圣水 = 资源字典.get("圣水", 0)
     黑油 = 资源字典.get("黑油", 0)
-    # 同一账号曾经实际持有更多、且接近已知储存容量的资源时，当前值
-    # 不可能仍是容量。无法对应已知容量档位的历史值可能是 OCR 串行误读
-    # （例如把 31,000,000 读成 411,067,075），不能永久阻止满仓识别。
-    # 历史值只允许按资源识别本身的 OCR 容差浮动，避免 2% 的宽余量
-    # 把较低的相邻黑油容量也当成已满。
-    if isinstance(历史峰值, dict):
-        for 类型 in ("金币", "圣水", "黑油"):
-            try:
-                历史值 = int(历史峰值.get(类型, 0))
-                if (
-                    _资源接近已知上限(历史值, 类型, 黑油储存上限)
-                    and int(资源字典.get(类型, 0))
-                    < 历史值 - _资源识别容差(历史值, 类型)
-                ):
-                    return False
-            except (TypeError, ValueError, OverflowError):
-                return False
     黑油已确认无储存 = str(黑油).strip() in {"0", "0.0", "0.00", ""}
     return (
-        _资源接近已知上限(金币, "金币")
-        and _资源接近已知上限(圣水, "圣水")
+        _单资源按实测或档位已满(资源字典, "金币", "金币", 历史峰值, 黑油储存上限)
+        and _单资源按实测或档位已满(资源字典, "圣水", "圣水", 历史峰值, 黑油储存上限)
         and (
             黑油已确认无储存
-            or _资源接近已知上限(黑油, "黑油", 黑油储存上限)
+            or _单资源按实测或档位已满(资源字典, "黑油", "黑油", 历史峰值, 黑油储存上限)
         )
     )
 
@@ -186,18 +218,7 @@ def 是否目标资源打满(
         return False
 
     字典键, 容量类型 = 目标资源
-    当前值 = 资源字典.get(字典键, 0)
-    if isinstance(历史峰值, dict):
-        try:
-            历史值 = int(历史峰值.get(字典键, 0))
-            if (
-                _资源接近已知上限(历史值, 容量类型, 黑油储存上限)
-                and int(当前值) < 历史值 - _资源识别容差(历史值, 容量类型)
-            ):
-                return False
-        except (TypeError, ValueError, OverflowError):
-            return False
-    return _资源接近已知上限(当前值, 容量类型, 黑油储存上限)
+    return _单资源按实测或档位已满(资源字典, 字典键, 容量类型, 历史峰值, 黑油储存上限)
 
 
 def _安全解析正整数(值) -> int:

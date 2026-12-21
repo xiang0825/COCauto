@@ -555,11 +555,16 @@ def 检测并自动切换主页账号(
     try:
         图 = 图像
         if 图 is None:
-            截 = getattr(上下文, "截图", None)
-            if callable(截):
-                图 = 截()
-            elif getattr(上下文, "屏幕", None) is not None and callable(getattr(上下文.屏幕, "获取屏幕截图", None)):
-                图 = 上下文.屏幕.获取屏幕截图()
+            op = getattr(上下文, "op", None)
+            取图 = getattr(op, "获取屏幕图像cv", None) if op is not None else None
+            if callable(取图):
+                图 = 取图()
+            else:
+                截 = getattr(上下文, "截图", None)
+                if callable(截):
+                    图 = 截()
+                elif getattr(上下文, "屏幕", None) is not None and callable(getattr(上下文.屏幕, "获取屏幕截图", None)):
+                    图 = 上下文.屏幕.获取屏幕截图()
         if 图 is None:
             return {"切换": False, "原因": "无截图"}
         取ocr = getattr(上下文, "获取OCR引擎", None)

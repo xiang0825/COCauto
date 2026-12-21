@@ -567,3 +567,45 @@ def test_rc326_软件内本地AI气泡对话_带实时账号上下文与记住�
     assert res["成功"] is True and "升英雄" in res["回复"]
     assert "1500万" in str(捕获[0].get("content") or "")
     多账号隔离.重置内存状态()
+
+
+def test_rc330_实测储罐上限防1400万档误判满仓_多账号op全屏取图与0工人跳过AI选升(tmp_path, monkeypatch):
+    import numpy as np
+    from 工具包.工具函数 import 是否家乡资源打满, 是否目标资源打满
+    from 模块 import 多账号隔离
+
+    # 1) 真实储罐 2250万、金币 1404万(74.7%) + 圣水 2250万(100%)：绝不能把 1404万 误匹配成 1400万档已满
+    资源 = {
+        "金币": 14_040_523,
+        "圣水": 22_500_000,
+        "黑油": 260_000,
+        "识别成功": True,
+        "金币进度条占比": 0.747,
+        "圣水进度条占比": 1.0,
+        "储罐参考上限": {"金币": 22_500_000, "圣水": 22_500_000},
+    }
+    assert 是否家乡资源打满(资源, 黑油储存上限=260_000) is False
+    assert 是否目标资源打满(资源, "均衡", 黑油储存上限=260_000) is False
+    assert 是否目标资源打满(资源, "圣水", 黑油储存上限=260_000) is True
+    assert 是否目标资源打满(资源, "金币", 黑油储存上限=260_000) is False
+
+    # 当金币也真正打到 2248万（接近实测上限 2250万且进度条>=92%）时，才判定满仓
+    双满资源 = dict(资源, 金币=22_480_000, 金币进度条占比=0.99)
+    assert 是否家乡资源打满(双满资源, 黑油储存上限=260_000) is True
+
+    # 2) 检测并自动切换主页账号优先走 上下文.op.获取屏幕图像cv()
+    monkeypatch.setenv("COCAUTO_DATA_ROOT", str(tmp_path))
+    多账号隔离.重置内存状态()
+    假图 = np.zeros((600, 800, 3), dtype=np.uint8)
+    状态日志: list[str] = []
+    假ctx = SimpleNamespace(
+        op=SimpleNamespace(获取屏幕图像cv=lambda: 假图),
+        获取OCR引擎=lambda: (lambda _img: ([([[20, 24], [190, 24], [190, 54], [20, 54]], "HeroMain", 0.95)], None)),
+        数据库=None,
+        设置=None,
+        置脚本状态=状态日志.append,
+    )
+    结果 = 多账号隔离.检测并自动切换主页账号(假ctx)
+    assert 结果.get("首次绑定") is True and 结果.get("显示名") == "HeroMain"
+    assert any("HeroMain" in s for s in 状态日志)
+    多账号隔离.重置内存状态()
