@@ -5,16 +5,15 @@
 """
 from __future__ import annotations
 
-import html
 from 工具包.异常记录 import 记录当前异常
 import time
 
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
-    QScrollArea, QFrame, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser,
-    QVBoxLayout, QWidget,
+    QButtonGroup, QCheckBox, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
+    QListWidgetItem, QPushButton, QScrollArea, QFrame, QSizePolicy, QSplitter, QStackedWidget, QTableWidget,
+    QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from 界面.组件 import 卡片, 标签, 横排
@@ -595,97 +594,206 @@ class _本地AI对话线程(QThread):
 
 
 class AI决策页(QWidget):
-    """集中提供本地 AI 气泡聊天界面、近期决策记录、在线经验记忆库统计与 LoRA 微调集导出。"""
+    """与高级暗黑/浅色主题融为一体的原生气泡对话面板 + 决策记录与经验库视图。"""
 
     def __init__(self, 控制器=None, *, 紧凑: bool = False):
         super().__init__()
         self._控制器 = 控制器
         self._紧凑 = bool(紧凑)
         self._对话历史: list[dict[str, str]] = []
-        self._气泡Html: list[str] = []
         self._对话线程: _本地AI对话线程 | None = None
+        self._思考气泡: QWidget | None = None
 
         外层 = QVBoxLayout(self)
-        外层.setContentsMargins(0, 6, 0, 0) if self._紧凑 else 外层.setContentsMargins(22, 16, 22, 16)
-        外层.setSpacing(6 if self._紧凑 else 10)
-        if not self._紧凑:
-            外层.addWidget(标签("本地 AI 对话与经验库", "卡片标题"))
-        self.概况 = 标签("正在读取本地 AI 配置与经验记忆库…", "次要" if self._紧凑 else None, 换行=True)
-        外层.addWidget(self.概况)
+        外层.setContentsMargins(0, 4, 0, 0) if self._紧凑 else 外层.setContentsMargins(20, 14, 20, 14)
+        外层.setSpacing(8 if self._紧凑 else 10)
 
-        self.子页签 = QTabWidget()
+        # ---- 顶部精简状态栏 + 胶囊视图切换（无笨重嵌套 Tab 边框） ----
+        顶行 = QHBoxLayout()
+        顶行.setContentsMargins(0, 0, 0, 0)
+        顶行.setSpacing(8)
+
+        self._状态点 = QLabel("●")
+        self._状态点.setStyleSheet("color: #6B7280; font-size: 10px; background: transparent;")
+        顶行.addWidget(self._状态点)
+
+        self.概况 = QLabel("正在读取本地 AI…")
+        self.概况.setStyleSheet("color: #9CA3AF; font-size: 12px; background: transparent;")
+        self.概况.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.概况.setWordWrap(not self._紧凑)
+        顶行.addWidget(self.概况, 1)
+
+        self._模式切换组 = QButtonGroup(self)
+        self._模式切换组.setExclusive(True)
+        self._切对话按钮 = QPushButton("对话")
+        self._切记录按钮 = QPushButton("记录")
+        for idx, 钮 in enumerate((self._切对话按钮, self._切记录按钮)):
+            钮.setCheckable(True)
+            钮.setCursor(Qt.PointingHandCursor)
+            钮.setStyleSheet(
+                "QPushButton { background: rgba(255,255,255,0.04); color: #9CA3AF; "
+                "border: 1px solid rgba(255,255,255,0.08); border-radius: 11px; "
+                "padding: 3px 11px; font-size: 12px; }"
+                "QPushButton:hover { color: #F3F4F6; border-color: rgba(255,255,255,0.16); }"
+                "QPushButton:checked { background: rgba(245,158,11,0.16); color: #FDE68A; "
+                "border-color: rgba(245,158,11,0.45); font-weight: 600; }"
+            )
+            self._模式切换组.addButton(钮, idx)
+            顶行.addWidget(钮)
+        self._切对话按钮.setChecked(True)
+
+        self.清空对话按钮 = QPushButton("清空")
+        self.清空对话按钮.setCursor(Qt.PointingHandCursor)
+        self.清空对话按钮.setToolTip("清空当前聊天气泡（账号经验库完整保留）")
+        self.清空对话按钮.setStyleSheet(
+            "QPushButton { background: transparent; color: #6B7280; border: none; "
+            "padding: 3px 6px; font-size: 12px; }"
+            "QPushButton:hover { color: #F3F4F6; }"
+        )
+        self.清空对话按钮.clicked.connect(self._清空对话)
+        顶行.addWidget(self.清空对话按钮)
+        外层.addLayout(顶行)
+
+        # ---- 内容切换栈：0 = 气泡对话页，1 = 决策记录与经验库 ----
+        self.子页签 = QStackedWidget()
         外层.addWidget(self.子页签, 1)
 
-        # ---- Tab 1: 气泡聊天窗 ----
+        # ==== 子页 0：原生暗黑圆角气泡聊天页 ====
         聊页 = QWidget()
         聊布局 = QVBoxLayout(聊页)
-        聊布局.setContentsMargins(4 if self._紧凑 else 8, 6 if self._紧凑 else 10, 4 if self._紧凑 else 8, 4 if self._紧凑 else 8)
-        聊布局.setSpacing(6 if self._紧凑 else 8)
+        聊布局.setContentsMargins(0, 0, 0, 0)
+        聊布局.setSpacing(8)
 
-        self.聊天区 = QTextBrowser()
-        self.聊天区.setOpenExternalLinks(False)
-        self.聊天区.setStyleSheet(
-            "QTextBrowser { background: #F7F8FA; border: 1px solid #E2E6EC; border-radius: 8px; padding: 8px; }"
+        self.聊天滚动 = QScrollArea()
+        self.聊天滚动.setWidgetResizable(True)
+        self.聊天滚动.setFrameShape(QFrame.NoFrame)
+        self.聊天滚动.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.聊天滚动.setStyleSheet(
+            "QScrollArea { background: #0F1115; border: 1px solid rgba(255,255,255,0.07); border-radius: 12px; }"
         )
-        聊布局.addWidget(self.聊天区, 1)
+        self._消息容器 = QWidget()
+        self._消息容器.setStyleSheet("background: #0F1115;")
+        self._消息布局 = QVBoxLayout(self._消息容器)
+        self._消息布局.setContentsMargins(12, 12, 12, 12)
+        self._消息布局.setSpacing(10)
+        self._消息布局.addStretch(1)
+        self.聊天滚动.setWidget(self._消息容器)
+        聊布局.addWidget(self.聊天滚动, 1)
 
-        快捷列表 = ("刚才AI做了什么？", "现在该优先升什么？", "主/夜资源和工人现状？", "最近战斗怎么提星？")
-        if self._紧凑:
-            for 起 in (0, 2):
-                行 = QHBoxLayout()
-                行.setSpacing(6)
-                for 文 in 快捷列表[起:起 + 2]:
-                    按钮 = QPushButton(文)
-                    按钮.clicked.connect(lambda _=False, t=文: self._快捷提问(t))
-                    行.addWidget(按钮)
-                行.addStretch(1)
-                聊布局.addLayout(行)
-        else:
-            快捷行 = QHBoxLayout()
-            快捷行.setSpacing(6)
-            for 文 in 快捷列表:
-                按钮 = QPushButton(文)
-                按钮.clicked.connect(lambda _=False, t=文: self._快捷提问(t))
-                快捷行.addWidget(按钮)
-            快捷行.addStretch(1)
-            聊布局.addLayout(快捷行)
+        # 轻盈胶囊快捷提问条
+        快捷行 = QHBoxLayout()
+        快捷行.setContentsMargins(0, 0, 0, 0)
+        快捷行.setSpacing(6)
+        快捷项 = (
+            ("刚才做了啥", "刚才 AI 做了哪些决策？为什么这么选？"),
+            ("优先升什么", "结合我现在的资源和工人情况，下一步该优先升什么？"),
+            ("资源和工人", "简短总结我主世界和夜世界现在的资源、储罐上限和工人状态。"),
+            ("怎么提星", "根据我最近的战斗记录，怎么提高二星和三星率？"),
+        )
+        for 短标, 完整问 in 快捷项:
+            胶囊 = QPushButton(短标)
+            胶囊.setCursor(Qt.PointingHandCursor)
+            胶囊.setToolTip(完整问)
+            胶囊.setStyleSheet(
+                "QPushButton { background: rgba(255,255,255,0.035); color: #CBD5E1; "
+                "border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; "
+                "padding: 4px 10px; font-size: 11.5px; }"
+                "QPushButton:hover { background: rgba(245,158,11,0.14); color: #FDE68A; "
+                "border-color: rgba(245,158,11,0.42); }"
+            )
+            胶囊.clicked.connect(lambda _=False, q=完整问: self._快捷提问(q))
+            快捷行.addWidget(胶囊)
+        快捷行.addStretch(1)
+        聊布局.addLayout(快捷行)
+
+        # 一体化现代输入条（ChatGPT / Orca 风格统一圆角胶囊框）
+        输入壳 = QFrame()
+        输入壳.setObjectName("AI输入壳")
+        输入壳.setStyleSheet(
+            "QFrame#AI输入壳 { background: #12151B; border: 1px solid rgba(255,255,255,0.12); "
+            "border-radius: 12px; }"
+            "QFrame#AI输入壳:focus-within { border-color: rgba(245,158,11,0.55); }"
+        )
+        输入行 = QHBoxLayout(输入壳)
+        输入行.setContentsMargins(10, 5, 6, 5)
+        输入行.setSpacing(6)
 
         self.输入框 = QLineEdit()
-        self.输入框.setPlaceholderText("直接问本地 AI（自动带上本号资源、账本与近期决策），或输入偏好点「记住为本号规则」…")
+        self.输入框.setPlaceholderText("问本地 AI 任何关于本号的问题，或输入偏好点右侧「+ 记规则」…")
+        self.输入框.setStyleSheet(
+            "QLineEdit { background: transparent; border: none; color: #F3F4F6; "
+            "font-size: 13px; padding: 5px 2px; }"
+        )
         self.输入框.returnPressed.connect(self._发送对话)
-        self.发送按钮 = QPushButton("发送")
-        self.发送按钮.setObjectName("主按钮")
-        self.发送按钮.clicked.connect(self._发送对话)
-        self.记住按钮 = QPushButton("记住为本号规则")
-        self.记住按钮.setToolTip("把输入框里的偏好直接写入当前账号的经验记忆库，下次挂机决策立刻优先遵守")
-        self.记住按钮.clicked.connect(self._记住为本号规则)
-        self.清空对话按钮 = QPushButton("清空")
-        self.清空对话按钮.clicked.connect(self._清空对话)
-        聊布局.addLayout(横排(self.输入框, self.发送按钮, self.记住按钮, self.清空对话按钮))
-        self.子页签.addTab(聊页, "AI 对话")
+        输入行.addWidget(self.输入框, 1)
 
-        # ---- Tab 2: 决策记录与经验库 ----
+        self.记住按钮 = QPushButton("+ 记规则")
+        self.记住按钮.setCursor(Qt.PointingHandCursor)
+        self.记住按钮.setToolTip("把输入框里的要求记住为当前账号专属规则，下次挂机决策立刻优先遵守")
+        self.记住按钮.setStyleSheet(
+            "QPushButton { background: rgba(255,255,255,0.05); color: #CBD5E1; "
+            "border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; "
+            "padding: 5px 10px; font-size: 12px; }"
+            "QPushButton:hover { background: rgba(255,255,255,0.10); color: #F3F4F6; }"
+        )
+        self.记住按钮.clicked.connect(self._记住为本号规则)
+        输入行.addWidget(self.记住按钮)
+
+        self.发送按钮 = QPushButton("发送")
+        self.发送按钮.setCursor(Qt.PointingHandCursor)
+        self.发送按钮.setStyleSheet(
+            "QPushButton { background: #F59E0B; color: #0F1115; border: none; "
+            "border-radius: 8px; padding: 6px 14px; font-size: 12.5px; font-weight: 600; }"
+            "QPushButton:hover { background: #FBBF24; }"
+            "QPushButton:pressed { background: #D97706; }"
+            "QPushButton:disabled { background: rgba(245,158,11,0.35); color: rgba(15,17,21,0.65); }"
+        )
+        self.发送按钮.clicked.connect(self._发送对话)
+        输入行.addWidget(self.发送按钮)
+        聊布局.addWidget(输入壳)
+        self.子页签.addWidget(聊页)
+
+        # ==== 子页 1：决策记录与经验记忆库 ====
         库页 = QWidget()
         库布局 = QVBoxLayout(库页)
-        库布局.setContentsMargins(8, 10, 8, 8)
+        库布局.setContentsMargins(0, 0, 0, 0)
         库布局.setSpacing(8)
 
-        self.刷新按钮 = QPushButton("刷新记录")
+        工具栏 = QHBoxLayout()
+        工具栏.setContentsMargins(0, 0, 0, 0)
+        工具栏.setSpacing(6)
+        self.刷新按钮 = QPushButton("刷新")
         self.刷新按钮.clicked.connect(self.刷新)
-        self.灌注按钮 = QPushButton("灌注/刷新基础认知库")
-        self.灌注按钮.setToolTip("将内置 CoC 2025~2026 核心机制与脚本协作黄金经验写入记忆库（不会覆盖你的实战记录）")
+        self.灌注按钮 = QPushButton("刷新基础认知")
+        self.灌注按钮.setToolTip("同步内置 CoC 2025~2026 核心机制与 15 条黄金种子（不覆盖实战记录）")
         self.灌注按钮.clicked.connect(self._灌注基础经验)
-        self.导出按钮 = QPushButton("导出 LoRA 微调训练集 (.jsonl)")
+        self.导出按钮 = QPushButton("导出 LoRA 训练集")
         self.导出按钮.setObjectName("主按钮")
-        self.导出按钮.setToolTip("把已验证的高质量 AI 决策导出为标准 OpenAI ChatML 格式，可直接给 MLX-LM / Unsloth 微调")
+        self.导出按钮.setToolTip("导出标准 OpenAI ChatML JSONL，可直接用于 MLX-LM / Unsloth 微调")
         self.导出按钮.clicked.connect(self._导出微调集)
-        库布局.addLayout(横排(self.刷新按钮, self.灌注按钮, self.导出按钮, None))
+        for 钮 in (self.刷新按钮, self.灌注按钮, self.导出按钮):
+            钮.setCursor(Qt.PointingHandCursor)
+        工具栏.addWidget(self.刷新按钮)
+        工具栏.addWidget(self.灌注按钮)
+        工具栏.addStretch(1)
+        工具栏.addWidget(self.导出按钮)
+        库布局.addLayout(工具栏)
 
         self.表 = QTableWidget(0, 5)
         self.表.setHorizontalHeaderLabels(["时间", "场景", "决策内容", "理由", "反馈"])
         self.表.verticalHeader().setVisible(False)
+        self.表.verticalHeader().setDefaultSectionSize(30)
+        self.表.setShowGrid(False)
+        self.表.setAlternatingRowColors(True)
         self.表.setEditTriggers(QTableWidget.NoEditTriggers)
         self.表.setSelectionMode(QTableWidget.NoSelection)
+        self.表.setStyleSheet(
+            "QTableWidget { background: #0F1115; alternate-background-color: #141820; "
+            "border: 1px solid rgba(255,255,255,0.07); border-radius: 10px; color: #E5E7EB; font-size: 12px; }"
+            "QTableWidget::item { padding: 4px 8px; border-bottom: 1px solid rgba(255,255,255,0.04); }"
+            "QHeaderView::section { background: #161920; color: #9CA3AF; border: none; "
+            "border-bottom: 1px solid rgba(255,255,255,0.08); padding: 6px 8px; font-size: 12px; font-weight: 600; }"
+        )
         头 = self.表.horizontalHeader()
         头.setSectionResizeMode(0, QHeaderView.ResizeToContents)
         头.setSectionResizeMode(1, QHeaderView.ResizeToContents)
@@ -695,50 +803,109 @@ class AI决策页(QWidget):
         库布局.addWidget(self.表, 1)
 
         self.提示 = 标签(
-            "越用越聪明机制：① 每次有效决策自动存入经验库并在同场景少样本注入（0 显存额外开销）；"
-            "② 识别到的新版按钮自动沉淀为本地秒配规则；③ 攒够样本后可一键导出标准 ChatML 训练集做 LoRA 微调。",
+            "已接入在线经验自进化（实战优先于内置范例）+ 零延迟按钮规则沉淀 + 标准 LoRA 样本导出。",
             "弱", 换行=True,
         )
         库布局.addWidget(self.提示)
-        self.子页签.addTab(库页, "决策记录与经验库")
+        self.子页签.addWidget(库页)
+
+        def _切子页(索引: int):
+            self.子页签.setCurrentIndex(索引)
+            self.清空对话按钮.setVisible(索引 == 0)
+            if 索引 == 1:
+                self.刷新()
+
+        self._切对话按钮.clicked.connect(lambda: _切子页(0))
+        self._切记录按钮.clicked.connect(lambda: _切子页(1))
 
         self._追加气泡(
             "system",
-            "你好！我是你本机的 COCauto AI 参谋（已接入当前隔离账号的实时资源、储罐上限、工人/研究账本与近期决策）。"
-            "点上方快捷问题或直接打字就能聊；也可以输入偏好点「记住为本号规则」直接教我。",
+            "✦ 已连接当前隔离账号的实时资源、储罐上限、工人/研究账本与近期决策。\n"
+            "点下方快捷胶囊或直接发问；输入偏好后点「+ 记规则」即可让挂机立即记住。",
         )
 
     def showEvent(self, 事件):
         super().showEvent(事件)
         self.刷新()
 
-    def _追加气泡(self, 角色: str, 文本: str, 副标题: str = ""):
-        安全文 = html.escape(str(文本 or "")).replace("\n", "<br>")
-        时间文 = html.escape(副标题 or time.strftime("%H:%M:%S"))
+    def _滚到最底(self):
+        QTimer.singleShot(20, lambda: self.聊天滚动.verticalScrollBar().setValue(
+            self.聊天滚动.verticalScrollBar().maximum()
+        ))
+
+    def _构造气泡行(self, 角色: str, 文本: str, 副标题: str = "") -> QWidget:
+        行框 = QWidget()
+        行框.setStyleSheet("background: transparent;")
+        行 = QHBoxLayout(行框)
+        行.setContentsMargins(0, 0, 0, 0)
+        行.setSpacing(0)
+
+        if 角色 == "system":
+            卡 = QFrame()
+            卡.setStyleSheet(
+                "QFrame { background: rgba(255,255,255,0.035); "
+                "border: 1px solid rgba(255,255,255,0.06); border-radius: 10px; }"
+            )
+            内 = QVBoxLayout(卡)
+            内.setContentsMargins(12, 8, 12, 8)
+            文 = QLabel(str(文本 or ""))
+            文.setWordWrap(True)
+            文.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            文.setStyleSheet("color: #9CA3AF; font-size: 12px; background: transparent; border: none;")
+            内.addWidget(文)
+            行.addWidget(卡, 1)
+            return 行框
+
+        卡 = QFrame()
+        内 = QVBoxLayout(卡)
+        内.setContentsMargins(12, 9, 12, 9)
+        内.setSpacing(4)
+
+        时间文 = 副标题 or time.strftime("%H:%M")
+        头 = QLabel(f"你 · {时间文}" if 角色 == "user" else f"✦ 本地 AI · {时间文}")
+        头.setStyleSheet(
+            "color: #FCD34D; font-size: 11px; font-weight: 600; background: transparent; border: none;"
+            if 角色 == "user"
+            else "color: #F59E0B; font-size: 11px; font-weight: 600; background: transparent; border: none;"
+        )
+        文 = QLabel(str(文本 or ""))
+        文.setWordWrap(True)
+        文.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        文.setStyleSheet(
+            "color: #FEF3C7; font-size: 13px; background: transparent; border: none;"
+            if 角色 == "user"
+            else "color: #F3F4F6; font-size: 13px; background: transparent; border: none;"
+        )
+        内.addWidget(头)
+        内.addWidget(文)
+
         if 角色 == "user":
-            块 = (
-                "<div style='margin:6px 0 6px 60px; text-align:right;'>"
-                f"<div style='font-size:11px; color:#7A8494; margin-bottom:2px;'>你 · {时间文}</div>"
-                f"<div style='display:inline-block; background:#2563EB; color:#FFFFFF; padding:8px 12px; "
-                f"border-radius:10px; text-align:left;'>{安全文}</div></div>"
+            卡.setStyleSheet(
+                "QFrame { background: rgba(245,158,11,0.14); "
+                "border: 1px solid rgba(245,158,11,0.32); "
+                "border-top-left-radius: 14px; border-top-right-radius: 14px; "
+                "border-bottom-left-radius: 14px; border-bottom-right-radius: 4px; }"
             )
-        elif 角色 == "assistant":
-            块 = (
-                "<div style='margin:6px 60px 6px 0; text-align:left;'>"
-                f"<div style='font-size:11px; color:#7A8494; margin-bottom:2px;'>本地 AI · {时间文}</div>"
-                f"<div style='display:inline-block; background:#FFFFFF; color:#1E293B; border:1px solid #E2E8F0; "
-                f"padding:8px 12px; border-radius:10px; text-align:left;'>{安全文}</div></div>"
-            )
+            行.addStretch(1)
+            行.addWidget(卡, 4)
         else:
-            块 = (
-                "<div style='margin:6px 12px; text-align:left;'>"
-                f"<div style='background:#EEF2FF; color:#334155; padding:7px 11px; border-radius:8px; font-size:12px;'>"
-                f"{安全文}</div></div>"
+            卡.setStyleSheet(
+                "QFrame { background: #181C25; "
+                "border: 1px solid rgba(255,255,255,0.09); "
+                "border-top-left-radius: 14px; border-top-right-radius: 14px; "
+                "border-bottom-right-radius: 14px; border-bottom-left-radius: 4px; }"
             )
-        self._气泡Html.append(块)
-        self.聊天区.setHtml("".join(self._气泡Html))
-        条 = self.聊天区.verticalScrollBar()
-        条.setValue(条.maximum())
+            行.addWidget(卡, 5)
+            行.addStretch(1)
+        return 行框
+
+    def _追加气泡(self, 角色: str, 文本: str, 副标题: str = "") -> QWidget:
+        行框 = self._构造气泡行(角色, 文本, 副标题)
+        # 插在尾部 stretch 之前
+        位置 = max(0, self._消息布局.count() - 1)
+        self._消息布局.insertWidget(位置, 行框)
+        self._滚到最底()
+        return 行框
 
     def _快捷提问(self, 问题: str):
         self.输入框.setText(问题)
@@ -752,8 +919,9 @@ class AI决策页(QWidget):
             return
         self.输入框.clear()
         self._追加气泡("user", 问题)
+        self._思考气泡 = self._追加气泡("assistant", "正在结合当前账号资源、账本与近期决策思考…", "推理中")
         self.发送按钮.setEnabled(False)
-        self.发送按钮.setText("思考中…")
+        self.发送按钮.setText("思考中")
         数据库 = getattr(self._控制器, "数据库", None)
         设置 = getattr(数据库, "获取设置", lambda: None)() if 数据库 is not None else None
         线程 = _本地AI对话线程(设置, 问题, self._对话历史, 数据库, self)
@@ -763,6 +931,10 @@ class AI决策页(QWidget):
         线程.start()
 
     def _处理对话回复(self, 问题: str, 结果: dict):
+        if self._思考气泡 is not None:
+            self._消息布局.removeWidget(self._思考气泡)
+            self._思考气泡.deleteLater()
+            self._思考气泡 = None
         self.发送按钮.setEnabled(True)
         self.发送按钮.setText("发送")
         self._对话线程 = None
@@ -773,26 +945,30 @@ class AI决策页(QWidget):
             self._对话历史.append({"role": "user", "content": 问题})
             self._对话历史.append({"role": "assistant", "content": 回复})
             self._对话历史 = self._对话历史[-12:]
-            self._追加气泡("assistant", 回复, f"{模型} · {耗时}s · {time.strftime('%H:%M:%S')}")
+            self._追加气泡("assistant", 回复, f"{模型} · {耗时}s · {time.strftime('%H:%M')}")
         else:
-            self._追加气泡("system", f"调用失败：{结果.get('错误') or '本地模型暂不可用'}")
+            self._追加气泡("system", f"连接失败：{结果.get('错误') or '本地模型暂不可用'}")
 
     def _记住为本号规则(self):
         from 模块 import AI经验库
 
         偏好 = self.输入框.text().strip()
         if not 偏好:
-            self._追加气泡("system", "请先在下方输入框写一句想让本账号记住的规则，例如：「本号优先攒黑油升英雄」。")
+            self._追加气泡("system", "请先在输入框写一句想让本账号记住的规则，例如：「本号优先攒黑油升英雄」。")
             return
         AI经验库.记录用户偏好经验(偏好)
         self.输入框.clear()
-        self._追加气泡("system", f"已记住到当前账号经验库：「{偏好}」（下次 AI 决策将自动优先参考）。")
+        self._追加气泡("system", f"✓ 已写入当前账号记忆库：「{偏好}」（下次 AI 决策立即优先遵守）")
         self.刷新()
 
     def _清空对话(self):
         self._对话历史.clear()
-        self._气泡Html.clear()
-        self._追加气泡("system", "已清空本次聊天记录（账号经验记忆库完整保留）。")
+        while self._消息布局.count() > 1:
+            项 = self._消息布局.takeAt(0)
+            if 项 and 项.widget():
+                项.widget().deleteLater()
+        self._思考气泡 = None
+        self._追加气泡("system", "✦ 已清空本次聊天记录（当前账号经验记忆库完整保留）。")
 
     def 刷新(self):
         from 模块 import AI经验库, 多账号隔离
@@ -800,17 +976,28 @@ class AI决策页(QWidget):
         设置 = getattr(getattr(self._控制器, "数据库", None), "获取设置", lambda: None)()
         启用 = bool(getattr(设置, "是否启用本地模型辅助", False)) if 设置 is not None else False
         模型 = str(getattr(设置, "本地模型名称", "") or "自动探测") if 设置 is not None else "未配置"
-        地址 = str(getattr(设置, "本地模型服务地址", "http://127.0.0.1:1234/v1")) if 设置 is not None else ""
         账号信息 = 多账号隔离.当前账号信息()
         统计 = AI经验库.统计摘要()
-        self.概况.setText(
-            f"状态：{'已开启' if 启用 else '未开启（高级设置 → 本地 AI 助手可开启）'} ｜ "
-            f"模型：{模型} ｜ 地址：{地址} ｜ "
-            f"当前账号槽：{账号信息['显示名']}（共 {账号信息['槽位总数']} 档自动隔离）\n"
-            f"基础认知手册：{统计.get('基础手册场景数', 0)} 场景 / {统计.get('内置种子数', 0)} 条预训经验 ｜ "
-            f"实战新增：{统计.get('实战新增经验数', 0)} 条 ｜ "
-            f"可导出 LoRA 样本：{统计['可训练样本数']} 条 ｜ 零延迟语义规则：{统计['沉淀语义规则数']} 条"
+        self._状态点.setStyleSheet(
+            f"color: {'#22C55E' if 启用 else '#6B7280'}; font-size: 10px; background: transparent;"
         )
+        短模型 = 模型.split("/")[-1]
+        self._切记录按钮.setText(f"记录 ({统计['总经验条数']})")
+        if self._紧凑:
+            self.概况.setText(
+                f"{短模型} · 账号「{账号信息['显示名']}」· 实战 {统计.get('实战新增经验数', 0)} / 预训 {统计.get('内置种子数', 0)}"
+            )
+            self.概况.setToolTip(
+                f"状态：{'已开启' if 启用 else '未开启'}｜模型：{模型}｜账号槽：{账号信息['显示名']}（共 {账号信息['槽位总数']} 档）\n"
+                f"基础认知手册：{统计.get('基础手册场景数', 0)} 场景 / {统计.get('内置种子数', 0)} 种子｜"
+                f"可导出 LoRA：{统计['可训练样本数']} 条｜语义规则：{统计['沉淀语义规则数']} 条"
+            )
+        else:
+            self.概况.setText(
+                f"{'已开启' if 启用 else '未开启'} · {模型} · 账号「{账号信息['显示名']}」({账号信息['槽位总数']}档) · "
+                f"实战 {统计.get('实战新增经验数', 0)} 条 · 预训 {统计.get('内置种子数', 0)} 条 · "
+                f"LoRA 样本 {统计['可训练样本数']} 条 · 语义规则 {统计['沉淀语义规则数']} 条"
+            )
         行们 = 统计.get("近期记录") or []
         self.表.setRowCount(len(行们))
         for 行, 项 in enumerate(行们):
