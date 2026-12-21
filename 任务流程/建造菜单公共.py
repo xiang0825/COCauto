@@ -1020,7 +1020,11 @@ class 建造菜单公共Mixin:
             except Exception:
                 记录当前异常()
             return False, []
-        if self._公共_包含危险词(结果):
+        命中危险词 = self._公共_包含危险词(结果)
+        if 命中危险词:
+            置状态 = getattr(上下文, "置脚本状态", None)
+            if callable(置状态):
+                置状态(f"建造菜单检测到危险词「{命中危险词}」，已安全关闭")
             self._公共_关闭建造菜单(上下文)
             return False, []
         if self._确认建造菜单目标标签(结果, 目标标签):
@@ -1054,7 +1058,12 @@ class 建造菜单公共Mixin:
                 结果 = 读取()
             except Exception:
                 记录当前异常()
-        if self._公共_包含危险词(结果) or not self._确认建造菜单目标标签(结果, 目标标签):
+        命中危险词 = self._公共_包含危险词(结果)
+        if 命中危险词 or not self._确认建造菜单目标标签(结果, 目标标签):
+            if 命中危险词:
+                置状态 = getattr(上下文, "置脚本状态", None)
+                if callable(置状态):
+                    置状态(f"建造菜单切标签后检测到危险词「{命中危险词}」，已安全关闭")
             self._公共_关闭建造菜单(上下文)
             return False, []
         return True, list(结果 or [])
@@ -1354,13 +1363,33 @@ class 建造菜单公共Mixin:
             return False
         return 600 <= cx <= 730
 
+    _安全建筑宝石名 = ("宝石矿井", "寶石礦井", "gemmine")
+
+    @classmethod
+    def _是安全建筑名里的宝石(cls, 项) -> bool:
+        """rc317：夜世界 6 本建造菜单首屏会出现正常建筑「宝石矿井」，不能因含「宝石」把整个抽屉当危险页关掉。
+
+        严格限定为抽屉左侧名称列（585<=cx<=735）中的精确建筑名「宝石矿井/gemmine」；
+        「使用宝石」「购买宝石」「宝石」等消费词一律继续拦截。
+        """
+        文 = _规范文本(项[1])
+        if 文 not in cls._安全建筑宝石名:
+            return False
+        try:
+            框 = 项[0]
+            xs = [float(点[0]) for 点 in 框]
+            cx = (min(xs) + max(xs)) / 2.0
+        except (TypeError, ValueError, IndexError):
+            return False
+        return 585 <= cx <= 735
+
     @classmethod
     def _公共_包含危险词(cls, ocr结果, *, 排除右侧商店HUD: bool = True) -> str | None:
         for 项 in ocr结果 or []:
             if not isinstance(项, (list, tuple)) or len(项) < 2:
                 continue
             命中 = cls._公共_文本包含危险词(项[1])
-            if 命中 is not None and cls._是装备名里的宝石(项):
+            if 命中 is not None and (cls._是装备名里的宝石(项) or cls._是安全建筑名里的宝石(项)):
                 continue
             if 命中 is not None:
                 if 排除右侧商店HUD and _规范文本(项[1]) == "商店":

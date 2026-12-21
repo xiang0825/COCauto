@@ -350,7 +350,7 @@ class 到主世界任务(建造菜单公共Mixin, 进入世界任务基类):
             if not isinstance(项, (list, tuple)) or len(项) < 2:
                 continue
             规范 = _规范文本(str(项[1] or "").strip())
-            if 规范 not in {"新", "new"}:
+            if not (规范 == "new" or (len(规范) <= 3 and "新" in 规范)):
                 continue
             try:
                 框 = 项[0]
