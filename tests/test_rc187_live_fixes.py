@@ -28,6 +28,8 @@ class 测试1_夜世界立即寻找已进战斗过渡不误判失败(unittest.Te
         def 模拟点击(x, y, 延时=None, 是否精确点击=False):
             if (x, y) == (58, 536):
                 return True
+            if 宝石保护:
+                上下文._宝石保护已触发 = True
             if 护栏页面:
                 上下文._最近点击页面结果 = SimpleNamespace(
                     页面=护栏页面, 世界="夜世界", 可信度=0.95, 依据="夜世界VS匹配过场0.95"
@@ -41,7 +43,7 @@ class 测试1_夜世界立即寻找已进战斗过渡不误判失败(unittest.Te
             置脚本状态=Mock(side_effect=lambda 消息, *a, **k: 日志.append(消息)),
             停止事件=SimpleNamespace(is_set=lambda: False),
             _最近点击页面结果=None,
-            _宝石保护已触发=宝石保护,
+            _宝石保护已触发=False,
             _内存保护已触发=False,
             页面恢复失败=页面恢复失败,
         )
