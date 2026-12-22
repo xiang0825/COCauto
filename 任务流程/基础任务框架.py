@@ -41,6 +41,7 @@ _OCR创建锁 = threading.Lock()
 
 
 
+from 模块.检测.公共图像判断 import 像系统画面
 from 工具包.商店安全词 import _规范文本 as _规范商店危险文本  # noqa: F401  # 兼容旧模块导入路径
 from 工具包.商店安全词 import 匹配商店付费危险词 as 匹配商店付费危险词  # noqa: F401  # 兼容旧模块导入路径
 from 工具包.商店安全词 import 匹配领奖页危险词 as 匹配领奖页危险词  # noqa: F401  # 兼容旧模块导入路径
@@ -2894,9 +2895,10 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                 结果 = replace(结果, 页面=页面, 世界=None, 可信度=0.0, 依据=依据)
             设备 = getattr(self, "设备", None) or getattr(getattr(self, "op", None), "设备", None)
             尺寸 = getattr(设备, "_最近截图尺寸", None)
-            if 页面 != "未知" and isinstance(尺寸, tuple) and len(尺寸) == 2 and 尺寸[1] > 尺寸[0]:
-                # rc358：游戏永远是横屏。模拟器刚开机停在竖屏的应用中心，曾被认成战斗结算、把输入锁住。
-                页面, 依据 = "未知", ("画面是竖的，不是游戏",)
+            # rc358：游戏永远是横屏。模拟器刚开机停在竖屏的应用中心，曾被认成战斗结算、把输入锁住。
+            self._不是游戏画面 = isinstance(尺寸, tuple) and len(尺寸) == 2 and 尺寸[1] > 尺寸[0] or 像系统画面(屏幕图像)
+            if self._不是游戏画面:
+                页面, 依据 = "未知", ("不是游戏画面（竖屏，或者手机系统自己的页面）",)
                 结果 = replace(结果, 页面=页面, 世界=None, 可信度=0.0, 依据=依据)
             if 页面 == "战斗奖励候选超时":
                 if self._超时前再试选奖励():

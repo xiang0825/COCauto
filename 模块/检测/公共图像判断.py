@@ -91,6 +91,18 @@ def 检测断线弹窗(屏幕图像: np.ndarray, *, 登录: bool) -> tuple[bool,
     return False, (0, 0)
 
 
+def 像系统画面(图) -> bool:
+    """手机系统自己的画面（最近任务、应用中心）：上边和左边整条是同一个亮色，一点花纹都没有，游戏画面不会这样。
+
+    rc359：误按到「最近任务」时，安卓还说前台是游戏，画面又被认成战斗结算（12/23 实机）。
+    核对过 4137 张实机截图，只有那几张最近任务的命中。
+    """
+    if not isinstance(图, np.ndarray) or 图.shape[:2] != (600, 800) or 图.ndim != 3:
+        return False
+    上, 左 = 图[2:42, 2:798].reshape(-1, 3), 图[2:598, 2:16].reshape(-1, 3)
+    return bool(上.mean() > 120 and 上.std(0).max() < 1.5 and 左.std(0).max() < 1.5 and np.abs(上.mean(0) - 左.mean(0)).max() < 1.5)
+
+
 def 是否包含指定颜色_HSV(图像: np.ndarray, 目标RGB: tuple,
                          色差H=10, 色差S=100, 色差V=100,
                          最少像素数=1000, 是否可视化=False) -> bool:

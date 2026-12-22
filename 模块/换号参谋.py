@@ -106,6 +106,14 @@ def 能去哪些(势们: list[dict[str, Any]]) -> set[int] | None:
     return 等着的 or {0} | {序 for 序, 势 in enumerate(势们) if 序 and 势["多久没看"] >= 很久没看秒}
 
 
+def 去掉白打的(势们: list[dict[str, Any]], 能先做: list[str] | None) -> list[str]:
+    """留在这个号已成定局、金币圣水又都满了：打来的装不下，「打资源」就不给选（rc359）。"""
+    能 = [名 for 名 in (能先做 or list(先做选项)) if 名 in 先做选项]
+    留定了 = len(势们) == 1 or 能去哪些(势们) == {0}
+    少 = [名 for 名 in 能 if 名 != "打资源"] if 留定了 and _仓满(势们[0]) else 能
+    return 少 or 能
+
+
 def _一段(名: str, 势: dict[str, Any], 当前: bool, 待了: float, 分主副: bool = False) -> str:
     """先把「有没有活可派」算成结论贴在最前面，小模型自己从一串数字里看会看反。"""
     身份 = ("主号，" if 势.get("主号") else "副号，") if 分主副 else ""
@@ -227,6 +235,7 @@ def 想(设置, 卡们: list, 待了: float, 手上: str = "", 能先做: list[s
     现在 = time.time() if 现在 is None else 现在
     留 = getattr(设置, "留一个工人刷墙", False) is True
     势们 = [局势(卡, 现在, 留) for 卡 in 卡们[:len(号名)]]
+    能先做 = 去掉白打的(势们, 能先做)
     答, 模型 = None, ""
     try:
         数据, 模型 = 灵活参谋._问模型(
