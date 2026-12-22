@@ -5,6 +5,7 @@
 
 - 研究药水：实验室 1 小时顶 24 小时。研究还剩 23 小时以上才用，不浪费。
 - 建筑工人药水：所有工人 1 小时顶 10 小时。工人全忙才用。
+- 战宠药水：战宠小屋 1 小时顶 24 小时。战宠还剩 23 小时以上才用（一次升级约 24 小时，一瓶顶一次）。
 
 同一个窗口左边是红色「出售」（把药水换成宝石，收不回来），绝不点。建筑之锤、各种书不在这里用：
 用在哪座建筑上由用户决定。
@@ -38,6 +39,7 @@ from 工具包.异常记录 import 记录当前异常
 药水表 = {
     "研究药水": {"倍": "24", "确认": "加速研究"},
     "建筑工人药水": {"倍": "10", "确认": "加速建筑工人"},
+    "战宠药水": {"倍": "24", "确认": "提升战宠升级"},
 }
 
 
@@ -47,13 +49,27 @@ def _模板(名: str):
     return cv2.imdecode(np.fromfile(str(文件), np.uint8), cv2.IMREAD_COLOR) if 文件.exists() else None
 
 
+def _颜色对(块, 模板) -> bool:
+    """瓶形都差不多，靠颜色分：瓶心分得开时光钟楼药水（对的 ≤9，它 28），整块分得开灰的 0/5（对的 ≤11，灰的 21）。"""
+    差 = np.abs(cv2.cvtColor(块, cv2.COLOR_BGR2LAB).astype(int) - cv2.cvtColor(模板, cv2.COLOR_BGR2LAB))
+    差 = 差[:, :, 1:].sum(axis=2)
+    return float(差.mean()) <= 16 and float(差[18:40, 10:30].mean()) <= 16
+
+
 def 找药水(图像, 名: str) -> tuple[int, int] | None:
     """背包里这种药水的位置；没有（或是灰的 0/5）返回 None。"""
     模板 = _模板(名)
     if 模板 is None or getattr(图像, "shape", ())[:2] != (600, 800):
         return None
-    _, 分, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(图像[140:470], 模板, cv2.TM_CCOEFF_NORMED))
-    return (x + 模板.shape[1] // 2, y + 140 + 模板.shape[0] // 2) if 分 >= 图标最低分 else None
+    高, 宽 = 模板.shape[:2]
+    分图 = cv2.matchTemplate(图像[140:470], 模板, cv2.TM_CCOEFF_NORMED)
+    while True:
+        _, 分, _, (x, y) = cv2.minMaxLoc(分图)
+        if 分 < 图标最低分:
+            return None
+        if _颜色对(图像[y + 140:y + 140 + 高, x:x + 宽], 模板):
+            return x + 宽 // 2, y + 140 + 高 // 2
+        分图[max(0, y - 20):y + 21, max(0, x - 20):x + 21] = -1.0      # 长得像的别的药水，看下一个
 
 
 def 生效中(文字们, 点: tuple[int, int]) -> bool:
@@ -95,7 +111,7 @@ def 确认窗可点(图像, 文字们, 名: str) -> bool:
     return float(蓝.mean()) >= 0.60 and float(绿.mean()) <= 0.02
 
 
-def 该用的药水(工人状态, 账本: dict | None, 现在: float | None = None) -> list[str]:
+def 该用的药水(工人状态, 账本: dict | None, 现在: float | None = None, 战宠剩秒: float = 0.0) -> list[str]:
     现在 = time.time() if 现在 is None else 现在
     名单 = []
     for 项 in ((账本 or {}).get("进行中项目") or {}).values():
@@ -110,7 +126,25 @@ def 该用的药水(工人状态, 账本: dict | None, 现在: float | None = No
             名单.append("建筑工人药水")
     except (TypeError, KeyError, ValueError):
         pass
+    if 战宠剩秒 >= 研究至少还剩秒:
+        名单.append("战宠药水")
     return 名单
+
+
+def 战宠还剩秒(数据库, 现在: float | None = None) -> float:
+    """送去升级时记下的完工时间；没记到就看账号档案。"""
+    from 模块 import 账号档案
+
+    现在 = time.time() if 现在 is None else 现在
+    try:
+        完 = [float(日常公共.读取任务记录(数据库, "pet_upgrade").get("完成时间戳") or 0.0)]
+        档 = 账号档案.读取最新()
+        if 完[0] <= 现在 and 档:
+            完 += [项.完成时间 for 项 in 档.升级中(现在) if 项.类别 == "战宠"]
+        return max(0.0, max(完) - 现在)
+    except Exception:
+        记录当前异常()
+        return 0.0
 
 
 def _读(上下文):
@@ -171,7 +205,8 @@ def 用加速药水(上下文) -> bool:
     状态 = 上下文.数据库.获取最新完整状态()
     工人 = (getattr(状态, "状态数据", None) or {}).get("工人状态")
     账本 = 托管决策脑.读取档案(getattr(上下文, "_托管巡检根目录", None))
-    名单 = 该用的药水(工人, 账本)
+    战宠剩 = 战宠还剩秒(上下文.数据库)
+    名单 = 该用的药水(工人, 账本, 战宠剩秒=战宠剩)
     if not 名单:
         return 记(3600, "现在用不划算（工人有空或研究快好了）")
     # 该不该用上面已经算准（工人全忙、研究还剩很久）。rc320 起再问一遍本地模型，
@@ -183,6 +218,10 @@ def 用加速药水(上下文) -> bool:
         结果[名] = _用一瓶(上下文, 名)
         if 结果[名] not in ("用了", "生效中", "没有"):
             break
+        if 名 == "战宠药水" and 结果[名] == "用了":      # 快了 23 小时：完工就派下一只
+            完 = time.time() + max(3600.0, 战宠剩 - 研究至少还剩秒) + 60
+            日常公共.写入任务记录(上下文.数据库, "pet_upgrade", {
+                **日常公共.读取任务记录(上下文.数据库, "pet_upgrade"), "下次检查时间": 完, "完成时间戳": 完})
     关到主页(上下文)
     说明 = "、".join(f"{名}{果}" for 名, 果 in 结果.items())
     if any(果 not in ("用了", "生效中", "没有") for 果 in 结果.values()):
@@ -190,4 +229,4 @@ def 用加速药水(上下文) -> bool:
         return False
     if any(果 in ("用了", "生效中") for 果 in 结果.values()):
         return 记(生效秒 + 300, 说明)      # 还有第二瓶就等这瓶过了再用，不叠加浪费
-    return 记(没有药水间隔秒 if len(名单) == len(药水表) else 平时间隔秒, 说明)
+    return 记(没有药水间隔秒 if {"研究药水", "建筑工人药水"} <= set(名单) else 平时间隔秒, 说明)

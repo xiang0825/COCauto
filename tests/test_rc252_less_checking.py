@@ -119,3 +119,33 @@ def test_夜世界连打轻量复核(页面, 世界, 置信, 开, 应过, 应拉
         assert 结果 is True
         assert 任务._执行主页视距步骤.called is 应拉远
         assert getattr(任务.上下文, "_夜世界战后跳过拉远", False) is (not 应拉远)
+
+
+@pytest.mark.parametrize("帧们,应过,看几眼", [
+    ([("战斗结算", ()), ("未知", ()), ("夜世界主页", ())], True, 3),          # rc336：转场两三秒，等到主页就走
+    ([("未知", ("夜世界资源栏可见但主页按钮被遮罩压暗（有弹窗覆盖）",))], False, 1),   # 有弹窗：不等，直接完整检测
+    ([("断线弹窗", ())], False, 1),
+    ([("战斗结算", ())], False, None),                                       # 一直停在结算：等够就完整检测
+])
+def test_夜世界回营等转场(monkeypatch, 帧们, 应过, 看几眼):
+    from 任务流程 import 检测游戏登录状态 as 登
+
+    钟 = [100.0]
+    monkeypatch.setattr(登.time, "monotonic", lambda: 钟[0])
+    任务 = 登.检测游戏登录状态任务.__new__(登.检测游戏登录状态任务)
+    任务.上下文 = NS(
+        op=NS(获取屏幕图像cv=Mock(return_value=object())), 设置=NS(快速衔接=True), 置脚本状态=Mock(),
+        停止事件=threading.Event(), 脚本延时=lambda 毫秒: 钟.__setitem__(0, 钟[0] + 毫秒 / 1000),
+    )
+    任务.第一次检测游戏登录 = False
+    任务.执行 = Mock(return_value="完整检测")
+    次 = []
+
+    def 识(图, 战斗中=False):
+        页, 依据 = 帧们[min(len(次), len(帧们) - 1)]
+        次.append(页)
+        return NS(页面=页, 世界="夜世界" if 页 == "夜世界主页" else None, 可信度=0.74, 依据=依据)
+
+    monkeypatch.setattr(登, "页面识别器", lambda 引擎: NS(识别=识))
+    assert 任务.战后轻量复核(世界="夜世界") == (True if 应过 else "完整检测")
+    assert len(次) == 看几眼 if 看几眼 else 10 <= len(次) <= 15

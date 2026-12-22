@@ -1,5 +1,6 @@
 """rc306：突袭奖章换研究药水；战后顺便看实验室空没空。截图是 12/19 05:55 实机。"""
 import time
+from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import Mock
@@ -29,6 +30,7 @@ def 读(引擎):
 
     ctx = NS(获取OCR引擎=lambda: 引擎, op=NS(_原始截图缓存=None))
 
+    @lru_cache(maxsize=None)      # 同一张图只识别一次，翻页的测试才跑得快
     def 看(名):
         图 = cv2.imdecode(np.fromfile(夹具 / f"{名}.jpg", np.uint8), 1)
         return 图, _读文字(ctx, 图, (0, 0, 800, 600))
@@ -127,6 +129,60 @@ def test_扣的奖章对不上就停(读, tmp_path, monkeypatch):
 def test_大号不动(读, tmp_path, monkeypatch):
     店 = 假店(读)
     assert _跑(店, tmp_path, monkeypatch, 账号模式.大号)[0] is True and not 店.点过
+
+
+class 两种药水的店(假店):
+    """研究药水旁边就是战宠药水：各有各的剩余次数，购买窗写的是点的那一种。"""
+
+    def __init__(self, 读, 奖章, 研究剩, 战宠剩):
+        super().__init__(读, 奖章, 研究剩)
+        self.战宠剩, self.买 = 战宠剩, "研究药水"
+
+    def 看(self, _ctx=None):
+        图, 字 = self.读("购买窗_研究药水" if self.窗 else self.页)
+        出 = []
+        for 文, (x, y) in 字:
+            if 文 == "628":
+                文 = str(self.奖章)
+            elif 文 == "3/3" and abs(x - 462) <= 30:
+                文 = f"{self.剩}/3"
+            elif 文 == "3/3" and abs(x - 620) <= 30:
+                文 = f"{self.战宠剩}/3"
+            elif self.窗:
+                文 = 文.replace("研究药水", self.买)
+            出.append((文, (x, y)))
+        return 图, 出
+
+    def 点击已确认安全按钮(self, x, y, **_k):
+        if not self.窗 and x >= 220 and abs(y - 491) <= 8:
+            self.买 = "战宠药水" if abs(x - 620) <= 8 else "研究药水"
+            self.点过.append((x, y))
+            self.窗 = True
+            return True
+        if self.窗 and (x, y) == 换.确认按钮坐标 and self.买 == "战宠药水":
+            self.点过.append((x, y))
+            self.奖章, self.战宠剩, self.窗 = self.奖章 - 200, self.战宠剩 - 1, False
+            return True
+        return super().点击已确认安全按钮(x, y)
+
+
+@pytest.mark.parametrize("奖章, 研究剩, 还要升, 期望", [
+    (1433, 0, True, (1033, 1)),       # 12/22 实机：研究换满了，扣掉援军 400 和下周 600，还能换 2 瓶
+    (1433, 0, False, (1433, 3)),      # 战宠都满级了就不换
+    (1150, 0, True, (1150, 3)),       # 换了就不够下周 3 瓶研究药水
+    (1700, 3, True, (1100, 3)),       # 先换研究；剩 1100，再换就动到预留
+])
+def test_研究换满还有多才换战宠药水(读, tmp_path, monkeypatch, 奖章, 研究剩, 还要升, 期望):
+    店 = 两种药水的店(读, 奖章, 研究剩, 3)
+    monkeypatch.setattr(换, "_战宠还要升", lambda: 还要升)
+    库 = 任务数据库(文件路径=str(tmp_path / "t.db"))
+    ctx = NS(数据库=库, 账号模式=账号模式.新手号, 置脚本状态=Mock(), 脚本延时=lambda *_: None, 设置=NS(突袭奖章援军预留=400),
+             点击已确认安全按钮=店.点击已确认安全按钮, 鼠标=NS(_设备=店))
+    monkeypatch.setattr(每日领取, "_打开", lambda *a: True)
+    monkeypatch.setattr(每日领取, "_读", 店.看)
+    monkeypatch.setattr(每日领取, "关到主页", lambda *a, **k: None)
+    assert 换.换药水(ctx)
+    assert (店.奖章, 店.战宠剩) == 期望
 
 
 # ---------- 实验室提前空 ----------
