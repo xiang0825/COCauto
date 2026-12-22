@@ -18,6 +18,7 @@ _奖励候选单调时间 = time.monotonic
 
 from 任务流程.世界跳转.世界识别器 import 世界识别器
 from 模块 import 性能计数器 as _性能
+from 模块.检测.关闭X import 像关闭X
 from 模块.检测.都城识别 import 线 as 都城线, 都城分数
 
 
@@ -750,6 +751,8 @@ class 页面识别器:
                 & (灰度[上y:下y, 左x:右x] > 175)
             )
             if int(np.count_nonzero(白色X)) < max(10, int(方宽 * 方高 * 0.02)):
+                continue
+            if not 像关闭X(图像, 全局中心x, 全局中心y):
                 continue
             候选.append((面积, 全局中心x, 全局中心y))
         if not 候选:

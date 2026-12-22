@@ -55,8 +55,7 @@ def 面板():
     图[80:528, 100:700] = 205
     图[356:432, 515:673] = (55, 210, 140)
     cv2.rectangle(图, (664, 90), (696, 132), (0, 0, 210), -1)
-    for y, y2 in [(100, 122), (122, 100)]:
-        cv2.line(图, (672, y), (688, y2), (255, 255, 255), 3)
+    图[100:123, 671:690] = cv2.imread("资源/日常/关闭X.png")          # 真的 × 字形，手画的 rc360 起不认
     return 图
 
 
@@ -79,7 +78,7 @@ def test_只点关闭一次不触发立即寻找():
     ctx = 环境()
     assert 关闭残留进攻面板(ctx, 面板())
     assert not 关闭残留进攻面板(ctx, 面板())
-    ctx.点击已确认安全按钮.assert_called_once_with(680, 111, 延时=500)
+    ctx.点击已确认安全按钮.assert_called_once_with(680, 112, 延时=500)
     assert ctx.op.获取屏幕图像cv.call_count == 2
     assert all(c.kwargs["强制刷新"] for c in ctx.op.获取屏幕图像cv.call_args_list)
 

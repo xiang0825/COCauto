@@ -43,17 +43,19 @@ def 仓库满了(状态: dict[str, Any]) -> bool:
 
 def 手上有事(状态: dict[str, Any], 现在: float) -> str:
     竞赛 = 状态.get("部落竞赛检查记录") if isinstance(状态.get("部落竞赛检查记录"), dict) else {}
-    if 竞赛.get("结果") == "已接任务" and 0 <= 现在 - _数(竞赛.get("当前任务时间")) <= 3 * 3600:
+    # 「已有任务」是接了以后又看过一次、还没做完：12/23 做到 268/300 时照样被当成没事，差一场就要换走（rc360）
+    if 竞赛.get("结果") in ("已接任务", "已有任务") and 0 <= 现在 - _数(竞赛.get("当前任务时间")) <= 3 * 3600:
         return "部落竞赛任务打到一半"
     return ""
 
 
 def 该换到(槽们: list[dict[str, Any]], 设置, 状态: dict[str, Any], *, 有事: str = "", 别处在用: bool = False,
         歇到: float = 0.0, 建议: dict[str, Any] | None = None, 主号有活: str = "",
-        现在: float | None = None) -> tuple[dict[str, Any], str] | None:
+        副号更值得打: bool = False, 现在: float | None = None) -> tuple[dict[str, Any], str] | None:
     """返回（目标, 为什么）；不用换返回 None。``建议``：``换号参谋`` 刚给的，只在「AI 看情况」时用。
 
     ``主号有活``：现在在副号、而主号那边有事要做时写明是什么事；不管选了哪种时机都先回主号。
+    ``副号更值得打``：主号没活、仓库也满了，副号还装得下，不赶着一小时就回去（rc360）。
     """
     现在 = time.time() if 现在 is None else 现在
     if getattr(设置, "轮流托管多个账号", False) is not True or 现在 < 歇到:
@@ -68,7 +70,7 @@ def 该换到(槽们: list[dict[str, Any]], 设置, 状态: dict[str, Any], *, �
     最短, 最长 = (60 * _数(getattr(设置, 名, 默认)) for 名, 默认 in (("换号最短停留分钟", 60), ("换号最长停留分钟", 240)))
     在副号 = 目标.get("主号") is True
     if 在副号:
-        最短, 最长 = min(最短, 副号最短秒), min(最长, 副号最长秒)
+        最短, 最长 = min(最短, 副号最短秒), 最长 if 副号更值得打 else min(最长, 副号最长秒)
     elif 当前.get("主号") is True and not 都忙着(状态, 设置, 现在):
         最长 *= 2                                # 主号还有活没派，多待一阵再去看副号
     if 待了 < 最短:

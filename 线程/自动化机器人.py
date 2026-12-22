@@ -4766,8 +4766,9 @@ class 自动化机器人:
             # 登录了还没进去过的号也要轮到，不然开了轮流托管却永远不去
             全部 = 槽们 + [{**号, "槽键": "", "当前": False} for 号 in 多账号隔离.没进去过的()]
             状态 = getattr(self.数据库.获取最新完整状态(), "状态数据", None) or {}
+            主号有活, 副号更值得打 = self._看主号(槽们, 设置, 状态, 现在)
             return 轮流换号.该换到(
-                全部, 设置, 状态, 主号有活=self._主号有活(槽们, 设置, 状态, 现在),
+                全部, 设置, 状态, 主号有活=主号有活, 副号更值得打=副号更值得打,
                 有事=self._换号前手上的事(设置), 别处在用=多账号隔离.像在别处用着(现在),
                 歇到=float(索引.get("换号歇到") or 0.0),
                 建议=换号参谋.有效建议(索引.get("换号建议"), str(索引.get("当前槽键") or "default"), 现在), 现在=现在)
@@ -4775,16 +4776,20 @@ class 自动化机器人:
             记录当前异常()
             return None
 
-    def _主号有活(self, 槽们: list[dict], 设置, 状态: dict, 现在: float) -> str:
-        """人在副号时，看主号那边有没有事要做（工人空出来、实验室空着、很久没看）；在主号或不分主副就是空的。"""
+    def _看主号(self, 槽们: list[dict], 设置, 状态: dict, 现在: float) -> tuple[str, bool]:
+        """人在副号时：（主号那边有什么事要做，是不是留在副号打更值得）；在主号或不分主副就是空的。"""
         if not any(槽.get("主号") and not 槽["当前"] for 槽 in 槽们):
-            return ""
+            return "", False
         from 应用 import 多账号概览
         from 模块 import 换号参谋
 
-        卡 = next((卡 for 卡 in 多账号概览.全部账号(状态, getattr(设置, "账号模式", "大号"), 现在) if 卡.主号 and not 卡.当前), None)
         留 = getattr(设置, "留一个工人刷墙", False) is True
-        return 换号参谋.主号的活(换号参谋.局势(卡, 现在, 留)) if 卡 is not None else ""
+        卡们 = 多账号概览.全部账号(状态, getattr(设置, "账号模式", "大号"), 现在)
+        主 = next((换号参谋.局势(卡, 现在, 留) for 卡 in 卡们 if 卡.主号 and not 卡.当前), None)
+        副 = next((换号参谋.局势(卡, 现在, 留) for 卡 in 卡们 if 卡.当前), None)
+        if 主 is None:
+            return "", False
+        return 换号参谋.主号的活(主), 副 is not None and 换号参谋.副号更值得打(主, 副)
 
     def _看看要不要换号(self, 上下文, 检测登录) -> None:
         """每轮开头看一眼：用户点了换号，或者这个号没事可做了，就切到另一个已经登录的号。
@@ -4838,7 +4843,34 @@ class 自动化机器人:
                   if 卡.当前 or (卡.轮流 and 卡.让开到 <= 现在)]
             到 = 多账号隔离.当前账号信息().get("到达时间") or 现在
             换号参谋.后台想(设置, 卡们, max(0.0, 现在 - 到), 有事 or 轮流换号.手上有事(状态, 现在),
-                       [名 for 名, (键, _) in 换号参谋.先做选项.items() if 任务开关已打开(设置, 键)])
+                       [名 for 名, (键, _) in 换号参谋.先做选项.items() if 任务开关已打开(设置, 键) and self._现在有得做(键, 状态, 设置)])
+
+    def _现在有得做(self, 键: str, 状态: dict, 设置) -> bool:
+        """给参谋挑「先做什么」以前，先把明摆着没得做的拿掉；看不准的留着。
+
+        12/23 夜里主号夜世界满着、大师全忙，参谋还是六次叫先去夜世界，每次白跑一分半。
+        """
+        try:
+            if 键 == "night_resource":
+                满 = 夜世界资源满仓状态(状态.get("夜世界资源") or {})
+                大师 = 状态.get("夜世界工人状态") or {}
+                return not (满.get("任一满仓") and 大师.get("空闲") == 0)
+            if 键 == "ranked_battle":
+                from 任务流程.主世界打鱼 import 排位状态
+
+                return 排位状态.托管有待打排位(self.数据库, 设置)[0]
+            if 键 == "main_star_bonus":
+                from 任务流程.日常 import 主世界星级奖励
+
+                记录 = 主世界星级奖励.读取记录(self.数据库)
+                return float(记录.get("冷却截止") or 0) <= time.time() and int(记录.get("宝箱") or 0) < 1
+            if 键 == "event":
+                from 任务流程.活动.活动日历 import 当前活动状态
+
+                return 当前活动状态("部落竞赛").状态 == "进行中"
+        except Exception:
+            记录当前异常()
+        return True
 
     def _换号前手上的事(self, 设置) -> str:
         try:

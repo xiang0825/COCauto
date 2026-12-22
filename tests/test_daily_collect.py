@@ -178,7 +178,7 @@ def test_活动结束后不进去(引擎, monkeypatch):
     assert not 领.铸造活动进行中(datetime(2026, 12, 22, 9, tzinfo=timezone.utc))
     monkeypatch.setattr(领, "铸造活动进行中", lambda: False)
     上下文, _, 点击, _ = _场景(引擎, _铸造转移, 是否自动铸造活动=True)
-    assert 领.顺手做一遍(上下文) == 0 and 点击 == []
+    assert 领.顺手做一遍(上下文) == 1 and 点击 == []          # 没活动也算查过了，12 小时后再看
 
 
 @pytest.fixture(autouse=True)
@@ -267,6 +267,7 @@ def test_请求增援默认不发_打开才发(引擎):
 
 
 def test_出错或认不出都不影响进攻(引擎, monkeypatch):
+    monkeypatch.setattr(领, "铸造活动进行中", lambda: True)
     全开 = dict.fromkeys(("是否自动铸造活动", "是否自动领商人免费货品", "是否自动收宝库", "是否自动请求增援"), True)
     上下文, _, 点击, _ = _场景(引擎, lambda *_: None, {"home_panned": np.zeros((600, 800, 3), np.uint8)}, **全开)
     assert 领.顺手做一遍(上下文) == 0 and 点击 == []

@@ -7,6 +7,10 @@
 from __future__ import annotations
 
 import time
+from pathlib import Path
+
+import cv2
+import numpy as np
 
 from 任务流程.日常 import 日常公共
 from 任务流程.日常.战斗糕点 import _截图, _读文字
@@ -14,10 +18,10 @@ from 任务流程.日常.每日领取 import _拖着找入口, 找入口
 from 模块.托管巡检日志 import 解析剩余时长秒
 
 任务键 = "capital_forge_free"
+_箭头图 = Path(__file__).resolve().parents[2] / "img" / "主页入口" / "收起箭头.png"
 窗口区域 = (60, 60, 745, 535)
 收集区域 = (80, 325, 212, 352)          # 第一格「收集」
 倒计时区域 = (80, 160, 212, 192)
-收起图标条点 = (339, 558)
 成功间隔秒, 找不到间隔秒 = 23 * 3600, 2 * 3600
 # 小岛、都城飞艇、去夜世界的船都停在西南海岸，镜头偏上一点就落到画面外或被图标条挡住：把地图往上拖。
 往上拖 = ((430, 400), (430, 250))
@@ -29,6 +33,17 @@ def 图标条展开(图像) -> bool:
         return float(图像[546:571, 266:312].mean()) < 130
     except Exception:
         return False
+
+
+def 收起箭头(图像) -> tuple[int, int] | None:
+    """图标条右端的「<」。多一个「教程中心」图标时在 x=388，没有时在 339：以前固定点 339，
+    12/22～12/23 副号每次都点开了教程中心，小岛一直没找到（rc360）。92 张图认得 0.92 以上，别的画面最高 0.50。"""
+    try:
+        模板 = cv2.imdecode(np.fromfile(str(_箭头图), np.uint8), cv2.IMREAD_COLOR)
+        _, 分, _, (x, _) = cv2.minMaxLoc(cv2.matchTemplate(图像[536:582, 300:460], 模板, cv2.TM_CCOEFF_NORMED))
+    except (OSError, TypeError, cv2.error):
+        return None
+    return (300 + x + 模板.shape[1] // 2, 558) if 分 >= 0.8 else None
 
 
 def _在(点, 区) -> bool:
@@ -58,8 +73,9 @@ def 领免费都城金币(上下文) -> bool:
     图 = _截图(上下文)
     入口 = 找入口(图, "铸币坊")
     if 入口 is None:
-        if 图标条展开(图):
-            上下文.点击已确认安全按钮(*收起图标条点)
+        箭头 = 收起箭头(图) if 图标条展开(图) else None
+        if 箭头:
+            上下文.点击已确认安全按钮(*箭头)
             上下文.脚本延时(1700)
         入口 = _拖着找入口(上下文, "铸币坊", (往上拖,))
     if 入口 is None:

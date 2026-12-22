@@ -67,7 +67,7 @@ def 找货(文字们, 名: str) -> tuple[tuple[int, int], int] | None:
         if 文 != 名 or not (230 <= x <= 705 and 115 <= y <= 455):
             continue
         for 别, (bx, by) in 文字们:
-            中 = re.fullmatch(r"(\d)/(\d)", 别)
+            中 = re.fullmatch(r"(\d)/(\d)", re.sub(r"^[vViIl|1]{1,2}/?(?=\d$)", "1/", 别))      # 「1/3」常读成 1v3、v/3、v3
             if 中 and abs(bx - x) <= 30 and 20 <= by - y <= 45:
                 剩余, 上限 = int(中[1]), int(中[2])
                 if 上限 <= 0 or 剩余 > 上限 or (名 in (想换, 多的换) and 上限 != 每周限额):

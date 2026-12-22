@@ -179,8 +179,8 @@ def test_选中了建筑或不在主页_不拖():
 
 # ---------------------------------------------------------------- 入口在画面外
 def test_推车在画面外_拖出来再点_办完拖回去(monkeypatch):
-    ctx = 镜头()
-    位 = iter([None, (180, 80), (180, 86), (180, 86)])
+    ctx = 镜头("主页_拖回以后")
+    位 = iter([None, None, (180, 80), (180, 86), (180, 86)])      # 第二次是拉到最远以后再找
     点 = Mock()
     monkeypatch.setattr(日, "找入口", lambda 画, 名: next(位))
     monkeypatch.setattr(日, "_是主世界主页", lambda c, i: True)
@@ -196,6 +196,7 @@ def test_选中着建筑时不拖地图(monkeypatch):
     ctx = 镜头("主页_选中英雄殿堂")
     monkeypatch.setattr(日, "_是主世界主页", lambda c, i: True)
     monkeypatch.setattr(日, "找入口", lambda 画, 名: None)
+    monkeypatch.setattr(ctx, "游戏内拉远视距", lambda **_: False, raising=False)      # 它自己会先取消选中，这里只看找入口拖不拖
     assert 日._打开(ctx, "铸造推车") is False and ctx.拖过 == []
 
 

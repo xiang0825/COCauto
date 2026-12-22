@@ -11,6 +11,7 @@ from typing import Any
 
 from 核心.核心异常们 import 图像获取失败
 from 任务流程.上下文_公共 import cv2, np, 是安全主页结果
+from 模块.检测.关闭X import 像关闭X
 from 工具包.商店安全词 import (
     _规范文本 as _规范商店危险文本,
     匹配领奖页危险词,
@@ -396,6 +397,8 @@ class 弹窗清理Mixin:
                 # 不同活动主题的面板与主世界对比度可能很低；只用作
                 # 辅助证据，红色 X 和白色交叉线仍是必要条件。
                 if abs(中央亮度 - 边缘亮度) < 5.0:
+                    continue
+                if not 像关闭X(屏幕图像, 中心x, 中心y):
                     continue
                 候选.append((面积, 中心x, 中心y))
             if not 候选:
