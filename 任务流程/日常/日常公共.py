@@ -160,6 +160,7 @@ def 冷却剩余秒(记录: dict, 现在: float | None = None) -> float:
     "treasury",
     "season_pass_free",
     "achievements_claim",
+    "hero_journey",
     "helper_assign",
     "craft_event",
     "trader_free",

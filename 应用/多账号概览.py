@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import json
 import time
 
 from 应用 import 总览数据
@@ -38,12 +37,7 @@ class 账号卡:
 def _快照状态(槽键: str) -> dict:
     from 模块 import 多账号隔离
 
-    try:
-        文件 = 多账号隔离.槽位数据目录(槽键, 创建=False) / "运行状态快照.json"
-        数据 = json.loads(文件.read_text(encoding="utf-8"))
-        return 数据.get("状态") or {} if isinstance(数据, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return (多账号隔离.读快照(槽键) or {}).get("状态") or {}
 
 
 def _一个(槽: dict, 状态: dict, 模式: str, 现在: float) -> 账号卡:

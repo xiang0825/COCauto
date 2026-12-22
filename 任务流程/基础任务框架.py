@@ -1499,6 +1499,47 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         最大重试次数: int = 2,
     ) -> bool:
         """只对已确认在前台的 CoC 执行游戏内双指缩放，并通过新帧视觉验证确认生效。"""
+        self._捏合前后 = None
+        成功 = self._双指拉远并确认(次数, 视觉验证=视觉验证, 最大重试次数=最大重试次数)
+        if 成功:
+            self._捏偏了就推回()
+        return 成功
+
+    def _捏偏了就推回(self) -> None:
+        """rc361：本来就在最远时，双指捏合会变成平移，把地图推到一边；照量到的距离推回捏之前的位置。
+
+        12/23 07:01 副号实机：推偏以后小岛、都城飞艇都在画面外，铸币坊和捐金币两样都没做成。
+        """
+        from 模块 import 镜头
+
+        两帧, self._捏合前后 = getattr(self, "_捏合前后", None), None
+        滑动 = getattr(getattr(getattr(self, "鼠标", None), "_设备", None), "滑动", None)
+        if not 两帧 or not callable(滑动) or getattr(self, "_战斗中", False):
+            return
+        平移 = 镜头.量平移(*两帧)
+        if 镜头.挪了多远(平移) < 镜头.算挪动:
+            return
+        try:
+            if getattr(self.识别点击画面(强制=True), "页面", "") != "主世界主页" or self.有选中建筑(两帧[1]):
+                return
+
+            def 截图():
+                return self.op.获取屏幕图像cv(0, 0, 800, 600, 强制刷新=True)
+
+            def 拖(起点, 终点):
+                滑动(起点, 终点, 600)
+                self.脚本延时(1000)
+
+            回去了 = 镜头.推回(两帧[0], 截图, 拖)
+            self._记录已确认最远视距(getattr(self, "设备", None) or getattr(self.op, "设备", None), 截图())
+            self.置脚本状态(
+                f"拉远视距：早就在最远了，捏合把地图推偏了（右 {平移[0]:.0f}、下 {平移[1]:.0f}），"
+                + ("已推回原位" if 回去了 else "推回去一部分")
+            )
+        except Exception:
+            记录当前异常()
+
+    def _双指拉远并确认(self, 次数: int, *, 视觉验证: bool, 最大重试次数: int) -> bool:
         设备 = getattr(self, "设备", None) or getattr(getattr(self, "op", None), "设备", None)
         操作 = getattr(设备, "游戏内拉远视距", None)
         if not callable(操作):
@@ -1526,7 +1567,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         最后原因 = "未知"
         第几次 = 0
         加试过 = 挪过镜头 = 找过村庄 = 取消过选中 = False
-        上次缩放后 = None
+        上次缩放后 = 起始帧 = None
         while 第几次 < 总尝试:
             第几次 += 1
             保活 = getattr(self, "保活心跳", None)
@@ -1579,6 +1620,9 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             if 缩放后 is None:
                 最后原因 = "缩放后截帧失败"
                 continue
+            if not 连续 and 缩放前 is not None:
+                起始帧 = 缩放前 if 起始帧 is None else 起始帧
+                self._捏合前后 = (起始帧, 缩放后)
             if 连续:
                 上次缩放后 = 缩放后
                 if not self._允许连续缩放():
@@ -1664,6 +1708,8 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                     挪过镜头 = True
                     新图 = self._拖回偏开的镜头(缩放后, 后地形详情)
                     if 新图 is not None:
+                        self._捏合前后, 起始帧 = None, 新图      # 这是特意挪回来的，别又推回去
+                    if 新图 is not None:
                         命中, 新详情 = self.评估最远视距外围地形(新图)
                         if not self.外围地形过多(新详情) and (命中 or self.无变化时两侧有外围地形(新详情)):
                             self._记录已确认最远视距(设备, 新图)
@@ -1678,6 +1724,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                 if 第几次 >= 2 and not 找过村庄:
                     找过村庄 = True
                     if self._满屏树林找村庄(缩放后) is not None:
+                        self._捏合前后 = 起始帧 = None
                         总尝试 = max(总尝试, 第几次 + 1)
                         self.置脚本状态("拉远视距：镜头跑到地图外面去了，已拖回村庄，再确认一次")
                 if 第几次 >= 总尝试 and not 加试过:

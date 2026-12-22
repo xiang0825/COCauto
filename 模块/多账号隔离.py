@@ -571,6 +571,21 @@ def _匹配已有槽键(索引: dict[str, Any], 名称: str) -> str | None:
     return None
 
 
+def 读快照(槽键: str, 基础根: str | Path | None = None) -> dict[str, Any] | None:
+    """这个号上次离开时存下的战绩、账本和设置。正本坏了用副本（当成新号会从头学起）；没存过返回 None。"""
+    路径 = 槽位数据目录(槽键, 基础根=基础根, 创建=False) / "运行状态快照.json"
+    for 件 in (路径, _索引备份(路径)):
+        try:
+            数据 = json.loads(件.read_text(encoding="utf-8"))
+            if isinstance(数据, dict) and isinstance(数据.get("状态"), dict):
+                return 数据
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            记录当前异常()
+    return None
+
+
 def _保存数据库槽快照(槽键: str, 数据库: Any, 设置: Any = None, *, 基础根: str | Path | None = None) -> None:
     if 数据库 is None:
         return
@@ -592,9 +607,11 @@ def _保存数据库槽快照(槽键: str, 数据库: Any, 设置: Any = None, *
                 if hasattr(当前设置, 字段):
                     快照["设置"][字段] = getattr(当前设置, 字段)
         路径 = 槽位数据目录(槽键, 基础根=基础根, 创建=True) / "运行状态快照.json"
-        临时 = 路径.with_suffix(".tmp")
-        临时.write_text(json.dumps(快照, ensure_ascii=False, indent=2), encoding="utf-8")
-        临时.replace(路径)
+        文 = json.dumps(快照, ensure_ascii=False, indent=2)
+        for 件 in (路径, _索引备份(路径)):      # 先正本后副本，断电最多坏一份
+            临时 = 件.with_name(件.name + ".tmp")
+            临时.write_text(文, encoding="utf-8")
+            临时.replace(件)
     except Exception:
         记录当前异常()
 
@@ -603,15 +620,7 @@ def _恢复或重置数据库槽快照(槽键: str, 数据库: Any, 设置: Any 
     """从新账号槽恢复数据库运行态快照；若为全新账号槽则清空旧号残留状态。返回是否恢复自已有快照。"""
     if 数据库 is None:
         return False
-    路径 = 槽位数据目录(槽键, 基础根=基础根, 创建=True) / "运行状态快照.json"
-    快照: dict[str, Any] | None = None
-    if 路径.exists():
-        try:
-            读 = json.loads(路径.read_text(encoding="utf-8"))
-            if isinstance(读, dict):
-                快照 = 读
-        except Exception:
-            快照 = None
+    快照 = 读快照(槽键, 基础根)
 
     更新状态 = getattr(数据库, "更新状态", None)
     if callable(更新状态):

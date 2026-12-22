@@ -1028,7 +1028,9 @@ def 生成学习界面数据(
 
     # 若没有战斗档案但数据库里有「阵容学习」，补充展示
     if not 实打汇总:
-        阵容学 = (状态数据.get("阵容学习") or {}).get("阵容") or {}
+        学 = 状态数据.get("阵容学习")
+        阵容学 = 学.get("阵容") if isinstance(学, dict) else None
+        阵容学 = 阵容学 if isinstance(阵容学, dict) else {}
         for 签, 统 in 阵容学.items():
             if not isinstance(统, dict):
                 continue

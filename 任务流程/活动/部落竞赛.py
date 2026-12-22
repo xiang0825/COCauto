@@ -1667,7 +1667,13 @@ class 部落竞赛任务(基础任务):
             return "可领奖"
         if self._匹配模板(面板["图像"], "已满分") is not None:
             return "已满分"
-        self._进度 = self._读取进度(项列表)
+        self._进度, self._整板锁着 = self._读取进度(项列表), False
+        if not self._进度 and self._存在进行中任务(面板["图像"], 项列表):
+            面板, 项列表 = self._没读到进度再看(面板)
+        if self._整板锁着:
+            self._日志("所有任务卡都是灰的、没有进行中的那张：上一个任务已经做完，等卡片解锁再来挑")
+            self._清除竞赛配兵("当前没有进行中的动态任务")
+            return "无可接任务"
         if self._进度 and self._进度[0] >= self._进度[1]:
             self._日志(f"当前任务进度 {self._进度[0]}/{self._进度[1]} 已完成，立即挑选新任务")
             self._忘掉当前任务(getattr(self, "_记录", None))
@@ -1830,6 +1836,48 @@ class 部落竞赛任务(基础任务):
             return None
         _, _, 当前, 目标 = min(候选)
         return 当前, 目标
+
+    _整板锁着 = False      # 类级默认值：测试用 __new__ 绕过 __init__ 时也有
+    _留过图 = frozenset()
+
+    def _没读到进度再看(self, 面板: dict) -> tuple[dict, list[文字项]]:
+        """卡片是灰的却没读到进度：可能动画没放完、数字太小，也可能做完了整板还锁着。放大再读、等一下再看。
+
+        rc361：12/23 主号 04:36 已经加了 600 分、副号 06:38 也加了 600 分，之后都还在说「已有进行中的任务」，
+        过半小时才去接新的。
+        """
+        首卡 = tuple(((self.配置.get("面板", {}).get("页") or [{}])[0].get("卡片") or [(341, 165)])[0])
+        for 第几次 in range(3):
+            if 第几次:
+                self._延时(1500)
+                图像 = self._截图()
+                面板 = {**面板, "图像": 图像, "文字": self._OCR(图像)}
+            图像, 项列表 = 面板["图像"], 面板["文字"]
+            self._进度 = self._读取进度(项列表) or self._放大读首卡进度(图像, 首卡)
+            if self._进度 or not self._存在进行中任务(图像, 项列表):
+                return 面板, 项列表
+        写着 = 拼接文本(项列表)
+        self._整板锁着 = self._单卡已变灰(图像, 首卡) and self._卡片已变灰(图像) and not any(
+            规范文本(词) in 写着 for 词 in self.配置.get("OCR", {}).get("进行中关键词", []) if 词)
+        种类 = "整板锁着" if self._整板锁着 else "没读到进度"
+        存 = getattr(self.上下文, "保存待命现场截图", None)
+        if callable(存) and 种类 not in self._留过图:
+            type(self)._留过图 = self._留过图 | {种类}
+            存(f"部落竞赛{种类}", 图像)
+        return 面板, 项列表
+
+    def _放大读首卡进度(self, 图像, 首卡: tuple[int, int]) -> tuple[int, int] | None:
+        """进行中的那张总排第一；整屏一起读时小数字会漏，单独放大读那一条。"""
+        if 图像 is None or not hasattr(图像, "shape") or self._单卡已变灰(图像, 首卡):
+            return None
+        import cv2
+
+        x, y = map(int, 首卡)
+        块 = 图像[y + 46:y + 84, x - 42:x + 44]
+        if 块.size == 0:
+            return None
+        大 = cv2.resize(块, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+        return next((得 for 得 in (self._解析有效进度(项.规范) for 项 in self._OCR(大)) if 得), None)
 
     def _定位进行中任务卡(self, 项列表: list[文字项]) -> tuple[tuple[int, int], 文字项] | None:
         """按有效进度坐标回查当前页卡片中心，并一并返回选中的活动进度项。"""

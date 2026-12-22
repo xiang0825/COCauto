@@ -26,6 +26,7 @@ from 工具包.异常记录 import 记录当前异常
     "treasury": ("宝库", ("是否自动收宝库",), 12 * 时, False),
     "season_pass_free": ("战令免费奖励", ("是否自动领战令免费奖励",), 12 * 时, False),
     "achievements_claim": ("成就领宝石", ("是否自动领成就宝石",), 12 * 时, False),
+    "hero_journey": ("英雄征程", ("是否自动领成就宝石",), 12 * 时, False),
     "helper_assign": ("帮手指派", ("是否自动指派免费帮手",), 12 * 时, False),
     "capital_forge_free": ("铸币坊", ("是否自动领都城金币",), 8 * 时, False),
     "craft_event": ("铸造活动", ("是否自动铸造活动",), 12 * 时, False),
@@ -145,10 +146,10 @@ def 查一遍(上下文, 现在: float | None = None) -> list[dict]:
 def 摘要(日常记录: dict | None, 现在: float | None = None) -> str:
     """给界面和早报用；两小时内查过才算数。"""
     现在 = time.time() if 现在 is None else float(现在)
-    记 = (日常记录 or {}).get(记录键) or {}
-    if not 记.get("名单") or not 0 <= 现在 - float(记.get("时间") or 0.0) < 7200:
+    记 = 日常记录.get(记录键) if isinstance(日常记录, dict) else None
+    if not isinstance(记, dict) or not isinstance(记.get("名单"), list) or not 0 <= 现在 - float(记.get("时间") or 0.0) < 7200:
         return ""
-    return "停摆：" + "；".join(f"{项['名称']} {项['原因']}" for 项 in 记["名单"][:4])
+    return "停摆：" + "；".join(f"{项['名称']} {项['原因']}" for 项 in 记["名单"][:4] if isinstance(项, dict)) if 记["名单"] else ""
 
 
 def 读库日常记录(数据库) -> dict:

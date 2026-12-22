@@ -59,6 +59,7 @@ _通用成了 = r"已领|已提交|已使用|已用|已换|已指派|领到|换�
         "部落竞赛", ("部落竞赛：",), r"活动列表里没有|失败|超时|未确认|缺少|没认出", r"已接|开始任务|已有进行中|已满分", "", 3),
     "capital_donate": ("都城捐金币", ("都城捐金币：",), _通用没成, _通用成了, "", 12),
     "capital_forge_free": ("铸币坊", ("铸币坊：",), _通用没成, _通用成了, "", 12),
+    "hero_journey": ("英雄征程", ("英雄征程：",), _通用没成, _通用成了, "", 12),
     "magic_potions": ("加速药水", ("加速药水：", "加速药水（"), _通用没成, _通用成了, "", 6),
     "medal_potion": ("奖章换药水", ("奖章换药水：",), _通用没成, _通用成了, "", 12),
     "building_hammer": ("建筑之锤", ("建筑之锤：", "建筑之锤（"), _通用没成, _通用成了, "", 12),
@@ -474,7 +475,9 @@ def 读库摘要(数据库, 起: float, 止: float) -> str:
 
 
 def 摘要(日常记录: dict | None, 起: float, 止: float) -> str:
-    条们 = [条 for 条 in ((日常记录 or {}).get(记录键) or {}).get("决定") or [] if 起 <= float(条.get("时间") or 0) <= 止]
+    记 = 日常记录.get(记录键) if isinstance(日常记录, dict) else None
+    决定 = 记.get("决定") if isinstance(记, dict) else None
+    条们 = [条 for 条 in (决定 if isinstance(决定, list) else []) if isinstance(条, dict) and 起 <= float(条.get("时间") or 0) <= 止]
     if not 条们:
         return ""
     return "参谋：" + "；".join(

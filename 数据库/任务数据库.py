@@ -1295,8 +1295,8 @@ class 玩家设置(_设置快照):
     是否自动领成就宝石: bool = field(
         default=False,
         metadata={
-            "显示名称": "自动领取成就宝石",
-            "描述": "定期打开我的简介领取免费成就奖励；严禁点击退出部落/删除账号/设置按钮；默认关",
+            "显示名称": "自动领取成就宝石和英雄征程",
+            "描述": "定期打开我的简介领取免费成就奖励，英雄殿堂亮叹号时去征程页领免费的矿石和装备；严禁点击退出部落/删除账号/设置按钮；默认关",
             "UI类型": "bool"
         }
     )
@@ -1794,8 +1794,44 @@ def _挑选保留标志(conn: sqlite3.Connection) -> Optional[str]:
     return None
 
 
+_跳过这项 = object()
+
+
 class 任务数据库:
     """集成化数据库管理（单账号）。"""
+
+    @staticmethod
+    def _规范一项(项, 值, 读取旧库=False):
+        """检查并转换一项设置；类型或范围不对抛 ValueError。"""
+        键 = 项.name
+        if 项.type is bool:
+            值 = 解析开关(键, 值)
+        elif 项.type in (int, float):
+            if 读取旧库 and isinstance(值, bool):
+                # 旧版数据库误存的数值型布尔字段，沿用默认值，不将 True 当作 1。
+                return _跳过这项
+            if isinstance(值, bool) or not isinstance(值, (int, float, str)):
+                raise ValueError(f"{键} 必须是数字")
+            try:
+                if 项.type is int and isinstance(值, float) and not 值.is_integer():
+                    raise ValueError
+                值 = 项.type(值)
+                if not math.isfinite(值):
+                    raise ValueError
+            except (ValueError, OverflowError):
+                raise ValueError(f"{键} 数字无效") from None
+            if not 项.metadata.get("最小值", 0) <= 值 <= 项.metadata.get("最大值", 2**63-1):
+                raise ValueError(f"{键} 超出允许范围")
+        elif 项.type in (List[str], list):
+            if not isinstance(值, list) or not all(isinstance(x, str) for x in 值):
+                raise ValueError(f"{键} 必须是文字列表")
+        elif 项.type is str and not isinstance(值, str):
+            raise ValueError(f"{键} 必须是文字")
+        elif 项.type is dict and not isinstance(值, dict):
+            raise ValueError(f"{键} 必须是对象")
+        return 值
+
+    _提醒过的坏设置: set[str] = set()
 
     @staticmethod
     def _规范化玩家设置JSON(设置JSON: dict, *, 读取旧库=False) -> dict:
@@ -1816,32 +1852,19 @@ class 任务数据库:
             键 = 项.name
             if 键 not in 数据:
                 continue
-            值 = 数据[键]
-            if 项.type is bool:
-                值 = 解析开关(键, 值)
-            elif 项.type in (int, float):
-                if 读取旧库 and isinstance(值, bool):
-                    # 旧版数据库误存的数值型布尔字段，沿用默认值，不将 True 当作 1。
-                    continue
-                if isinstance(值, bool) or not isinstance(值, (int, float, str)):
-                    raise ValueError(f"{键} 必须是数字")
-                try:
-                    if 项.type is int and isinstance(值, float) and not 值.is_integer():
-                        raise ValueError
-                    值 = 项.type(值)
-                    if not math.isfinite(值):
-                        raise ValueError
-                except (ValueError, OverflowError):
-                    raise ValueError(f"{键} 数字无效") from None
-                if not 项.metadata.get("最小值", 0) <= 值 <= 项.metadata.get("最大值", 2**63-1):
-                    raise ValueError(f"{键} 超出允许范围")
-            elif 项.type in (List[str], list):
-                if not isinstance(值, list) or not all(isinstance(x, str) for x in 值):
-                    raise ValueError(f"{键} 必须是文字列表")
-            elif 项.type is str and not isinstance(值, str):
-                raise ValueError(f"{键} 必须是文字")
-            elif 项.type is dict and not isinstance(值, dict):
-                raise ValueError(f"{键} 必须是对象")
+            try:
+                值 = 任务数据库._规范一项(项, 数据[键], 读取旧库)
+            except ValueError as 异常:
+                # rc361：库里有一项坏了（手改过、更新后范围变窄）以前整个程序打不开，还会一直崩一直重开。
+                # 读的时候坏哪项就哪项用默认值，其余照用；写进去的仍然严格检查。
+                if not 读取旧库:
+                    raise
+                if 键 not in 任务数据库._提醒过的坏设置:
+                    任务数据库._提醒过的坏设置.add(键)
+                    print(f"[数据库] 设置有一项读不懂，先用默认值：{异常}")
+                continue
+            if 值 is _跳过这项:
+                continue
             结果[键] = 值
         return 结果
 
@@ -2410,10 +2433,31 @@ class 任务数据库:
                 )
                 ORDER BY 状态类型
             """).fetchall()
-        完整状态 = {类型: json.loads(值) for 类型, 值 in 行集}
+        完整状态, 坏的 = {}, []
+        for 类型, 值 in 行集:
+            try:
+                完整状态[类型] = json.loads(值)
+            except (TypeError, ValueError):
+                坏的.append(类型)
+        for 类型 in 坏的:      # rc361：一条坏了以前全部读不出来
+            上一条 = self._上一条好的状态(类型)
+            if 上一条 is not None:
+                完整状态[类型] = 上一条
         for 类型, 值 in list(任务数据库._待补状态.get(self._缓存键, {}).items()):
             完整状态[类型] = json.loads(值)
         return 运行时状态(记录时间=time.time(), 状态数据=完整状态)
+
+    def _上一条好的状态(self, 类型: str):
+        """最新一条读不懂时往前找；都读不懂就是 None（当没记过）。"""
+        with self._获取连接() as conn:
+            行们 = conn.execute(
+                "SELECT 状态值 FROM 运行时状态 WHERE 状态类型 = ? ORDER BY 记录ID DESC LIMIT 20", (类型,)).fetchall()
+        for (值,) in 行们:
+            try:
+                return json.loads(值)
+            except (TypeError, ValueError):
+                continue
+        return None
 
     def 获取近期家乡资源峰值(self, *, 条数: int = 500) -> dict:
         """历史实测值是容量的下界；用于排除猜测容量造成的误停。"""
@@ -2530,11 +2574,13 @@ class 任务数据库:
                 LIMIT ?
             """, 查询参数).fetchall()
 
-        return [{
-            "时间": row[0],
-            "类型": row[1],
-            "数据": json.loads(row[2])
-        } for row in records]
+        结果 = []
+        for 时间, 类型, 值 in records:
+            try:
+                结果.append({"时间": 时间, "类型": 类型, "数据": json.loads(值)})
+            except (TypeError, ValueError):
+                continue
+        return 结果
 
     # ==== 按版本号统计三星率与平均摧毁率（复用单行最新快照，避免表膨胀） ====
     @staticmethod

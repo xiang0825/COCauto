@@ -18,6 +18,7 @@ import time
 import re
 
 from 任务流程.日常 import 日常公共
+from 模块 import 镜头
 from 模块.检测.都城识别 import 在都城
 
 任务键 = "capital_donate"
@@ -104,7 +105,7 @@ class 都城导航(日常公共.日常面板任务基类):
             self.日志("都城入口坐标未配置，跳过")
             return "跳过"
         if self.参数.get("匹配飞艇"):
-            位置, 拖回 = 定位飞艇(图), []
+            位置, 拖过 = 定位飞艇(图), []
             if not 位置:
                 from 任务流程.日常.每日领取 import 拉到最远
                 from 任务流程.日常.铸币坊 import 图标条展开, 收起箭头
@@ -121,28 +122,38 @@ class 都城导航(日常公共.日常面板任务基类):
                 设备 = getattr(getattr(self.上下文, "鼠标", None), "_设备", None)
                 滑动 = getattr(设备, "滑动", None)
                 if callable(滑动):
-                    for 轨 in self.参数.get("搜寻飞艇拖动") or ():
+                    原图, 待拖, 多推 = 图, list(self.参数.get("搜寻飞艇拖动") or ()), 2
+                    while 待拖:
+                        轨 = 待拖.pop(0)
                         if self.已停止() or not isinstance(轨, (list, tuple)) or len(轨) != 4:
                             continue
                         起, 止 = (int(轨[0]), int(轨[1])), (int(轨[2]), int(轨[3]))
                         try:
                             滑动(起, 止, 550)
-                            拖回.insert(0, lambda 从=止, 到=起: 滑动(从, 到, 550))
+                            拖过.append((起, 止))
                             self.上下文.脚本延时(1200)
                         except Exception:
                             break
-                        图 = self.截图()
+                        拖前, 图 = 图, self.截图()
                         位置 = 定位飞艇(图)
                         if 位置:
                             break
+                        # 飞艇在南边海岸：第一把往上拖还拖得动，就接着往上，拖到底再换方向（镜头偏得远时一把不够）。
+                        if 多推 and 止[1] < 起[1] and 镜头.挪了多远(镜头.量平移(拖前, 图)) >= 镜头.算挪动:
+                            多推 -= 1
+                            待拖.insert(0, 轨)
             图 = self.截图()
             再看 = 定位飞艇(图) if 位置 else None
             # 飞艇一直在上下浮，两帧差几个像素是正常的；以前要求一模一样，12/22～12/23 四次都没进去。
             if not 再看 or max(abs(再看[0] - 位置[0]), abs(再看[1] - 位置[1])) > 8:
                 self.没进去 = "两帧未确认都城飞艇" if 位置 else "拖动后也没看到都城飞艇"
                 self.日志(self.没进去 + "，跳过")
-                for 拖 in 拖回:       # 没进去就把地图拖回原位，后面别的事还要看主页
-                    拖()
+                if 拖过:       # 没进去就把地图拖回原位，后面别的事还要看主页
+                    def 拖一把(起点, 终点):
+                        滑动(起点, 终点, 550)
+                        self.上下文.脚本延时(1200)
+
+                    镜头.拖回(原图, 拖过, self.截图, 拖一把)
                 return "跳过"
             x, y = 再看
         if not self.点击前护栏(图, 日常公共.扩展区域((x, y), 40, 40), "都城入口"):

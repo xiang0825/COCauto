@@ -184,6 +184,13 @@ def 按裁剪区平移(结果, 任务):
     return 平移
 
 
+def 画面板(游戏):
+    """接了任务：别的卡都灰，进行中的那张排第一、还是彩色（12/23 实机）。"""
+    图 = np.full((600, 800, 3), (128, 128, 128) if 游戏.已接 is not None else (40, 160, 230), np.uint8)
+    图[110:215, 300:383] = (40, 160, 230)
+    return 图
+
+
 def 构造任务(游戏, 设置=None, 数据库=None, 配置覆盖=None, 官方摘要=None):
     时间 = {"t": 0.0}
     任务 = None
@@ -214,8 +221,7 @@ def 构造任务(游戏, 设置=None, 数据库=None, 配置覆盖=None, 官方�
         数据库=数据库 or 假数据库(),
         设置=设置,
         # 正常卡片是彩色；接了任务后其余卡片变灰。
-        op=SimpleNamespace(获取屏幕图像cv=lambda *a, **k: np.full(
-            (600, 800, 3), (128, 128, 128) if 游戏.已接 is not None else (40, 160, 230), np.uint8)),
+        op=SimpleNamespace(获取屏幕图像cv=lambda *a, **k: 画面板(游戏)),
         获取OCR引擎=lambda: (lambda 图: (按裁剪区平移(游戏.ocr结果(), 任务), None)),
         获取模板识别器=lambda: None,
         识别点击画面=lambda 强制=False: SimpleNamespace(
