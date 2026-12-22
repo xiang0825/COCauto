@@ -1184,6 +1184,14 @@ class 打鱼间隙检查部落竞赛测试(unittest.TestCase):
         self.assertTrue(机器人._打鱼间隙检查部落竞赛(上下文))
         self.assertEqual(机器人._执行部落竞赛计划.call_count, 2)
 
+    def test_托管自己排了竞赛时也每场前检查(self):
+        机器人 = self._机器人()
+        基础 = dict(_启用任务键集合=frozenset({"account_hosting"}), 置脚本状态=Mock())
+        for 在托管, 带着, 次数 in ((True, True, 1), (True, False, 1), (False, True, 1)):
+            上下文 = SimpleNamespace(**基础, _当前处于托管全包调度=在托管, _托管带着竞赛=带着)
+            self.assertTrue(机器人._打鱼间隙检查部落竞赛(上下文))
+            self.assertEqual(机器人._执行部落竞赛计划.call_count, 次数)
+
     def test_检查失败时禁止进攻并标记页面恢复失败(self):
         机器人 = self._机器人(结果=False)
         上下文 = SimpleNamespace(

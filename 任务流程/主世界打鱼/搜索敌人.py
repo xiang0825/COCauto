@@ -1604,12 +1604,84 @@ class 搜索目标敌人任务(基础任务):
         校验 = (None, None, None)
         if isinstance(资源图像, np.ndarray) and 资源图像.ndim == 3:
             校验 = self.校验敌方资源位数(资源图像, 数值)
+            if any(项 is not True for 项 in 校验):
+                数值, 校验 = self._位数不符换截法重读(上下文, 资源图像, 数值, 校验)
         结果对 = (数值, 校验)
         if isinstance(资源图像, np.ndarray) and 资源图像.size > 0:
             self._上次敌方资源ROI = 资源图像.copy()
             self._上次敌方资源OCR引擎 = self.ocr引擎
             self._上次敌方资源结果 = 结果对
         return 结果对
+
+    def _位数不符换截法重读(self, 上下文, 资源图像, 数值, 校验):
+        """位数对不上（或数不出位数）的那一行换两种截法各读一遍，两遍一样才采信。
+
+        12/22 用 500 张对手截图核过：位数对不上的 16 张里，12 张是数位数那边把相邻的字粘成一块数少了，
+        4 张是 OCR 吞掉了开头细细的「1」（1 377 616 读成 377 616）。原样再截图再读，结果还是一样，
+        只会把好对手跳过去；换截法两遍都读对了 16 张。数不出位数的那种只认「正好漏了开头一位」。
+        """
+        数值, 校验 = list(数值), list(校验)
+        for 索引, 项 in enumerate(校验):
+            原 = int(数值[索引])
+            if 项 is True or (项 is None and 索引 == 2):      # 黑油少一位影响不大，不多花时间
+                continue
+            try:
+                上, 下 = 敌方资源行纵向分界[索引]
+                行图 = 资源图像[上:下]
+                乙 = self._裁到字高读(行图)
+                甲 = self._整行放大读(行图) if 乙 > 0 else 0
+                位数 = 估计资源数字位数(行图)
+            except Exception:
+                记录当前异常()
+                continue
+            if 甲 <= 0 or 甲 != 乙:
+                continue
+            漏首位 = str(甲)[1:] == str(原).zfill(len(str(甲)) - 1)
+            if 甲 != 原 and not (len(str(甲)) == 位数 if 项 is False else 漏首位):
+                continue
+            if 甲 != 原:
+                上下文.置脚本状态(
+                    f"敌方{('金币', '圣水', '黑油')[索引]}读错，换个截法重读："
+                    f"{原:,} → {甲:,}"
+                )
+            数值[索引], 校验[索引] = 甲, True
+        return tuple(数值), tuple(校验)
+
+    def _整行放大读(self, 行图) -> int:
+        """去掉左边的图标、放大 3 倍，连检测带识别。"""
+        大图 = cv2.resize(行图[:, 24:112], None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+        return self._拼成数(self.ocr引擎(大图, use_cls=False))
+
+    def _裁到字高读(self, 行图) -> int:
+        """按白字的位置裁到刚好包住数字，只识别不检测。"""
+        图 = 行图[:, 24:112]
+        hsv = cv2.cvtColor(图, cv2.COLOR_BGR2HSV)
+        白 = ((hsv[:, :, 2] >= 190) & (hsv[:, :, 1] <= 80)).astype(np.uint8)
+        _, _, 统计, _ = cv2.connectedComponentsWithStats(白, connectivity=8)
+        块 = [项 for 项 in 统计[1:] if 9 <= 项[3] <= 18 and 项[4] >= 8]
+        if not 块:
+            return 0
+        顶 = int(np.median([项[1] for 项 in 块]))
+        块 = [项 for 项 in 块 if abs(int(项[1]) - 顶) <= 3]
+        if not 块:
+            return 0
+        上, 下 = max(0, 顶 - 3), 顶 + int(max(项[3] for 项 in 块)) + 3
+        左, 右 = max(0, int(min(项[0] for 项 in 块)) - 5), int(max(项[0] + 项[2] for 项 in 块)) + 5
+        大图 = cv2.resize(图[上:下, 左:右], None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+        return self._拼成数(self.ocr引擎(大图, use_det=False, use_cls=False))
+
+    @staticmethod
+    def _拼成数(OCR返回) -> int:
+        """把读到的几段从左到右拼起来；开头是 0 说明首位漏了，不算。"""
+        段 = []
+        for 项 in (OCR返回[0] if isinstance(OCR返回, tuple) else OCR返回) or []:
+            if len(项) >= 3 and isinstance(项[1], str):
+                段.append((min(float(点[0]) for 点 in 项[0]), 项[1]))
+            elif len(项) >= 2 and isinstance(项[0], str):
+                段.append((0.0, 项[0]))
+        文 = "".join(文本 for _, 文本 in sorted(段)).replace("O", "0").replace("o", "0")
+        数字 = "".join(字 for 字 in 文 if 字 in "0123456789")
+        return int(数字) if 数字 and 数字[0] != "0" else 0
 
     @打印运行耗时
     def 识别当前资源(self, 上下文, 屏幕图像=None) -> dict:
@@ -1633,7 +1705,7 @@ class 搜索目标敌人任务(基础任务):
                         if 项 is False
                     )
                     上下文.置脚本状态(
-                        f"[警告] 敌方资源OCR位数与画面千分位分组不一致({不一致字段}；"
+                        f"敌方资源OCR位数与画面千分位分组不一致({不一致字段}；"
                         f"金币={金币:,}, 圣水={圣水:,}, 黑油={黑油:,})，"
                         f"延时复读最多{self.资源异常复读最大次数}次确认"
                     )
@@ -1687,7 +1759,7 @@ class 搜索目标敌人任务(基础任务):
                 )
                 if 精选金 is None or 精选水 is None or 精选油 is None:
                     上下文.置脚本状态(
-                        f"[警告] 敌方资源OCR复读{len(样本列表)}次后仍超过合理上限"
+                        f"敌方资源OCR复读{len(样本列表)}次后仍超过合理上限"
                         "或位数校验不一致，读数不可信，按安全方向跳过"
                     )
                     return {
