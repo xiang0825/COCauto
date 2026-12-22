@@ -631,6 +631,40 @@ def _近强(项: dict) -> list:
     return ([None] * 星数 + 强们)[len(强们):] if 星数 else []
 
 
+def 补上对手强弱(状态: dict, 记录们) -> list[str]:
+    """rc349 以前没记对手强不强，用战斗档案补上（只补主世界、每套一次）。返回补了哪几套。
+
+    12/22 21:11：闪电雷龙空军最近 15 场里 8 场是强对手，看着像变差了，就跑去试 3 场 0.67 星的巨人法师。
+    最后一场的时间对得上才算同一个账号的档案。
+    """
+    from 模块.学习 import 评估
+
+    认过, 分 = {}, {}
+    for 记 in 记录们 or ():
+        签 = str(记.get("阵容") or "")
+        if not 签 or 记.get("星数") is None or 评估.是排位(记):
+            continue
+        if 签 not in 认过:
+            认过[签] = 按实际兵种认阵容(签)
+        if 认过[签]:
+            分.setdefault(认过[签], []).append(记)
+    补了 = []
+    for 名, 项 in _世界节点(状态, "主世界")["阵容统计"].items():
+        场次 = min(比较看最近, int(项.get("场次", 0) or 0))
+        场们 = 分.get(名) or []
+        if 项.get("补过强弱") or not 场次 or not 场们:
+            continue
+        项["补过强弱"] = True
+        if abs(float(项.get("上次时间") or 0) - float(场们[-1].get("时间") or 0)) > 900:
+            continue
+        场们 = 场们[-场次:]
+        强们 = [拉平.是强敌(记.get("高级防空数")) for 记 in 场们]
+        if sum(强 is not None for 强 in 强们) > sum(强 is not None for 强 in _近强(项)):
+            项["近星"], 项["近强"] = [int(记["星数"]) for 记 in 场们], 强们
+            补了.append(名)
+    return 补了
+
+
 def 打强敌少拿几星(统计表: dict) -> float:
     return 拉平.差多少((_场们(项 or {}) for 项 in 统计表.values()), 拉平.星数差)
 

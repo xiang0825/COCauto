@@ -231,6 +231,22 @@ class TestRc178MainWallMenuOffset(unittest.TestCase):
         self.assertTrue(任务2.通过建造菜单选中城墙(ctx2))
         self.assertEqual(ctx2.安全点击记录, [(660, 300)])
 
+    def test_点建造时被误认成结算页_菜单其实开了就接着用(self):
+        """rc350：12/22 20:50 菜单滑出来那一瞬间被认成「战斗结算」，点击算没成，改去地图找墙，白绕 70 秒。"""
+        菜单 = [
+            _ocr项(610, 12, 735, 36, "建筑和英雄"),
+            _ocr项(614, 300, 706, 324, "城墙×20"),
+            _ocr项(710, 322, 780, 338, "1000000"),
+        ]
+        for 屏, 该 in ((菜单, True), ([_ocr项(100, 100, 200, 120, "村庄")], False)):
+            ctx = _造夜世界上下文()
+            ctx.点击 = lambda *a, **k: False
+            任务 = 城墙升级任务(ctx)
+            任务._识别建造菜单 = MagicMock(return_value=屏)
+            self.assertIs(任务.通过建造菜单选中城墙(ctx), 该)
+            self.assertIn(2600, ctx.延时记录)
+            self.assertEqual(len(ctx.安全点击记录), int(该))
+
     def test_高清原图ROI坐标线性换算回800x600与HSV货币图标安全鉴定(self):
         # 1. 验证 1920x1080 _原始截图缓存 裁剪 ROI 后能精确线性换算回 800x600
         ctx = _造夜世界上下文()
