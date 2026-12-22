@@ -511,9 +511,9 @@ def test_设置页可以给每个号单独定权限(库):
     表 = 账号卡片.账号权限表()
     try:
         表.载入("新手号")
-        assert [行[1].currentText() for 行 in 表.行们] == ["王、书、药水我自己来", "全部交给程序"]
-        表.行们[0][1].setCurrentText("全部交给程序")
-        表.行们[1][2].setChecked(False)
+        assert [行[2].currentText() for 行 in 表.行们] == ["王、书、药水我自己来", "全部交给程序"]
+        表.行们[0][2].setCurrentText("全部交给程序")
+        表.行们[1][3].setChecked(False)
         槽 = {项["标签"]: 项 for 项 in 隔.列出全部账号槽()}
         assert 槽[乙标]["角色"] == "新手号" and 槽[甲标]["轮流"] is False
     finally:

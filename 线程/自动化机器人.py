@@ -4724,14 +4724,26 @@ class 自动化机器人:
                 return None
             # 登录了还没进去过的号也要轮到，不然开了轮流托管却永远不去
             全部 = 槽们 + [{**号, "槽键": "", "当前": False} for 号 in 多账号隔离.没进去过的()]
+            状态 = getattr(self.数据库.获取最新完整状态(), "状态数据", None) or {}
             return 轮流换号.该换到(
-                全部, 设置, getattr(self.数据库.获取最新完整状态(), "状态数据", None) or {},
+                全部, 设置, 状态, 主号有活=self._主号有活(槽们, 设置, 状态, 现在),
                 有事=self._换号前手上的事(设置), 别处在用=多账号隔离.像在别处用着(现在),
                 歇到=float(索引.get("换号歇到") or 0.0),
                 建议=换号参谋.有效建议(索引.get("换号建议"), str(索引.get("当前槽键") or "default"), 现在), 现在=现在)
         except Exception:
             记录当前异常()
             return None
+
+    def _主号有活(self, 槽们: list[dict], 设置, 状态: dict, 现在: float) -> str:
+        """人在副号时，看主号那边有没有事要做（工人空出来、实验室空着、很久没看）；在主号或不分主副就是空的。"""
+        if not any(槽.get("主号") and not 槽["当前"] for 槽 in 槽们):
+            return ""
+        from 应用 import 多账号概览
+        from 模块 import 换号参谋
+
+        卡 = next((卡 for 卡 in 多账号概览.全部账号(状态, getattr(设置, "账号模式", "大号"), 现在) if 卡.主号 and not 卡.当前), None)
+        留 = getattr(设置, "留一个工人刷墙", False) is True
+        return 换号参谋.主号的活(换号参谋.局势(卡, 现在, 留)) if 卡 is not None else ""
 
     def _看看要不要换号(self, 上下文, 检测登录) -> None:
         """每轮开头看一眼：用户点了换号，或者这个号没事可做了，就切到另一个已经登录的号。

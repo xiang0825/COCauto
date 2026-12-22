@@ -310,10 +310,33 @@ def 归属(基础根: str | Path | None = None):
     return lambda 时间戳: 段[max(0, bisect_right(起们, float(时间戳)) - 1)][1]
 
 
+def _主号槽键(索引: dict[str, Any]) -> str:
+    """哪个是主号：设置里选过的算数，没选过就是本数最高的那个。只有一个号、或最高的有两个，就不分主副。"""
+    槽表 = {键: 项 for 键, 项 in (索引.get("槽位表") or {}).items() if isinstance(项, dict)}
+    if len(槽表) < 2:
+        return ""
+    if 索引.get("主号") in 槽表:
+        return str(索引["主号"])
+    本们 = {键: int(项.get("大本营") or 0) for 键, 项 in 槽表.items()}
+    最高 = max(本们.values())
+    高的 = [键 for 键, 本 in 本们.items() if 本 == 最高]
+    return 高的[0] if 最高 and len(高的) == 1 else ""
+
+
+def 设为主号(槽键: str, 基础根: str | Path | None = None) -> bool:
+    with _锁:
+        索引 = 读取索引(基础根)
+        if 槽键 not in (索引.get("槽位表") or {}):
+            return False
+        索引["主号"] = 槽键
+        保存索引(索引, 基础根)
+        return True
+
+
 def 列出全部账号槽(基础根: str | Path | None = None) -> list[dict[str, Any]]:
     索引 = 读取索引(基础根)
     当前 = str(索引.get("当前槽键") or "default")
-    槽表 = 索引.get("槽位表") or {}
+    槽表, 主 = 索引.get("槽位表") or {}, _主号槽键(索引)
     结果: list[dict[str, Any]] = []
     for 键, 项 in 槽表.items():
         if not isinstance(项, dict):
@@ -324,6 +347,7 @@ def 列出全部账号槽(基础根: str | Path | None = None) -> list[dict[str,
             "标签": str(项.get("标签") or ""),
             "大本营": int(项.get("大本营") or 0),
             "当前": 键 == 当前,
+            "主号": 键 == 主,
             "更新时间": float(项.get("更新时间") or 0.0),
             "角色": str(项.get("角色") or ""),
             "轮流": 项.get("轮流") is not False,

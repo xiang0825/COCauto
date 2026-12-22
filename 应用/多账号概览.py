@@ -28,6 +28,7 @@ class 账号卡:
     实验室空闲: int | None = None
     资源: list = field(default_factory=list)
     升级: list = field(default_factory=list)
+    主号: bool = False                       # 最优先照看的那个；只有一个号时不分
 
     @property
     def 没进去过(self) -> bool:
@@ -63,7 +64,7 @@ def _一个(槽: dict, 状态: dict, 模式: str, 现在: float) -> 账号卡:
         槽["槽键"], 槽["显示名"], 槽["标签"], int(槽["大本营"] or (档.大本营 if 档 else 0)), 槽["当前"],
         槽["角色"] or 模式, 槽["轮流"], 总览数据._数(工人读.get("更新时间")) or 槽["更新时间"], 槽["让开到"],
         工人, 总览数据._整数(工人读.get("实验室空闲")),
-        [格 for 格 in 总览数据.资源列表(状态) if 格.世界 == "主世界"], 升级)
+        [格 for 格 in 总览数据.资源列表(状态) if 格.世界 == "主世界"], 升级, 槽.get("主号") is True)
 
 
 def 全部账号(状态: dict, 模式: str = "大号", 现在: float | None = None) -> list[账号卡]:

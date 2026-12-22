@@ -4,7 +4,8 @@ from __future__ import annotations
 import time
 
 from PySide6.QtCore import QSignalBlocker, Qt
-from PySide6.QtWidgets import QCheckBox, QComboBox, QFrame, QGridLayout, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QButtonGroup, QCheckBox, QComboBox, QFrame, QGridLayout, QPushButton, QRadioButton, QVBoxLayout, QWidget)
 
 from 应用 import 多账号概览, 总览数据
 from 数据库.今日统计 import 大数
@@ -58,12 +59,12 @@ class 账号块(QFrame):
         布局.addWidget(self.忙)
         布局.addWidget(self.升)
 
-    def 写(self, 卡: 多账号概览.账号卡, 详细: bool, 排上了: bool, 运行中: bool, 现在: float):
+    def 写(self, 卡: 多账号概览.账号卡, 详细: bool, 排上了: bool, 运行中: bool, 现在: float, 分主副: bool = False):
         self.卡 = 卡
         self.setProperty("done", "true" if 卡.当前 and 详细 else "false")
         self.style().unpolish(self)
         self.style().polish(self)
-        self.本.setText(f"{卡.大本营} 本")
+        self.本.setText(f"{卡.大本营} 本" + ((" · 主号" if 卡.主号 else " · 副号") if 分主副 else ""))
         self.本.setVisible(卡.大本营 > 0)
         self.名.设置文本(卡.名称)
         self.标签.setText(卡.标签 or "UID 还没读到")
@@ -105,7 +106,7 @@ class 我的账号(卡片):
         self.块们: list[账号块] = []
         self._列数 = 0
         self._几个 = 0
-        self._运行中 = False
+        self._运行中 = self._分主副 = False
 
     def 写(self, 卡们: list[多账号概览.账号卡], *, 轮流: bool, 想换到: dict | None, 运行中: bool,
           建议: dict | None = None, 现在: float | None = None):
@@ -114,10 +115,11 @@ class 我的账号(卡片):
         while len(self.块们) < len(卡们):
             self.块们.append(账号块(self._点换))
         多个 = len(卡们) > 1
+        self._分主副 = any(卡.主号 for 卡 in 卡们)
         for 序, 块 in enumerate(self.块们):
             块.setVisible(序 < len(卡们))
             if 序 < len(卡们):
-                块.写(卡们[序], 多个, _是这个(想换到, 卡们[序]), 运行中, 现在)
+                块.写(卡们[序], 多个, _是这个(想换到, 卡们[序]), 运行中, 现在, self._分主副)
         self.副.setText(
             ("轮流托管已开" if 轮流 else "轮流托管没开，只跑现在这个") if 多个
             else "" if 卡们 else "开始挂机后，会认出现在是哪个号")
@@ -156,7 +158,7 @@ class 我的账号(卡片):
         想 = 多账号隔离.想换到()
         for 块 in self.块们[:self._几个]:
             if 块.卡 is not None:
-                块.写(块.卡, self._几个 > 1, _是这个(想, 块.卡), self._运行中, time.time())
+                块.写(块.卡, self._几个 > 1, _是这个(想, 块.卡), self._运行中, time.time(), self._分主副)
 
 
 def 建议话(建议: dict | None, 卡们: list[多账号概览.账号卡], 现在: float) -> str:
@@ -209,7 +211,7 @@ class 看号下拉(不随滚轮改的下拉):
 
 
 class 账号权限表(QWidget):
-    """设置页：每个号交给程序多少权限、要不要参加轮流。"""
+    """设置页：哪个是主号、每个号交给程序多少权限、要不要参加轮流。"""
 
     def __init__(self):
         super().__init__()
@@ -219,7 +221,8 @@ class 账号权限表(QWidget):
         self.格.setVerticalSpacing(8)
         self.格.setColumnStretch(0, 1)
         self.空 = 标签("还没认出账号。开始挂机后，这里会列出每个号。", "弱")
-        self.格.addWidget(self.空, 0, 0, 1, 3)
+        self.格.addWidget(self.空, 0, 0, 1, 4)
+        self.主组 = QButtonGroup(self)          # 主号只有一个
         self.行们: list[tuple] = []
         self._槽们: list[dict] = []
         self._默认权限 = "大号"
@@ -242,16 +245,22 @@ class 账号权限表(QWidget):
                         "宝石和真钱，两种都不会花你的。正在跑的号，下次开始才生效。")
             拉.currentIndexChanged.connect(lambda _=0, 序=序: self._改(序))
             勾.toggled.connect(lambda _=False, 序=序: self._改(序))
-            for 列, 件 in enumerate((名, 拉, 勾)):
+            主 = QRadioButton("主号")
+            主.setToolTip("最优先照看的号：它有工人或实验室空着，就先回它；它没活可派了才去别的号。\n没选过时，本数最高的就是主号。")
+            主.clicked.connect(lambda _=False, 序=序: self._选主(序))
+            self.主组.addButton(主)
+            for 列, 件 in enumerate((名, 主, 拉, 勾)):
                 self.格.addWidget(件, 序 + 1, 列)
-            self.行们.append((名, 拉, 勾))
-        for 序, (名, 拉, 勾) in enumerate(self.行们):
+            self.行们.append((名, 主, 拉, 勾))
+        for 序, (名, 主, 拉, 勾) in enumerate(self.行们):
             有 = 序 < len(self._槽们)
-            for 件 in (名, 拉, 勾):
+            for 件 in (名, 主, 拉, 勾):
                 件.setVisible(有)
+            主.setVisible(有 and len(self._槽们) > 1)
             if 有:
                 槽 = self._槽们[序]
                 名.设置文本(" ".join(段 for 段 in (槽["显示名"], 槽["标签"], f"{槽['大本营']} 本" if 槽["大本营"] else "") if 段))
+                主.setChecked(槽.get("主号") is True)
                 with QSignalBlocker(拉), QSignalBlocker(勾):
                     拉.setCurrentText(权限说法.get(槽["角色"] or self._默认权限, 权限说法["大号"]))
                     勾.setChecked(槽["轮流"])
@@ -261,9 +270,16 @@ class 账号权限表(QWidget):
 
         if 序 >= len(self._槽们):
             return
-        _, 拉, 勾 = self.行们[序]
+        _, _, 拉, 勾 = self.行们[序]
         角色 = next(键 for 键, 说 in 权限说法.items() if 说 == 拉.currentText())
         多账号隔离.设置账号选项(self._槽们[序]["槽键"], 角色=角色, 轮流=勾.isChecked())
+
+    def _选主(self, 序: int):
+        from 模块 import 多账号隔离
+
+        if 序 < len(self._槽们):
+            多账号隔离.设为主号(self._槽们[序]["槽键"])
+            self.载入()
 
 
 __all__ = ["我的账号", "账号块", "账号权限表", "权限说法"]

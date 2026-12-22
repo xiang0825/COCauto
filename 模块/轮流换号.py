@@ -9,6 +9,8 @@ from typing import Any
 名单多久看一次 = 24 * 3600.0
 # 手上有打到一半的竞赛任务、排位时最多再多待这么久
 手上有事多待秒 = 3600.0
+# 有主副号之分时：主号没活可派才去副号，去了最多待这么久；主号一有活，副号待够最短的就回去
+副号最短秒, 副号最长秒, 副号有事多待秒 = 1200.0, 3600.0, 1800.0
 
 
 def _数(值) -> float:
@@ -19,9 +21,9 @@ def _数(值) -> float:
 
 
 def 轮到谁(槽们: list[dict[str, Any]], 现在: float) -> dict[str, Any] | None:
-    """最久没去看的那个；不参加轮流的、正在别处玩的不去。"""
+    """主号优先，其次最久没去看的那个；不参加轮流的、正在别处玩的不去。"""
     能去 = [项 for 项 in 槽们 if not 项.get("当前") and 项.get("轮流") is not False and _数(项.get("让开到")) <= 现在]
-    return min(能去, key=lambda 项: _数(项.get("更新时间")), default=None)
+    return min(能去, key=lambda 项: (项.get("主号") is not True, _数(项.get("更新时间"))), default=None)
 
 
 def 都忙着(状态: dict[str, Any], 设置, 现在: float) -> bool:
@@ -47,8 +49,12 @@ def 手上有事(状态: dict[str, Any], 现在: float) -> str:
 
 
 def 该换到(槽们: list[dict[str, Any]], 设置, 状态: dict[str, Any], *, 有事: str = "", 别处在用: bool = False,
-        歇到: float = 0.0, 建议: dict[str, Any] | None = None, 现在: float | None = None) -> tuple[dict[str, Any], str] | None:
-    """返回（目标, 为什么）；不用换返回 None。``建议``：``换号参谋`` 刚给的，只在「AI 看情况」时用。"""
+        歇到: float = 0.0, 建议: dict[str, Any] | None = None, 主号有活: str = "",
+        现在: float | None = None) -> tuple[dict[str, Any], str] | None:
+    """返回（目标, 为什么）；不用换返回 None。``建议``：``换号参谋`` 刚给的，只在「AI 看情况」时用。
+
+    ``主号有活``：现在在副号、而主号那边有事要做时写明是什么事；不管选了哪种时机都先回主号。
+    """
     现在 = time.time() if 现在 is None else 现在
     if getattr(设置, "轮流托管多个账号", False) is not True or 现在 < 歇到:
         return None
@@ -60,11 +66,18 @@ def 该换到(槽们: list[dict[str, Any]], 设置, 状态: dict[str, Any], *, �
         return 目标, "这个号像是正在别的设备上玩，让开 2 小时"
     待了 = 现在 - _数(当前.get("到达时间"))
     最短, 最长 = (60 * _数(getattr(设置, 名, 默认)) for 名, 默认 in (("换号最短停留分钟", 60), ("换号最长停留分钟", 240)))
+    在副号 = 目标.get("主号") is True
+    if 在副号:
+        最短, 最长 = min(最短, 副号最短秒), min(最长, 副号最长秒)
+    elif 当前.get("主号") is True and not 都忙着(状态, 设置, 现在):
+        最长 *= 2                                # 主号还有活没派，多待一阵再去看副号
     if 待了 < 最短:
         return None
     有事 = 有事 or 手上有事(状态, 现在)
+    if 在副号 and 主号有活 and 待了 >= 最短 + (副号有事多待秒 if 有事 else 0):
+        return 目标, f"主号{主号有活}，先回主号"
     if 待了 >= max(最长, 最短) + (手上有事多待秒 if 有事 else 0):
-        return 目标, "这个号待满时间了"
+        return 目标, "副号待够了，回主号" if 在副号 else "这个号待满时间了"
     if 有事:
         return None
     时机 = str(getattr(设置, "换号时机", 时机_看情况) or 时机_看情况)
@@ -76,7 +89,7 @@ def 该换到(槽们: list[dict[str, Any]], 设置, 状态: dict[str, Any], *, �
             听谁的 = dict(建议)                  # 登录了还没进去过的号，只有名字和几本
         if 听谁的 is None or 听谁的.get("当前") or 听谁的.get("轮流") is False or _数(听谁的.get("让开到")) > 现在:
             return None
-        return {**听谁的, "先做": 建议.get("先做") or ""}, f"{建议.get('来源') or '规则'}说{建议.get('原因') or '那边更有事做'}"
+        return {**听谁的, "先做": 建议.get("先做") or ""}, f"{'AI 说' if 建议.get('来源') == 'AI' else ''}{建议.get('原因') or '那边更有事做'}"
     if 时机 == 时机_到点:
         return 目标, "这个号待够时间了"
     if not 都忙着(状态, 设置, 现在):
