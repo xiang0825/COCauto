@@ -120,18 +120,23 @@ def 到边距离(点, 边) -> float:
 
 def 分析布局(图像, 图片库, 方向: str, 边表: dict, 顶点) -> dict:
     """大本营和防空的位置，以及它们离进攻侧多远（像素）。"""
+    from 任务流程.主世界打鱼 import 对手难度
     from 模块 import 账号档案
     from 模块.检测.大本营识别 import 查找大本营
-    from 模块.检测.防空识别 import 查找防空火箭, 高级防空数
+    from 模块.检测.防空识别 import 查找防空火箭
 
     多边形 = [(点.x, 点.y) for 点 in 顶点]
     大本营 = 查找大本营(图像, Path(图片库) / "大本营", 多边形)
     防空 = [(x, y) for x, y, _ in 查找防空火箭(图像, Path(图片库) / "防空火箭", 多边形)]
+    情况 = 对手难度.看对手(图像, 图片库, 多边形, 账号档案.自己几本())
     结果 = {
         "大本营": list(大本营[:2]) if 大本营 else None,
         "防空": [list(点) for 点 in 防空],
         "防空数": len(防空),
-        "高级防空数": 高级防空数(图像, Path(图片库) / "防空火箭", 多边形, 账号档案.自己几本()) if 防空 else 0,
+        "高级防空数": 情况.高级防空,
+        "难度": 情况.难度,
+        "防御": 情况.防御,
+        "防御位": [list(项) for 项 in 情况.位置],
     }
     if 方向 in 边表:
         结果["进攻侧防空数"] = sum(到边距离(点, 边表[方向]) < 进攻侧防空距离 for 点 in 防空)
@@ -210,6 +215,7 @@ def 保存(上下文, 学习记录: dict, 图片库=None) -> dict | None:
             "进攻方向": 方向,
             "部署比例": 学习记录.get("部署比例"),
             "清外围": getattr(上下文, "本场清外围", None),
+            "冰冻": getattr(上下文, "_本场冰冻", None),      # 冻了哪几座要紧防御；None＝没带冰冻或没认出来
             "战利品": 学习记录.get("目标战利品"),
             "英雄技能": {str(名).split("_")[-1]: 值 for 名, 值 in (学习记录.get("英雄技能") or {}).items()},
             "排位": getattr(上下文, "_本场为排位赛", False) is True,
@@ -259,11 +265,13 @@ def 读取(目录: Path | None = None, *, 全部账号: bool = False, 账号: st
         return []
     账号 = "" if 全部账号 else 账号 or 当前账号键()
     结果 = []
-    for 行 in 文件.read_text(encoding="utf-8").splitlines():
+    for 行 in 文件.read_text(encoding="utf-8", errors="replace").splitlines():
         try:
             项 = json.loads(行)
         except ValueError:
             continue      # 断电等造成的半行
+        if not isinstance(项, dict):
+            continue
         if not 账号 or (项.get("账号") or "default") == 账号:
             结果.append(项)
     return 结果

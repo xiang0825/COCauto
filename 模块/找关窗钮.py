@@ -84,3 +84,12 @@ def 找取消(图: np.ndarray, 文字们) -> tuple[int, int] | None:
         if len(底) >= 600 and 8 <= float(np.median(底[:, 0])) <= 24:
             return x, y
     return None
+
+
+def 找等待(字们) -> tuple[int, int] | None:
+    """安卓自己弹的「部落冲突没有响应：关闭应用｜等待」：返回「等待」在哪。游戏卡一下就会弹，等它缓过来。"""
+    全 = "".join(字 for 字, _ in 字们).replace(" ", "").lower()
+    if not any(词 in 全 for 词 in ("没有响应", "无响应", "沒有回應", "無回應", "isn'trespond", "isn’trespond", "notrespond")):
+        return None
+    点们 = [点 for 字, 点 in 字们 if 字.strip().lower() in ("等待", "wait")]
+    return (round(点们[0][0]), round(点们[0][1])) if len(点们) == 1 else None

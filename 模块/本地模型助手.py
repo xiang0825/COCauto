@@ -260,8 +260,12 @@ def 调用聊天补全(
     *,
     最大token: int = 320,
     记录离线退避: bool = True,
+    格式: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
-    """调用本地 OpenAI 兼容 /chat/completions；失败返回 None 且按需写入离线退避。"""
+    """调用本地 OpenAI 兼容 /chat/completions；失败返回 None 且按需写入离线退避。
+
+    ``格式``：JSON Schema，限定模型只能照这个样子答（选项写成 enum，就不会答出题目以外的东西）。
+    """
     if not 配置 or not 配置.get("启用"):
         return None
     地址 = 规范服务地址(配置.get("地址"))
@@ -284,13 +288,15 @@ def 调用聊天补全(
         # 若旧版 Ollama/兼容端不认该字段返回 HTTP 400，则自动去掉该字段回退重试一次。
         "reasoning_effort": "none",
     }
+    if 格式:
+        payload["response_format"] = {"type": "json_schema", "json_schema": {"name": "answer", "strict": True, "schema": 格式}}
     try:
         网址, 密钥 = _连到(地址, 密钥)
         try:
             响应 = _请求JSON(f"{网址}/chat/completions", payload=payload, 密钥=密钥, 超时秒=超时秒)
         except urllib.error.HTTPError as 异常:
-            if 异常.code == 400 and "reasoning_effort" in payload:
-                精简载荷 = {k: v for k, v in payload.items() if k != "reasoning_effort"}
+            if 异常.code == 400:
+                精简载荷 = {k: v for k, v in payload.items() if k not in ("reasoning_effort", "response_format")}
                 响应 = _请求JSON(f"{网址}/chat/completions", payload=精简载荷, 密钥=密钥, 超时秒=超时秒)
             else:
                 raise

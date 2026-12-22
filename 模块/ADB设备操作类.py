@@ -4513,6 +4513,23 @@ class ADB设备操作类:
         self.打开应用(目标包名)
         return False, "切后台后未能确认游戏回到前台，已再次 am start"
 
+    def 应用进程还在(self, 包名: str | None = None) -> bool | None:
+        """游戏进程在不在；查不出来返回 None（不当成闪退）。"""
+        目标包名 = str(包名 or self._目标包名 or "").strip()
+        if not 目标包名:
+            return None
+        try:
+            出 = self.执行(["shell", f"pidof {目标包名}; echo end"], timeout=8)
+        except Exception:
+            记录当前异常()
+            return None
+        if isinstance(出, bytes):
+            出 = 出.decode("utf-8", errors="replace")
+        行们 = str(出 or "").split()
+        if not 行们 or 行们[-1] != "end" or not all(行.isdigit() for 行 in 行们[:-1]):
+            return None
+        return len(行们) > 1
+
     def 安全拉起游戏应用(self, 包名: str | None = None) -> tuple[bool, str]:
         """仅在确认目标游戏不在前台时，通过 ``am start`` 拉回前台；严禁 force-stop/kill。
 

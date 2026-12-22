@@ -1,6 +1,7 @@
 # ==== 数据库管理 ====
 from 工具包.异常记录 import 记录当前异常
 import json
+from collections import deque
 from copy import deepcopy
 import math
 import os
@@ -1877,6 +1878,11 @@ class 任务数据库:
         return os.path.join(源码目录, "任务系统.db")
 
     _最后日志缓存: dict = {}
+    _待补日志: dict = {}      # 写不进数据库时先放这里，按数据库文件分开
+    _待补状态: dict = {}      # {数据库文件: {状态类型: 状态值 JSON}}
+    _歇到: dict = {}
+    最多待补日志 = 3000
+    写不进后歇秒 = 10.0
     _最后日志锁 = threading.Lock()
     _已初始化WAL路径集合: set[str] = set()
     _WAL初始化锁 = threading.Lock()
@@ -2161,13 +2167,33 @@ class 任务数据库:
         下次超时:为下次超时的时间戳
         """
         记录时间 = time.time()
-        with self._获取连接() as conn:
-            conn.execute(
-                "INSERT INTO 任务日志 (日志内容, 记录时间, 下次超时) VALUES (?, ?, ?)",
-                (日志内容, 记录时间, 下次超时)
-            )
-
-            conn.commit()
+        行 = (日志内容, 记录时间, 下次超时)
+        # 12/23：磁盘满、库被锁住时这里抛错，会把正在打的一场打断。写不进去就先记在内存里，
+        # 心跳照样算数，等写得进去再一起补上。
+        with 任务数据库._最后日志锁:
+            待补 = 任务数据库._待补日志.setdefault(self._缓存键, deque(maxlen=self.最多待补日志))
+            先前的 = list(待补)      # 拿走再写，两个线程同时补不会写两遍
+            待补.clear()
+            歇着 = time.monotonic() < 任务数据库._歇到.get(self._缓存键, 0.0)
+        try:
+            if 歇着:      # 库被锁住时每试一次要等 15 秒，别让每条日志都等
+                raise sqlite3.OperationalError("刚才写不进去，过几秒再试")
+            with self._获取连接() as conn:
+                conn.executemany(
+                    "INSERT INTO 任务日志 (日志内容, 记录时间, 下次超时) VALUES (?, ?, ?)", [*先前的, 行])
+                conn.commit()
+        except sqlite3.Error as 异常:
+            if not 先前的:
+                记录当前异常()
+                print(f"[数据库] 日志写不进去，先记在内存里，恢复后补写：{异常}")
+            with 任务数据库._最后日志锁:
+                待补.extendleft(reversed(先前的))
+                待补.append(行)
+                if not 歇着:
+                    任务数据库._歇到[self._缓存键] = time.monotonic() + self.写不进后歇秒
+        else:
+            if 先前的:
+                print(f"[数据库] 能写了，补上 {len(先前的)} 条日志")
         # 心跳检查每秒都要读“最后一条日志”。本进程写入的日志同时缓存到
         # 内存，监控线程直接读缓存，不再每秒为每个机器人打开 SQLite。
         # 缓存按数据库文件共享，多个 任务数据库 实例写入同一文件也一致。
@@ -2272,8 +2298,17 @@ class 任务数据库:
             self._设置事务.待刷新.append((设置, deepcopy(生效)))
 
     def 获取设置(self) -> 玩家设置:
-        with self.设置读取连接() as conn:
-            设置 = self._取持久设置(conn)
+        try:
+            with self.设置读取连接() as conn:
+                设置 = self._取持久设置(conn)
+            self._上次设置 = deepcopy(vars(设置))
+        except sqlite3.Error:
+            # 跑到一半库被锁住或读写出错：用刚才读到的那份接着跑，不停机。
+            上次 = getattr(self, "_上次设置", None)
+            if 上次 is None or getattr(self._设置事务, "连接", None) is not None:
+                raise
+            记录当前异常()
+            设置 = 玩家设置(**deepcopy(上次))
         if self._临时字段:
             设置 = 玩家设置(**{**vars(设置), **deepcopy(self._临时字段)})
         设置._原始字段 = deepcopy(vars(设置))
@@ -2287,6 +2322,24 @@ class 任务数据库:
     def 更新状态(self, 状态类型: str, 状态数据: Any):
         """更新运行状态；滚动摘要复用最新行，其余状态保留逐条历史。"""
         状态值 = json.dumps(状态数据, ensure_ascii=False, separators=(",", ":"))
+        键 = self._缓存键
+        待补 = 任务数据库._待补状态.setdefault(键, {})
+        try:
+            if time.monotonic() < 任务数据库._歇到.get(键, 0.0):
+                raise sqlite3.OperationalError("刚才写不进去，过几秒再试")
+            for 类型, 值 in list(待补.items()):
+                if 类型 != 状态类型:
+                    self._写状态(类型, 值)
+                待补.pop(类型, None)
+            self._写状态(状态类型, 状态值)
+        except sqlite3.Error as 异常:
+            # 和日志一样：写不进数据库不能打断正在做的事，先留在内存里，读的时候也认它。
+            if not 待补:
+                记录当前异常()
+                print(f"[数据库] 状态「{状态类型}」写不进去，先记在内存里：{异常}")
+            待补[状态类型] = 状态值
+
+    def _写状态(self, 状态类型: str, 状态值: str):
         记录时间 = time.time()
         with self._获取连接() as conn:
             if 状态类型 in 仅保留最新快照的状态类型:
@@ -2358,6 +2411,8 @@ class 任务数据库:
                 ORDER BY 状态类型
             """).fetchall()
         完整状态 = {类型: json.loads(值) for 类型, 值 in 行集}
+        for 类型, 值 in list(任务数据库._待补状态.get(self._缓存键, {}).items()):
+            完整状态[类型] = json.loads(值)
         return 运行时状态(记录时间=time.time(), 状态数据=完整状态)
 
     def 获取近期家乡资源峰值(self, *, 条数: int = 500) -> dict:

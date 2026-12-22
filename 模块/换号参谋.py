@@ -147,7 +147,8 @@ def 出题(势们: list[dict[str, Any]], 待了: float, 手上: str = "", 能先
     )
     系统词 += (
         "先做：去的那个号夜世界没有东西在升就选夜世界，手上有竞赛任务就选竞赛任务，其余选打资源。\n"
-        "只回答 JSON：{\"套用第几条\":2,\"去哪\":\"乙\",\"原因\":\"十几个字，说清哪个号有什么\",\"先做\":\"打资源\"}。"
+        "只回答 JSON：{\"套用第几条\":2,\"去哪\":\"乙\"," + ("" if 分主副 else "\"原因\":\"十几个字，说清哪个号有什么\",")
+        + "\"先做\":\"打资源\"}。"
     )
     行 = [_一段(号名[序], 势, 序 == 0, 待了, 分主副) for 序, 势 in enumerate(势们)]
     if 手上:
@@ -157,6 +158,15 @@ def 出题(势们: list[dict[str, Any]], 待了: float, 手上: str = "", 能先
     return 系统词, "\n".join(行)
 
 
+def 回答格式(几个号: int, 能先做: list[str] | None = None, 写原因: bool = True) -> dict[str, Any]:
+    """限定模型只能从选项里挑；分主副时原因由程序写，不让它写，答得更快。"""
+    项 = {"套用第几条": {"type": "integer", "enum": [1, 2, 3]}, "去哪": {"type": "string", "enum": list(号名[:几个号])}}
+    if 写原因:
+        项["原因"] = {"type": "string", "maxLength": 40}
+    项["先做"] = {"type": "string", "enum": [名 for 名 in (能先做 or list(先做选项)) if 名 in 先做选项]}
+    return {"type": "object", "properties": 项, "required": list(项), "additionalProperties": False}
+
+
 def _主副原因(势们: list[dict[str, Any]], 去: int) -> str:
     """去这个号的原因，照实际情况写。小模型选得对，理由却常常是编的，所以不用它写的。"""
     主 = next(序 for 序, 势 in enumerate(势们) if 势.get("主号"))
@@ -164,7 +174,7 @@ def _主副原因(势们: list[dict[str, Any]], 去: int) -> str:
         if _有活没派(势们[主]):
             return f"主号{主号的活(势们[主])}"
         if 主 == 0:
-            return "主号先打资源，副号没什么事"
+            return "主号这边继续做，副号没什么事"
         return "副号剩下的不急，先回主号" if _有活没派(势们[0]) else "副号没有活可派了"
     势 = 势们[去]
     return "主号没活可派，副号" + (
@@ -219,7 +229,8 @@ def 想(设置, 卡们: list, 待了: float, 手上: str = "", 能先做: list[s
     势们 = [局势(卡, 现在, 留) for 卡 in 卡们[:len(号名)]]
     答, 模型 = None, ""
     try:
-        数据, 模型 = 灵活参谋._问模型(设置, *出题(势们, 待了, 手上, 能先做))
+        数据, 模型 = 灵活参谋._问模型(
+            设置, *出题(势们, 待了, 手上, 能先做), 回答格式(len(势们), 能先做, 能去哪些(势们) is None))
         答 = 解析(数据, 势们, 能先做)
     except Exception:
         记录当前异常()

@@ -190,31 +190,45 @@ def _空索引() -> dict[str, Any]:
     }
 
 
+def _索引备份(路径: Path) -> Path:
+    return 路径.with_name(路径.name + ".bak")
+
+
+def _读一份索引(路径: Path) -> dict[str, Any] | None:
+    数据 = json.loads(路径.read_text(encoding="utf-8"))
+    if not isinstance(数据, dict):
+        return None
+    数据.setdefault("版本", 1)
+    数据.setdefault("当前槽键", "default")
+    if not isinstance(数据.get("槽位表"), dict):
+        数据["槽位表"] = {}
+    return 数据
+
+
 def 读取索引(基础根: str | Path | None = None) -> dict[str, Any]:
+    """坏了就用上次存好的副本：当成空的会把两个号的记录混在一起（12/23 破坏性测试）。"""
     路径 = 索引文件路径(基础根, 创建=False)
-    默认 = _空索引()
-    if not 路径.exists():
-        return 默认
-    try:
-        数据 = json.loads(路径.read_text(encoding="utf-8"))
-        if isinstance(数据, dict):
-            数据.setdefault("版本", 1)
-            数据.setdefault("当前槽键", "default")
-            if not isinstance(数据.get("槽位表"), dict):
-                数据["槽位表"] = {}
-            return 数据
-    except Exception:
-        记录当前异常()
-    return 默认
+    for 件 in (路径, _索引备份(路径)):
+        if not 件.exists():
+            continue
+        try:
+            数据 = _读一份索引(件)
+            if 数据 is not None:
+                return 数据
+        except Exception:
+            记录当前异常()
+    return _空索引()
 
 
 def 保存索引(索引: dict[str, Any], 基础根: str | Path | None = None) -> None:
     try:
         with _锁:
             路径 = 索引文件路径(基础根, 创建=True)
-            临时 = 路径.with_suffix(".tmp")
-            临时.write_text(json.dumps(索引, ensure_ascii=False, indent=2), encoding="utf-8")
-            临时.replace(路径)
+            文 = json.dumps(索引, ensure_ascii=False, indent=2)
+            for 件 in (路径, _索引备份(路径)):      # 先写正本再写副本，断电最多坏一份
+                临时 = 件.with_name(件.name + ".tmp")
+                临时.write_text(文, encoding="utf-8")
+                临时.replace(件)
     except Exception:
         记录当前异常()
 

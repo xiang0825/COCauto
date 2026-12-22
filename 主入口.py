@@ -1,5 +1,6 @@
 from 工具包.异常记录 import 记录当前异常
 import argparse
+import os
 import sys
 import threading
 import queue
@@ -289,30 +290,50 @@ class 机器人监控中心:
     def _监控循环(self):
         """持续监控任务引擎的状态"""
         while self.运行标志:
-            线程 = self.机器人
-            if 线程 is not None:
-                超时状态, 原因 = 线程.检查超时()
-                if 超时状态:
-                    self._加入全局消息队列("机器人 " + 原因)
-                    留证 = getattr(线程, "保存异常现场", None)
-                    if callable(留证):
-                        留证("心跳超时", 原因)
-                    线程.停止("无心跳")
-                    # 无心跳时画面可能正处于战斗、结算或 ADB 断连的中间态。
-                    # 这里绝不把任意应用拉到前台，也不立即重建线程；只有
-                    # 冷却后只读确认回到主世界主页，才由自动重启策略重启。
-                    self._加入全局消息队列(
-                        "机器人已安全停止；不切换、重启或关闭任何 Android 应用，"
-                        "确认回到主世界主页后才会自动重启。"
-                    )
+            try:
+                线程 = self.机器人
+                if 线程 is not None:
+                    超时状态, 原因 = 线程.检查超时()
+                    if 超时状态:
+                        self._加入全局消息队列("机器人 " + 原因)
+                        留证 = getattr(线程, "保存异常现场", None)
+                        if callable(留证):
+                            留证("心跳超时", 原因)
+                        线程.停止("无心跳")
+                        # 无心跳时画面可能正处于战斗、结算或 ADB 断连的中间态。
+                        # 这里绝不把任意应用拉到前台，也不立即重建线程；只有
+                        # 冷却后只读确认回到主世界主页，才由自动重启策略重启。
+                        self._加入全局消息队列(
+                            "机器人已安全停止；不切换、重启或关闭任何 Android 应用，"
+                            "确认回到主世界主页后才会自动重启。"
+                        )
 
-                try:
-                    self._检查自动重启(线程)
-                except Exception as 异常:
-                    print(f"[监控中心] 自动重启检查失败：{异常}")
-
-            self._处理消息()
+                    try:
+                        self._检查自动重启(线程)
+                    except Exception as 异常:
+                        print(f"[监控中心] 自动重启检查失败：{异常}")
+                self._每日备份()
+                self._处理消息()
+            except Exception as 异常:
+                # 12/23：读库出一次错，这个看门的线程就没了，之后心跳停了也没人管。
+                记录当前异常()
+                print(f"[监控中心] 这一轮检查出错，下一秒再看：{异常}")
             time.sleep(1)
+
+    备份检查间隔秒 = 1800.0
+
+    def _每日备份(self) -> None:
+        """每半小时看一眼要不要备份数据库（一天一份，留 3 份）。"""
+        现在 = time.monotonic()
+        if 现在 < getattr(self, "_下次看备份", 0.0):
+            return
+        self._下次看备份 = 现在 + self.备份检查间隔秒
+        路径 = getattr(self.数据库, "文件路径", None)
+        if not isinstance(路径, (str, os.PathLike)) or str(路径) == ":memory:":
+            return
+        from 数据库.自动备份 import 备份一次
+
+        备份一次(路径)
 
     def _检查自动重启(self, 机器人) -> None:
         if getattr(机器人, "_取消重启", False):

@@ -20,6 +20,8 @@ import numpy as np
 # 1 座 18 本防空是 blue；235 场对手也对得上，16 本号打它们的平均星：13 本 2.1、14 本 1.5、15 本 0.75、16 本 0.6、17 本 0.1。
 外观本 = {"gold_red": 13, "gold_purple": 14, "red_purple": 15, "red": 16, "green": 17, "blue": 18, "crystal": 19}
 默认几本 = 16
+# 19 本的水晶防空颜色浅，「强化军队」按钮的边也能有 0.63；真的都在 0.90 以上，打个折就不会认错。
+打折 = {"crystal": 0.9}
 
 
 def 高级外观(几本: int | None = None) -> frozenset[str]:
@@ -48,7 +50,8 @@ def _加载模板(目录: str, 高: int = 模板高, 宽: int = 模板宽, 只�
         彩色 = 图[:, :, :3].astype(np.float32)
         均值 = (彩色 * 权重[:, :, None]).sum(axis=(0, 1)) / 权重.sum()
         去均值 = (彩色 - 均值) * 权重[:, :, None]
-        组.setdefault(权重.tobytes(), (权重, []))[1].append((去均值, float((去均值 ** 2).sum())))
+        能量 = float((去均值 ** 2).sum()) / 打折.get(文件.stem, 1.0) ** 2
+        组.setdefault(权重.tobytes(), (权重, []))[1].append((去均值, 能量))
     return tuple(组.values())
 
 

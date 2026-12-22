@@ -5065,6 +5065,7 @@ class 自动化机器人:
         结算回营最多次数 = 4
         换兵弹层收起次数 = 0
         圣水车弹窗关闭已尝试 = False
+        待命记着的: dict = {}
         活动宝箱上次检查 = None
         活动宝箱次数 = 0
         星级奖励连续帧 = 0
@@ -5238,6 +5239,15 @@ class 自动化机器人:
                 可信度 = float(getattr(页面结果, "可信度", 0.0) or 0.0)
             except (TypeError, ValueError):
                 可信度 = 0.0
+
+            # rc356：游戏闪退/退到桌面：画面是模拟器桌面，下面那些认窗口、问模型的都没用，直接重新打开。
+            if 允许断线重连 and 页面 not in {"主世界主页", "夜世界主页", "战斗中", "战斗结算"}:
+                刚打开 = self._安全待命游戏不在就打开(上下文, 待命记着的)
+                if 刚打开:
+                    待命总时长起点 = _安全待命单调时间()
+                if 刚打开 is not None:
+                    页面 = "游戏不在前台"
+                    世界, 可信度 = "", 0.0
 
             # rc288：活动奖励开出的免费宝箱（「点击！」「跳过」都在原位才算）没人收就一直停在这里
             # （12/18 17:36~17:43）。只点宝箱和「继续」，最多收 3 次，收完关窗回主页。
@@ -5574,6 +5584,12 @@ class 自动化机器人:
                         上下文.置脚本状态(恢复日志)
                         self.记录日志(恢复日志, 120)
                         return True
+            elif 页面 == "游戏不在前台":
+                连续安全页面帧 = 0
+                连续安全页面键 = None
+                连续安全页面开始时间 = None
+                连续安全页面上次时间 = None
+                结算连续帧 = 0
             else:
                 连续安全页面帧 = 0
                 连续安全页面键 = None
@@ -5621,9 +5637,10 @@ class 自动化机器人:
                         from 模块 import 本地模型助手
 
                         救场图 = 上下文.op.获取屏幕图像cv(0, 0, 800, 600)
+                        问 = self._值得再问模型(待命记着的, 救场图)
                         ocr项们: list[tuple[str, tuple[int, int]]] = []
                         获取ocr = getattr(上下文, "获取OCR引擎", None)
-                        if callable(获取ocr) and 救场图 is not None:
+                        if 问 and callable(获取ocr):
                             原始ocr = 获取ocr()(救场图)
                             原始ocr = 原始ocr[0] if isinstance(原始ocr, tuple) else 原始ocr
                             for 项 in 原始ocr or []:
@@ -5637,7 +5654,7 @@ class 自动化机器人:
                             救场图,
                             ocr项们,
                             当前说明=f"安全待命已{int(非战斗待命已累计秒)}秒，当前识别页面={页面}",
-                        )
+                        ) if 问 else None
                         if isinstance(建议, dict):
                             if 建议.get("允许执行") and 建议.get("坐标"):
                                 rx, ry = 建议["坐标"]
@@ -5966,7 +5983,10 @@ class 自动化机器人:
                 for 项 in 原 or []
             ]
             点 = 找关窗钮.找取消(图, 字们)
-            return ("「取消」", *点) if 点 is not None else None
+            if 点 is not None:
+                return "「取消」", *点
+            点 = 找关窗钮.找等待(字们)
+            return ("「等待」", *点) if 点 is not None else None
 
         try:
             甲 = 找()
@@ -6024,6 +6044,76 @@ class 自动化机器人:
                 f"安全待命断线重连未成功（第{次数}/{上限}次），保持只读待命"
             )
         return 成功
+
+    同一画面最多问模型几次 = 3
+
+    def _值得再问模型(self, 状态: dict, 图) -> bool:
+        """画面跟上次问的时候一样就别一直问：问过 3 次都没用，再问也是一样的答案，白占内存和显卡。"""
+        import cv2
+        import numpy as np
+
+        if not isinstance(图, np.ndarray) or 图.ndim != 3:
+            return False
+        小 = cv2.resize(图, (40, 30), interpolation=cv2.INTER_AREA).astype(np.int16)
+        旧 = 状态.get("问过的图")
+        if 旧 is None or np.abs(小 - 旧).mean() > 4:
+            状态["问过的图"], 状态["问过几次"] = 小, 0
+        状态["问过几次"] += 1
+        return 状态["问过几次"] <= self.同一画面最多问模型几次
+
+    闪退几秒就打开 = 12.0
+    停在桌面几秒就打开 = 120.0
+    一小时最多打开几次 = 6
+
+    def _安全待命游戏不在就打开(self, 上下文, 状态: dict) -> bool | None:
+        """待命时游戏不在前台：闪退了马上重新打开，停在桌面 2 分钟也打开。
+
+        返回 None＝游戏在前台（或查不出来），照原来的做；False＝不在前台、先等着；True＝刚打开。
+        12/23 实测：游戏被系统关掉后要等满 15 分钟才重开。前台是别的应用（有人在用）仍等满 15 分钟。
+        """
+        设备 = getattr(上下文, "设备", None) or getattr(getattr(上下文, "op", None), "设备", None)
+        取前台, 在不在 = getattr(设备, "获取当前前台包名", None), getattr(设备, "应用进程还在", None)
+        目标 = str(getattr(设备, "_目标包名", "") or "").strip()
+        if not callable(取前台) or not callable(在不在) or not 目标:
+            return None
+        现在 = _安全待命单调时间()
+        if 现在 - 状态.get("上次查", -99.0) < 4.0:
+            return 状态.get("上次结果")
+        状态["上次查"] = 现在
+        状态["上次结果"] = None
+        try:
+            前台 = str(取前台(强制刷新=True) or "").strip()
+        except Exception:
+            记录当前异常()
+            return None
+        if not 前台 or 前台 == 目标:
+            状态.pop("起", None)
+            return None
+        进程在 = 在不在(目标)
+        类 = "闪退" if 进程在 is False else "桌面" if "launcher" in 前台.lower() or 前台.lower().endswith(".home") else "别的应用"
+        if 状态.get("类") != 类 or "起" not in 状态:
+            状态.update(类=类, 起=现在)
+            上下文.置脚本状态({
+                "闪退": "游戏已经不在运行（像是闪退），马上重新打开",
+                "桌面": "游戏退到桌面了，2 分钟内没回来就重新打开",
+                "别的应用": "模拟器前台是别的应用，先不抢，等它让开",
+            }[类])
+        状态["上次结果"] = False
+        等 = {"闪退": self.闪退几秒就打开, "桌面": self.停在桌面几秒就打开}.get(类)
+        记录 = [t for t in (getattr(self, "_重新打开游戏时间", None) or []) if 现在 - t < 3600.0]
+        self._重新打开游戏时间 = 记录
+        if 等 is None or 现在 - 状态["起"] < 等 or len(记录) >= self.一小时最多打开几次:
+            return False
+        if 记录 and 现在 - 记录[-1] < 30.0 * len(记录):      # 一开就退的话越等越久
+            return False
+        记录.append(现在)
+        状态.pop("起", None)
+        重启 = getattr(上下文, "安全重启游戏应用", None)
+        if not callable(重启) or not 重启():
+            return False
+        上下文._战斗中 = False
+        self.记录日志(f"游戏不在前台（{类}），已重新打开，等它回到主页再接着做", 120)
+        return True
 
     def _安全待命超时重启游戏(self, 上下文, 上限秒: float, 页面: str) -> bool:
         """安全待命总时长到上限后，最多一次调用上下文的安全拉起游戏流程。

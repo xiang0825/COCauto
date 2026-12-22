@@ -197,14 +197,14 @@ def 解析回答(数据, 键: str, 项: dict, 第几次: int) -> dict | None:
     return {"原因": str(数据.get("原因") or "")[:40], "做法": 做法, "目标": 目标 if 做法 == 跳 else []}
 
 
-def _问模型(设置, 系统词: str, 题: str) -> tuple[Any, str]:
+def _问模型(设置, 系统词: str, 题: str, 格式: dict | None = None) -> tuple[Any, str]:
     from 模块 import 本地模型助手
 
     配置 = 本地模型助手.从设置读取配置(设置)
     if not 配置.get("启用") or not 配置.get("托管参谋"):
         return None, ""
     答 = 本地模型助手.调用聊天补全(
-        配置, [{"role": "system", "content": 系统词}, {"role": "user", "content": 题}], 最大token=160)
+        配置, [{"role": "system", "content": 系统词}, {"role": "user", "content": 题}], 最大token=160, 格式=格式)
     return (答.get("JSON"), str(答.get("模型") or "")) if isinstance(答, dict) else (None, "")
 
 

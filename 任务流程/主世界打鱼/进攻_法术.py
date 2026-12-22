@@ -7,6 +7,7 @@ from __future__ import annotations
 from 任务流程.基础任务框架 import 任务上下文
 from 模块.学习 import 战斗时间线
 import cv2
+import math
 import numpy as np
 import random
 import time
@@ -89,6 +90,35 @@ class 法术Mixin:
                 条目[1] -= 1
         return 计划
 
+    # 冰冻先冻哪座：离入口近的先冻（部队先碰到它），越凶的越优先，25 像素≈两格。
+    冰冻优先 = {"擎天巨柱": 4.0, "地狱之塔": 3.0, "投石炮": 2.5, "喷火器": 2.0, "天鹰火炮": 1.5}
+
+    def _冰冻落点(self, 上下文: 任务上下文, 入口) -> tuple[int, int] | None:
+        """还没被打掉、离入口最近的要紧防御；同一座不冻两次。认不出返回 None，用原来的落点。
+
+        12/23 核对 191 场：原来固定放在「入口→地图中心」四分之三处，只有 12% 罩得住要紧防御，大多白放。
+        """
+        from 模块.检测 import 防御识别
+
+        try:
+            目录 = Path(self._防空模板目录()) / "防御"
+            表 = getattr(上下文, "_本场要紧防御", None)
+            if not isinstance(表, list):
+                表 = 上下文._本场要紧防御 = 防御识别.查找防御(
+                    getattr(上下文, "_战斗开始兵栏画面", None), 目录, [(点.x, 点.y) for 点 in self.地图边界顶点])
+            if not 表:
+                return None
+            图像 = self._获取屏幕图像(上下文, 0, 0, 800, 600, 强制刷新=True)
+            for 项 in sorted(表, key=lambda 项: math.dist((项.x, 项.y), 入口) - 25 * self.冰冻优先.get(项.名称, 0)):
+                if 防御识别.还在(图像, 项, 目录):
+                    表.remove(项)
+                    上下文._本场冰冻 = [*(getattr(上下文, "_本场冰冻", None) or []), 项.名称]
+                    上下文.置脚本状态(f"冰冻放在还没打掉的{项.名称}上（{项.x},{项.y}）")
+                    return 项.x, 项.y
+        except Exception as 异常:
+            上下文.置脚本状态(f"找要冻的防御出错，用原来的落点：{异常}")
+        return None
+
     def 执行跟随与控制法术(self, 上下文: 任务上下文, 最后下兵坐标列表: list) -> int:
         """按计划逐个施放；每次先选槽位再点落点，以兵栏数量下降为准，返回成功个数。"""
         计划 = self.跟随控制法术计划(getattr(上下文, "当前兵栏清单", None), 最后下兵坐标列表)
@@ -100,6 +130,7 @@ class 法术Mixin:
             )
         )
         已用, 上一批 = 0, 0
+        入口 = tuple(sum(点[k] for 点 in 最后下兵坐标列表) / len(最后下兵坐标列表) for k in (0, 1))
         for 项, 落点, 批 in 计划:
             if self._已停止(上下文):
                 break
@@ -110,6 +141,8 @@ class 法术Mixin:
             if 批 != 上一批:
                 上下文.脚本延时(self.跟随法术批间隔毫秒)
                 上一批 = 批
+            if "冰冻" in str(项.get("名称")):
+                落点 = self._冰冻落点(上下文, 入口) or 落点
             左, 上, 右, 下 = 项["区域"]
             前图像 = self.读取兵栏槽位图像(上下文, 项)
             if 上下文.点击((左 + 右) // 2, (上 + 下) // 2, 延时=120, 是否精确点击=True) is False:
