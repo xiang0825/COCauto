@@ -1021,11 +1021,12 @@ class AI决策页(QWidget):
         self._追加气泡("system", "✦ 已清空本次聊天记录（当前账号经验记忆库完整保留）。")
 
     def 刷新(self):
-        from 模块 import AI经验库, 多账号隔离
+        from 模块 import AI经验库, 内置AI, 多账号隔离
 
         设置 = getattr(getattr(self._控制器, "数据库", None), "获取设置", lambda: None)()
         启用 = bool(getattr(设置, "是否启用本地模型辅助", False)) if 设置 is not None else False
-        模型 = str(getattr(设置, "本地模型名称", "") or "自动探测") if 设置 is not None else "未配置"
+        模型 = ("未配置" if 设置 is None else 内置AI.模型叫法 if getattr(设置, "本地模型来源", "") == "内置"
+              else str(getattr(设置, "本地模型名称", "") or "自动探测"))
         账号信息 = 多账号隔离.当前账号信息()
         统计 = AI经验库.统计摘要()
         self._状态点.setStyleSheet(

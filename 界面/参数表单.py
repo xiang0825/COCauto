@@ -20,6 +20,7 @@ from 界面.组件 import 标签
 
 # 只在某个开关打开时才生效的参数：开关关着时把参数行变灰，免得以为改了有用。
 字段依赖: dict[str, str] = {
+    "本地模型来源": "是否启用本地模型辅助",
     "连续运行休息分钟": "启用自动休息",
     "单次休息分钟": "启用自动休息",
     "突袭奖章援军预留": "是否自动奖章换药水",
@@ -29,6 +30,12 @@ from 界面.组件 import 标签
     "本地模型超时秒": "是否启用本地模型辅助",
     "本地模型视觉救场": "是否启用本地模型辅助",
     "本地模型托管参谋": "是否启用本地模型辅助",
+}
+# 选了某一项才用得上的参数：没选就整行收起来。
+选项依赖: dict[str, tuple[str, str]] = {
+    "本地模型服务地址": ("本地模型来源", "自己开的服务"),
+    "本地模型名称": ("本地模型来源", "自己开的服务"),
+    "本地模型API密钥": ("本地模型来源", "自己开的服务"),
 }
 
 
@@ -92,6 +99,10 @@ class 参数表单(QWidget):
             if 行 is None or not isinstance(开关, QAbstractButton):
                 continue
             行[0].setEnabled(开关.isChecked())
+        for 字段名, (选择名, 要选) in 选项依赖.items():
+            行, 选择 = self._行.get(字段名), self.编辑器.get(选择名)
+            if 行 is not None and isinstance(选择, QComboBox):
+                行[0].setVisible(选择.currentText() == 要选)
 
     def _列数(self, 字段: 计划.参数字段) -> int:
         """这一项一行能放几个：开关和数字分开算，长的占整行。"""
@@ -317,6 +328,8 @@ class 参数表单(QWidget):
             self.专家按钮.setVisible(专家命中)
             if 关键词:
                 self.专家按钮.setChecked(专家命中)
+        if not 关键词:
+            self._刷新字段依赖()
         return len(命中)
 
     def _创建编辑器(self, 字段: 计划.参数字段, 设置) -> QWidget:

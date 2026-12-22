@@ -4754,6 +4754,7 @@ class 自动化机器人:
         零食弹窗上次帧时间 = None
         零食弹窗关闭次数 = 0
         误开窗口关闭次数 = 0
+        关窗钮点过次数 = 0
         战斗中待命已记录 = False
         最近页面 = getattr(上下文, "_最近点击页面结果", None)
         最近页面名称 = str(getattr(最近页面, "页面", "") or "")
@@ -5271,6 +5272,20 @@ class 自动化机器人:
                         上下文.置脚本状态(
                             f"安全待命剧情引导识别异常，保持只读待命：{异常}"
                         )
+                # rc344：没见过的窗口先自己找红叉／「取消」关掉。19 次真实卡住里 14 次是这种，
+                # 以前只能等模型猜坐标，一张图要等 40 秒还常点到后面那层。
+                if (
+                    允许断线重连
+                    and not 已推进剧情
+                    and 非战斗待命已累计秒 >= 12.0
+                    and 关窗钮点过次数 < 3
+                    and not bool(getattr(上下文, "_宝石保护已触发", False))
+                    and self._安全待命关没见过的窗(上下文)
+                ):
+                    关窗钮点过次数 += 1
+                    if self.停止事件.wait(timeout=0.5):
+                        break
+                    continue
                 # rc318：可选本地AI视觉救场——仅当用户主动开启本地模型辅助、常规弹窗/剧情清理
                 # 均未恢复且已待命超 25 秒、未触发宝石保护时调用，所有坐标必过本地红线护栏。
                 if (
@@ -5612,6 +5627,41 @@ class 自动化机器人:
         上下文._安全待命自动恢复次数 = len(记录)
         self._更新过夜运行看板(上下文)
         return len(记录)
+
+    def _安全待命关没见过的窗(self, 上下文) -> bool:
+        """最前面那层的红叉，或「取消｜确定」里的「取消」。两张新画面都在同一处才点；关窗不花任何东西。"""
+        from 模块 import 找关窗钮
+
+        def 找():
+            图 = 上下文.op.获取屏幕图像cv(0, 0, 800, 600, 强制刷新=True)
+            if 图 is None or getattr(图, "ndim", 0) != 3:
+                return None
+            点 = 找关窗钮.找红叉(图)
+            if 点 is not None:
+                return "红叉", *点
+            原 = 上下文.获取OCR引擎()(图)
+            原 = 原[0] if isinstance(原, tuple) else 原
+            字们 = [
+                (str(项[1] or ""), (sum(float(点[0]) for 点 in 项[0]) / len(项[0]), sum(float(点[1]) for 点 in 项[0]) / len(项[0])))
+                for 项 in 原 or []
+            ]
+            点 = 找关窗钮.找取消(图, 字们)
+            return ("「取消」", *点) if 点 is not None else None
+
+        try:
+            甲 = 找()
+            if 甲 is None or self.停止事件.wait(timeout=0.4):
+                return False
+            乙 = 找()
+            if 乙 is None or 甲[0] != 乙[0] or max(abs(甲[1] - 乙[1]), abs(甲[2] - 乙[2])) > 6:
+                return False
+            上下文.置脚本状态(f"安全待命：挡着一个没见过的窗口，点{乙[0]}({乙[1]},{乙[2]})关掉")
+            return bool(上下文.点击已确认安全按钮(乙[1], 乙[2], 延时=900))
+        except 主机内存保护暂停请求:
+            raise
+        except Exception:
+            记录当前异常()
+            return False
 
     def _安全待命断线重连(self, 上下文, 检测登录, 次数: int, 上限: int) -> bool:
         """安全待命中确认断线弹窗后，复用现有游戏内断线重连流程。

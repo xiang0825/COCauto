@@ -71,7 +71,10 @@ def test_封面墙_筛选和点开(app, 根):
     墙 = 回放墙(lambda: 战斗回放.列出([_行(100), _行(200, 0, 45), _行(300, 2, 80)], 根 / 战斗档案.过程目录名))
     墙.resize(720, 400)
     墙.show()
-    QTest.qWait(80)
+    for _ in range(100):      # 封面是一张张补的，电脑忙时会慢；最多等 5 秒
+        QTest.qWait(50)
+        if len(墙.卡们) == 3 and all(卡.画.有图() for 卡 in 墙.卡们):
+            break
     看得见 = lambda: [卡.场.时间 for 卡 in 墙.卡们 if 卡.isVisible()]
     assert 看得见() == [300, 200, 100] and all(卡.画.有图() for 卡 in 墙.卡们)
     墙.筛钮[1].click()

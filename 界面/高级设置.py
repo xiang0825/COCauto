@@ -26,7 +26,7 @@ from 界面.组件 import 后台执行, 提示信息, 提示错误, 标签, 横�
 
 
 class 参数设置页(QWidget):
-    def __init__(self, 键: str, 计划组件, 附加控件: list[QWidget] | None = None):
+    def __init__(self, 键: str, 计划组件, 附加控件: list[QWidget] | None = None, 顶部控件: QWidget | None = None):
         super().__init__()
         self.键 = 键
         self._计划 = 计划组件
@@ -51,6 +51,8 @@ class 参数设置页(QWidget):
             self._安排保存, 多选列数=3, 数值列数=2, 显示修改标记=True,
             开关列数=2 if 键 == 每日页键 else 1, 折叠分组=键 == "adv_more",
         )
+        if 顶部控件 is not None:
+            布局.addWidget(顶部控件)
         布局.addWidget(self.表单)
         for 控件 in 附加控件 or []:
             布局.addWidget(控件)
@@ -201,7 +203,11 @@ class 设置页(QWidget):
         self.合盖提示标签.setWordWrap(True)
         self.合盖提示标签.setVisible(sys.platform == "darwin")
         常规布局.addWidget(self.合盖提示标签)
-        self.本地AI状态标签 = 标签("先在电脑上打开 LM Studio 或 Ollama 的服务，再点“自动找一个”。", "弱", 换行=True)
+        from 界面.内置AI卡 import 内置AI卡
+
+        self.内置AI = 内置AI卡()
+        self.内置AI.改用内置.connect(self._改用内置)
+        self.本地AI状态标签 = 标签("", "弱", 换行=True)
         self.本地AI测试按钮 = QPushButton("测试连接")
         self.本地AI测试按钮.setObjectName("主按钮")
         self.本地AI测试按钮.setCursor(Qt.PointingHandCursor)
@@ -222,7 +228,7 @@ class 设置页(QWidget):
         本地AI布局.addLayout(横排(self.本地AI测试按钮, self.本地AI体检按钮, self.扫描局域网AI按钮, None))
         附加 = {"adv_local_ai": [本地AI附加], "adv_general": [常规附加]}
         for 键 in 页顺序[1:]:
-            self.页面[键] = 参数设置页(键, 计划组件, 附加.get(键))
+            self.页面[键] = 参数设置页(键, 计划组件, 附加.get(键), self.内置AI if 键 == "adv_local_ai" else None)
         for 键 in 页顺序:
             标题 = 页名.get(键) or 计划.高级参数表[键].标题
             项 = QListWidgetItem(标题)
@@ -246,8 +252,47 @@ class 设置页(QWidget):
             self.服务器.setCurrentText(getattr(设置, "服务器", "国际服") or "国际服")
             if self._托盘开关 is not None:
                 self.托盘开关.setChecked(bool(self._托盘开关[0]()))
+            表单 = self.页面["adv_local_ai"].表单.编辑器
+            if "本地模型来源" in 表单:          # 设置还没读到时这一页是空的
+                表单["本地模型来源"].currentTextChanged.connect(self._写内置AI)
+                表单["是否启用本地模型辅助"].toggled.connect(self._写内置AI)
+                self._写内置AI()
         finally:
             self._载入中 = False
+
+    def _写内置AI(self, *_):
+        表单 = self.页面["adv_local_ai"].表单.编辑器
+        内置 = 表单["本地模型来源"].currentText() == "内置"
+        self.内置AI.写(内置 and 表单["是否启用本地模型辅助"].isChecked())
+        self.扫描局域网AI按钮.setVisible(not 内置)
+        self.本地AI状态标签.setVisible(True)
+        self.本地AI状态标签.setText("" if 内置 else "先在电脑上打开 LM Studio 或 Ollama 的服务，再点“自动找一个”。")
+
+    def _改用内置(self, 用: bool):
+        页 = self.页面["adv_local_ai"]
+        if "本地模型来源" not in 页.表单.编辑器:
+            return
+        if 用:
+            页.表单.编辑器["本地模型来源"].setCurrentText("内置")
+        elif 页.表单.编辑器["本地模型来源"].currentText() != "内置":
+            return                     # 删的是没在用的模型，别动正在接的 LM Studio
+        页.表单.编辑器["是否启用本地模型辅助"].setChecked(用)
+        self._写内置AI()
+        页.保存()
+
+    def _本地AI服务(self) -> tuple[str, str, str]:
+        """现在填着的 (地址, 模型, 密钥)，没保存的也算。"""
+        from 模块 import 本地模型助手
+
+        页 = self.页面.get("adv_local_ai")
+        值 = 页.表单.表单值() if isinstance(页, 参数设置页) else {}
+
+        def 取(名: str, 空: str = "") -> str:
+            return str(值.get(名) or getattr(self._计划.设置, 名, 空) or 空)
+
+        if 取("本地模型来源") == "内置":
+            return 本地模型助手.内置地址, "", ""
+        return 取("本地模型服务地址", 本地模型助手.默认本地地址), 取("本地模型名称"), 取("本地模型API密钥")
 
     def _搜索(self, 文本: str):
         """按参数名/说明过滤；没有匹配的页在导航里隐藏，自动跳到第一个有匹配的页。"""
@@ -279,12 +324,11 @@ class 设置页(QWidget):
         from 模块.本地模型助手 import 探测本地模型服务
 
         页 = self.页面.get("adv_local_ai")
-        表单值 = 页.表单.表单值() if isinstance(页, 参数设置页) else {}
-        地址 = str(表单值.get("本地模型服务地址") or getattr(self._计划.设置, "本地模型服务地址", "http://127.0.0.1:1234/v1"))
-        密钥 = str(表单值.get("本地模型API密钥") or getattr(self._计划.设置, "本地模型API密钥", ""))
+        地址, _模型, 密钥 = self._本地AI服务()
+        内置 = 地址 == "内置"
         self.本地AI测试按钮.setEnabled(False)
         self.本地AI测试按钮.setText("探测中…")
-        self.本地AI状态标签.setText(f"正在连接 {地址} …")
+        self.本地AI状态标签.setText("正在开内置 AI…" if 内置 else f"正在连接 {地址} …")
 
         def 结束():
             self.本地AI测试按钮.setEnabled(True)
@@ -295,7 +339,7 @@ class 设置页(QWidget):
             说明 = str(结果.get("说明") or "")
             self.本地AI状态标签.setText(说明)
             推荐 = str(结果.get("推荐模型") or "").strip()
-            if 结果.get("可用") and 推荐 and isinstance(页, 参数设置页):
+            if 结果.get("可用") and 推荐 and not 内置 and isinstance(页, 参数设置页):
                 模型框 = 页.表单.编辑器.get("本地模型名称")
                 if isinstance(模型框, QLineEdit) and not 模型框.text().strip():
                     模型框.setText(推荐)
@@ -304,7 +348,7 @@ class 设置页(QWidget):
                 模型表 = "、".join((结果.get("模型列表") or [])[:6]) or "（尚未加载模型）"
                 提示信息(self, "本地模型连接成功", f"{说明}\n\n检测到模型：{模型表}")
             else:
-                提示错误(self, "本地模型连接失败", f"{说明}\n\n请确认 LM Studio / Ollama 已开启本地服务后再试。")
+                提示错误(self, "本地模型连接失败", 说明 + ("" if 内置 else "\n\n请确认 LM Studio / Ollama 已开启本地服务后再试。"))
 
         def 失败(错误: str):
             结束()
@@ -359,9 +403,7 @@ class 设置页(QWidget):
 
         页 = self.页面.get("adv_local_ai")
         表单值 = 页.表单.表单值() if isinstance(页, 参数设置页) else {}
-        地址 = str(表单值.get("本地模型服务地址") or getattr(self._计划.设置, "本地模型服务地址", "http://127.0.0.1:1234/v1"))
-        模型 = str(表单值.get("本地模型名称") or getattr(self._计划.设置, "本地模型名称", ""))
-        密钥 = str(表单值.get("本地模型API密钥") or getattr(self._计划.设置, "本地模型API密钥", ""))
+        地址, 模型, 密钥 = self._本地AI服务()
         try:
             超时 = max(15.0, float(表单值.get("本地模型超时秒") or getattr(self._计划.设置, "本地模型超时秒", 40) or 40))
         except (TypeError, ValueError):

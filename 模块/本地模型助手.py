@@ -1,4 +1,4 @@
-"""本地 AI 模型辅助大脑（兼容 LM Studio / Ollama / vLLM 等 OpenAI 协议）。
+"""本地 AI 模型辅助大脑（内置的，或 LM Studio / Ollama / vLLM 等 OpenAI 协议的服务）。
 
 设计原则：
 1. 默认关闭；服务未启动、超时或返回异常时 100% 无感退回纯本地规则，绝不阻塞或崩溃挂机。
@@ -29,6 +29,7 @@ from 工具包.异常记录 import 记录当前异常
 
 默认本地地址 = "http://127.0.0.1:1234/v1"
 Ollama默认地址 = "http://127.0.0.1:11434/v1"
+内置地址 = "内置"      # 不是网址：用到时才由 模块/内置AI.py 开服务，端口每次不同
 
 # 永久红线危险词：无论模型说什么，命中一律一票否决
 硬红线危险词 = (
@@ -57,6 +58,8 @@ def 规范服务地址(地址: str | None) -> str:
     文本 = str(地址 or "").strip().rstrip("/")
     if not 文本:
         return 默认本地地址
+    if 文本 == 内置地址:
+        return 内置地址
     if not re.match(r"^https?://", 文本, re.I):
         文本 = "http://" + 文本
     if not 文本.endswith("/v1"):
@@ -72,6 +75,8 @@ def 从设置读取配置(设置: Any) -> dict[str, Any]:
     地址 = 规范服务地址(getattr(设置, "本地模型服务地址", 默认本地地址))
     模型 = str(getattr(设置, "本地模型名称", "") or "").strip()
     密钥 = str(getattr(设置, "本地模型API密钥", "") or "").strip()
+    if str(getattr(设置, "本地模型来源", "") or "") == "内置":
+        地址, 模型, 密钥 = 内置地址, "", ""
     try:
         超时秒 = max(5, min(120, int(getattr(设置, "本地模型超时秒", 40) or 40)))
     except (TypeError, ValueError):
@@ -85,6 +90,18 @@ def 从设置读取配置(设置: Any) -> dict[str, Any]:
         "视觉救场": bool(getattr(设置, "本地模型视觉救场", True)),
         "托管参谋": bool(getattr(设置, "本地模型托管参谋", True)),
     }
+
+
+def _连到(地址: str, 密钥: str = "") -> tuple[str, str]:
+    """真正要连的 (网址, 密钥)。内置的没开就先开；开不起来抛 OSError，跟连不上别的服务一样处理。"""
+    if 地址 != 内置地址:
+        return 地址, 密钥
+    from 模块 import 内置AI
+
+    通 = 内置AI.确保启动()
+    if 通 is None:
+        raise OSError("内置 AI 还没下载好，或者没开起来")
+    return 通
 
 
 def _含红线词(文本: Any, *, 忽略否定声明: bool = False, 允许安全关窗描述: bool = False) -> str | None:
@@ -154,13 +171,18 @@ def 探测本地模型服务(
     地址 = 规范服务地址(服务地址)
     t0 = time.monotonic()
     try:
-        响应 = _请求JSON(f"{地址}/models", 密钥=api密钥, 超时秒=超时秒)
+        网址, 真密钥 = _连到(地址, api密钥)
+        响应 = _请求JSON(f"{网址}/models", 密钥=真密钥, 超时秒=超时秒)
         原始表 = 响应.get("data") if isinstance(响应, dict) else None
         模型列表 = [
             str(项.get("id") or "").strip()
             for 项 in (原始表 or [])
             if isinstance(项, dict) and str(项.get("id") or "").strip()
         ]
+        if 地址 == 内置地址:
+            from 模块.内置AI import 模型叫法
+
+            模型列表 = [模型叫法]
         # 过滤纯 embedding 模型，优先排聊天/视觉模型
         非向量 = [m for m in 模型列表 if "embed" not in m.lower()]
         推荐 = 非向量[0] if 非向量 else (模型列表[0] if 模型列表 else "")
@@ -263,12 +285,13 @@ def 调用聊天补全(
         "reasoning_effort": "none",
     }
     try:
+        网址, 密钥 = _连到(地址, 密钥)
         try:
-            响应 = _请求JSON(f"{地址}/chat/completions", payload=payload, 密钥=密钥, 超时秒=超时秒)
+            响应 = _请求JSON(f"{网址}/chat/completions", payload=payload, 密钥=密钥, 超时秒=超时秒)
         except urllib.error.HTTPError as 异常:
             if 异常.code == 400 and "reasoning_effort" in payload:
                 精简载荷 = {k: v for k, v in payload.items() if k != "reasoning_effort"}
-                响应 = _请求JSON(f"{地址}/chat/completions", payload=精简载荷, 密钥=密钥, 超时秒=超时秒)
+                响应 = _请求JSON(f"{网址}/chat/completions", payload=精简载荷, 密钥=密钥, 超时秒=超时秒)
             else:
                 raise
         选 = (响应.get("choices") or [{}])[0]
@@ -290,6 +313,9 @@ def 调用聊天补全(
 _待命禁点提交词 = (
     "确定", "確定", "确认", "確認", "升级", "升級", "建造", "研究", "训练", "訓練",
     "confirm", "upgrade", "build",
+    # 模型挑编号时也不给它挑这些（rc344）：卖药水、发请求、开打、放弃，都不是「关掉」
+    "使用", "出售", "发送", "發送", "进攻", "進攻", "战斗", "戰鬥", "放弃", "放棄", "投降", "结束", "結束",
+    "删除", "刪除", "退出", "离开", "離開", "拆除", "兑换", "兌換", "装备", "裝備", "参战", "參戰", "加入",
 )
 
 
@@ -437,32 +463,38 @@ def 分析未知画面安全建议(
         记录当前异常()
         return None
 
-    ocr预览 = "、".join(
-        f"{文}({int(round(pt[0] * 1000 / 800))},{int(round(pt[1] * 1000 / 600))})"
-        for 文, pt in (ocr项列表 or [])[:18]
-    )
+    # 让模型挑编号，不让它报坐标：12 张实机弹窗考下来，9B 报坐标只对 5 张，4B 对 1 张。
+    # 红叉和「取消」轮不到模型，程序自己先关掉了（见 找关窗钮.py）。
+    候选: list[tuple[str, tuple[int, int]]] = []
+    for 项 in ocr项列表 or []:
+        try:
+            文, 点 = str(项[0] or "").strip(), (int(round(float(项[1][0]))), int(round(float(项[1][1]))))
+        except (TypeError, ValueError, IndexError):
+            continue
+        if 0 < len(文) <= 12 and not _含红线词(文) and 校验模型点击安全(*点, ocr项列表, 仅允许关窗=True)[0]:
+            候选.append((文, 点))
+    候选 = 候选[:20]
+    全部字 = "、".join(str(项[0] or "") for 项 in (ocr项列表 or [])[:24])
     认知 = _拼装场景认知与经验("视觉救场", 最多条数=2)
     提示 = (
         f"{认知}"
         f"当前状态：{当前说明 or '未知画面待命'}\n"
-        f"画面OCR文字(0~1000归一化坐标)：{ocr预览 or '无'}\n"
-        "请判断这是什么界面，并给出最安全的恢复主页动作。\n"
-        "严格禁止点击任何宝石、商店、充值、购买、礼包、通行证、立即完成、放弃按钮！\n"
-        "待命救场只允许点击右上角红叉(X)、橙色「取消」按钮或安全空白处关闭弹窗，严禁代点弹窗绿色「确定/确认/升级」按钮！\n"
-        "若无法确认安全，请输出 action=\"wait\"。\n"
-        "坐标请严格按 0~1000 归一化比例返回（x_1000: 0=最左..1000=最右；y_1000: 0=最顶..1000=最底）。\n"
-        "只输出严格JSON：{\"scene\":\"简述\",\"action\":\"close|tap|wait\",\"x_1000\":0,\"y_1000\":0,\"involves_gem_or_money\":false,\"reason\":\"原因\"}"
+        f"画面上的字：{全部字 or '无'}\n"
+        "可以点的（编号：字）：\n" + ("\n".join(f"{号}：「{文}」" for 号, (文, _点) in enumerate(候选)) or "没有") + "\n"
+        "请看图判断这是什么界面，点哪一个能把它关掉、回到村庄主页（例如「稍后」「关闭」「返回」「知道了」「跳过对话」「继续」）。\n"
+        "只能从上面的编号里选；会升级、购买、花东西的，或者没有一个合适的，就选 null 并等着。\n"
+        "只输出严格JSON：{\"scene\":\"简述\",\"action\":\"tap|wait\",\"index\":编号或null,\"involves_gem_or_money\":false,\"reason\":\"原因\"}"
     )
     结果 = 调用聊天补全(
         配置,
         [
-            {"role": "system", "content": "你是部落冲突游戏安全恢复助手。只输出严格JSON，坐标使用0~1000归一化比例。"},
+            {"role": "system", "content": "你是部落冲突游戏安全恢复助手。只从给出的编号里选，只输出严格JSON。"},
             {"role": "user", "content": [
                 {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
                 {"type": "text", "text": 提示},
             ]},
         ],
-        最大token=320,
+        最大token=200,
     )
     数据 = 结果.get("JSON") if isinstance(结果, dict) else None
     if not isinstance(数据, dict):
@@ -472,22 +504,30 @@ def 分析未知画面安全建议(
     原因 = str(数据.get("reason") or "")
     场景 = str(数据.get("scene") or "未知界面")
     允许关窗描述 = 动作 == "close"
-    if (
-        涉及付费
-        or _含红线词(原因, 忽略否定声明=True, 允许安全关窗描述=允许关窗描述)
+    # 挑编号的：能挑的已经过了红线，理由里提到「商店」「确定」不代表要点它们，不再按理由的字眼拦
+    挑编号 = "index" in 数据
+    字眼 = None if 挑编号 else (
+        _含红线词(原因, 忽略否定声明=True, 允许安全关窗描述=允许关窗描述)
         or _含红线词(场景, 忽略否定声明=True, 允许安全关窗描述=允许关窗描述)
-    ):
+    )
+    if 涉及付费 or 字眼:
         return {"允许执行": False, "动作": "wait", "场景": 场景, "原因": f"红线拦截：{原因}"}
     # 2026-12-22 rc333：待命视觉救场只负责关闭/取消弹窗回主页，严禁代点「确定/确认/完成升级」按钮
     原因小写 = 原因.lower()
-    if any(
+    if not 挑编号 and any(
         短语 in 原因小写
         for 短语 in ("点击绿色", "点击确定", "点击‘确定’", "点击'确定'", "点击「确定」", "确定按钮", "完成升级", "确认升级", "点击确认")
     ):
         return {"允许执行": False, "动作": "wait", "场景": 场景, "原因": f"待命救场禁点提交按钮：{原因}"}
     if 动作 not in ("close", "tap"):
         return {"允许执行": False, "动作": "wait", "场景": 场景, "原因":原因 or "模型建议保守等待"}
-    if "x_1000" in 数据 and "y_1000" in 数据 and 数据.get("x_1000") is not None and 数据.get("y_1000") is not None:
+    if 挑编号:
+        号 = 数据.get("index")
+        号 = int(号) if isinstance(号, str) and 号.strip().isdigit() else 号
+        if not isinstance(号, int) or isinstance(号, bool) or not 0 <= 号 < len(候选):
+            return {"允许执行": False, "动作": "wait", "场景": 场景, "原因": 原因 or "没有合适的可以点"}
+        x, y = 候选[号][1]
+    elif "x_1000" in 数据 and "y_1000" in 数据 and 数据.get("x_1000") is not None and 数据.get("y_1000") is not None:
         try:
             x = int(round(float(数据["x_1000"]) * 800.0 / 1000.0))
             y = int(round(float(数据["y_1000"]) * 600.0 / 1000.0))
@@ -845,7 +885,8 @@ def 与本地AI对话(
         if not 模型名:
             return {
                 "成功": False, "回复": "", "模型": "", "耗时秒": round(time.monotonic() - t0, 2),
-                "错误": f"未在 {地址} 检测到已加载的本地模型（请检查 LM Studio / Ollama）", "系统词": 系统词,
+                "错误": ("内置 AI 还没下载好或没开起来，到「设置 → 本地 AI」看一下" if 地址 == 内置地址
+                       else f"未在 {地址} 检测到已加载的本地模型（请检查 LM Studio / Ollama）"), "系统词": 系统词,
             }
         载荷: dict[str, Any] = {
             "model": 模型名,
@@ -856,13 +897,15 @@ def 与本地AI对话(
             "stream": True,
         }
         头 = {"Content-Type": "application/json"}
-        if 密钥:
-            头["Authorization"] = f"Bearer {密钥}"
         片段们: list[str] = []
         try:
+            网址, 密钥 = _连到(地址, 密钥)
+            if 密钥:
+                头["Authorization"] = f"Bearer {密钥}"
+
             def _打开流(body: dict[str, Any]):
                 req = urllib.request.Request(
-                    f"{地址}/chat/completions",
+                    f"{网址}/chat/completions",
                     data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
                     headers=头,
                     method="POST",
@@ -921,7 +964,8 @@ def 与本地AI对话(
             "回复": "",
             "模型": str((结果 or {}).get("模型") or 聊配置.get("模型") or ""),
             "耗时秒": 耗时,
-            "错误": f"本地模型响应超时或未返回内容（耗时 {耗时}s，请确认 LM Studio 在 {地址} 空闲且已加载模型）",
+            "错误": f"本地模型响应超时或未返回内容（耗时 {耗时}s" + (
+                "）" if 地址 == 内置地址 else f"，请确认 LM Studio 在 {地址} 空闲且已加载模型）"),
             "系统词": 系统词,
         }
     return {

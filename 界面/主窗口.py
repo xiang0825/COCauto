@@ -1173,5 +1173,10 @@ class 主窗口(QMainWindow):
             self.托盘.关闭()
             self.托盘 = None
         self.控制器.关闭()
+        if self.设置页 is not None:
+            self.设置页.内置AI.先停下()
+        from 模块 import 内置AI
+
+        内置AI.停下()
         事件.accept()
         退出应用()

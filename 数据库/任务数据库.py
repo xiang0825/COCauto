@@ -723,6 +723,15 @@ class 玩家设置(_设置快照):
             "UI类型": "bool",
         },
     )
+    本地模型来源: str = field(
+        default="自己开的服务",
+        metadata={
+            "显示名称": "本地 AI 用哪一个",
+            "描述": "内置：程序自己下载模型、自己开关；自己开的服务：接 LM Studio、Ollama 这些",
+            "UI类型": "choice",
+            "选项": ["内置", "自己开的服务"],
+        },
+    )
     本地模型服务地址: str = field(
         default="http://127.0.0.1:1234/v1",
         metadata={
