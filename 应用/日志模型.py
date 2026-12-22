@@ -76,7 +76,7 @@ def _推断级别缓存(文本: str, 默认级别: str) -> str:  # noqa: ARG001 
     ):
         return 级别错误
     if 文本.startswith("[警告]") or any(
-        关键词 in 文本 for 关键词 in ("警告", "资源不足", "未匹配", "被拒绝")
+        关键词 in 文本 for 关键词 in ("警告", "未匹配", "被拒绝")      # 「资源不足」是平常事，等打够就好，不当警告
     ):
         return 级别警告
     return 级别正常

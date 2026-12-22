@@ -117,20 +117,6 @@ def 运行自检(报告路径: str) -> int:
     # 自动打包的机器上没有模拟器，也不该去连外部服务：只验证程序本身能跑。
     无设备 = os.environ.get("COC_SELFTEST_NO_DEVICE") == "1"
     if 无设备:
-        def 界面():
-            os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-            from PySide6.QtWidgets import QApplication
-            from 界面.小工具 import 小工具窗口
-            应用 = QApplication.instance() or QApplication([])
-            窗口 = 小工具窗口()
-            窗口.show()
-            应用.processEvents()
-            页数 = len(窗口.页面)
-            窗口.close()
-            return f"{页数} 个小工具页"
-
-        记("界面", 界面)
-
         def 离线升级():
             import importlib.util
             import json
@@ -139,7 +125,6 @@ def 运行自检(报告路径: str) -> int:
             from pathlib import Path
             import numpy as np
             from 数据库.任务数据库 import 任务数据库
-            from 应用.预设服务 import 预设服务, 方案预设
             from 应用.异常留证 import 写入异常现场
             from 应用.问题包 import 导出问题包
 
@@ -153,12 +138,13 @@ def 运行自检(报告路径: str) -> int:
                     with 库._获取连接() as conn:
                         conn.execute("INSERT INTO 机器人设置 (设置JSON) VALUES (?)", (json.dumps(旧),))
                         conn.commit()
-                    服务 = 预设服务(库)
-                    if "offline-fixture" in 服务.导出当前配置JSON():
-                        raise ValueError("旧凭据仍在方案中")
-                    服务.应用预设(方案预设("临时", "", {"开启刷墙": True}))
-                    if not 库.获取设置().开启刷墙 or not 服务.回退预设().成功 or 库.获取设置().开启刷墙:
-                        raise ValueError("配置切换或撤销异常")
+                    设置 = 库.获取设置()
+                    if hasattr(设置, "远程上报密钥"):
+                        raise ValueError("旧凭据还在设置里")
+                    设置.开启刷墙 = True
+                    库.保存设置(设置)
+                    if not 库.获取设置().开启刷墙:
+                        raise ValueError("旧设置改不动")
                     现场 = 写入异常现场("自检", "离线", "临时留证", 当前图像=np.zeros((80, 80, 3), np.uint8), 根目录=根)
                     if not 现场 or not (现场 / "当前.jpg").is_file():
                         raise ValueError("本地异常留证失败")
@@ -167,7 +153,7 @@ def 运行自检(报告路径: str) -> int:
                             raise ValueError("问题包损坏或默认带有截图")
                 finally:
                     库.关闭本线程连接()
-            return "旧设置、方案切换和撤销、本地留证、手动问题包、回传模块移除"
+            return "旧设置读得进改得动、本地留证、手动问题包、回传模块移除"
 
         记("临时库升级", 离线升级)
 
@@ -181,6 +167,7 @@ def 运行自检(报告路径: str) -> int:
             from 数据库.任务数据库 import 任务数据库
             from 界面.主窗口 import 主窗口
 
+            os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
             应用 = QApplication.instance() or QApplication([])
             with tempfile.TemporaryDirectory() as 临时:
                 根 = Path(临时)
@@ -194,6 +181,11 @@ def 运行自检(报告路径: str) -> int:
                     应用.processEvents()
                     if not 窗口.isVisible() or 窗口.运行页.计划.设置 is None:
                         raise RuntimeError("主窗口未载入任务设置")
+                    for 名 in 窗口.导航.按钮:
+                        窗口.打开页面(名)
+                        应用.processEvents()
+                        if 窗口.当前页名 != 名:
+                            raise RuntimeError(f"「{名}」页打不开")
                     if not 窗口.close():
                         raise RuntimeError("主窗口拒绝关闭")
                     应用.processEvents()
@@ -203,7 +195,7 @@ def 运行自检(报告路径: str) -> int:
                 finally:
                     中心.关闭()
                     库.关闭本线程连接()
-            return "主窗口已载入、显示、正常关闭，监控线程已退出"
+            return "主窗口已载入、每一页都打得开、正常关闭，监控线程已退出"
 
         记("主窗启停", 主窗启停)
 

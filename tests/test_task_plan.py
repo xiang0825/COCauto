@@ -894,7 +894,7 @@ class 任务计划测试(unittest.TestCase):
             60, "刷墙资源不足且主世界刷资源未选中"
         )
         self.assertTrue(any(
-            "主世界刷资源未选中" in 调用.args[0]
+            "不够再刷一块" in 调用.args[0]
             for 调用 in 上下文.置脚本状态.call_args_list
         ))
 

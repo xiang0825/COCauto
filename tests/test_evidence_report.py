@@ -451,7 +451,7 @@ class 问题包按钮测试(unittest.TestCase):
                             patch("界面.高级设置.确认", return_value=选择), \
                             patch("界面.高级设置.后台执行", side_effect=lambda 函数, 成功, 失败: 成功(函数())), \
                             patch("界面.高级设置.提示信息") as 提示:
-                        高级 = 窗口._高级设置
+                        高级 = 窗口.设置页
                         高级.问题包按钮.click()
                         导出.assert_called_once_with(数据库, 包含截图=选择)
                         self.assertIn(str(包路径), 提示.call_args.args[2])

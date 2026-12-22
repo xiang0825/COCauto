@@ -66,7 +66,8 @@ class 心跳缓存测试(unittest.TestCase):
 class 日志模型测试(unittest.TestCase):
     def test_级别与重点判断(self):
         self.assertEqual(推断级别("[错误] x"), "错误")
-        self.assertEqual(推断级别("资源不足"), "警告")
+        self.assertEqual(推断级别("资源不足"), "正常")      # 等打够就好，不弹黄条
+        self.assertEqual(推断级别("[警告] 资源不足"), "警告")
         self.assertEqual(推断级别("普通"), "正常")
         self.assertTrue(是否重点("[12:00:00] 战斗结果：胜利；星数：2；摧毁率：60%", "正常"))
         self.assertFalse(是否重点("页面识别：页面=主世界", "正常"))

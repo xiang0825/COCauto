@@ -43,13 +43,10 @@ class 设置测试(unittest.TestCase):
         self.assertEqual(设置.配兵兵种, ["哥布林", "巨人"])
         self.assertEqual(玩家设置().配兵兵种, [])
 
-    def test_多选参数按选项顺序保存并拒绝未知(self):
-        设置 = 玩家设置()
-        计划.应用参数(设置, "troop_selection", {"是否自动配置军队": True, "配兵兵种": ["巨人", "超级哥布林"]})
-        self.assertTrue(设置.是否自动配置军队)
-        self.assertEqual(设置.配兵兵种, ["超级哥布林", "巨人"])
-        with self.assertRaises(ValueError):
-            计划.应用参数(设置, "troop_selection", {"配兵兵种": ["龙宝"]})
+    def test_界面上没有排兵设定_旧的手动勾选一次清掉(self):
+        """用户 2026-12-22：主世界排兵设定没用，程序自己会决定。"""
+        有 = {字段.字段 for 表 in (计划.主界面参数表, 计划.高级参数表) for 页 in 表.values() for 字段 in 页.字段}
+        self.assertFalse(有 & {"配兵兵种", "配兵法术", "配兵攻城", "阵容预设", "是否自动配置军队"})
 
 
 class 下兵顺序测试(unittest.TestCase):

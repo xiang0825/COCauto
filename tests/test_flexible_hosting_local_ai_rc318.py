@@ -143,9 +143,7 @@ def test_高级设置包含本地AI助手独立入口与托管策略模式():
 
     assert "adv_local_ai" in 计划.高级参数表
     assert "adv_local_ai" in 高级设置.页顺序
-    assert set(计划.高级参数表) - set(高级设置.页顺序) == set()
-
-    托管字段 = {项.字段 for 项 in 计划.高级参数表["adv_hosting"].字段}
+    托管字段 = {项.字段 for 项 in 计划.主界面参数表["account_hosting"].字段}
     assert {"托管策略模式", "托管动态优先级调度"} <= 托管字段
 
     本地AI字段 = {项.字段 for 项 in 计划.高级参数表["adv_local_ai"].字段}

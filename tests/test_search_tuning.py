@@ -139,9 +139,6 @@ class 搜索调优配置兼容与校验测试(unittest.TestCase):
         self.assertEqual(设置.搜索目标递减间隔次数, 8)
         self.assertEqual(设置.搜索目标每次降幅比例, 0.15)
 
-        计划.应用参数(设置, "combat_options", {"集中主力目标上限": "3"})
-        self.assertEqual(设置.集中主力目标上限, 3)
-
         for 非法提交 in (
             {"自适应最低高价值可达折算": "nan"},
             {"自适应最低高价值可达折算": "1.2"},

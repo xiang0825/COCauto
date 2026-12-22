@@ -65,10 +65,10 @@ class 今日统计测试(unittest.TestCase):
         self.assertEqual(今日统计.读取部落竞赛(坏库()), {})
 
     def test_数量格式(self):
-        self.assertEqual(今日统计.格式化数量(4_200_000), "+4.2M")
-        self.assertEqual(今日统计.格式化数量(21_000), "+21k")
-        self.assertEqual(今日统计.格式化数量(3000), "+3.0k")
-        self.assertEqual(今日统计.格式化数量(-5000), "-5.0k")
+        self.assertEqual(今日统计.格式化数量(4_200_000), "+420 万")
+        self.assertEqual(今日统计.格式化数量(21_000), "+2.1 万")
+        self.assertEqual(今日统计.格式化数量(3000), "+3,000")
+        self.assertEqual(今日统计.格式化数量(-5000), "-5,000")
         self.assertEqual(今日统计.格式化数量(0), "0")
 
 
@@ -96,20 +96,22 @@ class 主界面参数分层测试(unittest.TestCase):
                   "是否部落竞赛接任务", "是否试战统计胜率",
                   # 日常任务（事项 #45）的开关同样在任务列表里勾选。
                   "是否夜世界星星奖励", "是否主世界星级奖励", "是否捐都城金币", "是否都城突袭出击", "是否保持实验室工人不闲",
-                  "是否开启账号托管"}
+                  "是否开启账号托管", "账号模式"}      # 账号模式就是托管那一个开关
         另有入口.update(项.开关字段 for 项 in 计划.任务计划定义列表 if 项.键 in 计划.主界面参数表 and 项.类型 == "bool")
         缺少 = {
             字段.name for 字段 in fields(玩家设置)
             if 字段.metadata.get("UI类型") != "hidden" and 字段.name not in 已覆盖 | 另有入口
         }
-        self.assertEqual(缺少, set())
+        # 排什么兵由程序自己决定（用户 2026-12-22：主世界排兵设定没用，删掉），界面上不再出现。
+        self.assertEqual(缺少, set(计划.程序自己定字段) & 缺少)
+        self.assertFalse(已覆盖 & set(计划.程序自己定字段))
         self.assertIn("内存保护提交额度阈值MB", {字段.字段 for 字段 in 计划.高级参数表["adv_general"].字段})
 
     def test_高级设置每一页都在侧栏里(self):
         """页顺序是写死的名单；漏加的页用户根本打不开（2026-12-12 差点漏掉“每日领取”）。"""
         from 应用 import 任务计划 as 计划
-        from 界面.高级设置 import 页顺序
-        self.assertEqual(set(计划.高级参数表) - set(页顺序), set())
+        from 界面.高级设置 import 每日页键, 页顺序
+        self.assertEqual(set(计划.高级参数表) - set(页顺序), {每日页键})      # 「自动做的事」在任务页里
 
     def test_主界面每个任务最多六个常用参数(self):
         from 应用 import 任务计划 as 计划

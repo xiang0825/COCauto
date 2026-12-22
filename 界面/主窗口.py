@@ -1,6 +1,6 @@
-"""主窗口（方案 A 单屏）：状态栏 + 今日数据条 + 提醒条 + 任务/参数/日志三栏。
+"""主窗口：左边一排图标，右边一页内容，上面一条始终能看到状态和开始/停止。
 
-只控制一个游戏。连接、高级参数、主题和更新收进「高级设置」窗口。
+总览、任务、战绩、村庄、活动、日志、设置都在这一个窗口里，不再弹子窗口。只控制一个游戏。
 """
 from __future__ import annotations
 
@@ -11,8 +11,7 @@ import webbrowser
 from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QProgressBar, QPushButton,
-    QVBoxLayout, QWidget,
+    QApplication, QFrame, QHBoxLayout, QMainWindow, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from 应用.控制器 import 应用控制器, 状态已停止, 状态暂停中, 状态运行中
@@ -21,7 +20,7 @@ from 应用.日志模型 import 展示文本, 日志聚合器
 from 数据库.今日统计 import 格式化数量
 from 界面.主题 import 按名称取配色, 是暗色, 下一个配色, 默认主题名, 生成样式表
 from 界面.页面基类 import 界面上下文
-from 界面.组件 import 后台执行, 应用图标, 提示错误, 提示信息, 标签, 状态胶囊, 省略标签, 确认
+from 界面.组件 import 后台执行, 应用图标, 提示错误, 提示信息, 状态胶囊, 省略标签, 确认
 
 # 竞赛积分超过这么久没更新，多半是上一期的数据，不再显示。
 竞赛积分有效秒 = 10 * 24 * 3600
@@ -92,19 +91,6 @@ def 时长文本(秒: float) -> str:
     return f"{时}:{余 // 60:02d}" if 时 else f"{余 // 60} 分钟"
 
 
-class _数据项(QWidget):
-    def __init__(self, 名称: str, 色名: str | None = None):
-        super().__init__()
-        布局 = QVBoxLayout(self)
-        布局.setContentsMargins(12, 0, 12, 0)
-        布局.setSpacing(0)
-        self.名 = 标签(名称, "数据名")
-        self.值 = QLabel("—")
-        self.值.setObjectName(色名 or "数据值")
-        布局.addWidget(self.名)
-        布局.addWidget(self.值)
-
-
 class 主窗口(QMainWindow):
     窗口标题 = "城控 · 部落冲突控制台"
 
@@ -116,15 +102,11 @@ class 主窗口(QMainWindow):
         self._设置 = 自检设置 if self._离线自检 else 界面设置()
         self._配色 = 按名称取配色(str(self._设置.value("主题v2", 默认主题名)))
         self._悬浮窗 = None
-        self._高级设置 = None
         self._最新发布 = None
         self._关闭中 = False
         self._提醒已读至 = time.time() - 提醒有效秒
         self._当前提醒 = None
         self._空闲文字, self._空闲已读, self._空闲下次计算 = "", "", 0.0
-        self._战报窗 = None
-        self._方案窗 = None
-        self._工具窗 = None
         self._图标状态 = None
 
         数据库 = 控制器.数据库
@@ -168,32 +150,116 @@ class 主窗口(QMainWindow):
     def _构建界面(self):
         from 界面.页面_运行 import 运行页
 
+        from 界面.导航栏 import 导航栏
+        from 界面.方案A部件 import 运行光条
+        from 界面.页面_任务 import 任务页
+        from 界面.页面_总览 import 总览页
+
         根 = QWidget()
         根.setObjectName("根")
-        纵 = QVBoxLayout(根)
+        横 = QHBoxLayout(根)
+        横.setContentsMargins(0, 0, 0, 0)
+        横.setSpacing(0)
+        self.导航 = 导航栏()
+        self.导航.切换.connect(self.打开页面)
+        横.addWidget(self.导航)
+        右 = QWidget()
+        纵 = QVBoxLayout(右)
         纵.setContentsMargins(0, 0, 0, 0)
         纵.setSpacing(0)
         纵.addWidget(self._构建顶栏())
-        from 界面.方案A部件 import 运行光条
-
         self.光条 = 运行光条()
         纵.addWidget(self.光条)
-        纵.addWidget(self._构建数据条())
-        纵.addWidget(self._构建今日条())
         纵.addWidget(self._构建更新提示条())
         纵.addWidget(self._构建提醒条())
-        self.运行页 = 运行页(self.上下文, self.切换悬浮窗, self.打开高级设置)
-        纵.addWidget(self.运行页, 1)
+        self.页面栈 = QStackedWidget()
+        纵.addWidget(self.页面栈, 1)
+        横.addWidget(右, 1)
         self.setCentralWidget(根)
-        # 旧接口：部分调用方按名称取页面。
-        self._页面 = {"一键运行": self.运行页}
+
+        self.运行页 = 运行页(self.上下文, self.切换悬浮窗, self.打开高级设置)
+        self.任务页 = 任务页(self.运行页.计划)
+        self.总览 = 总览页(self.上下文, self.打开页面, self.今日活动, self._解除排位暂停)
+        # 其余几页第一次点开才建，启动更快。
+        self._页面: dict[str, QWidget] = {"总览": self.总览, "任务": self.任务页, "日志": self.运行页}
+        for 页 in self._页面.values():
+            self.页面栈.addWidget(页)
+        self._今日下次计算 = 0.0
+        self.导航.选中("总览")
+        self.页面栈.setCurrentWidget(self.总览)
+        self._当前页名 = "总览"
+
+    # 今日统计、活动、竞赛都显示在总览页；这几个名字留在主窗口上，刷新代码直接写。
+    数据项 = property(lambda self: self.总览.数据项)
+    今日文字 = property(lambda self: self.总览.今日文字)
+    排位暂停按钮 = property(lambda self: self.总览.排位暂停按钮)
+    竞赛文字 = property(lambda self: self.总览.竞赛文字)
+    竞赛进度 = property(lambda self: self.总览.竞赛进度)
+
+    @property
+    def 当前页名(self) -> str:
+        return self._当前页名
+
+    @property
+    def 设置页(self):
+        """还没点开过就是 None。"""
+        return self._页面.get("设置")
+
+    def _取页面(self, 名: str) -> QWidget:
+        页 = self._页面.get(名)
+        if 页 is not None:
+            return 页
+        if 名 == "战绩":
+            from 界面.页面_战绩 import 战绩页
+
+            页 = 战绩页(self.上下文)
+        elif 名 == "村庄":
+            from 界面.小工具 import 玩家数据页
+
+            页 = 玩家数据页(self._最近资源, 控制器=self.控制器)
+        elif 名 == "活动":
+            from 界面.小工具 import 今日活动页
+
+            页 = 今日活动页(self.今日活动, self.控制器)
+        else:
+            from 界面.高级设置 import 设置页
+
+            页 = 设置页(
+                self.上下文, self.运行页.计划, self.版本号,
+                self._切换主题, lambda: self._检查更新(手动=True),
+                托盘开关=(lambda: self.最小化到托盘, self.设置最小化到托盘),
+            )
+            页.载入()
+        self._页面[名] = 页
+        self.页面栈.addWidget(页)
+        return 页
+
+    def _可以离开(self) -> bool:
+        """离开任务页、设置页前先存好；填错存不了就问要不要放弃，不能悄悄丢掉。"""
+        if self._当前页名 == "设置":
+            if not self.设置页.离开():
+                return False
+            self.控制器.设置已变更()
+        elif self._当前页名 == "任务" and not self._存任务页():
+            if not 确认(self, "仍有未保存的修改", "这一页有填错的内容，没有保存。放弃这些修改？"):
+                return False
+            self.运行页.计划.载入()
+            self.任务页.每日页.载入()
+        return True
+
+    def _存任务页(self) -> bool:
+        每日 = self.任务页.每日页
+        if 每日.有未保存修改 and not 每日.保存():
+            return False
+        计划 = self.运行页.计划
+        return not 计划.有未保存修改 or 计划.保存()
 
     def _构建顶栏(self) -> QWidget:
         顶栏 = QWidget()
         顶栏.setObjectName("顶栏")
         布局 = QHBoxLayout(顶栏)
-        布局.setContentsMargins(12, 10, 12, 10)
-        布局.setSpacing(7)
+        布局.setContentsMargins(16, 10, 14, 10)
+        布局.setSpacing(8)
         from 界面.高级主题 import 呼吸状态指示灯
 
         self.指示灯 = 呼吸状态指示灯("待机", 12)
@@ -209,10 +275,10 @@ class 主窗口(QMainWindow):
         self.设备按钮.setToolTip("模拟器连接（点击打开连接设置）")
         self.设备按钮.clicked.connect(lambda: self.打开高级设置("connection"))
         布局.addWidget(self.设备按钮, 0, Qt.AlignVCenter)
-        self.托管按钮 = QPushButton("未托管(大号)")
+        self.托管按钮 = QPushButton("没开托管")
         self.托管按钮.setObjectName("托管芯片")
         self.托管按钮.setCursor(Qt.PointingHandCursor)
-        self.托管按钮.setToolTip("查看或切换 24 小时账号托管任务")
+        self.托管按钮.setToolTip("查看或切换 24 小时托管")
         self.托管按钮.clicked.connect(self._定位账号托管任务)
         布局.addWidget(self.托管按钮, 0, Qt.AlignVCenter)
         self._上次托管徽章状态 = None
@@ -223,85 +289,10 @@ class 主窗口(QMainWindow):
         self.停止按钮 = QPushButton("停止")
         self.停止按钮.setObjectName("危险按钮")
         self.停止按钮.clicked.connect(self._停止)
-        self.战报按钮 = QPushButton("战报")
-        self.战报按钮.setToolTip("今日战报：今日 vs 昨日 + 每小时效率")
-        self.战报按钮.clicked.connect(self.打开战报)
-        self.方案按钮 = QPushButton("方案")
-        self.方案按钮.setToolTip("配置方案：一键切换、差异预览、撤销、导入导出")
-        self.方案按钮.clicked.connect(self.打开方案)
-        self.工具按钮 = QPushButton("工具")
-        self.工具按钮.setObjectName("链接")  # 次要功能：不画边框，800 宽时也不挤掉“F1 开始”
-        self.工具按钮.setToolTip("小工具：玩家数据识别、今日活动、兵种搭配资料、新手号（和主功能分开）")
-        self.工具按钮.clicked.connect(self.打开小工具)
-        self.设置按钮 = QPushButton("高级设置")
-        self.设置按钮.clicked.connect(lambda: self.打开高级设置())
-        for 按钮 in (self.主按钮, self.停止按钮, self.战报按钮, self.方案按钮, self.工具按钮, self.设置按钮):
+        for 按钮 in (self.主按钮, self.停止按钮):
             按钮.setCursor(Qt.PointingHandCursor)
             布局.addWidget(按钮, 0, Qt.AlignVCenter)
         return 顶栏
-
-    def _构建数据条(self) -> QWidget:
-        条 = QWidget()
-        条.setObjectName("数据条")
-        布局 = QHBoxLayout(条)
-        布局.setContentsMargins(2, 8, 14, 8)
-        布局.setSpacing(0)
-        self.数据项 = {
-            "场次": _数据项("今日场次"),
-            "胜率": _数据项("胜率"),
-            "金币": _数据项("金币", "数据值金"),
-            "圣水": _数据项("圣水", "数据值水"),
-            "黑油": _数据项("黑油"),
-        }
-        self.数据项["金币"].setToolTip("今日战前→战后资源净变化累计（已扣除训练消耗、含战后收集；读数可疑的场次不计入）")
-        for 名, 项 in self.数据项.items():
-            if 名 != "场次":
-                分隔 = QFrame()
-                分隔.setObjectName("竖分隔")
-                布局.addWidget(分隔)
-            布局.addWidget(项, 1)
-        分隔 = QFrame()
-        分隔.setObjectName("竖分隔")
-        布局.addWidget(分隔)
-        竞赛 = QWidget()
-        竞赛布局 = QVBoxLayout(竞赛)
-        竞赛布局.setContentsMargins(12, 0, 0, 0)
-        竞赛布局.setSpacing(4)
-        self.竞赛文字 = 标签("部落竞赛", "数据名")
-        self.竞赛进度 = QProgressBar()
-        self.竞赛进度.setObjectName("竞赛进度")
-        self.竞赛进度.setTextVisible(False)
-        self.竞赛进度.setFixedHeight(6)
-        self.竞赛进度.setRange(0, 1)
-        self.竞赛进度.setValue(0)
-        self.竞赛任务文字 = 标签("", "数据名")
-        self.竞赛任务文字.setVisible(False)
-        竞赛布局.addWidget(self.竞赛文字)
-        竞赛布局.addWidget(self.竞赛进度)
-        竞赛布局.addWidget(self.竞赛任务文字)
-        布局.addWidget(竞赛, 2)
-        return 条
-
-    def _构建今日条(self) -> QWidget:
-        """今天有什么活动、还剩多久（像 MAA 首页的今日提示）。"""
-        外 = QWidget()
-        布局 = QHBoxLayout(外)
-        布局.setContentsMargins(16, 7, 16, 0)
-        布局.setSpacing(8)
-        self.排位暂停按钮 = QPushButton("排位已暂停")
-        self.排位暂停按钮.hide()
-        self.排位暂停按钮.clicked.connect(self._解除排位暂停)
-        布局.addWidget(self.排位暂停按钮)
-        self.今日文字 = 省略标签("")
-        self.今日文字.setObjectName("数据名")
-        布局.addWidget(self.今日文字, 1)
-        全部 = QPushButton("全部活动")
-        全部.setObjectName("链接")
-        全部.setCursor(Qt.PointingHandCursor)
-        全部.clicked.connect(lambda: self.打开小工具("今日活动"))
-        布局.addWidget(全部)
-        self._今日下次计算 = 0.0
-        return 外
 
     def 今日活动(self):
         """（进行中，快开始）；主界面一行和“今日活动”页共用。"""
@@ -321,7 +312,7 @@ class 主窗口(QMainWindow):
         self._今日下次计算 = time.monotonic() + 30
         from 模块 import 今日活动
 
-        self.今日文字.设置文本("📅 " + 今日活动.一句话(*self.今日活动()))
+        self.今日文字.设置文本(今日活动.一句话(*self.今日活动()))
         from 任务流程.主世界打鱼 import 排位状态
         from 任务流程.日常 import 日常公共
         记录 = 日常公共.读取任务记录(self.控制器.数据库, 排位状态.任务键)
@@ -435,49 +426,38 @@ class 主窗口(QMainWindow):
             pass
 
     def 打开页面(self, 名称: str):
-        """兼容旧调用：只有一个主页面；其余名称打开高级设置。"""
-        if 名称 in ("一键运行", "", None):
-            self.运行页.页面显示()
+        名称 = {"一键运行": "日志", "模拟器连接": "设置", "": "总览", None: "总览"}.get(名称, 名称)
+        if 名称 != self._当前页名 and not self._可以离开():
+            self.导航.选中(self._当前页名)
             return
-        self.打开高级设置("connection" if 名称 == "模拟器连接" else 名称)
+        页 = self._取页面(名称)
+        换了 = 名称 != self._当前页名
+        self._当前页名 = 名称
+        self.导航.选中(名称)
+        if 换了:
+            if 名称 == "设置":
+                页.载入()
+            elif 名称 == "任务" and not self.运行页.计划.有未保存修改:
+                self.运行页.计划.载入()
+        self.页面栈.setCurrentWidget(页)
+        if 换了 and 名称 == "日志":
+            页.刷新日志(强制=True)
 
     def _定位账号托管任务(self):
-        """点击顶栏托管徽章直接选中主界面任务列表中的「账号托管」项。"""
-        计划控件 = getattr(getattr(self, "运行页", None), "计划", None)
-        if 计划控件 is not None and 计划控件.选择任务("hosting"):
-            return
-        self.打开高级设置("adv_hosting")
+        """点顶栏的托管标记：打开任务页里的「账号托管」。"""
+        self.打开页面("任务")
+        self.任务页.选择任务("hosting")
 
     def 打开高级设置(self, 页键: str | None = None):
-        from 界面.高级设置 import 高级设置窗口
-
-        if self._高级设置 is None:
-            self._高级设置 = 高级设置窗口(
-                self.上下文, self.运行页.计划, self.版本号,
-                self._切换主题, lambda: self._检查更新(手动=True), self,
-                托盘开关=(lambda: self.最小化到托盘, self.设置最小化到托盘),
-            )
-            self._高级设置.finished.connect(self._高级设置关闭)
-        if self._高级设置.isVisible():
-            if not self._高级设置.保存全部():
-                return
-        self._高级设置.载入()
-        if 页键:
-            self._高级设置.打开页(页键)
-        self._高级设置.show()
-        self._高级设置.raise_()
-        self._高级设置.activateWindow()
-
-    def 打开小工具(self, 页名: str | None = None):
-        from 界面.小工具 import 小工具窗口
-
-        if self._工具窗 is None:
-            self._工具窗 = 小工具窗口(self, self._最近资源, self.控制器, self.今日活动)
-        if isinstance(页名, str):      # 按钮的 clicked 会传 bool
-            self._工具窗.切到(页名)
-        self._工具窗.show()
-        self._工具窗.raise_()
-        self._工具窗.activateWindow()
+        """打开设置页的某一栏；“自动做的事”在任务页里。"""
+        if 页键 == "adv_daily":
+            self.打开页面("任务")
+            if self._当前页名 == "任务":
+                self.任务页.显示每日()
+            return
+        self.打开页面("设置")
+        if self._当前页名 == "设置" and 页键:
+            self.设置页.打开页(页键)
 
     def _最近资源(self) -> dict:
         """程序最近一次读到的主世界与夜世界资源（严格分世界返回，绝不混用）。"""
@@ -496,47 +476,6 @@ class 主窗口(QMainWindow):
         except Exception:
             记录当前异常()
             return {}
-
-    def 打开战报(self):
-        from 界面.方案A部件 import 战报窗口
-
-        if self._战报窗 is None:
-            self._战报窗 = 战报窗口(self.控制器.数据库, self._配色, self)
-        self._战报窗._配色 = self._配色
-        self._战报窗.刷新()
-        self._战报窗.show()
-        self._战报窗.raise_()
-        self._战报窗.activateWindow()
-        return self._战报窗
-
-    def 打开方案(self):
-        from 界面.方案A部件 import 预设窗口
-
-        if not self._保存未提交设置():
-            return
-        if self._方案窗 is None:
-            self._方案窗 = 预设窗口(
-                self.控制器.数据库,
-                self._保存未提交设置, self._方案已应用, self,
-            )
-        else:
-            self._方案窗.开始会话()
-        self._方案窗.show()
-        self._方案窗.raise_()
-        self._方案窗.activateWindow()
-        return self._方案窗
-
-    def _方案已应用(self, 说明: str):
-        self._记录操作(说明)
-        self.控制器.设置已变更()
-        self.运行页.计划.载入()
-        if self._高级设置 is not None and self._高级设置.isVisible():
-            self._高级设置.载入()
-
-    def _高级设置关闭(self, _结果=None):
-        self.控制器.设置已变更()
-        if not self.运行页.计划.有未保存修改:
-            self.运行页.计划.载入()
 
     # ================================================================ 运行控制
     def _刷新运行控制(self):
@@ -560,20 +499,20 @@ class 主窗口(QMainWindow):
         from PySide6.QtCore import QSize
         from 界面.高级主题 import 创建矢量图标
 
-        普通 = self._配色.次要文字
         self.主按钮.setIcon(创建矢量图标("暂停" if 状态 == 状态运行中 else "运行", "#111318", 16))
         self.停止按钮.setIcon(创建矢量图标("停止", self._配色.错误, 16))
-        self.战报按钮.setIcon(创建矢量图标("战报", 普通, 16))
-        self.方案按钮.setIcon(创建矢量图标("刷新", 普通, 16))
-        self.设置按钮.setIcon(创建矢量图标("设置", 普通, 16))
-        for 按钮 in (self.主按钮, self.停止按钮, self.战报按钮, self.方案按钮, self.工具按钮, self.设置按钮):
+        for 按钮 in (self.主按钮, self.停止按钮):
             按钮.setIconSize(QSize(16, 16))
 
     def _保存未提交设置(self):
-        计划 = self.运行页.计划
-        if 计划.有未保存修改 and not 计划.保存():
+        """存不了的时候跳到填错的那一页，让人看得见是哪一项。"""
+        if not self._存任务页():
+            self.打开页面("任务")
             return False
-        return self._高级设置 is None or self._高级设置.保存全部()
+        if self.设置页 is not None and not self.设置页.保存全部():
+            self.打开页面("设置")
+            return False
+        return True
 
     def _主按钮点击(self):
         try:
@@ -666,26 +605,26 @@ class 主窗口(QMainWindow):
             return
         self._上次托管徽章状态 = 键
         if 托管开 and 运行中:
-            self.托管按钮.setText("24h托管中 ✓")
+            self.托管按钮.setText("托管中")
             self.托管按钮.setStyleSheet(
                 "QPushButton { background:#1f7a4c; color:#ffffff; border:none; border-radius:10px; padding:4px 10px; font-weight:600; }"
                 "QPushButton:hover { background:#258f5a; }"
             )
-            self.托管按钮.setToolTip("当前正在【24小时账号托管中】（自动派工/研究/日常/配兵）。点击打开「账号托管」设置或切换模式")
+            self.托管按钮.setToolTip("正在 24 小时托管：升级、研究、打资源、免费奖励都由程序安排。点这里可以切换")
         elif 托管开:
-            self.托管按钮.setText("托管已开(未启动)")
+            self.托管按钮.setText("托管已开")
             self.托管按钮.setStyleSheet(
                 "QPushButton { background:#0f766e; color:#ffffff; border:none; border-radius:10px; padding:4px 10px; font-weight:600; }"
                 "QPushButton:hover { background:#115e59; }"
             )
-            self.托管按钮.setToolTip("已开启【24小时账号托管模式】，点「开始」即进入托管运行。点击打开「账号托管」设置")
+            self.托管按钮.setToolTip("托管已经打开，点「开始」就会跑起来")
         else:
-            self.托管按钮.setText("未托管(大号)")
+            self.托管按钮.setText("没开托管")
             self.托管按钮.setStyleSheet(
                 "QPushButton { background:#334155; color:#e2e8f0; border:none; border-radius:10px; padding:4px 10px; }"
                 "QPushButton:hover { background:#475569; }"
             )
-            self.托管按钮.setToolTip("当前未开启托管（大号安全模式：不派工人、不升王、不花宝石）。点击打开「账号托管」设置")
+            self.托管按钮.setToolTip("没开托管：不派工人、不升王、不花宝石。点这里可以打开")
 
     def _刷新数据条(self):
         try:
@@ -706,18 +645,9 @@ class 主窗口(QMainWindow):
                 self.数据项[资源].setToolTip("" if 今日.收益场次 else "今天还没有收益记录")
         积分 = 概况.竞赛积分
         积分时间 = float(概况.竞赛.get("个人积分时间", 0) or 0)
-        if 积分 and time.time() - 积分时间 < 竞赛积分有效秒 and 积分[1] > 0:
-            self.竞赛文字.setText(f"部落竞赛 · {积分[0]} / {积分[1]}")
-            self.竞赛进度.setRange(0, 积分[1])
-            self.竞赛进度.setValue(min(积分[0], 积分[1]))
-        else:
-            self.竞赛文字.setText("部落竞赛 · 暂无积分")
-            self.竞赛进度.setRange(0, 1)
-            self.竞赛进度.setValue(0)
+        有效 = bool(积分) and time.time() - 积分时间 < 竞赛积分有效秒 and 积分[1] > 0
         提示 = []
         已接 = 竞赛已接任务文本(概况.竞赛)
-        self.竞赛任务文字.setText(已接)
-        self.竞赛任务文字.setVisible(bool(已接))
         if 已接:
             提示.append(已接)
         下次 = float(概况.竞赛.get("下次检查时间", 0) or 0)
@@ -725,8 +655,7 @@ class 主窗口(QMainWindow):
             提示.append("下次检查 " + time.strftime("%H:%M", time.localtime(下次)))
         if 概况.竞赛.get("结果"):
             提示.append(f"上次结果：{概况.竞赛['结果']}")
-        self.竞赛文字.setToolTip("\n".join(提示))
-        self.竞赛进度.setToolTip("\n".join(提示))
+        self.总览.写竞赛(积分, 有效, 已接, "\n".join(提示))
 
     def _刷新提醒(self):
         项 = self.聚合器.最近异常(max(self._提醒已读至, time.time() - 提醒有效秒))
@@ -789,7 +718,7 @@ class 主窗口(QMainWindow):
                     开始暂停回调=self._主按钮点击, 退出回调=self.退出程序, 名称=self.窗口标题,
                 )
                 self.托盘.显示()
-            # 主窗藏进托盘后关掉战报等小窗不能让程序退出。
+            # 主窗藏进托盘后关掉悬浮小窗不能让程序退出。
             QApplication.instance().setQuitOnLastWindowClosed(not self.托盘生效)
         else:
             if self.托盘 is not None:
@@ -802,7 +731,9 @@ class 主窗口(QMainWindow):
             self.托盘.更新运行状态(self.控制器.状态, self.今日摘要())
 
     def _空闲提醒文字(self) -> str:
-        """每 30 秒重算一次；点过“知道了”就不再显示同一句。"""
+        """每 30 秒重算一次；点过“知道了”就不再显示同一句。托管中的账号由程序自己安排，不提醒。"""
+        if self._上次托管徽章状态 and self._上次托管徽章状态[0]:
+            return ""
         if time.monotonic() >= self._空闲下次计算:
             from 模块 import 账号档案
 
@@ -816,8 +747,10 @@ class 主窗口(QMainWindow):
 
     def _查看提醒(self):
         if self._当前提醒 is None:
-            self.打开小工具("玩家数据")
+            self.打开页面("村庄")
             return
+        self.打开页面("日志")
+        self.运行页.日志页按钮.click()
         self.运行页.切换模式("异常")
 
     def _关闭提醒(self):
@@ -844,7 +777,10 @@ class 主窗口(QMainWindow):
             self._刷新运行任务()
             self._刷新托盘()
             self._停止后清空日志()
-            self.运行页.定时刷新()
+            if self._当前页名 == "日志":
+                self.运行页.定时刷新()
+            elif self._当前页名 == "总览":
+                self.总览.定时刷新()
             if self._悬浮窗 is not None:
                 self._悬浮窗.刷新()
         except Exception as 异常:  # 刷新异常不能让定时器停摆
@@ -909,6 +845,10 @@ class 主窗口(QMainWindow):
         QApplication.instance().setStyleSheet(生成样式表(色))
         self.状态.应用配色(色)
         self.运行页.应用配色(色)
+        self.导航.应用配色(色)
+        for 页 in self._页面.values():
+            if 页 is not self.运行页 and hasattr(页, "应用配色"):
+                页.应用配色(色)
         from PySide6.QtGui import QColor
 
         self.光条.设置配色(色.强调, QColor(255, 255, 255, 14) if 是暗色(色) else QColor(0, 0, 0, 14))
@@ -918,7 +858,7 @@ class 主窗口(QMainWindow):
     def _检查更新(self, 手动: bool):
         from 工具包.更新检查器 import 获取最新发布, 有可用更新
 
-        按钮 = getattr(self._高级设置, "更新按钮", None)
+        按钮 = getattr(self.设置页, "更新按钮", None)
         if 按钮 is not None:
             按钮.setEnabled(False)
             按钮.setText("检查中…")
@@ -929,8 +869,6 @@ class 主窗口(QMainWindow):
                 按钮.setText("检查更新")
             self._最新发布 = 发布 if 有可用更新(self.版本号, 发布) else None
             if self._最新发布 is not None:
-                self.设置按钮.setText(f"高级设置 · 新版本 {self._最新发布.版本}")
-                self.设置按钮.setToolTip("发现新版本，可直接点击主界面上方“一键自动更新”自动完成升级")
                 提示框 = getattr(self, "_更新提示外框", None)
                 提示文 = getattr(self, "更新提示文字", None)
                 if 提示文 is not None:
@@ -1143,8 +1081,8 @@ class 主窗口(QMainWindow):
         几何 = self._设置.value("窗口几何")
         if 几何 is None or not self.restoreGeometry(几何):
             屏幕 = QApplication.primaryScreen().availableGeometry()
-            宽 = min(1040, max(800, 屏幕.width() - 100))
-            高 = min(680, max(540, 屏幕.height() - 120))
+            宽 = min(1120, max(800, 屏幕.width() - 100))
+            高 = min(740, max(540, 屏幕.height() - 120))
             self.resize(宽, 高)
             self.move(屏幕.center().x() - 宽 // 2, 屏幕.center().y() - 高 // 2)
 
@@ -1218,9 +1156,10 @@ class 主窗口(QMainWindow):
             if not 确认(self, "仍有未保存的修改", "放弃未保存的修改并退出？"):
                 事件.ignore()
                 return
-            self.运行页.计划.保存计时.stop()
-            if self._高级设置 is not None:
-                self._高级设置.载入()
+            self.运行页.计划.载入()
+            self.任务页.每日页.载入()
+            if self.设置页 is not None:
+                self.设置页.载入()
         self._关闭中 = True
         self._设置.setValue("窗口几何", self.saveGeometry())
         for 计时 in (self._刷新计时, self._日志计时, self._历史计时):
@@ -1228,14 +1167,9 @@ class 主窗口(QMainWindow):
         self._热键.关闭()
         if self._悬浮窗 is not None:
             self._悬浮窗.close()
-        if self._高级设置 is not None:
-            self._高级设置.close()
         if self.托盘 is not None:
             self.托盘.关闭()
             self.托盘 = None
-        for 窗 in (self._战报窗, self._方案窗, self._工具窗):
-            if 窗 is not None:
-                窗.close()
         self.控制器.关闭()
         事件.accept()
         退出应用()

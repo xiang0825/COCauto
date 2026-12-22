@@ -12,7 +12,7 @@ def test_托管入口():
     assert 设置.托管参加已开启突袭 is True
     assert 设置.托管自动捐都城金币 is True
     assert 设置.是否自动查看部落战状态 is True
-    字段们 = {项.字段 for 项 in 任务计划.主界面参数表["account_hosting"].字段}
+    字段们 = {项.字段 for 项 in 任务计划.高级参数表["adv_daily"].字段}
     assert {"托管参加已开启突袭", "托管自动捐都城金币"} <= 字段们
     for 键 in ("capital_donate", "capital_raid"):
         assert "还不能用" not in 任务计划.任务计划定义映射[键].名称

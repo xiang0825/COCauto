@@ -3,7 +3,6 @@ import json
 import sqlite3
 
 from 应用.任务计划 import 高级参数表
-from 应用.预设服务 import 预设服务
 from 数据库.任务数据库 import 任务数据库
 
 
@@ -30,15 +29,16 @@ def test_旧库正常读取且不再导出回传配置(tmp_path):
         设置 = 库.获取设置()
         assert 设置.异常现场保留份数 == 7
         assert 旧字段.keys().isdisjoint(vars(设置))
-        服务 = 预设服务(库)
-        方案 = 服务.导入预设JSON(json.dumps({"名称": "旧版", "参数": 旧设置}))
-        assert json.loads(服务.导出预设JSON(方案))["参数"] == {"异常现场保留份数": 7}
-        assert 旧字段.keys().isdisjoint(json.loads(服务.导出当前配置JSON())["参数"])
+        库.保存设置(设置)
+        with sqlite3.connect(路径) as 连接:
+            存着 = json.loads(连接.execute("SELECT 设置JSON FROM 机器人设置").fetchone()[0])
+        assert 存着["异常现场保留份数"] == 7
+        assert 旧字段.keys().isdisjoint(存着)
     finally:
         库.关闭本线程连接()
 
 
 def test_高级设置保留本地留证选项():
-    选项 = {项.字段 for 项 in 高级参数表["adv_evidence"].字段}
+    选项 = {项.字段 for 项 in 高级参数表["adv_more"].字段}
     assert {"未知页面待命通知秒数", "异常现场保留份数"} <= 选项
     assert 旧字段.keys().isdisjoint(选项)

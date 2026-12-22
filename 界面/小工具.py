@@ -1,8 +1,4 @@
-"""小工具窗口：和主功能分开的次要功能（类似 MAA 的“小工具”页）。
-
-主界面只管大号的日常托管；新手号、资料查询这类都放这里，不进主任务列表，
-也不读写大号的设置。
-"""
+"""村庄、活动、阵容比较、AI 对话这几页的内容；由主窗口放进对应栏目。"""
 from __future__ import annotations
 
 from 工具包.异常记录 import 记录当前异常
@@ -11,116 +7,46 @@ import time
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QPushButton, QScrollArea, QFrame, QSizePolicy, QSplitter, QStackedWidget, QTableWidget,
-    QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QButtonGroup, QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QPushButton, QScrollArea, QFrame, QSizePolicy, QStackedWidget, QTableWidget,
+    QTableWidgetItem, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
-from 界面.组件 import 卡片, 标签, 横排
+from 界面.组件 import 标签, 横排
+from 界面.页面_总览 import 细进度条, 行列表
 from 模块 import 今日活动, 升级建议, 知识库, 账号档案
-
-_名称角色 = Qt.UserRole + 1
-
-
-def _滚动页() -> tuple[QScrollArea, QVBoxLayout]:
-    滚动 = QScrollArea()
-    滚动.setWidgetResizable(True)
-    滚动.setFrameShape(QFrame.NoFrame)
-    滚动.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-    内容 = QWidget()
-    布局 = QVBoxLayout(内容)
-    布局.setContentsMargins(22, 16, 22, 16)
-    布局.setSpacing(12)
-    滚动.setWidget(内容)
-    return 滚动, 布局
-
-
-def _清单文字(单位数: dict[str, int]) -> str:
-    return "、".join(f"{名} ×{数}" for 名, 数 in 单位数.items()) or "无"
-
-
-class 兵种搭配页(QWidget):
-    """选大本营等级，看推荐阵容；点任意单位看怎么用。只查资料，不改配兵。"""
-
-    def __init__(self):
-        super().__init__()
-        外层 = QVBoxLayout(self)
-        外层.setContentsMargins(22, 16, 22, 16)
-        外层.setSpacing(10)
-        self.等级 = QComboBox()
-        for 等级 in range(2, 知识库.最高大本营 + 1):
-            self.等级.addItem(f"{等级} 本", 等级)
-        外层.addWidget(标签("兵种搭配", "卡片标题"))
-        外层.addLayout(横排(标签("大本营", "次要"), self.等级, None))
-        self.推荐 = 标签("", 换行=True)
-        外层.addWidget(self.推荐)
-        分栏 = QSplitter(Qt.Horizontal)
-        self.列表 = QListWidget()
-        self.说明 = 标签("", 换行=True)
-        self.说明.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-        self.说明.setContentsMargins(12, 4, 4, 4)
-        分栏.addWidget(self.列表)
-        分栏.addWidget(self.说明)
-        分栏.setStretchFactor(0, 1)
-        分栏.setStretchFactor(1, 2)
-        外层.addWidget(分栏, 1)
-        外层.addWidget(标签("资料来自第三方攻略，只供查看，不会改动配兵。", "弱", 换行=True))
-        self.等级.currentIndexChanged.connect(self._刷新)
-        self.列表.currentItemChanged.connect(self._显示用法)
-        self.等级.setCurrentIndex(self.等级.count() - 1)
-        self._刷新()
-
-    def _刷新(self, *_):
-        等级 = int(self.等级.currentData())
-        阵容 = 知识库.推荐阵容(等级)
-        行 = [
-            f"推荐阵容：{阵容.名称}（人口 {知识库.人口合计(阵容.兵种)}/{知识库.军营容量[阵容.大本营]}）",
-            f"兵种：{_清单文字(阵容.兵种)}",
-            f"法术：{_清单文字(阵容.法术)}",
-        ]
-        if 阵容.攻城:
-            行.append(f"攻城器械：{阵容.攻城}")
-        行.append("打法：" + " → ".join(阵容.步骤))
-        self.推荐.setText("\n".join(行))
-        单位 = 知识库.已解锁(等级)
-        self.列表.blockSignals(True)
-        try:
-            while self.列表.count() < len(单位):
-                self.列表.addItem(QListWidgetItem())
-            for 行 in range(self.列表.count()):
-                条目 = self.列表.item(行)
-                if 行 < len(单位):
-                    项 = 单位[行]
-                    条目.setText(f"{项.种类}　{项.名称}")
-                    条目.setData(_名称角色, 项.名称)
-                    条目.setHidden(False)
-                else:
-                    条目.setHidden(True)
-                    条目.setData(_名称角色, None)
-            self.列表.setCurrentRow(0 if 单位 else -1)
-        finally:
-            self.列表.blockSignals(False)
-        self._显示用法(self.列表.currentItem())
-
-    def _显示用法(self, 条目, *_):
-        if 条目 is None or 条目.isHidden():
-            self.说明.setText("")
-            return
-        名称 = 条目.data(_名称角色)
-        行 = [知识库.怎么用(名称)]
-        装备 = 知识库.推荐装备(名称, 大本营=int(self.等级.currentData()))
-        if 装备:
-            行.append("普通装备搭配：" + " + ".join(装备))
-        战宠 = [宠.名称 for 宠 in 知识库.战宠 if 名称 in 宠.适合]
-        if 战宠:
-            行.append("适合的战宠（14 本起）：" + "、".join(战宠))
-        self.说明.setText("\n\n".join(行))
-
 
 def _时长(秒: float) -> str:
     分 = max(0, int(秒 // 60))
     天, 时 = 分 // 1440, 分 % 1440 // 60
     return f"{天} 天 {时} 小时" if 天 else f"{时} 小时 {分 % 60} 分" if 时 else f"{分} 分钟"
+
+
+class _类别卡(QToolButton):
+    """一类东西升到几成了；点一下，下面的表就换成这一类。"""
+
+    def __init__(self, 名: str):
+        super().__init__()
+        self.setObjectName("类别卡")
+        self.setCheckable(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setFixedHeight(52)
+        布局 = QVBoxLayout(self)
+        布局.setContentsMargins(12, 8, 12, 9)
+        布局.setSpacing(5)
+        self.名 = QLabel(名)
+        self.值 = 标签("", "次要")
+        self.条 = 细进度条(5)
+        for 件 in (self.名, self.值, self.条):
+            件.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        布局.addLayout(横排(self.名, None, self.值))
+        布局.addWidget(self.条)
+
+    def 写(self, 进度: float | None):
+        self.值.setText("—" if 进度 is None else f"{进度:.0%}")
+        self.条.上色("#22C55E" if (进度 or 0) >= 0.8 else "#F59E0B", "rgba(128,136,150,0.22)")
+        self.条.占比(进度 or 0)
 
 
 class 玩家数据页(QWidget):
@@ -136,7 +62,7 @@ class 玩家数据页(QWidget):
         self._取资源, self._目录, self._档, self._控制器 = 取资源, 目录, None, 控制器
         self._识别前时间 = None
         外层 = QVBoxLayout(self)
-        外层.setContentsMargins(22, 16, 22, 16)
+        外层.setContentsMargins(16, 14, 16, 16)
         外层.setSpacing(10)
         self.导入按钮 = QPushButton("从剪贴板导入")
         self.导入按钮.setToolTip("不想让程序操作时用：游戏里点 头像 → 设置 → 更多设置 → 数据导出 → 复制，再点这里")
@@ -146,16 +72,34 @@ class 玩家数据页(QWidget):
         self.识别按钮.setToolTip("读一次大本营、建筑、兵种、王、装备的等级。停着时约 1 分钟；正在打就等这场打完再读")
         self.识别按钮.clicked.connect(self._开始识别)
         self.识别按钮.setVisible(控制器 is not None)
-        外层.addLayout(横排(标签("玩家数据", "卡片标题"), None, self.导入按钮, self.识别按钮))
+        self.大标题 = 标签("我的村庄", "页标题")
+        self.读取时间 = 标签("", "弱")
+        外层.addLayout(横排(self.大标题, self.读取时间, None, self.导入按钮, self.识别按钮))
         self._识别计时 = QTimer(self)
         self._识别计时.setInterval(1000)
         self._识别计时.timeout.connect(self._看进度)
+        self.类别卡们: dict[str, _类别卡] = {}
+        self._类别格 = QGridLayout()
+        self._类别格.setSpacing(8)
+        外层.addLayout(self._类别格)
         self.概况 = 标签("", 换行=True)
-        外层.addWidget(self.概况)
+        self._概况框 = QScrollArea()
+        self._概况框.setWidgetResizable(True)
+        self._概况框.setFrameShape(QFrame.NoFrame)
+        self._概况框.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self._概况框.setWidget(self.概况)
+        self.概况.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        self._概况框.setVisible(False)
+        self.细看按钮 = QPushButton("▸ 建议和详情")
+        self.细看按钮.setObjectName("链接")
+        self.细看按钮.setCheckable(True)
+        self.细看按钮.setCursor(Qt.PointingHandCursor)
+        self.细看按钮.toggled.connect(self._看详情)
         self.世界, self.类别 = QComboBox(), QComboBox()
         self.世界.addItems(["主世界", "夜世界"])
         self.进度 = 标签("", "次要")
-        外层.addLayout(横排(self.世界, self.类别, self.进度, None))
+        外层.addLayout(横排(self.世界, self.类别, self.进度, None, self.细看按钮))
+        外层.addWidget(self._概况框, 1)
         self.表 = QTableWidget(0, len(self.列))
         self.表.setHorizontalHeaderLabels(self.列)
         self.表.verticalHeader().setVisible(False)
@@ -180,6 +124,31 @@ class 玩家数据页(QWidget):
         self._档 = 账号档案.读取最新(self._目录)
         self._写概况()
         self._换世界()
+
+    def _看详情(self, 开: bool):
+        """详情很长，跟表格轮流占同一块地方。"""
+        self.细看按钮.setText(("▾ 回到表格" if 开 else "▸ 建议和详情"))
+        self._概况框.setVisible(开)
+        self.表.setVisible(not 开)
+
+    def _写类别卡(self):
+        世界 = self.世界.currentText()
+        有 = [类 for 类 in 账号档案.类别顺序 if self._档 and self._档.某类(类, 世界) and self._档.进度(类, 世界) is not None]
+        for 序, 类 in enumerate(有):
+            卡 = self.类别卡们.get(类)
+            if 卡 is None:
+                卡 = self.类别卡们[类] = _类别卡(类)
+                卡.clicked.connect(lambda _=False, 类=类: self._选类别(类))
+            self._类别格.addWidget(卡, 序 // 5, 序 % 5)
+            卡.写(self._档.进度(类, 世界))
+        for 类, 卡 in self.类别卡们.items():
+            卡.setVisible(类 in 有)
+            卡.setChecked(类 == self.类别.currentText())
+
+    def _选类别(self, 类: str):
+        self.类别.setCurrentText(类)
+        self.细看按钮.setChecked(False)
+        self._写类别卡()
 
     def _开始识别(self):
         self._识别前时间 = self._档.时间 if self._档 else 0
@@ -214,11 +183,16 @@ class 玩家数据页(QWidget):
     def _写概况(self):
         档 = self._档
         if 档 is None:
+            self.大标题.setText("我的村庄")
+            self.读取时间.setText("还没有数据，点右边“开始识别”读一次")
             self.概况.setText("还没有数据。点右上角“开始识别”读一次。")
             self.提示.setText("")
             return
         现在 = time.time()
         空闲, 总数 = 档.工人(现在)
+        self.大标题.setText(f"{档.大本营} 本")
+        self.读取时间.setText(f"夜世界 {档.夜世界大本营} 本 · 工人 {总数 - 空闲}/{总数} 在忙 · "
+                          + time.strftime("%m-%d %H:%M 读的", time.localtime(档.时间)))
         行 = [f"{档.大本营} 本（夜世界 {档.夜世界大本营} 本）　工人空闲 {空闲}/{总数}　识别于 "
               + time.strftime("%m-%d %H:%M", time.localtime(档.时间))]
         资源 = self._取资源() if callable(self._取资源) else None
@@ -285,6 +259,7 @@ class 玩家数据页(QWidget):
         项们 = sorted(档.某类(类, 世界), key=lambda 项: (-项.还差, 项.名称)) if 档 and 类 else []
         进度 = 档.进度(类, 世界) if 项们 else None
         self.进度.setText(f"完成 {进度:.0%}" if 进度 is not None else "")
+        self._写类别卡()
         现在 = time.time()
         self.表.setRowCount(len(项们))
         for 行, 项 in enumerate(项们):
@@ -304,9 +279,9 @@ class 今日活动页(QWidget):
         super().__init__()
         self._取活动, self._控制器 = 取活动, 控制器
         外层 = QVBoxLayout(self)
-        外层.setContentsMargins(22, 16, 22, 16)
+        外层.setContentsMargins(16, 14, 16, 16)
         外层.setSpacing(10)
-        外层.addWidget(标签("今日活动", "卡片标题"))
+        外层.addWidget(标签("活动", "页标题"))
         self.表 = QTableWidget(0, len(self.列))
         self.表.setHorizontalHeaderLabels(self.列)
         self.表.verticalHeader().setVisible(False)
@@ -357,33 +332,6 @@ class 今日活动页(QWidget):
         )
 
 
-class 新手号页(QWidget):
-    """新手号托管的入口。功能还没做完，只说明规则和进度，不放能点的开关。"""
-
-    def __init__(self):
-        super().__init__()
-        外层 = QVBoxLayout(self)
-        外层.setContentsMargins(0, 0, 0, 0)
-        滚动, 布局 = _滚动页()
-        外层.addWidget(滚动)
-        布局.addWidget(标签("新手号托管", "卡片标题"))
-        布局.addWidget(标签("准备中，还不能使用", "次要"))
-        规则 = 卡片("做好以后是这样")
-        for 文 in (
-            "从新手教程开始，建造、升级、研究、打仗全部由程序自己决定。",
-            "工人和游戏里送的宝石都可以用；任何要花真钱的按钮一律不点。",
-            "和主界面的大号完全分开：单独的模拟器、单独的设置和记录。大号的规则不变。",
-        ):
-            规则.布局.addWidget(标签("· " + 文, 换行=True))
-        布局.addWidget(规则)
-        提醒 = 卡片("注意")
-        提醒.布局.addWidget(标签(
-            "自动游玩违反游戏服务条款，账号有被封的风险。请用和大号没有关联的账号。", 换行=True
-        ))
-        布局.addWidget(提醒)
-        布局.addStretch(1)
-
-
 class 学习页(QWidget):
     """看程序从自己的战斗里学到什么（试打阵容、实战出战、英雄战宠、技能与选边打法）；也从这里开始“记录我手动打”。"""
 
@@ -396,19 +344,37 @@ class 学习页(QWidget):
         self._控制器, self._目录 = 控制器, 目录
         self._数据库 = 数据库
         外层 = QVBoxLayout(self)
-        外层.setContentsMargins(22, 16, 22, 16)
+        外层.setContentsMargins(0, 0, 0, 0)
         外层.setSpacing(8)
         self.示范按钮 = QPushButton("记录我手动打")
-        self.示范按钮.setObjectName("主按钮")
         self.示范按钮.setToolTip("你自己在模拟器里打，程序只截图，不点任何东西。用来学你怎么选边、什么时候下王")
         self.示范按钮.clicked.connect(self._切换示范)
         self.示范按钮.setVisible(控制器 is not None)
-        外层.addLayout(横排(标签("学习", "卡片标题"), None, self.示范按钮))
-        self.试打法 = QCheckBox("自动试打法：打鱼时轮流试几种打法，好的以后多用，差的自动停用")
+        self.试打法 = QCheckBox("轮流试几种进攻方向，好的多用，差的停用")
         self.试打法.setToolTip("只影响空军主力从哪一侧进攻，不改军队、不花宝石。关掉就一直用现在的打法")
         self.试打法.toggled.connect(self._切换试打法)
         self.试打法.setVisible(控制器 is not None)
-        外层.addWidget(self.试打法)
+        外层.addLayout(横排(self.试打法, None, self.示范按钮))
+        self.排行 = {世: 行列表("还没有成绩。", 间距=9) for 世 in ("主世界", "夜世界")}
+        排行格 = QHBoxLayout()
+        排行格.setSpacing(24)
+        for 世, 列 in self.排行.items():
+            竖 = QVBoxLayout()
+            竖.setSpacing(8)
+            竖.addWidget(标签(世 + ("（满分 3 星）" if 世 == "主世界" else "（满分 6 星）"), "次要"))
+            竖.addWidget(列)
+            竖.addStretch(1)
+            排行格.addLayout(竖, 1)
+        self.排行区 = QWidget()
+        self.排行区.setLayout(排行格)
+        排行格.setContentsMargins(0, 4, 0, 4)
+        外层.addWidget(self.排行区)
+        self.细看按钮 = QPushButton("▸ 全部数据")
+        self.细看按钮.setObjectName("链接")
+        self.细看按钮.setCheckable(True)
+        self.细看按钮.setCursor(Qt.PointingHandCursor)
+        self.细看按钮.toggled.connect(self._看全部)
+        外层.addWidget(self.细看按钮, 0, Qt.AlignLeft)
         self.概况 = 标签("", 换行=True)
         外层.addWidget(self.概况)
         self.战宠概况 = 标签("", "次要", 换行=True)
@@ -417,6 +383,7 @@ class 学习页(QWidget):
         外层.addWidget(self.技能概况)
 
         self.标签页 = QTabWidget()
+        self.标签页.setVisible(False)
         # 1) 试打阵容记录（主世界 + 夜世界，写明阵容名称与具体配兵）
         阵容容器 = QWidget()
         阵容布 = QVBoxLayout(阵容容器)
@@ -428,7 +395,7 @@ class 学习页(QWidget):
         self.阵容表.setSelectionMode(QTableWidget.NoSelection)
         self.阵容表.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         阵容布.addWidget(self.阵容表, 1)
-        self.标签页.addTab(阵容容器, "试打阵容记录")
+        self.标签页.addTab(阵容容器, "试过的阵容")
 
         # 2) 实战出战明细（按每场真实兵栏阵容统计，便于分辨带几个英雄/战宠对胜率的影响）
         实打容器 = QWidget()
@@ -441,7 +408,7 @@ class 学习页(QWidget):
         self.实打表.setSelectionMode(QTableWidget.NoSelection)
         self.实打表.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         实打布.addWidget(self.实打表, 1)
-        self.标签页.addTab(实打容器, "实战出战明细")
+        self.标签页.addTab(实打容器, "实际上场")
 
         # 3) 选边打法对比（保留原有 self.表 / self.进度）
         打法容器 = QWidget()
@@ -456,13 +423,15 @@ class 学习页(QWidget):
         self.表.setSelectionMode(QTableWidget.NoSelection)
         self.表.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         打法布.addWidget(self.表, 1)
-        self.标签页.addTab(打法容器, "选边打法对比")
+        self.标签页.addTab(打法容器, "进攻方向")
 
         外层.addWidget(self.标签页, 1)
         self.提示 = 标签("", "弱", 换行=True)
         外层.addWidget(self.提示)
+        self._撑 = QWidget()
+        外层.addWidget(self._撑, 1)
         self._计时 = QTimer(self)
-        self._计时.setInterval(2000)
+        self._计时.setInterval(5000)
         self._计时.timeout.connect(self.刷新)
 
     def showEvent(self, 事件):
@@ -473,6 +442,32 @@ class 学习页(QWidget):
     def hideEvent(self, 事件):
         self._计时.stop()
         super().hideEvent(事件)
+
+    def _看全部(self, 开: bool):
+        self.细看按钮.setText("▾ 回到排行" if 开 else "▸ 全部数据")
+        self.标签页.setVisible(开)
+        for 件 in (self.排行区, self._撑, self.概况):
+            件.setVisible(not 开)
+        self.战宠概况.setVisible(not 开 and bool(self.战宠概况.text()))
+        self.技能概况.setVisible(not 开 and bool(self.技能概况.text()))
+
+    def _写排行(self, 探索行: list[dict]):
+        from 应用.总览数据 import 阵容榜
+
+        for 世, 列 in self.排行.items():
+            满 = 3 if 世 == "主世界" else 6
+
+            def 填(行, 项, 序, 满=满):
+                最佳 = 项["状态"] == "★ 当前最佳"
+                行.左.设置文本(("🥇 " if 序 == 0 else "") + 项["阵容名"])
+                行.左.setToolTip(项["构成"])
+                行.小.setText("在用" if 最佳 else 项["状态"].replace("已早退", "打不过，停用"))
+                行.右.setText(f"{项['均星']:.2f} 星 · {项['场次']} 场")
+                行.右.setToolTip(f"2 星以上 {项['两星率']:.0%}，三星 {项['三星']} 场，平均摧毁 {项['均摧毁']}%")
+                行.条.上色("#22C55E" if 最佳 else "#6B7280", "rgba(128,136,150,0.22)")
+                行.条.占比(项["均星"] / 满)
+
+            列.显示(阵容榜(探索行, 世, 最多=6, 最少场次=1), 填)
 
     def _切换示范(self):
         if self._控制器.示范中:
@@ -517,13 +512,15 @@ class 学习页(QWidget):
         数据库 = self._数据库 if self._数据库 is not None else getattr(self._控制器, "数据库", None)
         界面数据 = 配兵探索.生成学习界面数据(数据库=数据库, 战斗记录们=打的)
         战宠说明 = str((界面数据.get("英雄战宠") or {}).get("说明") or "")
-        self.战宠概况.setVisible(bool(战宠说明))
+        看排行 = not self.细看按钮.isChecked()
+        self.战宠概况.setVisible(看排行 and bool(战宠说明))
         self.战宠概况.setText(f"英雄与战宠强度：{战宠说明}" if 战宠说明 else "")
         技能说明 = str(界面数据.get("技能摘要") or "")
-        self.技能概况.setVisible(bool(技能说明))
+        self.技能概况.setVisible(看排行 and bool(技能说明))
         self.技能概况.setText(技能说明)
 
         探索行 = 界面数据.get("探索行") or []
+        self._写排行(探索行)
         self.阵容表.setRowCount(len(探索行))
         for 行, 项 in enumerate(探索行):
             值们 = (
@@ -562,8 +559,7 @@ class 学习页(QWidget):
                 self.表.setItem(行, 列, QTableWidgetItem(str(值)))
         if not self.提示.text():
             self.提示.setText(
-                "「试打阵容记录」按主/夜世界记录每套试过阵容的配兵、场数与胜率；"
-                "「实战出战明细」记录真实上场兵种/英雄/战宠状态；未带满兵的异常场次不计入阵容对比。"
+                "程序打资源时会自己换阵容比较，哪套星星多就多用哪套。没带满兵的场次不算。"
             )
 
 
@@ -1067,42 +1063,3 @@ class AI决策页(QWidget):
             self, "微调训练集已导出",
             f"已导出 {条数} 条有效样本至：\n{路径}\n\n可直接用于 MLX-LM / Unsloth / LLaMA-Factory 的 LoRA 微调。",
         )
-
-
-class 小工具窗口(QDialog):
-    def __init__(self, 父=None, 取资源=None, 控制器=None, 取活动=None):
-        super().__init__(父)
-        self.setWindowTitle("小工具")
-        self.setObjectName("根")
-        self.setMinimumSize(760, 500)
-        self.resize(940, 620)
-        横 = QHBoxLayout(self)
-        横.setContentsMargins(0, 0, 0, 0)
-        横.setSpacing(0)
-        侧栏 = QWidget()
-        侧栏.setObjectName("侧栏")
-        侧栏.setFixedWidth(140)
-        侧布局 = QVBoxLayout(侧栏)
-        侧布局.setContentsMargins(10, 14, 10, 12)
-        self.导航 = QListWidget()
-        self.导航.setObjectName("设置导航")
-        侧布局.addWidget(self.导航)
-        横.addWidget(侧栏)
-        self.栈 = QStackedWidget()
-        横.addWidget(self.栈, 1)
-        self.页面 = {
-            "玩家数据": 玩家数据页(取资源, 控制器=控制器),
-            "今日活动": 今日活动页(取活动, 控制器),
-            "学习": 学习页(控制器),
-            "AI 决策": AI决策页(控制器),
-            "兵种搭配": 兵种搭配页(),
-            "新手号": 新手号页(),
-        }
-        for 名称, 页 in self.页面.items():
-            self.导航.addItem(名称)
-            self.栈.addWidget(页)
-        self.导航.currentRowChanged.connect(self.栈.setCurrentIndex)
-        self.导航.setCurrentRow(0)
-
-    def 切到(self, 页名: str) -> None:
-        self.导航.setCurrentRow(list(self.页面).index(页名))

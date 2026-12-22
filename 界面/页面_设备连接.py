@@ -35,10 +35,11 @@ class 设备连接页(页面基类):
         self._进度 = _进度信号()
         self._进度.文本.connect(self._追加检测日志, Qt.QueuedConnection)
 
-        # 纵向：嵌在高级设置窗口里时，预览放到下方，避免横向滚动。
+        # 纵向：嵌在设置页里时，预览放到下方，避免横向滚动。
         主体 = QVBoxLayout() if 纵向 else QHBoxLayout()
         主体.setSpacing(16)
         左 = QVBoxLayout()
+        左.setContentsMargins(0, 0, 0, 0)
         左.setSpacing(16)
         左.addWidget(self._构建一键卡())
         左.addWidget(self._构建高级卡())
@@ -70,11 +71,13 @@ class 设备连接页(页面基类):
         卡.布局.addLayout(横排(self.检测按钮, 重启, None))
         self.结果列表 = QListWidget()
         self.结果列表.setFixedHeight(140)
+        self.结果列表.hide()     # 没检测过就不占地方
         self.结果列表.itemSelectionChanged.connect(self._结果选择变化)
         self.结果列表.itemDoubleClicked.connect(lambda _: self._使用所选())
         卡.布局.addWidget(self.结果列表)
         self.使用按钮 = QPushButton("使用所选设备")
         self.使用按钮.setEnabled(False)
+        self.使用按钮.hide()     # 检测出设备才有得选
         self.使用按钮.clicked.connect(self._使用所选)
         卡.布局.addLayout(横排(self.使用按钮, None))
         self.检测日志 = 标签("尚未检测。", "弱", 换行=True)
@@ -263,6 +266,8 @@ class 设备连接页(页面基类):
                     项.setData(_条目角色, None)
                     项.setToolTip("")
             self.结果列表.setCurrentRow(选中行)
+            self.结果列表.setVisible(bool(条目列表))
+            self.使用按钮.setVisible(bool(条目列表))
         finally:
             self.结果列表.blockSignals(False)
         self._结果选择变化()

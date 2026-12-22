@@ -1,6 +1,6 @@
-"""一键运行（MAA 式单屏）：任务 · 常用参数 · 日志 三栏。
+"""日志页：程序做过的每一步，以及跟本地 AI 对话。
 
-运行状态、今日数据和提醒在主窗口顶部；这里只放三栏内容。
+任务列表组件也由这里创建（``计划``），显示在“任务”页。
 """
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from 工具包.异常记录 import 记录当前异常
 import sys
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QPushButton, QSplitter, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QButtonGroup, QPushButton, QStackedWidget, QVBoxLayout, QWidget
 
 from 应用.日志模型 import 筛选模式列表
 from 界面.任务计划组件 import 任务计划组件
@@ -122,27 +122,15 @@ def 格式化托管账本摘要(档案: dict | None = None) -> tuple[str, str]:
 
 
 class 运行页(页面基类):
-    标题 = "一键运行"
-    说明 = "勾选任务并排好顺序，点击“开始”。只运行你勾选的任务。"
+    标题 = "日志"
 
     def __init__(self, 上下文, 打开悬浮窗, 打开高级设置=None):
         super().__init__(上下文, 可滚动=False)
-        self.布局.setContentsMargins(14, 10, 14, 12)
+        self.布局.setContentsMargins(14, 14, 14, 14)
         self.计划 = 任务计划组件(上下文, 打开高级设置)
         self._模式 = "重点"
 
-        主体 = QHBoxLayout()
-        主体.setSpacing(10)
-        主体.addWidget(self.计划.任务卡, 0)
-        # 参数栏与日志栏之间可拖动：想多看日志就把分隔条往左拖。
-        self.分栏 = QSplitter(Qt.Horizontal)
-        self.分栏.setObjectName("运行分栏")
-        self.分栏.setChildrenCollapsible(False)
-        self.分栏.setHandleWidth(10)
-        self.分栏.addWidget(self.计划.设置卡)
-
         日志卡 = 卡片(边距=14)
-        日志卡.setMinimumWidth(260)
         self._模式组 = QButtonGroup(self)
         self._模式组.setExclusive(True)
         self.模式按钮: dict[str, QPushButton] = {}
@@ -155,17 +143,17 @@ class 运行页(页面基类):
             按钮.clicked.connect(lambda _=False, 名=模式: self.切换模式(名))
             self._模式组.addButton(按钮)
             self.模式按钮[模式] = 按钮
-        悬浮 = QPushButton("悬浮")
+        悬浮 = QPushButton("悬浮小窗")
         悬浮.setObjectName("分段")
         悬浮.setToolTip("置顶半透明日志窗，边看游戏边看日志")
         悬浮.clicked.connect(打开悬浮窗)
-        self.看板按钮 = QPushButton("看板")
+        self.看板按钮 = QPushButton("过夜统计")
         self.看板按钮.setObjectName("分段")
         self.看板按钮.setCheckable(True)
         self.看板按钮.setToolTip("显示/隐藏夜世界刷墙、过夜看板和早报")
-        self.账本按钮 = QPushButton("账本")
+        self.账本按钮 = QPushButton("巡检截图")
         self.账本按钮.setObjectName("分段")
-        self.账本按钮.setToolTip("打开 24 小时托管账本与巡检截图目录")
+        self.账本按钮.setToolTip("打开存放托管账本和巡检截图的文件夹")
         self.账本按钮.clicked.connect(self.打开托管巡检目录)
 
         self._右栏组 = QButtonGroup(self)
@@ -180,9 +168,7 @@ class 运行页(页面基类):
         self.AI对话按钮.setToolTip("直接在主页与本地 AI 对话、查看近期决策记录与记住本号规则")
         self._右栏组.addButton(self.日志页按钮, 0)
         self._右栏组.addButton(self.AI对话按钮, 1)
-        日志卡.布局.addLayout(横排(
-            self.日志页按钮, self.AI对话按钮, None, self.看板按钮, self.账本按钮, 悬浮, 间距=4,
-        ))
+        日志卡.布局.addLayout(横排(self.日志页按钮, self.AI对话按钮, None, 悬浮, 间距=4))
         self.视图 = 日志视图(上下文.配色)
         self.视图.自动跟随 = True
         for 工具 in (self.日志页按钮, self.AI对话按钮, self.看板按钮, self.账本按钮, 悬浮):
@@ -207,7 +193,7 @@ class 运行页(页面基类):
         日志子布局 = QVBoxLayout(日志子页)
         日志子布局.setContentsMargins(0, 0, 0, 0)
         日志子布局.setSpacing(6)
-        日志子布局.addLayout(横排(*self.模式按钮.values(), None, 最新, 间距=4))
+        日志子布局.addLayout(横排(*self.模式按钮.values(), None, self.看板按钮, self.账本按钮, 最新, 间距=4))
         self.视图.setContextMenuPolicy(Qt.CustomContextMenu)
         self.视图.customContextMenuRequested.connect(self._右键菜单)
         # 异常行“现场图”链接：按日志时间就近匹配 数据集/待命现场、低星复盘 的截图。
@@ -264,11 +250,7 @@ class 运行页(页面基类):
         self.日志页按钮.clicked.connect(lambda: _切右栏(0))
         self.AI对话按钮.clicked.connect(lambda: _切右栏(1))
         日志卡.布局.addWidget(self.右栏栈, 1)
-        self.分栏.addWidget(日志卡)
-        self.分栏.setStretchFactor(0, 4)
-        self.分栏.setStretchFactor(1, 6)
-        主体.addWidget(self.分栏, 1)
-        self.布局.addLayout(主体, 1)
+        self.布局.addWidget(日志卡, 1)
 
     # ------------------------------------------------------------ 生命周期
     def 载入(self):

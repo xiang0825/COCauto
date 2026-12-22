@@ -1,7 +1,7 @@
-"""高级设置窗口：模拟器连接、平时不用调的参数、异常留证、官方数据和常规选项。
+"""设置页：模拟器、本地 AI、常规、高级参数；以及任务页里的“自动做的事”。
 
-参数写进主界面任务计划组件持有的同一个设置对象（``保存外部修改``），
-所以两边同时打开也不会互相覆盖。每页修改 600ms 后自动保存。
+参数写进任务计划组件持有的同一个设置对象（``保存外部修改``），
+所以几处同时改也不会互相覆盖。每页修改 600ms 后自动保存。
 """
 from __future__ import annotations
 
@@ -9,31 +9,23 @@ import sys
 
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFrame, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
+    QFrame, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
     QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from 应用 import 任务计划 as 计划
 from 数据库.任务数据库 import 玩家设置
-from 界面.参数表单 import 参数表单
+from 界面.参数表单 import 不随滚轮改的下拉, 参数表单
 from 界面.组件 import 后台执行, 提示信息, 提示错误, 标签, 横排, 确认
 
 连接页键 = "connection"
-# 主界面「更多参数」从哪个任务跳到哪一页。
-任务对应高级页 = {
-    "main": "adv_search",
-    "night": "adv_search",
-    "upgrade": "adv_general",
-    "capital": "adv_general",
-    "main_resource": "adv_search",
-    "night_resource": "adv_search",
-    "event": "adv_event",
-}
+每日页键 = "adv_daily"          # 放在任务页里，不在设置页
 共享刷墙字段 = ("满仓自动顺手刷墙", "夜世界满仓自动刷墙")
-页顺序 = (连接页键, "adv_hosting", "adv_local_ai", "adv_daily", "adv_search", "adv_combat", "adv_event", "adv_evidence", "adv_official", "adv_general")
+页顺序 = (连接页键, "adv_local_ai", "adv_general", "adv_more")
+页名 = {连接页键: "模拟器"}
 
 
-class _参数页(QWidget):
+class 参数设置页(QWidget):
     def __init__(self, 键: str, 计划组件, 附加控件: list[QWidget] | None = None):
         super().__init__()
         self.键 = 键
@@ -55,7 +47,10 @@ class _参数页(QWidget):
         布局.setSpacing(10)
         布局.addWidget(标签(self.页.标题, "卡片标题"))
         布局.addWidget(标签(self.页.说明, "弱", 换行=True))
-        self.表单 = 参数表单(self._安排保存, 多选列数=3, 数值列数=2, 显示修改标记=True)
+        self.表单 = 参数表单(
+            self._安排保存, 多选列数=3, 数值列数=2, 显示修改标记=True,
+            开关列数=2 if 键 == 每日页键 else 1, 折叠分组=键 == "adv_more",
+        )
         布局.addWidget(self.表单)
         for 控件 in 附加控件 or []:
             布局.addWidget(控件)
@@ -116,18 +111,8 @@ class _参数页(QWidget):
         当前表单 = self.表单.表单值()
         # 主窗口和高级设置可同时打开。不要把未编辑的旧值覆盖回新模式。
         值 = {名: 值 for 名, 值 in 当前表单.items() if 值 != self._已保存表单.get(名)}
-        切换 = "账号模式" in 值 and 值["账号模式"] != self._计划.设置.账号模式
-        def 修改(设置):
-            if 切换:
-                计划.应用参数(设置, self.键, {"账号模式": 值["账号模式"]})
-            计划.应用参数(设置, self.键, 值)
-
-        错误 = self._计划.保存外部修改(修改)
-        if 切换 and (not 错误 or 错误 == "已取消模式切换"):
-            self.载入()
-            self.window()._刷新托管页横幅()
-        else:
-            self._未保存 = bool(错误)
+        错误 = self._计划.保存外部修改(lambda 设置: 计划.应用参数(设置, self.键, 值))
+        self._未保存 = bool(错误)
         if not 错误:
             self._已保存表单 = self.表单.表单值()
             self._已载入刷墙值 = {
@@ -141,27 +126,18 @@ class _参数页(QWidget):
         默认 = 玩家设置()
 
         def 修改(设置):
-            if self.键 == "adv_hosting" and 设置.是否开启账号托管:
-                计划.关闭托管(设置)
-                return
             for 字段 in self.页.字段:
                 setattr(设置, 字段.字段, getattr(默认, 字段.字段))
 
         错误 = self._计划.保存外部修改(修改)
         if not 错误:
             self.载入()
-            if self.键 == "adv_hosting":
-                self.window()._刷新托管页横幅()
         self.状态.setText(f"未恢复：{错误}" if 错误 else "已恢复默认")
 
 
-class 高级设置窗口(QDialog):
+class 设置页(QWidget):
     def __init__(self, 上下文, 计划组件, 版本号: str, 切换主题, 检查更新, 父=None, 托盘开关=None):
         super().__init__(父)
-        self.setWindowTitle("高级设置")
-        self.setObjectName("根")
-        self.setMinimumSize(760, 520)
-        self.resize(900, 640)
         self.上下文 = 上下文
         self._计划 = 计划组件
 
@@ -170,11 +146,12 @@ class 高级设置窗口(QDialog):
         横.setSpacing(0)
         侧栏 = QWidget()
         侧栏.setObjectName("侧栏")
-        侧栏.setFixedWidth(170)
+        侧栏.setAttribute(Qt.WA_StyledBackground, True)
+        侧栏.setFixedWidth(164)
         侧布局 = QVBoxLayout(侧栏)
         侧布局.setContentsMargins(10, 14, 10, 12)
         self.搜索框 = QLineEdit()
-        self.搜索框.setPlaceholderText("搜索参数…")
+        self.搜索框.setPlaceholderText("找一项设置…")
         self.搜索框.setClearButtonEnabled(True)
         self.搜索框.textChanged.connect(self._搜索)
         侧布局.addWidget(self.搜索框)
@@ -195,7 +172,7 @@ class 高级设置窗口(QDialog):
 
         self.连接页 = 设备连接页(上下文, 纵向=True)
         self.页面: dict[str, QWidget] = {连接页键: self.连接页}
-        self.服务器 = QComboBox()
+        self.服务器 = 不随滚轮改的下拉()
         self.服务器.addItems(计划.服务器选项)
         self.服务器.currentTextChanged.connect(self._服务器变化)
         self.主题按钮 = QPushButton("切换深色/浅色")
@@ -210,7 +187,7 @@ class 高级设置窗口(QDialog):
 
         # 托盘开关是界面偏好（QSettings），不写进玩家设置；默认关闭＝关窗即退出。
         self._托盘开关 = 托盘开关
-        self.托盘开关 = 滑动开关("关闭窗口时最小化到系统托盘（关闭时点 × 直接退出程序）")
+        self.托盘开关 = 滑动开关("点 × 时缩到系统托盘，继续在后台跑")
         self.托盘开关.setVisible(托盘开关 is not None)
         self.托盘开关.toggled.connect(self._托盘开关变化)
         常规布局.addWidget(self.托盘开关)
@@ -220,55 +197,34 @@ class 高级设置窗口(QDialog):
         )
         self.问题包按钮.clicked.connect(self._导出问题包)
         常规布局.addLayout(横排(标签("排查问题", "次要"), self.问题包按钮, None))
-        self.合盖提示标签 = 标签("防休眠提示：合盖会停止运行（熄屏/锁屏可继续）", "弱")
+        self.合盖提示标签 = 标签("合上电脑盖子会停；熄屏、锁屏可以继续跑。", "弱")
         self.合盖提示标签.setWordWrap(True)
         self.合盖提示标签.setVisible(sys.platform == "darwin")
         常规布局.addWidget(self.合盖提示标签)
-        self.托管状态提示 = 标签("", "次要", 换行=True)
-        self.一键托管按钮 = QPushButton("一键开启 24h 账号托管")
-        self.一键托管按钮.setObjectName("主按钮")
-        self.一键托管按钮.setCursor(Qt.PointingHandCursor)
-        self.一键托管按钮.clicked.connect(self._一键开启托管)
-        self.切回大号按钮 = QPushButton("切回大号安全模式")
-        self.切回大号按钮.setCursor(Qt.PointingHandCursor)
-        self.切回大号按钮.clicked.connect(self._一键切回大号)
-        托管附加 = QWidget()
-        托管布局 = QVBoxLayout(托管附加)
-        托管布局.setContentsMargins(0, 6, 0, 6)
-        托管布局.setSpacing(8)
-        托管布局.addWidget(self.托管状态提示)
-        托管布局.addLayout(横排(self.一键托管按钮, self.切回大号按钮, None))
-        self.本地AI状态标签 = 标签("点击「测试连接并探测模型」可检查本机 LM Studio / Ollama 是否就绪。", "弱", 换行=True)
-        self.本地AI测试按钮 = QPushButton("测试连接并探测模型")
+        self.本地AI状态标签 = 标签("先在电脑上打开 LM Studio 或 Ollama 的服务，再点“自动找一个”。", "弱", 换行=True)
+        self.本地AI测试按钮 = QPushButton("测试连接")
         self.本地AI测试按钮.setObjectName("主按钮")
         self.本地AI测试按钮.setCursor(Qt.PointingHandCursor)
         self.本地AI测试按钮.clicked.connect(self._测试本地模型连接)
-        self.本地AI体检按钮 = QPushButton("模型能力体检（4项硬考）")
+        self.本地AI体检按钮 = QPushButton("考一考这个模型")
         self.本地AI体检按钮.setCursor(Qt.PointingHandCursor)
         self.本地AI体检按钮.setToolTip("实考当前模型的中文语义JSON、红线安全拒斥、策略判断与真实视觉识图定位，不达标直接预警并建议关闭视觉")
         self.本地AI体检按钮.clicked.connect(self._体检本地模型能力)
-        self.扫描局域网AI按钮 = QPushButton("扫描局域网 AI")
+        self.扫描局域网AI按钮 = QPushButton("自动找一个")
         self.扫描局域网AI按钮.setCursor(Qt.PointingHandCursor)
         self.扫描局域网AI按钮.setToolTip("自动扫描本机及同一 Wi-Fi/局域网独显机上开启的 LM Studio / Ollama 服务")
         self.扫描局域网AI按钮.clicked.connect(self._扫描局域网AI)
-        self.填LMStudio按钮 = QPushButton("填入 LM Studio 地址")
-        self.填LMStudio按钮.setCursor(Qt.PointingHandCursor)
-        self.填LMStudio按钮.clicked.connect(lambda: self._填入本地模型地址("http://127.0.0.1:1234/v1"))
-        self.填Ollama按钮 = QPushButton("填入 Ollama 地址")
-        self.填Ollama按钮.setCursor(Qt.PointingHandCursor)
-        self.填Ollama按钮.clicked.connect(lambda: self._填入本地模型地址("http://127.0.0.1:11434/v1"))
         本地AI附加 = QWidget()
         本地AI布局 = QVBoxLayout(本地AI附加)
         本地AI布局.setContentsMargins(0, 6, 0, 6)
         本地AI布局.setSpacing(8)
         本地AI布局.addWidget(self.本地AI状态标签)
         本地AI布局.addLayout(横排(self.本地AI测试按钮, self.本地AI体检按钮, self.扫描局域网AI按钮, None))
-        本地AI布局.addLayout(横排(self.填LMStudio按钮, self.填Ollama按钮, None))
-        附加 = {"adv_hosting": [托管附加], "adv_local_ai": [本地AI附加], "adv_general": [常规附加]}
+        附加 = {"adv_local_ai": [本地AI附加], "adv_general": [常规附加]}
         for 键 in 页顺序[1:]:
-            self.页面[键] = _参数页(键, 计划组件, 附加.get(键))
+            self.页面[键] = 参数设置页(键, 计划组件, 附加.get(键))
         for 键 in 页顺序:
-            标题 = "模拟器连接" if 键 == 连接页键 else 计划.高级参数表[键].标题
+            标题 = 页名.get(键) or 计划.高级参数表[键].标题
             项 = QListWidgetItem(标题)
             项.setData(Qt.UserRole + 1, 键)
             self.导航.addItem(项)
@@ -276,10 +232,7 @@ class 高级设置窗口(QDialog):
         self.导航.currentRowChanged.connect(self.栈.setCurrentIndex)
         self.导航.setCurrentRow(0)
         self._载入中 = False
-        self._计划.设置保存回调 = self.同步主界面刷墙设置
-
-    def 同步主界面刷墙设置(self):
-        self.页面["adv_search"].同步刷墙设置()
+        self._计划.设置保存回调 = self.页面["adv_more"].同步刷墙设置
 
     # ------------------------------------------------------------ 生命周期
     def 载入(self):
@@ -287,50 +240,14 @@ class 高级设置窗口(QDialog):
         try:
             self.连接页.载入()
             for 键, 页 in self.页面.items():
-                if isinstance(页, _参数页):
+                if isinstance(页, 参数设置页):
                     页.载入()
             设置 = self._计划.设置
-            self._刷新托管页横幅()
             self.服务器.setCurrentText(getattr(设置, "服务器", "国际服") or "国际服")
             if self._托盘开关 is not None:
                 self.托盘开关.setChecked(bool(self._托盘开关[0]()))
         finally:
             self._载入中 = False
-
-    def _刷新托管页横幅(self):
-        设置 = self._计划.设置
-        模式 = getattr(设置, "账号模式", "大号") if 设置 is not None else "大号"
-        if 模式 == "新手号":
-            self.托管状态提示.setText(
-                "当前状态：已开启【24小时账号托管模式（新手号）】—— 自动派工人/研究、免费日常、清障碍、领战令与自适应配兵。"
-            )
-            self.一键托管按钮.setText("账号托管已开启")
-            self.一键托管按钮.setEnabled(False)
-            self.切回大号按钮.setEnabled(True)
-        else:
-            self.托管状态提示.setText(
-                "当前状态：未开启托管【大号安全模式】—— 严格锁死工人、升王与宝石，绝不自动升级或花宝石。"
-            )
-            self.一键托管按钮.setText("一键开启 24h 账号托管")
-            self.一键托管按钮.setEnabled(True)
-            self.切回大号按钮.setEnabled(False)
-
-    def _切换模式(self, 开):
-        if self._计划.设置 is None or not self.保存全部():
-            return
-        错误 = self._计划.切换托管(开)
-        if 错误:
-            if 错误 != "已取消模式切换":
-                提示错误(self, "账号模式未保存", 错误)
-            return
-        self.载入()
-        提示信息(self, "账号模式已保存", "若任务正在运行，请停止后重新开始，新模式才会生效。")
-
-    def _一键开启托管(self):
-        self._切换模式(True)
-
-    def _一键切回大号(self):
-        self._切换模式(False)
 
     def _搜索(self, 文本: str):
         """按参数名/说明过滤；没有匹配的页在导航里隐藏，自动跳到第一个有匹配的页。"""
@@ -338,7 +255,7 @@ class 高级设置窗口(QDialog):
         for 行 in range(self.导航.count()):
             项 = self.导航.item(行)
             页 = self.页面.get(项.data(Qt.UserRole + 1))
-            if isinstance(页, _参数页):
+            if isinstance(页, 参数设置页):
                 数量 = 页.表单.过滤(文本)
                 有 = not 文本.strip() or 数量 > 0
                 项.setHidden(not 有)
@@ -352,30 +269,17 @@ class 高级设置窗口(QDialog):
             self.导航.setCurrentRow(首个)
 
     def 打开页(self, 键: str):
-        键 = 任务对应高级页.get(键, 键)
-        if 键 not in 页顺序:
-            键 = "adv_combat"
-        self.导航.setCurrentRow(页顺序.index(键))
+        self.导航.setCurrentRow(页顺序.index(键 if 键 in 页顺序 else "adv_more"))
 
     @property
     def 当前页键(self) -> str:
         return 页顺序[self.导航.currentRow()]
 
-    def _填入本地模型地址(self, 地址: str):
-        页 = self.页面.get("adv_local_ai")
-        if not isinstance(页, _参数页):
-            return
-        编辑器 = 页.表单.编辑器.get("本地模型服务地址")
-        if isinstance(编辑器, QLineEdit):
-            编辑器.setText(地址)
-            页._安排保存()
-            self.本地AI状态标签.setText(f"已填入默认地址：{地址}（可点击「测试连接并探测模型」验证）")
-
     def _测试本地模型连接(self):
         from 模块.本地模型助手 import 探测本地模型服务
 
         页 = self.页面.get("adv_local_ai")
-        表单值 = 页.表单.表单值() if isinstance(页, _参数页) else {}
+        表单值 = 页.表单.表单值() if isinstance(页, 参数设置页) else {}
         地址 = str(表单值.get("本地模型服务地址") or getattr(self._计划.设置, "本地模型服务地址", "http://127.0.0.1:1234/v1"))
         密钥 = str(表单值.get("本地模型API密钥") or getattr(self._计划.设置, "本地模型API密钥", ""))
         self.本地AI测试按钮.setEnabled(False)
@@ -384,14 +288,14 @@ class 高级设置窗口(QDialog):
 
         def 结束():
             self.本地AI测试按钮.setEnabled(True)
-            self.本地AI测试按钮.setText("测试连接并探测模型")
+            self.本地AI测试按钮.setText("测试连接")
 
         def 成功(结果: dict):
             结束()
             说明 = str(结果.get("说明") or "")
             self.本地AI状态标签.setText(说明)
             推荐 = str(结果.get("推荐模型") or "").strip()
-            if 结果.get("可用") and 推荐 and isinstance(页, _参数页):
+            if 结果.get("可用") and 推荐 and isinstance(页, 参数设置页):
                 模型框 = 页.表单.编辑器.get("本地模型名称")
                 if isinstance(模型框, QLineEdit) and not 模型框.text().strip():
                     模型框.setText(推荐)
@@ -418,7 +322,7 @@ class 高级设置窗口(QDialog):
 
         def 结束():
             self.扫描局域网AI按钮.setEnabled(True)
-            self.扫描局域网AI按钮.setText("扫描局域网 AI")
+            self.扫描局域网AI按钮.setText("自动找一个")
 
         def 成功(列表: list):
             结束()
@@ -428,7 +332,7 @@ class 高级设置窗口(QDialog):
                 return
             首选 = 列表[0]
             页 = self.页面.get("adv_local_ai")
-            if isinstance(页, _参数页):
+            if isinstance(页, 参数设置页):
                 地址框 = 页.表单.编辑器.get("本地模型服务地址")
                 模型框 = 页.表单.编辑器.get("本地模型名称")
                 if isinstance(地址框, QLineEdit):
@@ -454,7 +358,7 @@ class 高级设置窗口(QDialog):
         from 模块.本地模型助手 import 评测本地模型能力
 
         页 = self.页面.get("adv_local_ai")
-        表单值 = 页.表单.表单值() if isinstance(页, _参数页) else {}
+        表单值 = 页.表单.表单值() if isinstance(页, 参数设置页) else {}
         地址 = str(表单值.get("本地模型服务地址") or getattr(self._计划.设置, "本地模型服务地址", "http://127.0.0.1:1234/v1"))
         模型 = str(表单值.get("本地模型名称") or getattr(self._计划.设置, "本地模型名称", ""))
         密钥 = str(表单值.get("本地模型API密钥") or getattr(self._计划.设置, "本地模型API密钥", ""))
@@ -468,7 +372,7 @@ class 高级设置窗口(QDialog):
 
         def 结束():
             self.本地AI体检按钮.setEnabled(True)
-            self.本地AI体检按钮.setText("模型能力体检（4项硬考）")
+            self.本地AI体检按钮.setText("考一考这个模型")
 
         def 成功(报告: dict):
             结束()
@@ -480,7 +384,7 @@ class 高级设置窗口(QDialog):
                 for x in (报告.get("分项") or [])
             )
             self.本地AI状态标签.setText(f"体检结果：{总分}/100 · {等级}")
-            if isinstance(页, _参数页) and not 报告.get("推荐视觉救场"):
+            if isinstance(页, 参数设置页) and not 报告.get("推荐视觉救场"):
                 视觉开关 = 页.表单.编辑器.get("本地模型视觉救场")
                 if 视觉开关 is not None and hasattr(视觉开关, "isChecked") and 视觉开关.isChecked():
                     视觉开关.setChecked(False)
@@ -548,15 +452,17 @@ class 高级设置窗口(QDialog):
 
     def 保存全部(self):
         for 页 in self.页面.values():
-            if isinstance(页, _参数页) and 页.有未保存修改:
+            if isinstance(页, 参数设置页) and 页.有未保存修改:
                 if not 页.保存():
                     self.打开页(页.键)
                     return False
         return True
 
-    def done(self, 结果):
-        if not self.保存全部():
-            if not 确认(self, "仍有未保存的修改", "放弃未保存的修改并关闭？"):
-                return
-            self.载入()
-        super().done(结果)
+    def 离开(self) -> bool:
+        """切到别的页或关窗口前：先存好；存不了就问要不要放弃。"""
+        if self.保存全部():
+            return True
+        if not 确认(self, "仍有未保存的修改", "这一页有填错的内容，没有保存。放弃这些修改？"):
+            return False
+        self.载入()
+        return True

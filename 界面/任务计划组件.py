@@ -77,8 +77,7 @@ class 任务计划组件:
         卡 = 卡片("任务", 边距=12)
         卡.布局.setContentsMargins(12, 10, 12, 10)
         卡.布局.setSpacing(6)
-        卡.setMinimumWidth(170)
-        卡.setMaximumWidth(220)
+        卡.setFixedWidth(208)
         self.任务列表 = QListWidget()
         self.任务列表.setObjectName("任务列表")
         self.任务列表.setDragDropMode(QAbstractItemView.InternalMove)
@@ -90,8 +89,15 @@ class 任务计划组件:
         self.任务列表.currentItemChanged.connect(self._选中任务)
         self.任务列表.model().rowsMoved.connect(lambda *_: self._安排保存("顺序已调整"))
         卡.布局.addWidget(self.任务列表, 1)
-        卡.布局.addWidget(标签("勾选＝开关，点开选择子项", "弱", 换行=True))
-        卡.布局.addWidget(标签("拖动调整顺序；启动游戏、收集资源总会先执行", "弱", 换行=True))
+        self.自动事按钮 = QPushButton("自动做的事")
+        self.自动事按钮.setObjectName("任务旁钮")
+        self.自动事按钮.setCheckable(True)
+        self.自动事按钮.setCursor(Qt.PointingHandCursor)
+        self.自动事按钮.setToolTip("每天免费领的、升级养成、部落和活动：逐项开关")
+        self.自动事按钮.setVisible(self._打开高级设置 is not None)
+        self.自动事按钮.clicked.connect(lambda: self._打开高级设置("adv_daily"))
+        卡.布局.addWidget(self.自动事按钮)
+        卡.布局.addWidget(标签("打勾就会做；拖动可以换先后", "弱", 换行=True))
         return 卡
 
     def _构建设置卡(self) -> 卡片:
@@ -114,11 +120,11 @@ class 任务计划组件:
         self._参数滚动区.setWidget(self._子任务区)
         卡.布局.addWidget(self._参数滚动区, 1)
         self.状态 = 标签("修改会自动保存", "弱", 换行=True)
-        更多 = QPushButton("更多参数 ›")
-        更多.setObjectName("链接")
-        更多.setToolTip("在高级设置里编辑其余参数")
-        更多.clicked.connect(self._更多参数)
-        卡.布局.addLayout(横排(self.状态, None, 更多))
+        self.更多按钮 = QPushButton("高级参数 ›")
+        self.更多按钮.setObjectName("链接")
+        self.更多按钮.setToolTip("找对手、满仓刷墙这些细节，平时不用动")
+        self.更多按钮.clicked.connect(self._更多参数)
+        卡.布局.addLayout(横排(self.状态, None, self.更多按钮))
         return 卡
 
     # ------------------------------------------------------------ 载入
@@ -126,6 +132,9 @@ class 任务计划组件:
         self._载入中 = True
         try:
             self._设置 = deepcopy(self.控制器.获取设置())
+            if 计划.清掉手动排兵(self._设置):
+                self.控制器.保存任务设置(self._设置)
+                self.上下文.记录操作("旧的手动排兵设定已取消，以后由程序自动配兵")
             self._未保存 = False
             self.保存计时.stop()
             self._重建任务列表()
@@ -139,8 +148,13 @@ class 任务计划组件:
         if self._设置 is None:
             return 组.名称
         已选 = sum(1 for 子 in 组.子任务 if 子任务已勾选(self._设置, 子))
+        if 组键 == "hosting":
+            return 组.名称 + ("  ·  开着" if 已选 else "")
+        # 开着托管时，没打勾的组也由托管去做；不说明的话看着像没在跑。
+        if 已选 and self._设置.是否开启账号托管 and 组键 in (getattr(self._设置, "已停用任务组", None) or ()):
+            return f"{组.名称}  ·  托管在管"
         # 组勾着但一个子项都没选时不会执行任何东西：文字变灰并在提示里说明（800 宽放不下更长的字）。
-        return f"{组.名称}  ·  {已选}/{len(组.子任务)}" if 已选 else f"{组.名称}  ·  未选子项"
+        return f"{组.名称}  ·  {已选}/{len(组.子任务)}" if 已选 else f"{组.名称}  ·  没选"
 
     def _组没选子项(self, 组键: str) -> bool:
         组 = 任务组定义映射.get(组键)
@@ -306,7 +320,7 @@ class 任务计划组件:
 
     def _更多参数(self):
         if self._打开高级设置 is not None:
-            self._打开高级设置(self._当前页键)
+            self._打开高级设置("adv_more")
 
     # ------------------------------------------------------------ 子任务页
     def _清空子任务区(self):
@@ -331,6 +345,7 @@ class 任务计划组件:
         组 = 任务组定义映射[组键]
         self.参数标题.setText(组.名称)
         self.参数说明.setText(组.说明)
+        self.更多按钮.setVisible(self._打开高级设置 is not None and 组键 in ("main", "night"))
         from 界面.高级主题 import 滑动开关
 
         for 子 in 组.子任务:
@@ -338,7 +353,7 @@ class 任务计划组件:
             块 = QFrame()
             块.setObjectName("子任务块")
             块布局 = QVBoxLayout(块)
-            块布局.setContentsMargins(0, 4, 0, 8)
+            块布局.setContentsMargins(14, 11, 14, 12)
             块布局.setSpacing(6)
             开关 = 滑动开关(子任务短名.get(子, 定义.名称), 子任务已勾选(self._设置, 子))
             字体 = 开关.font()
@@ -354,10 +369,9 @@ class 任务计划组件:
             说明 = 标签(f"{原因}，暂不执行。" if 原因 else 定义.说明, "弱", 换行=True)
             块布局.addWidget(说明)
             页 = 计划.主界面参数表.get(子)
-            表单 = 参数表单(self._安排保存, 多选列数=1)
+            表单 = 参数表单(self._安排保存, 多选列数=3, 数值列数=2)
             if 页 is not None and 页.字段:
                 表单.显示(页, self._设置)
-                # 子任务页的提示条较长，在“更多参数/高级设置”里看即可。
             表单.setVisible(开关.isChecked() and bool(页 and 页.字段))
             块布局.addWidget(表单)
             开关.toggled.connect(lambda 开, 键=子: self._子任务切换(键, 开))

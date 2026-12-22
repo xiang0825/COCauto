@@ -443,6 +443,41 @@ QMessageBox {{
 
 # ==================================================================== 内联 SVG 图标工厂
 _SVG模板映射: dict[str, str] = {
+    "总览": (
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" '
+        'stroke-linecap="round" stroke-linejoin="round">'
+        '<rect x="3.5" y="3.5" width="7.5" height="9" rx="2"/><rect x="13.5" y="3.5" width="7" height="5.5" rx="2"/>'
+        '<rect x="13.5" y="11.5" width="7" height="9" rx="2"/><rect x="3.5" y="15" width="7.5" height="5.5" rx="2"/>'
+        '</svg>'
+    ),
+    "任务": (
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" '
+        'stroke-linecap="round" stroke-linejoin="round">'
+        '<path d="M10 6h10M10 12h10M10 18h10"/>'
+        '<path d="m3.5 6 1.4 1.4L7.4 4.8M3.5 12l1.4 1.4 2.5-2.6M3.5 18l1.4 1.4 2.5-2.6"/>'
+        '</svg>'
+    ),
+    "战绩": (
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" '
+        'stroke-linecap="round" stroke-linejoin="round">'
+        '<path d="M7.5 4h9v5.5a4.5 4.5 0 0 1-9 0V4Z"/><path d="M7.5 5.5H4.3c0 3 1.2 4.7 3.6 5M16.5 5.5h3.2c0 3-1.2 4.7-3.6 5"/>'
+        '<path d="M12 14v3.4M8.4 20.2h7.2M9.6 20.2c0-1.7 1-2.8 2.4-2.8s2.4 1.1 2.4 2.8"/>'
+        '</svg>'
+    ),
+    "村庄": (
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" '
+        'stroke-linecap="round" stroke-linejoin="round">'
+        '<path d="M3.8 11 12 4l8.2 7"/><path d="M5.8 9.6v9.6a1 1 0 0 0 1 1h10.4a1 1 0 0 0 1-1V9.6"/>'
+        '<path d="M9.8 20.2v-4.6a2.2 2.2 0 0 1 4.4 0v4.6"/>'
+        '</svg>'
+    ),
+    "活动": (
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" '
+        'stroke-linecap="round" stroke-linejoin="round">'
+        '<rect x="3.8" y="5" width="16.4" height="15.2" rx="2.4"/>'
+        '<path d="M3.8 9.8h16.4M8.2 3.2v3.4M15.8 3.2v3.4M8.4 14.6l2.4 2.2 4.6-4.4"/>'
+        '</svg>'
+    ),
     "金币": (
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" '
         'stroke-linecap="round" stroke-linejoin="round">'

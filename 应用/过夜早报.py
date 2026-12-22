@@ -37,15 +37,9 @@ _关键告警正则 = re.compile(r"\[严重\]|\[错误\]|\[待命告警\]|宝石
 
 
 def _格式化资源量(值: float | int | None) -> str:
-    if 值 is None:
-        return "0"
-    num = float(值)
-    abs_num = abs(num)
-    if abs_num >= 1_000_000:
-        return f"{num / 1_000_000:.2f}M"
-    if abs_num >= 1_000:
-        return f"{num / 1_000:.1f}k"
-    return f"{int(round(num))}"
+    from 数据库.今日统计 import 大数
+
+    return 大数(int(值 or 0))
 
 
 def _格式化百分比(值: float | None, 小数位: int = 1) -> str:

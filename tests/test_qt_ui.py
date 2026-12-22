@@ -91,40 +91,31 @@ class 主窗口测试(unittest.TestCase):
         self.assertEqual([列表.item(行).checkState() for 行 in range(2)], [Qt.Unchecked, Qt.Checked])
         self.assertEqual((列表.currentRow(), 删了), (0, []))
 
-    def test_小工具独立窗口_不影响主任务列表和大号设置(self):
-        from PySide6.QtWidgets import QAbstractButton, QPushButton
+    def test_左边七个图标_翻一遍不弹窗也不改设置(self):
+        from 界面.导航栏 import 栏目
 
-        self.assertIsNone(self.窗口._工具窗)
         设置前 = self.数据库.获取设置()
-        self.窗口.工具按钮.click()
-        self.应用.processEvents()
-        工具 = self.窗口._工具窗
-        self.assertEqual([工具.导航.item(行).text() for 行 in range(工具.导航.count())], ["玩家数据", "今日活动", "学习", "AI 决策", "兵种搭配", "新手号"])
-        # 主页右侧栏可直接一键切换「AI 对话」而无需打开小工具弹窗
-        self.assertEqual(self.窗口.运行页.右栏栈.currentIndex(), 0)
-        self.窗口.运行页.AI对话按钮.click()
-        self.应用.processEvents()
-        self.assertEqual(self.窗口.运行页.右栏栈.currentIndex(), 1)
-        self.窗口.运行页.日志页按钮.click()
-        self.应用.processEvents()
-        self.assertEqual(self.窗口.运行页.右栏栈.currentIndex(), 0)
-        搭配 = 工具.页面["兵种搭配"]
-        搭配.等级.setCurrentIndex(搭配.等级.findData(7))
-        self.assertIn("飞龙 ×10", 搭配.推荐.text())
-        for 行 in range(搭配.列表.count()):
-            搭配.列表.setCurrentRow(行)
-            self.assertNotIn("知识库里没有", 搭配.说明.text())
-        # 新手号还没做完：页面上不能有看起来能用的按钮。
-        self.assertEqual(工具.页面["新手号"].findChildren(QPushButton), [])
-        self.assertEqual(
-            [钮 for 钮 in 工具.页面["新手号"].findChildren(QAbstractButton) if 钮.isVisible()], []
-        )
+        self.assertEqual(self.窗口.当前页名, "总览")
+        self.assertEqual(list(self.窗口.导航.按钮), ["总览", "任务", "战绩", "村庄", "活动", "日志", "设置"])
+        窗口数 = len([窗 for 窗 in self.应用.topLevelWidgets() if 窗.isVisible()])
+        for 名, _ in 栏目:
+            self.窗口.导航.按钮[名].click()
+            self.应用.processEvents()
+            self.assertEqual((self.窗口.当前页名, self.窗口.导航.当前), (名, 名))
+            self.assertIs(self.窗口.页面栈.currentWidget(), self.窗口._取页面(名))
+        self.assertEqual(len([窗 for 窗 in self.应用.topLevelWidgets() if 窗.isVisible()]), 窗口数)
         self.assertEqual(self.数据库.获取设置(), 设置前)
+
+    def test_日志页可切到问本地AI再切回来(self):
+        self.窗口.打开页面("日志")
+        self.assertEqual(self.运行页.右栏栈.currentIndex(), 0)
+        self.运行页.AI对话按钮.click()
+        self.assertEqual(self.运行页.右栏栈.currentIndex(), 1)
+        self.运行页.日志页按钮.click()
+        self.assertEqual(self.运行页.右栏栈.currentIndex(), 0)
 
     def tearDown(self):
         self.窗口._关闭中 = True
-        if self.窗口._高级设置 is not None:
-            self.窗口._高级设置.close()
         self.窗口.close()
         self._设置补丁.stop()
         self.应用.setQuitOnLastWindowClosed(True)
@@ -134,23 +125,19 @@ class 主窗口测试(unittest.TestCase):
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
     def _打开高级页(self, 键):
-        with mock.patch.object(self.窗口, "_检查更新"):
-            self.窗口.打开高级设置(键)
+        self.窗口.打开高级设置(键)
         self.应用.processEvents()
-        return self.窗口._高级设置
+        return self.窗口.任务页 if 键 == "adv_daily" else self.窗口.设置页
 
     # ------------------------------------------------------------ 结构
-    def test_只有一个游戏且单屏没有导航页(self):
+    def test_只有一个游戏_设置页四栏(self):
         self.assertIsNotNone(self.监控中心.机器人)
         self.assertFalse(hasattr(self.窗口, "机器人选择"))
-        self.assertFalse(hasattr(self.窗口, "_导航按钮"))
         self.assertEqual(self.窗口.minimumWidth(), 800)
-        # 手机控制、自动启动已取消：主界面和高级设置都没有入口。
-        设置窗 = self._打开高级页("connection")
-        导航 = [设置窗.导航.item(行).text() for 行 in range(设置窗.导航.count())]
-        self.assertNotIn("手机控制", 导航)
-        self.assertNotIn("自动启动", 导航)
-        self.assertEqual(导航[0], "模拟器连接")
+        self.assertIsNone(self.窗口.设置页)      # 第一次点开才建
+        设置页 = self._打开高级页("connection")
+        导航 = [设置页.导航.item(行).text() for 行 in range(设置页.导航.count())]
+        self.assertEqual(导航, ["模拟器", "本地 AI", "常规", "高级参数"])
 
     def test_主题可切换(self):
         原 = self.窗口._配色.名称
@@ -162,6 +149,7 @@ class 主窗口测试(unittest.TestCase):
         """左栏只列任务组（MAA 式），800×540 下每一组都要露出来。"""
         from 数据库.任务数据库 import 任务组定义列表
 
+        self.窗口.打开页面("任务")
         for _ in range(2):
             self.窗口.resize(800, 540)
             self.应用.processEvents()
@@ -175,16 +163,6 @@ class 主窗口测试(unittest.TestCase):
                     f"[{self.窗口._配色.名称}] 第 {行 + 1} 项被遮住：{区域} 不在 {视口}",
                 )
             self.窗口._切换主题()
-
-    def test_兵种多选在高级设置里不重叠(self):
-        设置窗 = self._打开高级页("adv_combat")
-        设置窗.resize(900, 640)
-        self.应用.processEvents()
-        框 = list(设置窗.页面["adv_combat"].表单.编辑器["配兵兵种"].勾选框.values())
-        区域 = [项.geometry() for 项 in 框]
-        for 甲 in range(len(区域)):
-            for 乙 in range(甲 + 1, len(区域)):
-                self.assertFalse(区域[甲].intersects(区域[乙]), f"{框[甲].text()} 与 {框[乙].text()} 重叠")
 
     # ------------------------------------------------------------ 运行控制
     def test_运行控制按钮跟随状态(self):
@@ -204,8 +182,8 @@ class 主窗口测试(unittest.TestCase):
         self.实例.继续.assert_called_once()
 
     def test_玩家数据页_按开始识别才读(self):
-        self.窗口.打开小工具("玩家数据")
-        页 = self.窗口._工具窗.页面["玩家数据"]
+        self.窗口.打开页面("村庄")
+        页 = self.窗口._取页面("村庄")
         self.assertIn("还没有数据", 页.概况.text())
         self.实例.识别中 = False
         self.实例.开始识别玩家数据 = mock.Mock(side_effect=lambda: setattr(self.实例, "识别中", True))
@@ -221,8 +199,8 @@ class 主窗口测试(unittest.TestCase):
         self.窗口._今日下次计算 = 0
         self.窗口._刷新今日条()
         self.assertIn("今天：", self.窗口.今日文字.全文())
-        self.窗口.打开小工具("今日活动")
-        页 = self.窗口._工具窗.页面["今日活动"]
+        self.窗口.打开页面("活动")
+        页 = self.窗口._取页面("活动")
         self.assertGreaterEqual(页.表.rowCount(), 1)      # 突袭周末总在“进行中”或“快开始”里
         self.assertIn("突袭周末", {页.表.item(行, 0).text() for 行 in range(页.表.rowCount())})
         self.assertIn("商人每周免费货品", 页.固定.text())
@@ -266,39 +244,51 @@ class 主窗口测试(unittest.TestCase):
         计划 = self.运行页.计划
         计划.选择任务("main_resource")
         self.assertIn("欲进攻的最小资源", 计划._编辑器)
-        self.assertIn("阵容预设", 计划._编辑器)
         self.assertNotIn("YOLO连续失败熔断次数", 计划._编辑器)
-        self.assertNotIn("配兵兵种", 计划._编辑器)
+        # 排什么兵由程序自己决定，不再让人选。
+        self.assertFalse({"阵容预设", "配兵兵种", "是否自动配置军队"} & set(计划._编辑器))
 
-    def test_非法参数不会保存(self):
+    def test_非法参数不会保存_跳到填错的那一页(self):
         计划 = self.运行页.计划
+        self.窗口.打开页面("任务")
         计划.选择任务("main_resource")
         计划._编辑器["欲进攻的最小资源"].setText("abc")
         self.assertFalse(计划.保存())
         self.assertIn("未保存", 计划.状态.text())
-        设置窗 = self._打开高级页("adv_search")
-        页 = 设置窗.页面["adv_search"]
-        页.表单.编辑器["欲进攻资源建筑靠近地图边缘最小比例"].setText("5")
-        self.assertFalse(页.保存())
-        self.assertIn("未保存", 页.状态.text())
-        self.assertNotEqual(
-            self.数据库.获取设置().欲进攻资源建筑靠近地图边缘最小比例, 5,
-        )
-        self.assertTrue(计划.有未保存修改)
-        self.assertTrue(页.有未保存修改)
         with mock.patch.object(self.窗口.控制器, "启动") as 启动, mock.patch.object(self.窗口.控制器, "开始或继续") as 继续:
             self.窗口._主按钮点击()
             self.窗口._处理热键("F1")
             启动.assert_not_called()
             继续.assert_not_called()
-        self.assertIsNone(self.窗口.打开方案())
+        self.assertEqual(self.窗口.当前页名, "任务")
         计划.选择任务("wall")
         self.assertEqual(计划._当前页键, "main")
         self.assertEqual(计划._编辑器["欲进攻的最小资源"].text(), "abc")
-        with mock.patch("界面.高级设置.确认", return_value=True) as 放弃:
-            设置窗.close()
-            放弃.assert_called_once()
-        计划.载入()
+        with mock.patch("界面.主窗口.确认", side_effect=[False, True]):
+            self.窗口.打开页面("总览")
+            self.assertEqual((self.窗口.当前页名, self.窗口.导航.当前), ("任务", "任务"))      # 不放弃就留在原页
+            self.窗口.打开页面("总览")
+            self.assertEqual(self.窗口.当前页名, "总览")
+        self.assertFalse(计划.有未保存修改)
+
+    def test_设置页填错_离开前先问(self):
+        设置页 = self._打开高级页("adv_more")
+        页 = 设置页.页面["adv_more"]
+        页.表单.编辑器["欲进攻资源建筑靠近地图边缘最小比例"].setText("5")
+        self.assertFalse(页.保存())
+        self.assertIn("未保存", 页.状态.text())
+        self.assertTrue(页.有未保存修改)
+        self.assertNotEqual(self.数据库.获取设置().欲进攻资源建筑靠近地图边缘最小比例, 5)
+        with mock.patch.object(self.窗口.控制器, "启动") as 启动:
+            self.窗口._主按钮点击()
+            启动.assert_not_called()
+        self.assertEqual((self.窗口.当前页名, 设置页.当前页键), ("设置", "adv_more"))
+        with mock.patch("界面.高级设置.确认", side_effect=[False, True]) as 放弃:
+            self.窗口.打开页面("日志")
+            self.assertEqual(self.窗口.当前页名, "设置")
+            self.窗口.打开页面("日志")
+            self.assertEqual((self.窗口.当前页名, 放弃.call_count), ("日志", 2))
+        self.assertFalse(页.有未保存修改)
 
     def test_排位暂停显示并可取消和确认解除(self):
         from 任务流程.主世界打鱼 import 排位状态
@@ -332,7 +322,7 @@ class 主窗口测试(unittest.TestCase):
             self.assertEqual(任务计划是否启用(self.数据库.获取设置(), "ranked_battle"), 开)
 
     def test_有档案切换后重开并保留本人设置(self):
-        设置窗 = self._打开高级页("adv_hosting")
+        任务页 = self._打开高级页("adv_daily")
         计划 = self.运行页.计划
         配置 = {"执行配置": {"不闲建筑优先级": ["研究所"], "是否自动打排位赛": True}}
         with mock.patch("界面.任务计划组件.确认", return_value=True), mock.patch(
@@ -341,15 +331,15 @@ class 主窗口测试(unittest.TestCase):
             self.assertIsNone(计划.切换托管(True))
             计划.载入()
             self.assertEqual(计划.设置.不闲建筑优先级, ["研究所"])
-            # 高级设置仍显示进入托管以前的旧值，只允许提交实际编辑项。
-            页 = 设置窗.页面["adv_hosting"]
-            页.表单.编辑器["资源打满后动作"].setCurrentText("待机")
+            # 「自动做的事」仍显示进入托管以前的旧值，只允许提交实际编辑项。
+            页 = 任务页.每日页
+            页.表单.编辑器["是否自动请求增援"].setChecked(True)
             self.assertTrue(页.保存())
             self.assertTrue(self.数据库.获取设置().是否开启账号托管)
             self.assertIsNone(计划.切换托管(False))
             计划.载入()
             self.assertEqual(计划.设置.不闲建筑优先级, [])
-            self.assertEqual(计划.设置.资源打满后动作, "待机")
+            self.assertTrue(计划.设置.是否自动请求增援)
             self.assertFalse(计划.设置.是否自动打排位赛)
 
     def test_数据库失败后计时结束仍阻止启动直到重试成功(self):
@@ -366,33 +356,33 @@ class 主窗口测试(unittest.TestCase):
         self.监控中心.启动机器人.assert_called_once()
         self.assertFalse(计划.有未保存修改)
 
-    def test_托管切换拒绝或失败不显示成功(self):
+    def test_托管切换拒绝或失败不会假装成功(self):
         计划 = self.运行页.计划
-        设置窗 = self._打开高级页("adv_hosting")
+        self.窗口.打开页面("任务")
+        计划.选择任务("account_hosting")
+        开关 = lambda: 计划.子开关["account_hosting"]
         with mock.patch("界面.任务计划组件.确认", return_value=False):
-            设置窗._一键开启托管()
+            开关().click()
+        self.assertFalse(开关().isChecked())
         self.assertFalse(计划.设置.是否开启账号托管)
-        with mock.patch("界面.任务计划组件.确认", return_value=True), mock.patch(
-            "界面.高级设置.提示信息"
-        ) as 成功, mock.patch("界面.高级设置.提示错误") as 失败:
-            设置窗._一键开启托管()
+        with mock.patch("界面.任务计划组件.确认", return_value=True):
+            开关().click()
             self.assertTrue(self.数据库.获取设置().是否开启账号托管)
+            self.assertTrue(开关().isChecked())
             with mock.patch.object(self.控制器, "保存任务设置", side_effect=OSError("只读")):
-                设置窗._一键切回大号()
-            self.assertEqual(成功.call_count, 1)
-            失败.assert_called_once()
-            self.assertEqual(计划.设置.账号模式, "新手号")
-            self.assertEqual(self.数据库.获取设置().账号模式, "新手号")
-            设置窗._一键切回大号()
-            self.assertEqual(成功.call_count, 2)
+                开关().click()
+            self.assertIn("只读", 计划.状态.text())
+            self.assertTrue(开关().isChecked())
+            self.assertEqual((计划.设置.账号模式, self.数据库.获取设置().账号模式), ("新手号", "新手号"))
+            开关().click()
             self.assertEqual(self.数据库.获取设置().账号模式, "大号")
             self.assertFalse(self.数据库.获取设置().是否自动打排位赛)
 
     def test_官方账号数据页可填写保存且令牌遮挡(self):
         from PySide6.QtWidgets import QLineEdit
-        设置窗 = self._打开高级页("adv_official")
-        self.assertEqual(设置窗.当前页键, "adv_official")
-        页 = 设置窗.页面["adv_official"]
+        设置窗 = self._打开高级页("adv_more")
+        self.assertEqual(设置窗.当前页键, "adv_more")
+        页 = 设置窗.页面["adv_more"]
         令牌框 = 页.表单.编辑器["官方API令牌"]
         self.assertEqual(令牌框.echoMode(), QLineEdit.Password)
         令牌框.setText("测试令牌")
@@ -403,41 +393,33 @@ class 主窗口测试(unittest.TestCase):
         self.assertEqual((设置.官方API令牌, 设置.玩家标签, 设置.官方数据同步间隔分钟),
                          ("测试令牌", "#ABC123", 60))
 
-    def test_兵种选择可保存(self):
+    def test_更多参数和设备按钮跳到设置页对应一栏(self):
         计划 = self.运行页.计划
+        self.窗口.打开页面("任务")
         计划.选择任务("main_resource")
-        计划._编辑器["是否自动配置军队"].setChecked(True)
-        self.assertTrue(计划.保存())
-        设置窗 = self._打开高级页("adv_combat")
-        页 = 设置窗.页面["adv_combat"]
-        兵种框 = 页.表单.编辑器["配兵兵种"].勾选框
-        self.assertIn("超级哥布林", 兵种框)
-        self.assertEqual(兵种框["超级哥布林"].text(), "隐秘哥布林（超级兵种）")
-        self.assertIn("资源", 兵种框["超级哥布林"].toolTip())
-        兵种框["超级野蛮人"].setChecked(True)
-        兵种框["超级哥布林"].setChecked(True)
-        self.assertTrue(页.保存())
-        设置 = self.数据库.获取设置()
-        self.assertTrue(设置.是否自动配置军队)
-        self.assertEqual(设置.配兵兵种, ["超级哥布林", "超级野蛮人"])
-        截图路径 = os.environ.get("COC_UI_SNAPSHOT")
-        if 截图路径:
-            设置窗.grab().save(截图路径)
-
-    def test_更多参数跳到对应高级页(self):
-        计划 = self.运行页.计划
-        计划.选择任务("main_resource")
-        with mock.patch.object(self.窗口, "_检查更新"):
-            计划._更多参数()
-        self.assertEqual(self.窗口._高级设置.当前页键, "adv_search")
+        计划._更多参数()
+        self.assertEqual((self.窗口.当前页名, self.窗口.设置页.当前页键), ("设置", "adv_more"))
         self.窗口.设备按钮.click()
-        self.assertEqual(self.窗口._高级设置.当前页键, "connection")
+        self.assertEqual(self.窗口.设置页.当前页键, "connection")
+        self.窗口.托管按钮.click()
+        self.assertEqual((self.窗口.当前页名, 计划._当前页键), ("任务", "hosting"))
+
+    def test_自动做的事在任务页里_点任务就回来(self):
+        self.窗口.打开页面("任务")
+        任务页 = self.窗口.任务页
+        self.运行页.计划.自动事按钮.click()
+        self.assertEqual(任务页.栈.currentIndex(), 1)
+        self.assertIn("是否自动用书", 任务页.每日页.表单.编辑器)
+        任务页.每日页.表单.编辑器["是否自动用书"].setChecked(False)
+        self.运行页.计划.选择任务("night_resource")
+        self.assertEqual(任务页.栈.currentIndex(), 0)
+        self.assertFalse(self.数据库.获取设置().是否自动用书)      # 换页前已经存好
 
     def test_高级设置与主界面共用设置不会互相覆盖(self):
         计划 = self.运行页.计划
         计划.选择任务("wall")
-        设置窗 = self._打开高级页("adv_search")
-        页 = 设置窗.页面["adv_search"]
+        设置窗 = self._打开高级页("adv_more")
+        页 = 设置窗.页面["adv_more"]
         页.表单.编辑器["最大搜索次数"].setText("321")
         self.assertTrue(页.保存())
         计划._编辑器["刷墙起始金币"].setText("7654321")
@@ -447,8 +429,8 @@ class 主窗口测试(unittest.TestCase):
 
     def test_恢复默认只恢复本页(self):
         from 数据库.任务数据库 import 玩家设置
-        设置窗 = self._打开高级页("adv_search")
-        页 = 设置窗.页面["adv_search"]
+        设置窗 = self._打开高级页("adv_more")
+        页 = 设置窗.页面["adv_more"]
         页.表单.编辑器["最大搜索次数"].setText("321")
         self.assertTrue(页.保存())
         计划 = self.运行页.计划
@@ -475,8 +457,8 @@ class 主窗口测试(unittest.TestCase):
         self.assertFalse(self.数据库.获取设置().非人工停止后自动重启)
 
     def test_留证页不再显示通知设置(self):
-        设置窗 = self._打开高级页("adv_evidence")
-        页 = 设置窗.页面["adv_evidence"]
+        设置窗 = self._打开高级页("adv_more")
+        页 = 设置窗.页面["adv_more"]
         self.assertIn("异常现场保留份数", 页.表单.编辑器)
         for 字段 in ("桌面通知", "企业微信webhook", "状态上报间隔分钟", "每日完成通知", "每日通知时间"):
             self.assertNotIn(字段, 页.表单.编辑器)
@@ -537,8 +519,8 @@ class 主窗口测试(unittest.TestCase):
         self.窗口._每秒刷新()
         self.assertEqual(self.窗口.数据项["场次"].值.text(), "3")
         self.assertEqual(self.窗口.数据项["胜率"].值.text(), "67%")
-        self.assertEqual(self.窗口.数据项["金币"].值.text(), "+1.2M")
-        self.assertEqual(self.窗口.数据项["黑油"].值.text(), "+3.0k")
+        self.assertEqual(self.窗口.数据项["金币"].值.text(), "+120 万")
+        self.assertEqual(self.窗口.数据项["黑油"].值.text(), "+3,000")
         self.assertIn("2350 / 4000", self.窗口.竞赛文字.text())
         self.assertEqual(self.窗口.竞赛进度.value(), 2350)
         self.assertIn("掠夺", self.窗口.竞赛文字.toolTip())
@@ -559,25 +541,29 @@ class 主窗口测试(unittest.TestCase):
         self.assertIn("英雄技能", self.运行页.视图.toPlainText())
 
     def test_看板默认折叠且可展开(self):
+        self.窗口.打开页面("日志")
         self.assertFalse(self.运行页.看板区.isVisible())
         self.运行页.看板按钮.setChecked(True)
         self.assertTrue(self.运行页.看板区.isVisible())
 
     def test_高级设置分组折叠专家参数并可搜索(self):
-        设置窗 = self._打开高级页("adv_search")
-        页 = 设置窗.页面["adv_search"]
-        self.assertIsNotNone(页.表单.专家按钮)
-        self.assertFalse(页.表单.专家区.isVisible())
+        设置窗 = self._打开高级页("adv_more")
+        页 = 设置窗.页面["adv_more"]
+        组们 = 页.表单._折叠组
+        self.assertGreaterEqual(len(组们), 5)
+        self.assertTrue(all(区.isHidden() for _钮, 区, _组, _名 in 组们))      # 一进来全收着，只看得到组名
         设置窗.搜索框.setText("黑水优先")
         self.应用.processEvents()
-        self.assertEqual(设置窗.当前页键, "adv_search")
+        self.assertEqual(设置窗.当前页键, "adv_more")
         self.assertGreaterEqual(页.表单.过滤("黑水优先"), 4)
+        self.assertEqual([组 for _钮, 区, 组, _名 in 组们 if not 区.isHidden()][0][:4], "黑水优先")
         设置窗.搜索框.setText("")
 
     def test_高级设置改过的参数显示恢复默认(self):
-        设置窗 = self._打开高级页("adv_search")
-        表单 = 设置窗.页面["adv_search"].表单
+        设置窗 = self._打开高级页("adv_more")
+        表单 = 设置窗.页面["adv_more"].表单
         行 = 表单._行["最大搜索次数"]
+        next(钮 for 钮, _区, _组, 名们 in 表单._折叠组 if "最大搜索次数" in 名们).setChecked(True)
         self.assertFalse(行[2].isVisibleTo(表单))
         表单.编辑器["最大搜索次数"].setText("99")
         表单._修改回调()
@@ -587,6 +573,7 @@ class 主窗口测试(unittest.TestCase):
         self.assertFalse(行[2].isVisibleTo(表单))
 
     def test_日志三档筛选(self):
+        self.窗口.打开页面("日志")
         现在 = time.time()
         self.队列.put({"内容": "页面识别：页面=主世界主页", "记录时间": 现在})
         self.队列.put({"内容": "[警告] 资源不足，跳过刷墙", "记录时间": 现在 + 1})
@@ -605,7 +592,7 @@ class 主窗口测试(unittest.TestCase):
             self.assertFalse(self.窗口._提醒外框.isHidden())
             self.assertIn("2/6 个工人", self.窗口.提醒文字.全文())
             self.窗口._查看提醒()
-            self.assertEqual(self.窗口._工具窗.导航.currentItem().text(), "玩家数据")
+            self.assertEqual(self.窗口.当前页名, "村庄")
             self.窗口._关闭提醒()
             self.assertTrue(self.窗口._提醒外框.isHidden())
 
@@ -698,6 +685,7 @@ class 主窗口测试(unittest.TestCase):
             os.path.join(根, "待命现场", f"未知页面_{名称}.png"))
         索引 = 现场图索引(现场图服务(根))
         索引.刷新(同步=True)
+        self.窗口.打开页面("日志")
         self.运行页.现场图 = 索引
         self.运行页.视图.现场图查找 = 索引.查找
         self.队列.put({"内容": "[警告] 未知页面，进入待命", "记录时间": 现在 + 5})
@@ -715,176 +703,16 @@ class 主窗口测试(unittest.TestCase):
         self.assertTrue(弹窗.等待加载())
         弹窗.close()
 
-    def test_战报窗口显示今日与昨日(self):
+    def test_战绩页显示今日与昨日(self):
         from 应用.战报服务 import 战报服务
 
         with mock.patch("界面.方案A部件.后台执行"):
-            战报 = self.窗口.打开战报()
+            self.窗口.打开页面("战绩")
+            战报 = self.窗口._取页面("战绩").战报
         战报.显示(战报服务(self.数据库).生成战报())
         self.assertIn("对比昨日", 战报.副标题.text())
         self.assertEqual(set(战报.单元), {键 for 键, *_ in 战报.指标})
         战报.曲线.grab()
-        战报.close()
-
-    def test_配置方案预览应用并撤销(self):
-        方案窗 = self.窗口.打开方案()
-        self.assertTrue(方案窗.等待空闲())
-        名称 = [方案窗.列表.item(行).data(Qt.UserRole) for 行 in range(方案窗.列表.count())]
-        self.assertTrue({"隐哥冲黑油", "冲部落竞赛", "日常均衡刷墙"} <= set(名称))
-        方案窗.列表.setCurrentRow(名称.index("隐哥冲黑油"))
-        self.assertTrue(方案窗.等待空闲())
-        self.assertGreater(方案窗.差异表.rowCount(), 0)
-        原值 = self.数据库.获取设置().战利品优先级
-        方案窗._应用()
-        self.assertTrue(方案窗.等待空闲())
-        self.assertEqual(self.数据库.获取设置().战利品优先级, "黑水")
-        self.assertEqual(self.运行页.计划.设置.战利品优先级, "黑水")
-        self.assertTrue(方案窗.撤销按钮.isEnabled())
-        方案窗._撤销()
-        self.assertTrue(方案窗.等待空闲())
-        self.assertEqual(self.数据库.获取设置().战利品优先级, 原值)
-        self.assertEqual(self.运行页.计划.设置.战利品优先级, 原值)
-        路径 = os.path.join(tempfile.mkdtemp(), "方案.json")
-        方案窗.导出文件("隐哥冲黑油", 路径)
-        self.assertTrue(方案窗.等待空闲())
-        self.assertTrue(os.path.exists(路径))
-        方案窗.导入文件(路径)
-        self.assertTrue(方案窗.等待空闲())
-        # 内置方案不会被导入覆盖，而是另存为「…（导入）」并选中等待确认。
-        self.assertEqual(方案窗.当前方案名, "隐哥冲黑油（导入）")
-        self.assertTrue(方案窗.服务.获取预设("隐哥冲黑油").内置)
-        方案窗.close()
-
-    def test_配置方案读取不在界面线程执行(self):
-        """预设列表、差异预览和导入都交给后台线程；界面线程只渲染结果。"""
-        with mock.patch("界面.方案A部件.后台执行") as 后台:
-            方案窗 = self.窗口.打开方案()
-            self.assertEqual(方案窗.列表.count(), 0)
-            self.assertTrue(方案窗.忙)
-            后台.assert_called()
-            路径 = os.path.join(tempfile.mkdtemp(), "x.json")
-            with open(路径, "w", encoding="utf-8") as 文件:
-                文件.write("{}")
-            方案窗._进行中 = 0  # 只验证导入本身不在界面线程读文件
-            with mock.patch("builtins.open", side_effect=AssertionError("界面线程读文件")):
-                方案窗.导入文件(路径)
-            self.assertEqual(方案窗.状态.text(), "正在导入…")
-        方案窗.close()
-
-    def test_配置方案关闭后迟到的结果被丢弃(self):
-        方案窗 = self.窗口.打开方案()
-        方案窗.close()
-        self.assertTrue(方案窗.等待空闲())
-        self.assertEqual(方案窗.列表.count(), 0)
-        # 再次打开会重新载入
-        self.窗口.打开方案()
-        self.assertTrue(方案窗.等待空闲())
-        self.assertGreater(方案窗.列表.count(), 0)
-        方案窗.close()
-
-    def _捕获后台(self):
-        任务 = []
-        return mock.patch("界面.方案A部件.后台执行",
-                          side_effect=lambda 函数, 成功, 失败: 任务.append((函数, 成功, 失败))), 任务
-
-    def test_配置方案忙时所有操作都禁用(self):
-        补丁, 任务 = self._捕获后台()
-        with 补丁:
-            方案窗 = self.窗口.打开方案()
-            self.assertTrue(方案窗.忙)
-            for 按钮 in (方案窗.应用按钮, 方案窗.撤销按钮, 方案窗.保存当前按钮, 方案窗.导入按钮, 方案窗.导出按钮):
-                self.assertFalse(按钮.isEnabled(), 按钮.text())
-            数量 = len(任务)
-            方案窗.保存当前为方案("新方案")
-            方案窗.导入文件(os.path.join(tempfile.mkdtemp(), "a.json"))
-            方案窗.导出文件("隐哥冲黑油", os.path.join(tempfile.mkdtemp(), "b.json"))
-            方案窗._应用()
-            方案窗._撤销()
-            self.assertEqual(len(任务), 数量)
-            # 载入（及随后的差异预览）完成后恢复可用
-            while 任务:
-                函数, 成功, _ = 任务.pop(0)
-                成功(函数())
-        self.assertFalse(方案窗.忙)
-        for 按钮 in (方案窗.保存当前按钮, 方案窗.导入按钮, 方案窗.导出按钮):
-            self.assertTrue(按钮.isEnabled(), 按钮.text())
-        方案窗.close()
-
-    def test_配置方案关闭后马上重开旧回调不更新新窗口(self):
-        from 应用.预设服务 import 方案预设
-
-        补丁, 任务 = self._捕获后台()
-        with 补丁:
-            方案窗 = self.窗口.打开方案()
-            旧载入 = 任务[-1]
-            方案窗.close()
-            self.assertIs(self.窗口.打开方案(), 方案窗)
-            新载入 = 任务[-1]
-            self.assertIsNot(新载入, 旧载入)
-            旧列表 = [方案预设(名称="旧会话的方案", 说明="", 参数={"战利品优先级": "黑水"}, 内置=False)]
-            旧载入[1](旧列表)  # 上一次打开的迟到结果
-            self.assertEqual(方案窗.列表.count(), 0)
-            新载入[1](新载入[0]())
-            名称 = [方案窗.列表.item(行).data(Qt.UserRole) for 行 in range(方案窗.列表.count())]
-            self.assertNotIn("旧会话的方案", 名称)
-            self.assertIn("隐哥冲黑油", 名称)
-        方案窗.close()
-
-    def test_配置方案重开后新会话先完成旧回调后完成按钮恢复(self):
-        补丁, 任务 = self._捕获后台()
-        with 补丁:
-            方案窗 = self.窗口.打开方案()
-            旧载入 = 任务.pop()
-            方案窗.close()
-            self.窗口.打开方案()
-            # 新会话（载入及随后的预览）先全部完成
-            while 任务:
-                函数, 成功, _ = 任务.pop(0)
-                成功(函数())
-            self.assertTrue(方案窗.忙)  # 旧会话的读取还没回来
-            self.assertFalse(方案窗.保存当前按钮.isEnabled())
-            名称 = [方案窗.列表.item(行).data(Qt.UserRole) for 行 in range(方案窗.列表.count())]
-            # 旧回调最后完成：不改列表，但按钮要恢复可用
-            旧载入[1]([])
-            self.assertFalse(方案窗.忙)
-            self.assertEqual([方案窗.列表.item(行).data(Qt.UserRole) for 行 in range(方案窗.列表.count())], 名称)
-            for 按钮 in (方案窗.保存当前按钮, 方案窗.导入按钮, 方案窗.导出按钮):
-                self.assertTrue(按钮.isEnabled(), 按钮.text())
-            self.assertEqual(方案窗.应用按钮.isEnabled(), 方案窗._可应用)
-        方案窗.close()
-
-    def test_配置方案旧会话失败回调后完成也恢复按钮且不显示旧错误(self):
-        补丁, 任务 = self._捕获后台()
-        with 补丁:
-            方案窗 = self.窗口.打开方案()
-            旧载入 = 任务.pop()
-            方案窗.close()
-            self.窗口.打开方案()
-            while 任务:
-                函数, 成功, _ = 任务.pop(0)
-                成功(函数())
-            旧载入[2]("旧会话读取失败")
-        self.assertFalse(方案窗.忙)
-        self.assertTrue(方案窗.导入按钮.isEnabled())
-        self.assertNotIn("旧会话读取失败", 方案窗.状态.text())
-        方案窗.close()
-
-    def test_关闭窗口后应用结果仍通知主界面(self):
-        方案窗 = self.窗口.打开方案()
-        方案窗.等待空闲()
-        方案窗.列表.setCurrentRow(0)
-        方案窗.等待空闲()
-        while 方案窗.当前方案名 != "隐哥冲黑油":
-            方案窗.列表.setCurrentRow(方案窗.列表.currentRow() + 1)
-            方案窗.等待空闲()
-        补丁, 任务 = self._捕获后台()
-        with 补丁:
-            方案窗._应用()
-            方案窗.close()
-            函数, 成功, _ = 任务[-1]
-            成功(函数())
-        self.assertEqual(self.运行页.计划.设置.战利品优先级, "黑水")
-        self.assertNotIn("已切换", 方案窗.状态.text())
 
     def test_常规页可设置内存保护阈值(self):
         设置窗 = self._打开高级页("adv_general")
@@ -898,9 +726,8 @@ class 主窗口测试(unittest.TestCase):
         self.assertFalse(页.保存())
         self.assertEqual(self.数据库.获取设置().内存保护提交额度阈值MB, 2048)
         with mock.patch("界面.高级设置.确认", return_value=True) as 放弃:
-            设置窗.close()
+            self.窗口.打开页面("总览")
             放弃.assert_called_once()
-        self.窗口._高级设置 = None
         设置窗 = self._打开高级页("adv_general")
         self.assertEqual(设置窗.页面["adv_general"].表单.编辑器["内存保护提交额度阈值MB"].text(), "2048")
 
@@ -956,7 +783,6 @@ class 主窗口测试(unittest.TestCase):
             托盘.关闭.assert_called_once()
             self.assertIsNone(self.窗口.托盘)
             self.assertTrue(self.应用.quitOnLastWindowClosed())
-        设置窗.close()
 
     def test_托盘菜单退出能真正退出(self):
         补丁, 托盘 = self._假托盘()

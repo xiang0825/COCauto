@@ -19,10 +19,10 @@ from 界面.组件 import 标签
 
 
 # 只在某个开关打开时才生效的参数：开关关着时把参数行变灰，免得以为改了有用。
-# 已核对执行代码：高速下兵方式只在启用高速下兵时用；自动配兵玩法只在启用自动配兵时用。
 字段依赖: dict[str, str] = {
-    "高速下兵方式": "是否启用高速下兵",
-    "自动配兵玩法": "是否自动配兵",
+    "连续运行休息分钟": "启用自动休息",
+    "单次休息分钟": "启用自动休息",
+    "突袭奖章援军预留": "是否自动奖章换药水",
     "本地模型服务地址": "是否启用本地模型辅助",
     "本地模型名称": "是否启用本地模型辅助",
     "本地模型API密钥": "是否启用本地模型辅助",
@@ -32,22 +32,32 @@ from 界面.组件 import 标签
 }
 
 
+class 不随滚轮改的下拉(QComboBox):
+    """滚动页面时鼠标刚好停在下拉框上，不能顺手把选项改掉。"""
+
+    def wheelEvent(self, 事件):
+        事件.ignore()
+
+
 class 参数表单(QWidget):
     """显示一页参数；任何修改都调用 ``修改回调``。"""
 
     def __init__(self, 修改回调: Callable[[], None], 多选列数: int = 1, 显示提示: bool = True,
-                 数值列数: int = 1, 显示修改标记: bool = False, 父=None):
+                 数值列数: int = 1, 显示修改标记: bool = False, 开关列数: int = 1, 折叠分组: bool = False, 父=None):
         super().__init__(父)
         self._外部修改回调 = 修改回调
         self._多选列数 = max(1, 多选列数)
         self._数值列数 = max(1, 数值列数)
         self._显示修改标记 = 显示修改标记
         self._显示提示 = 显示提示
+        self._开关列数 = max(1, 开关列数)
+        self._折叠分组 = 折叠分组
         self.编辑器: dict[str, QWidget] = {}
         self.页: 计划.参数页 | None = None
         # 字段名 → (行控件, 名称标签或 None, 恢复按钮, 默认值)
         self._行: dict[str, tuple] = {}
-        self._组标题: list[tuple[QLabel, list[str]]] = []
+        self._组标题: list[tuple[QWidget, list[str]]] = []
+        self._折叠组: list[tuple[QPushButton, QWidget, str, list[str]]] = []
         self.专家区: QWidget | None = None
         self.专家按钮: QPushButton | None = None
         self._布局 = QVBoxLayout(self)
@@ -65,6 +75,7 @@ class 参数表单(QWidget):
         self.编辑器.clear()
         self._行.clear()
         self._组标题.clear()
+        self._折叠组.clear()
         self.专家区 = None
         self.专家按钮 = None
         self.页 = None
@@ -82,9 +93,11 @@ class 参数表单(QWidget):
                 continue
             行[0].setEnabled(开关.isChecked())
 
-    @staticmethod
-    def _占整行(字段: 计划.参数字段) -> bool:
-        return 字段.类型 in ("bool", "multi", "list") or len(字段.提示) > 24
+    def _列数(self, 字段: 计划.参数字段) -> int:
+        """这一项一行能放几个：开关和数字分开算，长的占整行。"""
+        if 字段.类型 == "bool":
+            return self._开关列数
+        return 1 if 字段.类型 in ("multi", "list") or len(字段.提示) > 24 else self._数值列数
 
     def 显示(self, 页: 计划.参数页, 设置):
         self.清空()
@@ -96,7 +109,7 @@ class 参数表单(QWidget):
         专家 = [字段 for 字段 in 页.字段 if 字段.字段 in 计划.专家字段]
         self._放置字段组(self._布局, 常用, 设置, 默认设置)
         if 专家:
-            self.专家按钮 = QPushButton(f"▸ 专家参数（{len(专家)} 项，一般不用改）")
+            self.专家按钮 = QPushButton(f"▸ 更多选项（{len(专家)}）")
             self.专家按钮.setObjectName("链接")
             self.专家按钮.setCheckable(True)
             self.专家按钮.toggled.connect(self._切换专家区)
@@ -108,14 +121,40 @@ class 参数表单(QWidget):
             self._放置字段组(区布局, 专家, 设置, 默认设置, 使用分组=False)
             self.专家区.setVisible(False)
             self._布局.addWidget(self.专家区)
-            # 专家参数被改过时默认展开，免得用户找不到自己改的东西。
+            # 改过的默认展开，免得用户找不到自己改的东西。
             if self._显示修改标记 and any(self._已修改(字段.字段) for 字段 in 专家):
                 self.专家按钮.setChecked(True)
-        if self._显示提示:
-            for 文本 in 页.提示:
-                self._布局.addWidget(标签(文本, "提示条", 换行=True))
+        if self._显示提示 and 页.提示:
+            self._放说明(页.提示)
         self._布局.addStretch(1)
         self._刷新字段依赖()
+
+    def _放说明(self, 提示们):
+        """长说明收起来，要看再点开；以前整页都是黄条，反而没人看。"""
+        区 = QWidget()
+        区布局 = QVBoxLayout(区)
+        区布局.setContentsMargins(0, 0, 0, 0)
+        区布局.setSpacing(6)
+        for 文本 in 提示们:
+            区布局.addWidget(标签("· " + 文本, "弱", 换行=True))
+        区.setVisible(False)
+        钮 = self._折叠钮("说明", 区)
+        钮.setObjectName("链接")
+        self._布局.addWidget(钮, 0, Qt.AlignLeft)
+        self._布局.addWidget(区)
+
+    @staticmethod
+    def _折叠钮(文字: str, 区: QWidget) -> QPushButton:
+        钮 = QPushButton("▸ " + 文字)
+        钮.setCheckable(True)
+        钮.setCursor(Qt.PointingHandCursor)
+
+        def 切换(开: bool):
+            钮.setText(("▾ " if 开 else "▸ ") + 文字)
+            区.setVisible(开)
+
+        钮.toggled.connect(切换)
+        return 钮
 
     def _切换专家区(self, 展开: bool):
         if self.专家区 is not None:
@@ -123,7 +162,7 @@ class 参数表单(QWidget):
         if self.专家按钮 is not None:
             数量 = sum(1 for 名 in self._行 if 名 in 计划.专家字段)
             箭头 = "▾" if 展开 else "▸"
-            self.专家按钮.setText(f"{箭头} 专家参数（{数量} 项，一般不用改）")
+            self.专家按钮.setText(f"{箭头} 更多选项（{数量}）")
 
     def _放置字段组(self, 布局, 字段列表, 设置, 默认设置, 使用分组: bool = True):
         分组顺序: list[str] = []
@@ -137,33 +176,43 @@ class 参数表单(QWidget):
         # 未分组字段排在最前（一般是最常用的几项）。
         分组顺序.sort(key=lambda 组: 组 != "")
         for 组 in 分组顺序:
-            if 组 and len(分组顺序) > 1:
+            字段名们 = [字段.字段 for 字段 in 分组字段[组]]
+            网格容器 = QWidget()
+            if 组 and self._折叠分组:
+                网格容器.setVisible(False)
+                标题 = self._折叠钮(f"{组}", 网格容器)
+                标题.setObjectName("折叠组")
+                布局.addWidget(标题)
+                self._组标题.append((标题, 字段名们))
+                self._折叠组.append((标题, 网格容器, 组, 字段名们))
+            elif 组 and len(分组顺序) > 1:
                 标题 = QLabel(组)
                 标题.setObjectName("分组标题")
-                标题.setStyleSheet("font-weight: 600; margin-top: 6px;")
                 布局.addWidget(标题)
-                self._组标题.append((标题, [字段.字段 for 字段 in 分组字段[组]]))
-            网格容器 = QWidget()
+                self._组标题.append((标题, 字段名们))
             网格 = QGridLayout(网格容器)
-            网格.setContentsMargins(0, 0, 0, 0)
+            网格.setContentsMargins(14 if 组 and self._折叠分组 else 0, 0, 0, 0)
             网格.setHorizontalSpacing(18)
             网格.setVerticalSpacing(10)
-            行号, 列号 = 0, 0
+            总列 = 1
+            for 字段 in 分组字段[组]:
+                总列 = max(总列, self._列数(字段))
+            行号, 列号, 上次列数 = 0, 0, 0
             for 字段 in 分组字段[组]:
                 行 = self._创建行(字段, 设置, 默认设置)
-                if self._数值列数 > 1 and not self._占整行(字段):
-                    网格.addWidget(行, 行号, 列号, Qt.AlignTop)
-                    列号 += 1
-                    if 列号 >= self._数值列数:
-                        行号, 列号 = 行号 + 1, 0
-                else:
-                    if 列号:
-                        行号, 列号 = 行号 + 1, 0
-                    网格.addWidget(行, 行号, 0, 1, self._数值列数)
-                    行号 += 1
-            for 列 in range(self._数值列数):
+                列数 = self._列数(字段)
+                if 列号 and (列数 != 上次列数 or 列号 >= 列数):
+                    行号, 列号 = 行号 + 1, 0
+                跨 = 总列 if 列数 == 1 else 1
+                网格.addWidget(行, 行号, 列号, 1, 跨, Qt.AlignTop if 列数 > 1 else Qt.Alignment())
+                列号, 上次列数 = 列号 + 1, 列数
+            for 列 in range(总列):
                 网格.setColumnStretch(列, 1)
             布局.addWidget(网格容器)
+            # 改过的那一组默认展开。
+            if self._折叠组 and self._折叠组[-1][1] is 网格容器 and self._显示修改标记 and any(
+                    self._已修改(名) for 名 in 字段名们):
+                self._折叠组[-1][0].setChecked(True)
 
     def _创建行(self, 字段: 计划.参数字段, 设置, 默认设置) -> QWidget:
         编辑器 = self._创建编辑器(字段, 设置)
@@ -187,7 +236,10 @@ class 参数表单(QWidget):
         else:
             行布局.addLayout(_横排(编辑器, 恢复))
         if 字段.提示:
-            行布局.addWidget(标签(字段.提示, "弱", 换行=True))
+            提示 = 标签(字段.提示, "弱", 换行=True)
+            if 字段.类型 == "bool":
+                提示.setIndent(50)      # 跟开关右边的字对齐
+            行布局.addWidget(提示)
         self._行[字段.字段] = (行, 名, 恢复, 默认值, 字段)
         self._刷新修改标记(字段.字段)
         return 行
@@ -205,7 +257,8 @@ class 参数表单(QWidget):
         if 项 is None:
             return
         _行, 名, 恢复, 默认值, 字段 = 项
-        已改 = self._显示修改标记 and self._已修改(名称)
+        # 开关本身一点就能改回来，不再每行挂一个“恢复默认”。
+        已改 = self._显示修改标记 and 字段.类型 != "bool" and self._已修改(名称)
         恢复.setVisible(已改)
         if 名 is not None:
             名.setText(f"{字段.标签}  ● 已改" if 已改 else 字段.标签)
@@ -239,26 +292,20 @@ class 参数表单(QWidget):
     def 过滤(self, 关键词: str) -> int:
         """只显示标签/提示含关键词的参数；返回匹配数。空关键词恢复全部。"""
         关键词 = (关键词 or "").strip().lower()
-        匹配数 = 0
-        专家有匹配 = False
-        for 名称, (行, _名, _恢复, _默认, 字段) in self._行.items():
-            命中 = not 关键词 or 关键词 in f"{字段.标签} {字段.提示} {名称}".lower()
-            行.setVisible(命中)
-            if 命中 and 关键词:
-                匹配数 += 1
-                专家有匹配 = 专家有匹配 or 名称 in 计划.专家字段
+        命中 = {名 for 名, 项 in self._行.items() if 关键词 in f"{项[4].标签} {项[4].提示} {名}".lower()}
+        for 名, 项 in self._行.items():
+            项[0].setVisible(名 in 命中)
         for 标题, 字段名列表 in self._组标题:
-            标题.setVisible(not 关键词 or any(
-                关键词 in f"{self._行[名][4].标签} {self._行[名][4].提示} {名}".lower()
-                for 名 in 字段名列表
-            ))
+            标题.setVisible(bool(命中.intersection(字段名列表)))
+        if 关键词:
+            for 钮, _区, _组, 字段名列表 in self._折叠组:
+                钮.setChecked(bool(命中.intersection(字段名列表)))
         if self.专家按钮 is not None:
+            专家命中 = bool(命中 & 计划.专家字段)
+            self.专家按钮.setVisible(专家命中)
             if 关键词:
-                self.专家按钮.setChecked(专家有匹配)
-                self.专家按钮.setVisible(专家有匹配)
-            else:
-                self.专家按钮.setVisible(True)
-        return 匹配数 if 关键词 else len(self._行)
+                self.专家按钮.setChecked(专家命中)
+        return len(命中)
 
     def _创建编辑器(self, 字段: 计划.参数字段, 设置) -> QWidget:
         值 = 字段.当前值(设置)
@@ -268,7 +315,7 @@ class 参数表单(QWidget):
             控件 = 滑动开关(字段.标签, bool(值))
             控件.toggled.connect(lambda _=None: self._修改回调())
         elif 字段.类型 == "choice":
-            控件 = QComboBox()
+            控件 = 不随滚轮改的下拉()
             控件.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             控件.setMinimumContentsLength(6)
             控件.addItems(list(字段.选项))

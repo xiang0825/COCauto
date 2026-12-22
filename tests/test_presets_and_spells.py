@@ -11,7 +11,6 @@ from unittest.mock import patch
 from 任务流程.军队配置 import 兵种资料, 阵容预设 as 预设
 from 任务流程.军队配置 import 编辑军队 as 编
 from 数据库.任务数据库 import 玩家设置
-from 应用 import 任务计划 as 计划
 
 
 class 预设测试(unittest.TestCase):
@@ -83,21 +82,6 @@ class 设置测试(unittest.TestCase):
         self.assertEqual(设置.阵容预设, 预设.自定义)
         self.assertEqual(设置.配兵法术, ["狂暴法术"])
         self.assertEqual(设置.配兵攻城, "")
-
-    def test_兵种选择页包含预设法术和攻城(self):
-        字段 = {f.字段 for f in 计划.任务参数表["troop_selection"].字段}
-        self.assertEqual(
-            字段,
-            {"是否自动配置军队", "是否自适应调整配兵", "阵容预设", "配兵兵种", "配兵法术", "配兵攻城"},
-        )
-        设置 = 玩家设置()
-        计划.应用参数(设置, "troop_selection", {
-            "阵容预设": "根蔓骑士雪怪推进", "配兵法术": ["冰冻法术", "狂暴法术"], "配兵攻城": "攻城战车",
-        })
-        self.assertEqual(设置.阵容预设, "根蔓骑士雪怪推进")
-        self.assertEqual(设置.配兵法术, ["狂暴法术", "冰冻法术"])
-        with self.assertRaises(ValueError):
-            计划.应用参数(设置, "troop_selection", {"配兵攻城": "坦克"})
 
 
 class 兵栏识别测试(unittest.TestCase):

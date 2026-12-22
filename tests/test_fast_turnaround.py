@@ -18,7 +18,7 @@ def test_默认关闭且可从高级设置保存(tmp_path):
     库 = 任务数据库(str(tmp_path / "配置.db"))
     设置 = 库.获取设置()
     assert 设置.快速衔接 is False
-    assert "快速衔接" in 任务计划.应用参数(设置, "adv_search", {"快速衔接": True})
+    assert "快速衔接" in 任务计划.应用参数(设置, "adv_more", {"快速衔接": True})
     库.保存设置(设置)
     assert 库.获取设置().快速衔接 is True
 

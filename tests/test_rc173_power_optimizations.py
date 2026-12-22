@@ -392,7 +392,7 @@ class 自动休息窗口与UI测试(unittest.TestCase):
 
         # Qt 高级设置窗口 adv_general 页渲染与保存
         _确保QApp()
-        from 界面.高级设置 import 高级设置窗口
+        from 界面.高级设置 import 设置页
 
         当前设置 = 玩家设置()
 
@@ -409,7 +409,7 @@ class 自动休息窗口与UI测试(unittest.TestCase):
 
         假计划 = _假计划()
         假上下文 = SimpleNamespace(控制器=SimpleNamespace(数据库=None))
-        窗口 = 高级设置窗口(
+        窗口 = 设置页(
             假上下文, 假计划, "rc173",
             切换主题=lambda: None,
             检查更新=lambda: None,

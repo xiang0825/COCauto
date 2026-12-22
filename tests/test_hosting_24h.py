@@ -434,18 +434,14 @@ def test_资源打满后继续下一项动作落盘与异常留证目录隔离(t
     assert 异常留证.异常现场根目录() == tmp_path / "isolated" / "账号" / "alt16" / "异常现场"
 
 
-def test_高级设置包含账号托管页与可见账号模式选项():
+def test_托管相关开关都找得到():
     from 应用 import 任务计划
-    from 界面 import 高级设置
 
-    assert "adv_hosting" in 高级设置.页顺序
-    assert "adv_hosting" in 任务计划.高级参数表
-    页 = 任务计划.高级参数表["adv_hosting"]
-    字段名 = {f.字段 for f in 页.字段}
-    assert "账号模式" in 字段名
-    assert "资源打满后动作" in 字段名
-    assert "是否自适应调整配兵" in 字段名
-    assert "是否自动领战令免费奖励" in 字段名
+    assert "account_hosting" in 任务计划.主界面参数表
+    assert "资源打满后动作" in {f.字段 for f in 任务计划.主界面参数表["main_resource"].字段}
+    assert "是否自适应调整配兵" in {f.字段 for f in 任务计划.主界面参数表["main_resource"].字段}
+    assert {"是否自动领战令免费奖励", "是否自动用书", "是否自动启用超级兵"} <= {
+        f.字段 for f in 任务计划.高级参数表["adv_daily"].字段}
 
 
 def test_监控中心无界面自动重启判活逻辑(tmp_path):

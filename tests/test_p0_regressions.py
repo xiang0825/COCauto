@@ -1,5 +1,4 @@
 """rc238 整改验收。只用临时库、仓库回放和模拟设备。"""
-import json
 import queue
 import threading
 import time
@@ -15,8 +14,7 @@ from 主入口 import 机器人监控中心, 自动重启策略, 应用覆盖项
 from 任务流程.主世界打鱼.打开进攻页面 import 打开进攻页面任务
 from 任务流程.基础任务框架 import 任务上下文
 from 任务流程.升级城墙 import 城墙升级任务
-from 应用.任务计划 import 应用参数, 设置任务开关
-from 应用.预设服务 import 预设服务, 方案预设
+from 应用.任务计划 import 应用参数, 校验策略值, 设置任务开关
 from 数据库.任务数据库 import 任务数据库, 玩家设置, 任务计划是否启用
 from 核心.异常 import 暂停后重新识别
 from 模块.ADB设备操作类 import ADB设备操作类, ADB错误
@@ -42,7 +40,7 @@ def test_托管保存重开保留选择和原值(库):
     s.是否保持实验室工人不闲 = False
     s.单次顺手刷墙上限 = 17
     设置任务开关(s, "account_hosting", True)
-    应用参数(s, "adv_hosting", {"账号模式": "新手号", "资源打满后动作": "待机"})
+    应用参数(s, "main_resource", {"资源打满后动作": "待机"})
     库.保存设置(s)
     s = 库.获取设置()
     assert not s.是否保持实验室工人不闲 and not s.是否自动打排位赛
@@ -58,7 +56,7 @@ def test_托管保存重开保留选择和原值(库):
 
 def test_旧托管无基线保守退出():
     s = 玩家设置(账号模式="新手号", 是否自动报名排位赛=True, 是否自动打排位赛=True, 开启刷墙=True)
-    应用参数(s, "adv_hosting", {"账号模式": "大号"})
+    设置任务开关(s, "account_hosting", False)
     s.__post_init__()
     assert not any((s.是否自动报名排位赛, s.是否自动打排位赛, s.开启刷墙, s.是否开启账号托管))
 
@@ -70,12 +68,9 @@ def test_旧托管无基线保守退出():
     ("欲进攻资源建筑靠近地图边缘最小比例", 4.0),
     ("资源易窃取最低评分", float("nan")), ("资源易窃取最低评分", float("inf")),
 ])
-def test_预设拒绝错误类型且不写入(库, 键, 值):
-    服务 = 预设服务(库)
+def test_外来参数类型不对就拒绝(键, 值):
     with pytest.raises(ValueError):
-        服务.导入预设JSON(json.dumps({"名称": "错误", "参数": {"开启刷墙": True, 键: 值}}))
-    assert not 服务.获取自定义预设列表()
-    assert not 库.已有设置()
+        校验策略值({"开启刷墙": True, 键: 值})
 
 
 def test_旧键不覆盖新键及命令行布尔():
@@ -88,25 +83,6 @@ def test_旧键不覆盖新键及命令行布尔():
     assert 应用覆盖项(玩家设置(开启刷墙=True), {"刷墙": "false"}).开启刷墙 is False
     with pytest.raises(ValueError):
         应用覆盖项(玩家设置(), {"边缘比例": "NaN"})
-
-
-def test_预设和撤销均隔离本机字段(库):
-    服务 = 预设服务(库)
-    库.保存设置(玩家设置(官方API令牌="local", ADB设备序列号="first", 开启刷墙=False))
-    方案 = 方案预设("演示", "", {"ADB允许实体设备": True, "官方API令牌": "other",
-                         "ADB设备序列号": "other", "账号模式": "新手号",
-                         "是否开启账号托管": True, "开启刷墙": True})
-    assert json.loads(服务.导出预设JSON(方案))["参数"] == {"开启刷墙": True}
-    assert [项.字段 for 项 in 服务.预览差异(方案).变更项] == ["开启刷墙"]
-    服务.应用预设(方案)
-    s = 库.获取设置()
-    assert s.官方API令牌 == "local" and s.ADB设备序列号 == "first"
-    assert s.开启刷墙 and not s.ADB允许实体设备 and s.账号模式 == "大号"
-    s.官方API令牌, s.ADB设备序列号, s.ADB允许实体设备 = "second", "new", True
-    库.保存设置(s)
-    assert 服务.回退预设().成功
-    s = 库.获取设置()
-    assert not s.开启刷墙 and s.ADB允许实体设备 and s.官方API令牌 == "second" and s.ADB设备序列号 == "new"
 
 
 def test_暂停前后不发送旧坐标():

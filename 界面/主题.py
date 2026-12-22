@@ -268,15 +268,15 @@ def 是暗色(色: 配色) -> bool:
 
 
 def 方案A样式(色: 配色) -> str:
-    """主窗口单屏布局（状态栏、数据条、提醒条、分段按钮）专用样式，浅色与暗色共用。"""
+    """主窗口各页（导航、状态栏、总览卡片、分段按钮、折叠组、徽章）专用样式，浅色与暗色共用。"""
     暗 = 是暗色(色)
+    浮 = "rgba(255, 255, 255, 0.04)" if 暗 else "#f3f5f8"
     return f"""
 QDialog#根 {{ background: {色.背景}; }}
 QLabel#当前动作 {{ font-size: 14px; font-weight: 600; }}
 QPushButton#设备芯片 {{
     padding: 3px 10px; font-size: 12px; color: {色.次要文字}; border-radius: 6px;
 }}
-QWidget#数据条 {{ background: {色.侧栏}; border-bottom: 1px solid {色.分隔}; }}
 QLabel#数据名 {{ color: {色.弱文字}; font-size: 11px; }}
 QLabel#数据值, QLabel#数据值金, QLabel#数据值水 {{
     font-size: 18px; font-weight: 700;
@@ -320,4 +320,49 @@ QHeaderView::section {{
     border-bottom: 1px solid {色.分隔}; padding: 6px 8px; font-weight: 600;
 }}
 QTableCornerButton::section {{ background: {色.输入底}; border: none; }}
+QWidget#导航栏 {{ background: {色.侧栏}; border-right: 1px solid {色.分隔}; }}
+QToolButton#导航钮 {{
+    border: none; border-radius: 10px; background: transparent;
+    color: {色.次要文字}; font-size: 12px; padding: 7px 0 5px 0;
+}}
+QToolButton#导航钮:hover {{ background: {浮}; color: {色.文字}; }}
+QToolButton#导航钮:checked {{ background: {色.强调浅}; color: {色.强调文字}; font-weight: 600; }}
+QFrame#战况卡 {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {色.强调浅}, stop:1 {色.卡片});
+    border: 1px solid {色.卡片描边}; border-radius: 12px;
+}}
+QLabel#战况数, QLabel#资源数 {{ font-size: 20px; font-weight: 700; }}
+QLabel#战况数 {{ font-size: 24px; }}
+QLabel#资源增 {{ color: {色.成功}; font-size: 12px; }}
+QLabel#满标签 {{
+    background: {色.强调}; color: #ffffff; border-radius: 6px;
+    padding: 1px 6px; font-size: 11px; font-weight: 600;
+}}
+QLabel#高光 {{ color: {色.强调文字}; font-weight: 600; }}
+QLabel#分组标题 {{ color: {色.次要文字}; font-size: 12px; font-weight: 600; }}
+QPushButton#折叠组 {{
+    border: none; background: transparent; color: {色.次要文字};
+    padding: 6px 2px; text-align: left; font-size: 13px;
+}}
+QPushButton#折叠组:hover {{ color: {色.强调文字}; }}
+QPushButton#任务旁钮 {{
+    text-align: left; border: none; border-radius: 8px; padding: 9px 10px;
+    background: {浮}; color: {色.文字};
+}}
+QPushButton#任务旁钮:hover {{ background: {色.强调浅}; color: {色.强调文字}; }}
+QPushButton#任务旁钮:checked {{ background: {色.强调浅}; color: {色.强调文字}; font-weight: 600; }}
+QFrame#子任务块, QFrame#类别卡, QFrame#徽章卡 {{
+    background: {浮}; border: 1px solid {色.分隔}; border-radius: 10px;
+}}
+QFrame#徽章卡[done="true"] {{ background: {色.强调浅}; border-color: {色.强调}; }}
+QLabel#徽章图标 {{ font-size: 26px; }}
+QLabel#徽章名 {{ font-size: 13px; font-weight: 600; }}
+QTabWidget::pane {{ border: none; }}
+QTabBar {{ background: transparent; }}
+QTabBar::tab {{
+    background: transparent; color: {色.次要文字}; border: none;
+    border-bottom: 2px solid transparent; padding: 6px 12px; margin-right: 4px;
+}}
+QTabBar::tab:hover {{ color: {色.文字}; }}
+QTabBar::tab:selected {{ color: {色.强调文字}; border-bottom-color: {色.强调}; font-weight: 600; }}
 """

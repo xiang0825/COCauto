@@ -1,7 +1,5 @@
 """P1 事务、排位暂停和发布检查。测试不连接游戏。"""
-import json
 import os
-from pathlib import Path
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
@@ -9,7 +7,6 @@ from types import SimpleNamespace
 import pytest
 
 from 主入口 import _会话补丁
-from 应用.预设服务 import 预设服务, 方案预设
 from 数据库.任务数据库 import 任务数据库
 from 任务流程.主世界打鱼 import 排位状态
 from 任务流程.日常 import 日常公共
@@ -53,55 +50,6 @@ def test_临时策略仅在当前实例有效(库):
     正式 = 任务数据库(库.文件路径).获取设置()
     assert 正式.ADB设备序列号 == "new"
     assert not 正式.开启刷墙 and 正式.欲进攻的最小资源 == s.欲进攻的最小资源
-
-
-@pytest.mark.parametrize("撤销,失败位置", [
-    (False, "保存设置"), (False, "_写入配置项"),
-    (True, "保存设置"), (True, "_写入配置项"),
-])
-def test_事务失败保留原设置和快照(库, monkeypatch, 撤销, 失败位置):
-    服务 = 预设服务(库)
-    方案 = 方案预设("临时", "", {"开启刷墙": not 库.获取设置().开启刷墙})
-    if 撤销:
-        服务.应用预设(方案)
-    原设置 = 库.获取设置()
-    原快照 = 服务._读取快照列表()
-    对象 = 库 if 失败位置 == "保存设置" else 服务
-    原函数 = getattr(对象, 失败位置)
-    def 故障(*args):
-        原函数(*args)
-        raise OSError("模拟写入失败")
-    monkeypatch.setattr(对象, 失败位置, 故障)
-    with pytest.raises(OSError):
-        服务.回退预设() if 撤销 else 服务.应用预设(方案)
-    assert 库.获取设置() == 原设置
-    assert 服务._读取快照列表() == 原快照
-
-
-def test_撤销仅影响本次修改字段(库):
-    服务 = 预设服务(库)
-    原 = 库.获取设置()
-    服务.应用预设(方案预设("演示", "", {"开启刷墙": not 原.开启刷墙}))
-    新 = 库.获取设置()
-    新.最大搜索次数 = 234
-    库.保存设置(新)
-    assert 服务.回退预设().成功
-    assert 库.获取设置().最大搜索次数 == 234
-    assert 库.获取设置().开启刷墙 == 原.开启刷墙
-
-
-def test_并发同名导入另存(库):
-    服务 = 预设服务(库)
-    服务.保存自定义预设("ABC", {"开启刷墙": False})
-    内容 = json.dumps({"名称": " ａｂｃ ", "参数": {"开启刷墙": True}})
-    with ThreadPoolExecutor(2) as 池:
-        名称 = list(池.map(lambda _: 服务.导入预设JSON(内容).名称, range(2)))
-    assert len(set(名称)) == 2
-    assert 服务.获取预设("ABC").参数["开启刷墙"] is False
-    assert len(服务.获取自定义预设列表()) == 3
-    with pytest.raises(ValueError):
-        服务.导入预设JSON("{bad")
-    assert len(服务.获取自定义预设列表()) == 3
 
 
 def test_排位暂停跨日保留且解除不清历史(库):
@@ -164,17 +112,6 @@ def test_命令行自动绑定仅持久化连接(库, monkeypatch, 结果):
     assert 重开.ADB设备序列号 == "fake-1" and not 重开.开启刷墙
 
 
-def test_内置同名及取消导入不覆盖原方案(库):
-    服务 = 预设服务(库)
-    原 = 服务.获取内置预设列表()[0]
-    文本 = 服务.导出预设JSON(原)
-    服务.导入预设JSON(文本, 保存为自定义=False)
-    assert not 服务.获取自定义预设列表()
-    另存 = 服务.导入预设JSON(文本)
-    assert 另存.名称 != 原.名称 and 服务.获取预设(原.名称) == 原
-    with pytest.raises(ValueError):
-        服务.导入预设JSON('{"名称":"  ","参数":{"开启刷墙":true}}')
-
 def test_旧启动接口不持久化初始设置(库):
     import queue
     from 主入口 import 机器人监控中心, 应用覆盖项
@@ -206,16 +143,6 @@ def test_排位历史读取失败拒绝出击(库, monkeypatch):
     ])["动作"] == "无"
     with pytest.raises(OSError):
         日常公共.写入任务记录(库, "其他任务", {})
-
-
-def test_损坏的快照不被覆盖(库):
-    服务 = 预设服务(库)
-    服务._写入配置项(服务._快照键(), [{"损坏": True}])
-    原 = 库.获取设置()
-    with pytest.raises(ValueError, match="撤销历史"):
-        服务.应用预设(方案预设("测试", "", {"开启刷墙": True}))
-    assert 库.获取设置() == 原
-    assert 服务._读取配置项(服务._快照键()) == [{"损坏": True}]
 
 
 def test_并发不同字段保存(库):

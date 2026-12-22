@@ -552,7 +552,7 @@ class TestItem9And10AndF9UiAndDashboard(unittest.TestCase):
                 try:
                     # #9 合盖提示
                     self.assertIn("合盖会停止运行", 窗口.运行页.合盖提示标签.text())
-                    self.assertIn("合盖会停止运行", 窗口._高级设置.合盖提示标签.text())
+                    self.assertIn("合上电脑盖子会停", 窗口.设置页.合盖提示标签.text())
                     # #10 夜世界满仓刷墙与防空跑状态
                     夜世界文本 = 窗口.运行页.夜世界状态标签.text()
                     self.assertIn("夜世界满仓刷墙：开", 夜世界文本)
@@ -569,8 +569,6 @@ class TestItem9And10AndF9UiAndDashboard(unittest.TestCase):
                     窗口._刷新计时.stop()
                     窗口._日志计时.stop()
                     窗口._历史计时.stop()
-                    if 窗口._高级设置 is not None:
-                        窗口._高级设置.close()
                     窗口.close()
                     app.processEvents()
 
@@ -615,14 +613,12 @@ class TestItem9And10AndF9UiAndDashboard(unittest.TestCase):
                     app.processEvents()
                     try:
                         self.assertEqual(窗口.运行页.合盖提示标签.isHidden(), 期望隐藏, f"平台={平台}")
-                        self.assertEqual(窗口._高级设置.合盖提示标签.isHidden(), 期望隐藏, f"平台={平台}")
+                        self.assertEqual(窗口.设置页.合盖提示标签.isHidden(), 期望隐藏, f"平台={平台}")
                     finally:
                         窗口._关闭中 = True
                         窗口._刷新计时.stop()
                         窗口._日志计时.stop()
                         窗口._历史计时.stop()
-                        if 窗口._高级设置 is not None:
-                            窗口._高级设置.close()
                         窗口.close()
                         app.processEvents()
 

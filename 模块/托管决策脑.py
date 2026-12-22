@@ -74,6 +74,8 @@ _锁 = threading.RLock()
     "night_clock_tower": "夜世界时光钟楼",
     "main_wall": "主世界刷墙",
     "night_wall": "夜世界刷墙",
+    "magic_books": "用书",
+    "super_troop": "超级兵",
 }
 
 
@@ -271,8 +273,10 @@ def 解析建造菜单顶部升级中项目(ocr结果) -> list[tuple[str, int]]:
         if any(标 in 文 for 标 in 忽略标题):
             continue
         秒 = 托管巡检日志.解析剩余时长秒(文)
-        if 秒 is not None and 秒 >= 60:
-            时长们.append((cy, int(秒)))
+        if 秒 is not None:
+            # 「47分钟18秒」常被认成两截；后半截「18秒」不是名字（12/22 记进账本，成了一座叫「18秒」的建筑）。
+            if 秒 >= 60:
+                时长们.append((cy, int(秒)))
         elif any("\u4e00" <= c <= "\u9fff" for c in 文) and len(文) >= 2:
             名称们.append((cy, 文))
 
