@@ -1,0 +1,202 @@
+"""夜世界：把建造菜单里蓝色「[新]」卡摆出来。
+
+12/22 实机：建筑大师大本营点开是「升级尚未解锁：请先建造以下建筑」，以前一直跳过新卡，
+所以大本营永远升不了、金币一直满着。点新卡后游戏自己挑好空位，亮出红叉和绿勾，点绿勾就成；
+陷阱当场摆好、不占建筑大师；城墙和别的建筑都要有空闲大师，没有就弹「8 宝石」催完成的窗。
+
+只摆金币、圣水、免费三种；价格是宝石的（博仔棚屋 1000 宝石）和看不清图标的一律不碰。
+"""
+from __future__ import annotations
+
+import re
+import time
+
+import cv2
+import numpy as np
+
+from 任务流程.日常 import 日常公共
+from 工具包.异常记录 import 记录当前异常
+from 模块.名称识别 import 标准名
+
+锁本任务键 = "night_hall_locked"
+锁本重看秒 = 12 * 3600
+_蓝卡 = (94, 106)
+_图标 = {"金币": (18, 32, 0.20), "圣水": (130, 155, 0.15), "宝石": (40, 80, 0.05)}
+
+
+def _中心(项) -> tuple[float, float]:
+    xs, ys = [float(p[0]) for p in 项[0]], [float(p[1]) for p in 项[0]]
+    return sum(xs) / len(xs), sum(ys) / len(ys)
+
+
+def _占比(hsv, 低: int, 高: int, 饱和: int = 110, 亮: int = 120) -> float:
+    if not hsv.size:
+        return 0.0
+    return float((
+        (hsv[:, :, 0] >= 低) & (hsv[:, :, 0] <= 高) & (hsv[:, :, 1] >= 饱和) & (hsv[:, :, 2] >= 亮)
+    ).mean())
+
+
+def 价格资源(菜单图, 价y: float, 左: int = 585) -> str | None:
+    """价格右边那个小图标是哪种资源；看不清返回 None，两种都像也当看不清。"""
+    if not isinstance(菜单图, np.ndarray) or 菜单图.ndim != 3:
+        return None
+    块 = 菜单图[max(0, int(价y) - 8):int(价y) + 9, 783 - 左:797 - 左]
+    if not 块.size:
+        return None
+    hsv = cv2.cvtColor(np.ascontiguousarray(块), cv2.COLOR_BGR2HSV)
+    像 = [名 for 名, (低, 高, 门) in _图标.items() if _占比(hsv, 低, 高) >= 门]
+    return 像[0] if len(像) == 1 else None
+
+
+def 找新卡(ocr结果, 菜单图, 左: int = 585) -> list[dict]:
+    """蓝底的「[新]」卡：{名称, 价, 资源, 数量, 坐标}。资源是 金币/圣水/免费，其它一律不返回。"""
+    if not isinstance(菜单图, np.ndarray) or 菜单图.ndim != 3 or not ocr结果:
+        return []
+    项们 = []
+    for 项 in ocr结果:
+        try:
+            x, y = _中心(项)
+            项们.append((x, y, str(项[1] or "").strip()))
+        except (TypeError, ValueError, IndexError, ZeroDivisionError):
+            continue
+    卡们 = []
+    for x, y, 文 in 项们:
+        if not (610 <= x <= 735 and 50 <= y <= 500) or len(re.findall(r"[一-鿿]", 文)) < 2:
+            continue
+        底 = 菜单图[int(y) + 10:int(y) + 20, 690 - 左:728 - 左]
+        if not 底.size or _占比(cv2.cvtColor(np.ascontiguousarray(底), cv2.COLOR_BGR2HSV), *_蓝卡, 140, 180) < 0.5:
+            continue
+        同行 = [(行y, 字) for 行x, 行y, 字 in 项们 if 行x > 735 and 4 <= 行y - y <= 32]
+        数量 = re.search(r"[x×X]\s*(\d{1,2})\s*$", 文)
+        卡 = {
+            "名称": "城墙" if 文[1:2] in ("墙", "牆") else 标准名(re.sub(r"\s*[x×X]\s*\d+\s*$", "", 文)),
+            "数量": int(数量.group(1)) if 数量 else 1,
+            "坐标": (int(690), int(y) + 14),
+        }
+        价们 = [(行y, re.sub(r"\D", "", 字)) for 行y, 字 in 同行 if re.fullmatch(r"[\d\s,.]{3,}", 字)]
+        if 价们:
+            价y, 价 = 价们[-1]
+            资源 = 价格资源(菜单图, 价y, 左)
+            if 资源 in ("金币", "圣水") and int(价 or 0) > 0:
+                卡们.append({**卡, "价": int(价), "资源": 资源})
+        elif any(re.sub(r"\s", "", 字) in ("免费", "免費") for _, 字 in 同行):
+            免费y = next(行y for 行y, 字 in 同行 if re.sub(r"\s", "", 字) in ("免费", "免費"))
+            if 价格资源(菜单图, 免费y, 左) is None:
+                卡们.append({**卡, "价": 0, "资源": "免费"})
+    return 卡们
+
+
+def 找摆放按钮(图) -> tuple[tuple[int, int], tuple[int, int]] | None:
+    """摆放时飘在建筑上面的一对按钮：(红叉, 绿勾)，800×600 坐标。绿勾变灰（位置不行）就返回 None。"""
+    if not isinstance(图, np.ndarray) or 图.ndim != 3:
+        return None
+    图 = 图 if 图.shape[:2] == (600, 800) else cv2.resize(图, (800, 600))
+    hsv = cv2.cvtColor(图, cv2.COLOR_BGR2HSV)
+    h, s, v = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+
+    def 方块(掩):
+        # 实机 39×51；中间白色的叉、勾和上沿高光占掉一半，填充率只有 0.51～0.70。
+        _, _, 表, _ = cv2.connectedComponentsWithStats(掩.astype(np.uint8))
+        return [
+            (int(x + w // 2), int(y + 高 // 2)) for x, y, w, 高, 面 in 表[1:]
+            if 34 <= w <= 48 and 44 <= 高 <= 60 and 面 >= 0.42 * w * 高
+        ]
+
+    红们 = 方块(((h <= 6) | (h >= 174)) & (s >= 115) & (v >= 120))
+    绿们 = 方块((h >= 32) & (h <= 65) & (s >= 120) & (v >= 120))
+    对 = [(红, 绿) for 红 in 红们 for 绿 in 绿们 if 56 <= 绿[0] - 红[0] <= 75 and abs(绿[1] - 红[1]) <= 6]
+    return 对[0] if len(对) == 1 else None
+
+
+def _等按钮(任务, 秒: float):
+    到 = time.monotonic() + 秒
+    while True:
+        图 = 任务._公共_取最新画面兼容(任务.上下文)
+        对 = 找摆放按钮(图)
+        if 对 is not None or time.monotonic() >= 到:
+            return 对
+        任务.上下文.脚本延时(250)
+
+
+def _等稳(任务, 秒: float):
+    """镜头还在飘的时候绿勾跟着动，等两次看到在同一处再点。"""
+    对 = _等按钮(任务, 秒)
+    for _ in range(6):
+        if 对 is None:
+            return None
+        任务.上下文.脚本延时(300)
+        新 = 找摆放按钮(任务._公共_取最新画面兼容(任务.上下文))
+        if 新 is not None and abs(新[1][0] - 对[1][0]) <= 4 and abs(新[1][1] - 对[1][1]) <= 4:
+            return 新
+        对 = 新 or _等按钮(任务, 1.0)
+    return None
+
+
+def _弹了窗(任务) -> bool:
+    """点完绿勾却弹窗（「所有建筑工人都很忙！8 宝石」、资源不足）：没摆成。读不出来也当没摆成。"""
+    try:
+        文 = "".join(str(项[1]) for 项 in 任务.执行OCR识别((160, 120, 620, 470)) or [])
+    except Exception:
+        记录当前异常()
+        return True
+    return bool(re.search(r"很忙|完成他|开始新的|不足|缺少|[宝寶]石|商店|购买", 文))
+
+
+def 摆出来(任务, 卡: dict) -> tuple[bool, str]:
+    """菜单里已经看到这张新卡：点卡 → 等绿勾 → 点绿勾。城墙一次接着摆完。"""
+    上下文 = 任务.上下文
+    名 = 卡["名称"]
+    if not 任务._公共_点击建造菜单安全点(上下文, *卡["坐标"], 延时=900):
+        return False, f"{名} 点新卡被拒"
+    成 = 0
+    try:
+        for _ in range(max(1, min(50, 卡["数量"]))):
+            对 = _等稳(任务, 3.0 if not 成 else 1.5)
+            if 对 is None:
+                break
+            if 上下文.点击已确认安全按钮(*对[1], 延时=700) is False:
+                break
+            后 = 找摆放按钮(任务._公共_取最新画面兼容(上下文))
+            if 后 is None and _弹了窗(任务):
+                return False, f"{名} 点了绿勾却弹窗（大师都在忙或钱不够），没摆成"
+            if 后 is not None and 卡["数量"] == 1:
+                break  # 只有一个却还在摆放状态：没摆成
+            成 += 1
+            if 后 is None and 卡["数量"] == 1:
+                break
+    finally:
+        剩 = 找摆放按钮(任务._公共_取最新画面兼容(上下文))
+        if 剩 is not None:
+            上下文.点击已确认安全按钮(*剩[0], 延时=600)  # 红叉：退出摆放，不花钱
+    if not 成:
+        return False, f"{名} 没等到能摆的绿勾"
+    return True, f"已摆出新建筑【{名}】" + (f"×{成}" if 卡["数量"] > 1 else "") + (
+        f"（{卡['资源']} {卡['价']:,}）" if 卡["价"] else "（免费）")
+
+
+def 读锁本(数据库) -> dict:
+    """大本营「尚未解锁」的记录：{时间, 缺: {名称: [资源, 价]}}；过了 12 小时重新看。"""
+    记录 = 日常公共.读取任务记录(数据库, 锁本任务键)
+    try:
+        return 记录 if 0 <= time.time() - float(记录.get("时间") or 0) < 锁本重看秒 else {}
+    except (TypeError, ValueError):
+        return {}
+
+
+def 记锁本(数据库, 新卡: dict[str, dict] | None) -> None:
+    """新卡=None 表示有变化（摆出了一个），下次重新翻到底看。"""
+    日常公共.写入任务记录(数据库, 锁本任务键, {} if 新卡 is None else {
+        "时间": time.time(), "缺": {名: [卡["资源"], int(卡["价"])] for 名, 卡 in 新卡.items()},
+    })
+
+
+def 要留圣水(数据库, 圣水上限: int) -> str:
+    """大本营等着的新建筑要圣水、仓库也装得下：圣水先留给它。返回建筑名，不用留返回空。"""
+    等 = [(价, 名) for 名, (资源, 价) in (读锁本(数据库).get("缺") or {}).items() if 资源 == "圣水" and 0 < 价 <= 圣水上限]
+    return min(等)[1] if 等 else ""
+
+
+def 要扩圣水瓶(数据库, 圣水上限: int) -> bool:
+    """等着的新建筑贵过圣水仓库：先升圣水瓶（花金币）。"""
+    return any(资源 == "圣水" and 价 > 圣水上限 > 0 for 资源, 价 in (读锁本(数据库).get("缺") or {}).values())

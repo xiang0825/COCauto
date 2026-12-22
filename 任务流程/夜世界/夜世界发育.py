@@ -28,6 +28,7 @@ from 任务流程.基础任务框架 import 基础任务
 from 任务流程.建筑升级.升级安全识别 import 定位安全升级按钮, 费用数字发红
 from 任务流程.建筑升级.更新工人状态 import 更新工人状态任务
 from 任务流程.建造菜单公共 import 建造菜单公共Mixin
+from 任务流程.夜世界 import 摆放新建筑
 from 任务流程.日常 import 日常公共
 from 任务流程.日常.战斗糕点 import _截图, _读文字
 from 任务流程.日常.每日领取 import 关到主页, 找按钮
@@ -192,6 +193,87 @@ def _是菜单可点击候选文本(文本: str, *, 跳过城墙: bool = True) -
     if 匹配真钱价格(净):
         return False
     return True
+
+
+def 去掉买不起的行(ocr结果, 菜单图, 左: int = 585, *, 留圣水: bool = False) -> tuple[list, dict[str, int]]:
+    """菜单里价格是红字就是钱不够：整行拿掉，返回 (剩下的文字, {名称: 价格})。
+
+    实机 12/22：红字价格的红色占 0.29～0.35，买得起的是 0.0。以前每行都点开窗才知道
+    买不起，一轮要一分多钟。没有图或读不出价格就不拦，照旧点开看。
+    留圣水：大本营等着的新建筑要圣水，标圣水价的行也一起拿掉。
+    """
+    结果 = list(ocr结果 or [])
+    if not isinstance(菜单图, np.ndarray) or 菜单图.ndim != 3:
+        return 结果, {}
+
+    def 中心(项):
+        xs, ys = [float(p[0]) for p in 项[0]], [float(p[1]) for p in 项[0]]
+        return sum(xs) / len(xs), sum(ys) / len(ys)
+
+    红价: list[tuple[float, int, bool]] = []
+    for 项 in 结果:
+        try:
+            x, y = 中心(项)
+            文 = re.sub(r"\s", "", str(项[1] or ""))
+        except (TypeError, ValueError, IndexError, ZeroDivisionError):
+            continue
+        if x < 735 or not re.fullmatch(r"[\d,.]{3,}", 文):
+            continue
+        块 = 菜单图[max(0, int(y) - 7):int(y) + 7, max(0, 730 - 左):783 - 左]
+        if not 块.size:
+            continue
+        hsv = cv2.cvtColor(np.ascontiguousarray(块), cv2.COLOR_BGR2HSV)
+        红 = ((hsv[:, :, 0] <= 8) | (hsv[:, :, 0] >= 172)) & (hsv[:, :, 1] >= 80) & (hsv[:, :, 2] >= 170)
+        不够 = float(红.mean()) >= 0.12
+        if 不够 or (留圣水 and 摆放新建筑.价格资源(菜单图, y, 左) == "圣水"):
+            红价.append((y, int(re.sub(r"\D", "", 文)), 不够))
+    if not 红价:
+        return 结果, {}
+    剩下, 买不起 = [], {}
+    for 项 in 结果:
+        try:
+            x, y = 中心(项)
+        except (TypeError, ValueError, IndexError, ZeroDivisionError):
+            剩下.append(项)
+            continue
+        价 = next(((价, 不够) for 价y, 价, 不够 in 红价 if 2 <= 价y - y <= 30), None) if x < 735 else None
+        文 = str(项[1] or "").strip()
+        if 价 is not None and _是菜单可点击候选文本(文):
+            if 价[1]:
+                买不起.setdefault(标准名(_清洗菜单条目名(文)), 价[0])
+            continue
+        剩下.append(项)
+    return 剩下, 买不起
+
+
+钱变多门槛 = 100_000
+
+
+def _现有夜世界资源(数据库) -> dict[str, int]:
+    try:
+        夜 = (getattr(数据库.获取最新完整状态(), "状态数据", None) or {}).get("夜世界资源") or {}
+        return {名: int(夜.get(名) or 0) for 名 in ("金币", "圣水")}
+    except Exception:
+        记录当前异常()
+        return {}
+
+
+def 钱变多了(数据库) -> bool:
+    """上次把升级、研究都看过一遍全买不起，之后金币圣水都没多多少，就别每场打完再翻一遍菜单。
+
+    12/22：夜金币一直满着，每打一场（1 分 27 秒）都强制重查一遍，要 1 分 48 秒。
+    没记过、读不出来都当成变多了（照查）；到点的例行检查不看这个。
+    """
+    try:
+        记录 = 日常公共.读取任务记录(数据库, 升级任务键)
+        上次 = 记录.get("不够时")
+        if not isinstance(上次, dict):
+            return True
+        现在 = _现有夜世界资源(数据库)
+        return not 现在 or any(现在[名] - int(上次.get(名) or 0) >= 钱变多门槛 for 名 in ("金币", "圣水"))
+    except Exception:
+        记录当前异常()
+        return True
 
 
 def 解析建造菜单优先目标(
@@ -480,7 +562,8 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
 
         全文 = "".join(全文片段)
         if not 顶部有升至:
-            return False, None, ""
+            没解锁 = re.search(r"尚未解[锁鎖]|[请請]先建造", 全文)
+            return False, None, "升级尚未解锁" if 没解锁 else ""
         from 模块.名称识别 import 标题相符
         if any(
             禁 in 全文
@@ -622,6 +705,10 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
                 return False, f"{目标名} 点击确认后弹窗未关闭（可能资源不足或无空闲位）"
             return True, f"已提交【{目标名}】（{说明}）"
 
+        if re.search(r"尚未解[锁鎖]|[请請]先建造", 说明):
+            self._收尾关闭残留面板(f"{前缀}还没解锁收尾")
+            return False, f"{目标名} 还没解锁，要先摆出新建筑"
+
         # 路径 B：经典底部操作条（先点「升级/研究」再确认）
         # 2026-12-22 rc333：修复旧传参 (上下文, 图像=..., 区域=..., 允许标签=...) 与
         # 升级安全识别.定位安全升级按钮(OCR结果, 按钮区域, 费用区域, 按钮标签) 签名不匹配导致的 22 次 TypeError。
@@ -689,13 +776,24 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
         菜单 = getattr(self, "_命中菜单页", None)
         命中 = 解析建造菜单优先目标(菜单, [目标名]) if 菜单 else None
         价 = 名称识别.菜单行价格工期(菜单, 命中[1][1])[0] if 命中 else None
+        return self._装得下(价)
+
+    def _仓库上限(self, 资源: str) -> int:
         try:
             夜 = (getattr(self.数据库.获取最新完整状态(), "状态数据", None) or {}).get("夜世界资源") or {}
-            上限 = int((夜.get("储罐参考上限") or {}).get("金币") or 0)
+            return int((夜.get("储罐参考上限") or {}).get(资源) or 0)
         except Exception:
             记录当前异常()
-            return False
-        return bool(价) and 0 < 价 <= 上限
+            return 0
+
+    def _装得下(self, 价: int | None) -> bool:
+        """这个价金币仓库装得下，攒着等得到。"""
+        return bool(价) and 0 < 价 <= self._仓库上限("金币")
+
+    def _够摆新卡(self, 锁本: dict) -> bool:
+        """大本营等着的新建筑里，有一个现在买得起了。"""
+        有 = _现有夜世界资源(self.数据库)
+        return any(资源 == "免费" or 有.get(资源, 0) >= 价 for 资源, 价 in (锁本.get("缺") or {}).values())
 
     def _在当前菜单标签查找目标(
         self,
@@ -707,13 +805,29 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
         跳过城墙: bool,
         最大滑动次数: int = 3,
         保活说明: str = "夜世界建造菜单扫描",
+        找新卡: bool = False,
+        留圣水: bool = False,
     ) -> tuple[str, tuple[int, int]] | None:
         """在已打开并切好标签的夜世界建造菜单中逐屏扫描，优先返回优先队列命中，其次兜底。"""
         ocr = list(初始ocr or [])
         from 模块.菜单重读 import 局部重读
         上次签名 = None
+        self._买不起 = {}
+        self._命中新卡 = None
         for 步 in range(最大滑动次数 + 1):
             ocr = 局部重读(self, ocr, 优先队列)
+            图 = getattr(self, "_最近建造菜单帧ROI", None)
+            新卡 = 摆放新建筑.找新卡(ocr, 图) if 找新卡 else []
+            ocr, 红字 = 去掉买不起的行(ocr, 图, 留圣水=留圣水)
+            for 名, 价 in 红字.items():
+                self._买不起.setdefault(名, 价)
+            for 卡 in 新卡:
+                self._见过新卡[卡["名称"]] = 卡
+                # 红字行已经被拿掉：还留着的就是买得起的
+                if 卡["名称"] in 排除集合 or 红字.get(卡["名称"]) == 卡["价"] != 0:
+                    continue
+                self._命中新卡 = 卡
+                return 卡["名称"], 卡["坐标"]
             命中 = 解析建造菜单优先目标(
                 ocr,
                 优先队列,
@@ -856,6 +970,14 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
             _记结果("跳过(冷却中)", "夜世界星空实验室处于检查冷却中")
             return False
 
+        等圣水 = 摆放新建筑.要留圣水(self.数据库, self._仓库上限("圣水"))
+        if 等圣水:
+            日常公共.写入任务记录(self.数据库, 研究任务键, {"下次检查时间": time.time() + 研究检查间隔秒})
+            msg = f"夜世界研究：圣水先留给新建筑【{等圣水}】，摆出来才能升大本营"
+            self.上下文.置脚本状态(msg)
+            _记结果("让路", msg)
+            return False
+
         方案 = 规划夜世界发育(账号档案.读取最新())
         研究队列 = list(方案.get("研究队列") or 第六工人研究优先序)
         已尝试集合: set[str] = set()
@@ -913,9 +1035,13 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
                     if 命中 is None:
                         self._公共_关闭建造菜单(self.上下文, 关闭延时=500, ESC说明="关闭夜世界建造菜单(无研究目标)")
                         日常公共.写入任务记录(self.数据库, 研究任务键, {"下次检查时间": time.time() + 研究检查间隔秒})
-                        msg = "夜世界研究：星空实验室暂无可升级兵种或均已尝试"
+                        缺钱 = getattr(self, "_买不起", {})
+                        msg = (
+                            "夜世界研究：圣水不够，" + "、".join(f"{名}要 {价:,}" for 名, 价 in list(缺钱.items())[:3])
+                            if 缺钱 else "夜世界研究：星空实验室暂无可升级兵种或均已尝试"
+                        )
                         self.上下文.置脚本状态(msg)
-                        _记结果("无目标", msg, 跳过明细=跳过明细[:12])
+                        _记结果("资源不足" if 缺钱 else "无目标", msg, 跳过明细=跳过明细[:12])
                         return False
 
                     目标名, 坐标 = 命中
@@ -990,17 +1116,27 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
         优先队列 = list(方案.get("建筑队列") or 第六工人建筑优先序)
         最大提交数 = max(1, min(2, 初始大师[0])) if 初始大师 is not None else 2
         已升级列表: list[str] = []
+        已摆列表: list[str] = []
         已尝试集合: set[str] = set()
         跳过明细: list[str] = []
+        self._见过新卡 = {}
+        锁本 = 摆放新建筑.读锁本(self.数据库)
+
+        def _大本营锁着(原因: str) -> None:
+            nonlocal 锁本
+            摆放新建筑.记锁本(self.数据库, self._见过新卡)
+            锁本 = 摆放新建筑.读锁本(self.数据库)
+            跳过明细.append(f"{夜大本营} {原因}")
+            self.上下文.置脚本状态(f"夜世界发育：{夜大本营}{原因}")
 
         try:
-            for _ in range(max(5, 最大提交数 + 3)):
+            for _ in range(max(5, 最大提交数 + 3) + 10):
                 停止 = getattr(self.上下文, "停止事件", None)
                 if 停止 is not None and 停止.is_set():
                     break
                 if len(已升级列表) >= 最大提交数:
                     break
-                if 已升级列表:
+                if 已升级列表 or 已摆列表:
                     当前大师 = self._查询建筑大师状态()
                     if 当前大师 is not None and 当前大师[0] <= 0:
                         break
@@ -1030,27 +1166,58 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
                     except Exception:
                         记录当前异常()
 
+                    命中 = None
+                    if 锁本 and 夜大本营 not in 已尝试集合 and not self._够摆新卡(锁本):
+                        已尝试集合.add(夜大本营)
+                        跳过明细.append(f"{夜大本营} 还没解锁，等：" + "、".join(锁本.get("缺") or {}))
                     if 优先队列[0] == 夜大本营 and 夜大本营 not in 已尝试集合:
                         # rc305：下面是翻到第一页有命中就选，大本营在第 3 页，次次轮不到它：
                         # 12/19 先选了第 1 页的多管迫击炮。大师只有一个，冲第 6 工人先翻完找大本营。
                         命中 = self._在当前菜单标签查找目标(
                             [夜大本营], 初始ocr=ocr, 排除集合=已尝试集合, 允许兜底=False,
-                            跳过城墙=True, 最大滑动次数=7, 保活说明="夜世界找大本营",
+                            跳过城墙=True, 最大滑动次数=9, 保活说明="夜世界找大本营", 找新卡=True,
                         )
+                        if self._命中新卡 is not None:
+                            名 = self._命中新卡["名称"]
+                            self.上下文.置脚本状态(f"夜世界发育：有没摆的新建筑【{名}】，先摆出来")
+                            成功, 说明 = 摆放新建筑.摆出来(self, self._命中新卡)
+                            self._收尾关闭残留面板("摆新建筑收尾")
+                            self.上下文.置脚本状态(f"夜世界发育：{说明}")
+                            if 成功:
+                                已摆列表.append(名)
+                                self._见过新卡.pop(名, None)
+                                摆放新建筑.记锁本(self.数据库, None)
+                                锁本 = {}
+                            else:
+                                已尝试集合.add(名)
+                                跳过明细.append(说明)
+                            continue
+                        if self._见过新卡 and (命中 or 标准名(夜大本营) in self._买不起):
+                            已尝试集合.add(夜大本营)
+                            self._公共_关闭建造菜单(self.上下文, 关闭延时=500, ESC说明="大本营还没解锁")
+                            _大本营锁着("还没解锁，要先摆：" + "、".join(
+                                f"{名}（{卡['资源']} {卡['价']:,}）" for 名, 卡 in self._见过新卡.items()))
+                            continue
                         if 命中 is None:
                             已尝试集合.add(夜大本营)
+                            if self._装得下(getattr(self, "_买不起", {}).get(标准名(夜大本营))):
+                                self._公共_关闭建造菜单(self.上下文, 关闭延时=500, ESC说明="大本营还差钱")
+                                跳过明细.append(f"{夜大本营} 要金币 {self._买不起[标准名(夜大本营)]:,}，还不够")
+                                self.上下文.置脚本状态("夜世界发育：建筑大师大本营还差一点钱，先攒够，不升别的")
+                                break
                             self._公共_关闭建造菜单(self.上下文, 关闭延时=500, ESC说明="没有大本营可升，重开菜单从头找")
                             continue
-                    else:
-                        命中 = None
+                    圣水上限 = self._仓库上限("圣水")
+                    队列 = ["圣水瓶", *优先队列] if 摆放新建筑.要扩圣水瓶(self.数据库, 圣水上限) else 优先队列
                     命中 = 命中 or self._在当前菜单标签查找目标(
-                        优先队列,
+                        队列,
                         初始ocr=ocr,
                         排除集合=已尝试集合,
                         允许兜底=True,
                         跳过城墙=True,
                         最大滑动次数=4,
                         保活说明="夜世界发育菜单扫描",
+                        留圣水=bool(摆放新建筑.要留圣水(self.数据库, 圣水上限)),
                     )
                     if 命中 is None:
                         self._公共_关闭建造菜单(self.上下文, 关闭延时=500, ESC说明="关闭夜世界建造菜单")
@@ -1072,6 +1239,9 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
                         已升级列表.append(目标名)
                         self.上下文.置脚本状态(f"夜世界发育：{说明}")
                         continue
+                    if 目标名 == 夜大本营 and "还没解锁" in 说明:
+                        _大本营锁着("还没解锁，要先摆出新建筑")
+                        continue
                     跳过明细.append(说明)
                     if 目标名 == 夜大本营 and self._差一点钱就等(目标名, 说明):
                         self.上下文.置脚本状态("夜世界发育：建筑大师大本营还差一点钱，先攒够，不升别的")
@@ -1080,13 +1250,14 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
                 except Exception as 异常:
                     self._收尾关闭残留面板("夜世界发育异常收尾")
                     self.上下文.置脚本状态(f"夜世界发育升级异常，安全跳过：{异常}")
-                    if not 已升级列表:
+                    if not (已升级列表 or 已摆列表):
                         _记结果("异常", str(异常), 跳过明细=跳过明细[:12])
                         return False
                     break
         finally:
             self._收尾关闭残留面板("夜世界发育结束确认回主页")
 
+        已升级列表 = [f"新建{名}" for 名 in 已摆列表] + 已升级列表
         if 已升级列表:
             日常公共.写入任务记录(
                 self.数据库,
@@ -1097,7 +1268,9 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
             _记结果("成功", 摘要, 已升级=已升级列表, 跳过明细=跳过明细[:12])
             return True
 
-        日常公共.写入任务记录(self.数据库, 升级任务键, {"下次检查时间": time.time() + 升级检查间隔秒})
+        日常公共.写入任务记录(self.数据库, 升级任务键, {
+            "下次检查时间": time.time() + 升级检查间隔秒, "不够时": _现有夜世界资源(self.数据库),
+        })
         摘要 = "本轮未找到资源足够的夜世界可升建筑/英雄"
         _记结果("资源不足", 摘要, 跳过明细=跳过明细[:12])
         return False

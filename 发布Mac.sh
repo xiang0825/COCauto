@@ -177,7 +177,7 @@ fi
 step "提交"
 git add -A
 if ! git diff --cached --quiet; then
-    git commit -q -m "${COC_RELEASE_MSG:-chore: 发布 ${VER}}" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+    git commit -q -m "${COC_RELEASE_MSG:-chore: 发布 ${VER}}" -m "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>"
 fi
 git log --oneline -1
 if [[ ${DO_PUSH} -eq 1 ]]; then

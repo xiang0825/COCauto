@@ -252,3 +252,19 @@ def test_calendar_unmatched_fallback_probe_flag_controls_clan_games():
     assert 点击2 == []
     assert 进入流程2 == []
     assert any("已关闭未命中回退探测" in 条 for 条 in 日志2)
+
+
+def test_本机时间没带时区时按本机时区比_不能当成UTC():
+    """rc334：日历写 08:00Z（北京 16:00）开赛，12/22 早上 8 点起就每 20 分钟白查一次入口。"""
+    开赛 = datetime(2026, 12, 22, 8, 0, tzinfo=timezone.utc)
+    日历 = {"版本": 1, "活动": [{"类型": "部落竞赛", "名称": "x", "开始": "2026-12-22T08:00:00Z",
+                              "结束": "2026-12-28T08:00:00Z"}]}
+    for 差小时, 要进 in ((-1, False), (1, True)):
+        本机 = datetime.fromtimestamp(开赛.timestamp() + 差小时 * 3600)     # 程序平时用的就是不带时区的本机时间
+        任务, _点击, _日志, _存储 = _造部落竞赛任务(本机, 活动日历配置=日历)
+        进了 = []
+        任务._是主世界主页 = 任务._回到主页 = lambda: True
+        任务._流程 = lambda: (进了.append(True), "已有任务")[1]
+        任务.缺少的模板 = lambda: []
+        任务.执行()
+        assert bool(进了) is 要进, 差小时

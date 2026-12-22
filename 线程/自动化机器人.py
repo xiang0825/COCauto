@@ -2215,10 +2215,12 @@ class 自动化机器人:
                     # 满仓刷墙前，先用刚打满的资源强制复查一次星空实验室研究与建筑大师升级
                     if getattr(当前设置, "是否夜世界自动发育", False) is True:
                         try:
+                            from 任务流程.夜世界.夜世界发育 import 钱变多了
+
                             if self._执行夜世界内政与发育(
                                 上下文,
                                 阶段="满仓刷墙前",
-                                强制升级研究=True,
+                                强制升级研究=钱变多了(上下文.数据库),
                                 清障=False,
                             ):
                                 if 更新夜世界资源状态任务(上下文).执行():
@@ -3400,10 +3402,17 @@ class 自动化机器人:
                     冷却表 = getattr(上下文, "_外层任务下次检查时间", None) or {}
                     现在单调 = time.monotonic()
                     跳过夜门禁 = bool(本轮决策.get("跳过夜世界", False))
+                    from 任务流程.日常 import 日常公共, 夜世界星星
+
+                    拿星 = 日常公共.读取任务记录(self.数据库, 夜世界星星.任务键)
+                    今日拿星已领满 = bool(拿星.get("已领满")) and 拿星.get("日期") == 夜世界星星.奖励日(
+                        重置小时=int(夜世界星星.读取参数().get("每日重置本地小时", 0) or 0))
                     可执行参谋候选 = []
                     for 键 in 托管全包顺序:
                         if 跳过夜门禁 and 键 in {"night_star_bonus", "night_resource"}:
                             continue
+                        if 键 == "night_star_bonus" and 今日拿星已领满:
+                            continue        # rc334：做完了还天天推荐它（12/22 一晚 15 次里大多是它）
                         if 键 in {"main_resource", "night_resource"} and float(冷却表.get(键, 0.0) or 0.0) > 现在单调:
                             continue
                         if 托管决策脑.任务是否熔断中(键)[0]:

@@ -1384,12 +1384,33 @@ class 建造菜单公共Mixin:
         return 585 <= cx <= 735
 
     @classmethod
+    def _是待摆放的免费(cls, 项) -> bool:
+        """蓝色「[新] 城墙×10　免费」：还没摆出来的墙，价格栏写「免费」，不是促销。
+
+        12/22 夜世界 6 本：菜单第 2 屏有这一行，整个扫描当场中止，后面的时光钟楼、普通城墙、
+        最底下 180 万金币就能升的建筑大师大本营全翻不到，大师闲着、金币满了 11 个小时。
+        只放过价格栏里单独的「免费」两个字；这一行本身仍然不点（见「新」角标过滤）。
+        """
+        if _规范文本(项[1]) not in ("免费", "免費"):
+            return False
+        try:
+            框 = 项[0]
+            xs = [float(点[0]) for 点 in 框]
+            ys = [float(点[1]) for 点 in 框]
+            cx, cy = (min(xs) + max(xs)) / 2.0, (min(ys) + max(ys)) / 2.0
+        except (TypeError, ValueError, IndexError):
+            return False
+        return 755 <= cx <= 795 and 42 <= cy <= 545
+
+    @classmethod
     def _公共_包含危险词(cls, ocr结果, *, 排除右侧商店HUD: bool = True) -> str | None:
         for 项 in ocr结果 or []:
             if not isinstance(项, (list, tuple)) or len(项) < 2:
                 continue
             命中 = cls._公共_文本包含危险词(项[1])
-            if 命中 is not None and (cls._是装备名里的宝石(项) or cls._是安全建筑名里的宝石(项)):
+            if 命中 is not None and (
+                cls._是装备名里的宝石(项) or cls._是安全建筑名里的宝石(项) or cls._是待摆放的免费(项)
+            ):
                 continue
             if 命中 is not None:
                 if 排除右侧商店HUD and _规范文本(项[1]) == "商店":
