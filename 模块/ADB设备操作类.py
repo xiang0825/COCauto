@@ -4134,6 +4134,17 @@ class ADB设备操作类:
             "-c", "android.intent.category.LAUNCHER", "-p", 包名
         ], timeout=20)
 
+    def 打开军队链接(self, 链接: str) -> None:
+        """游戏已在前台时打开官方「军队分享链接」；只认这一种网址，别的一律不开。"""
+        self._验证目标()
+        self._验证输入前台()
+        if not re.fullmatch(r"https://link\.clashofclans\.com/en\?action=CopyArmy&army=[a-z0-9_-]{4,400}", str(链接)):
+            raise ADB错误("不是军队分享链接，拒绝打开")
+        if (self._目标包名 or "com.supercell.clashofclans") != "com.supercell.clashofclans":
+            raise ADB错误("军队分享链接只有国际服能开")
+        # 网址里有 &，要整条加引号交给设备上的 shell
+        self.执行(["shell", f"am start -a android.intent.action.VIEW -d '{链接}' com.supercell.clashofclans"], timeout=15)
+
     def 获取当前前台包名(self, *, 强制刷新: bool = False) -> str:
         """读取当前前台 Activity 所属包名，不执行任何切换操作。"""
         if self._是MuMu连接():
