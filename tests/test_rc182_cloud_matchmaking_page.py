@@ -88,6 +88,7 @@ class 入口匹配等待测试(unittest.TestCase):
             点击已确认安全按钮=Mock(return_value=True),
             脚本延时=Mock(),
             置脚本状态=Mock(),
+            保活心跳=Mock(return_value=True),
         )
         任务.上下文 = 上下文
         任务.模板识别 = Mock()
@@ -103,6 +104,8 @@ class 入口匹配等待测试(unittest.TestCase):
         self.assertTrue(结果, 日志)
         self.assertGreater(用时, 45.0)
         self.assertTrue(any("匹配等待页" in m for m in 日志))
+        # rc340：每轮都续心跳，不会等 60 秒就被监控当成死机停掉（12/22 14:52 实机）。
+        self.assertGreaterEqual(上下文.保活心跳.call_count, 18)
         self.assertTrue(any(
             "主循环采样 20 次（云层 18 次）" in m
             and "取图" in m and "按钮识别" in m and "页面识别" in m

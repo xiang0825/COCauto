@@ -195,6 +195,32 @@ def _是菜单可点击候选文本(文本: str, *, 跳过城墙: bool = True) -
     return True
 
 
+def 去掉锁着的行(ocr结果) -> tuple[list, list[str]]:
+    """名字下面写「将实验室升级至6级」的是锁着的，点开也升不了；整行拿掉，返回 (剩下的文字, [名称])。
+
+    实机 12/22：狂暴野蛮人、隐秘弓箭手、暗夜女巫都这样，以前每次点开才发现，各白花约 20 秒。
+    """
+    结果 = list(ocr结果 or [])
+
+    def 高(项) -> float:
+        try:
+            return sum(float(p[1]) for p in 项[0]) / len(项[0])
+        except (TypeError, ValueError, IndexError, ZeroDivisionError):
+            return -999.0
+
+    锁行 = [高(项) for 项 in 结果 if 高(项) > 0 and re.search(r"升[级級]至\d+[级級]", re.sub(r"\s", "", str(项[1] or "")))]
+    if not 锁行:
+        return 结果, []
+    剩下, 锁着 = [], []
+    for 项 in 结果:
+        y = 高(项)
+        if not any(-4 <= 锁y - y <= 24 for 锁y in 锁行):
+            剩下.append(项)
+        elif not any(abs(锁y - y) < 1 for 锁y in 锁行):
+            锁着.append(标准名(_清洗菜单条目名(str(项[1] or ""))))
+    return 剩下, [名 for 名 in 锁着 if 名]
+
+
 def 去掉买不起的行(ocr结果, 菜单图, 左: int = 585, *, 留圣水: bool = False) -> tuple[list, dict[str, int]]:
     """菜单里价格是红字就是钱不够：整行拿掉，返回 (剩下的文字, {名称: 价格})。
 
@@ -825,6 +851,7 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
             ocr = 局部重读(self, ocr, 优先队列)
             图 = getattr(self, "_最近建造菜单帧ROI", None)
             新卡 = 摆放新建筑.找新卡(ocr, 图) if 找新卡 else []
+            ocr, _ = 去掉锁着的行(ocr)
             ocr, 红字 = 去掉买不起的行(ocr, 图, 留圣水=留圣水)
             for 名, 价 in 红字.items():
                 self._买不起.setdefault(名, 价)

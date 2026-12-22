@@ -74,6 +74,7 @@ class 寻找建筑(夜世界基础任务):
     # OCR 扫描必须同时受时间与轮数限制；即使时钟或 mock 延时不前进，
     # 指定建筑未命中也不能无限打开面板、滑动和识别。
     建筑扫描最大轮数 = 80
+    甩到底次数 = 5          # 找短活时先快甩到列表最底
     # 建筑面板扫描可能需要完整翻页；监控中心默认 60 秒没有日志就会
     # 判定机器人失去心跳，因此扫描期间必须周期性续报，而不能等到
     # 找到目标或超时收尾时才写下一条日志。
@@ -172,6 +173,11 @@ class 寻找建筑(夜世界基础任务):
                         self.安全跳过 = True
                         return False
                 首项是英雄 = bool(self.建筑列表) and self.建筑列表[0] in self.英雄名称集合
+                if 英雄列表 and self._英雄都在升级(英雄列表):
+                    英雄列表, 首项是英雄 = [], False
+                    if not 普通建筑列表:
+                        self.安全跳过 = True
+                        return False
                 if 普通建筑列表 and not 首项是英雄:
                     self.建筑列表 = 普通建筑列表
                     if self.找建筑循环():
@@ -409,6 +415,20 @@ class 寻找建筑(夜世界基础任务):
         except Exception:
             记录当前异常()
             return self.执行OCR识别(区域)
+
+    def _英雄都在升级(self, 英雄列表: list[str]) -> bool:
+        """rc340：账本记着目标英雄都还在升级，就不用翻英雄殿堂了（12/22 每次白花约 40 秒）。"""
+        try:
+            from 模块 import 托管决策脑
+
+            在升 = 托管决策脑.在升名单("主世界", "建筑", 根目录=getattr(self.上下文, "_托管巡检根目录", None))
+            if not {标准名(名) for 名 in 英雄列表} <= 在升:
+                return False
+        except Exception:
+            记录当前异常()
+            return False
+        self.上下文.置脚本状态(f"目标英雄都在升级中（{', '.join(英雄列表)}），不用翻英雄殿堂")
+        return True
 
     def _寻找指定英雄(self, 英雄列表: list[str]) -> bool:
         """从新版“建筑和英雄”列表定位目标英雄，不把地图当成可滚动面板。"""
@@ -730,6 +750,15 @@ class 寻找建筑(夜世界基础任务):
         # 从顶部开始逐屏向下扫描，避免先滑一次又反向滑回顶部死循环 120 秒。
         if not self.打开建筑页面(划到底部=False):
             return False
+        # rc340：短活（陷阱、低级炮）都排在最底下，从上往下翻要 8 屏、一到两分钟，有时还没翻到就超时。
+        从底往上 = bool(getattr(self, "工期上限分钟", None))
+        if 从底往上:
+            self.上下文._短活翻完没有 = False
+            for _ in range(self.甩到底次数):
+                if not self._执行新版建造面板滑动((700, 440), (700, 140), 时长毫秒=220):
+                    self.安全跳过 = True
+                    return False
+                self.上下文.脚本延时(350)
         self.开始时间 = time.time()
         上次心跳时间 = time.monotonic()
         # 后续点击护栏本身会写普通 60 秒日志；每次进入可能耗时的
@@ -815,6 +844,8 @@ class 寻找建筑(夜世界基础任务):
                 self.上下文.置脚本状态(
                     "建筑升级面板连续两轮 OCR 文本无变化，确认列表已到边界"
                 )
+                if 从底往上 and not getattr(self.上下文, "_菜单红价建筑", None):
+                    self.上下文._短活翻完没有 = True      # 买不起的不算没有
                 break
 
             try:
@@ -846,7 +877,7 @@ class 寻找建筑(夜世界基础任务):
                     "建筑扫描OCR后收到停止请求，禁止继续滑动当前页面"
                 )
                 return False
-            if self.滑动屏幕(随机半径) is False:
+            if (self.往上翻(随机半径) if 从底往上 else self.滑动屏幕(随机半径)) is False:
                 self.安全跳过 = True
                 self.上下文.置脚本状态(
                     "建筑面板继续扫描滑动未被安全输入层接受，停止后续操作"
@@ -1001,8 +1032,16 @@ class 寻找建筑(夜世界基础任务):
         self.上下文.脚本延时(random.randint(1000, 1500))
         return True
 
+    def 往上翻(self, 随机半径: int):
+        """手指下滑 140→440，看上面一屏。"""
+        偏移 = max(-5, min(5, int(随机半径 or 0)))
+        if not self._执行新版建造面板滑动((700 + 偏移, 140 + 偏移), (700 + 偏移, 440 + 偏移)):
+            return False
+        self.上下文.脚本延时(random.randint(1000, 1500))
+        return True
+
     def _执行新版建造面板滑动(
-        self, 起点: tuple[int, int], 终点: tuple[int, int]
+        self, 起点: tuple[int, int], 终点: tuple[int, int], 时长毫秒: int = 900
     ) -> bool:
         """通过右侧建造面板内的单一手势滚动，避免拖动村庄地图。"""
         停止事件 = getattr(self.上下文, "停止事件", None)
@@ -1034,7 +1073,7 @@ class 寻找建筑(夜世界基础任务):
         快速滑动 = getattr(设备, "滑动", None)
         if callable(快速滑动):
             try:
-                结果 = 快速滑动(起点, 终点, 时长毫秒=900)
+                结果 = 快速滑动(起点, 终点, 时长毫秒=时长毫秒)
                 return 结果 is not False
             except Exception as 异常:
                 self.上下文.置脚本状态(f"建筑面板设备级滑动失败：{异常}")

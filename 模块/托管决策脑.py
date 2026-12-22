@@ -199,6 +199,34 @@ def 记录事项执行(
         return dict(条目)
 
 
+def _规范名(名称) -> str:
+    """认字偶尔差一个字（「写箭女皇」），名录里有的一律存标准名；名录里没有的照原样存。"""
+    from 模块.名称识别 import 名录, 标准名
+
+    原 = str(名称 or "").strip()
+    try:
+        名 = 标准名(原)
+        return 名 if 名 in 名录() else 原
+    except Exception:
+        记录当前异常()
+        return 原
+
+
+def 在升名单(世界: str, 类别: str, *, 根目录: str | Path | None = None, 现在: float | None = None) -> set[str]:
+    """账本里还要一分钟以上才完工的名字（标准名）。每次打开建造菜单都会按顶部实际列表更新。"""
+    时间戳 = time.time() if 现在 is None else float(现在)
+    结果: set[str] = set()
+    for 项 in (读取档案(根目录).get("进行中项目") or {}).values():
+        if not isinstance(项, dict) or 项.get("世界") != 世界 or 项.get("类别") != 类别:
+            continue
+        try:
+            if float(项.get("预计完成时间戳") or 0) > 时间戳 + 60:
+                结果.add(_规范名(项.get("名称")))
+        except (TypeError, ValueError):
+            continue
+    return 结果
+
+
 def 记录进行中项目(
     *,
     世界: str,
@@ -211,6 +239,7 @@ def 记录进行中项目(
     """记录一条正在升级/研究的实时倒计时项目，供后续轮次自动判断是否到期。"""
     if not 名称:
         return None
+    名称 = _规范名(名称)
     时间戳 = time.time() if 现在 is None else float(现在)
     有效剩余 = int(round(float(剩余秒))) if 剩余秒 is not None and float(剩余秒) > 0 else None
     完工戳 = (时间戳 + 有效剩余) if 有效剩余 is not None else 0.0
@@ -313,7 +342,7 @@ def 批量同步建造菜单升级中项目(
         新键集: set[str] = set()
         结果: list[dict[str, Any]] = []
         for 名, 剩余秒 in 项目列表 or ():
-            净名 = str(名 or "").strip()
+            净名 = _规范名(名)
             if not 净名 or not 剩余秒 or int(剩余秒) <= 0:
                 continue
             键 = f"{前缀}{净名}"
@@ -344,6 +373,7 @@ def 批量同步建造菜单升级中项目(
 
 def 清除进行中项目(世界: str, 类别: str, 名称: str = "", *, 根目录: str | Path | None = None) -> None:
     """当确认升级/研究已完成或变空闲时，从进行中列表移除。"""
+    名称 = _规范名(名称)
     with _锁:
         档案 = 读取档案(根目录)
         表 = 档案["进行中项目"]

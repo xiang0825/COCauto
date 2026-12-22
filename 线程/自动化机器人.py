@@ -3254,13 +3254,83 @@ class 自动化机器人:
         except Exception as 异常:
             记录当前异常()
             上下文.置脚本状态(f"排位前补英雄出错，照常打：{异常}")
+        能打, 连着打 = self._排位换最稳阵容(上下文)
+        if not 能打:
+            上下文.页面恢复失败 = True
+            return False
         上下文._仅排位赛任务 = True
         上下文._排位本轮跳过 = False
         try:
-            return bool(主世界打鱼任务(上下文).执行())
+            结果 = bool(主世界打鱼任务(上下文).执行())
+            for _ in range(self.排位最多连打 - 1 if 连着打 else 0):
+                if not 结果 or not self._排位还能接着打(上下文, 设置):
+                    break
+                if not self._进入并确认主世界(上下文, "排位赛连打"):
+                    上下文.页面恢复失败 = True
+                    return False
+                结果 = bool(主世界打鱼任务(上下文).执行())
+            return 结果
         finally:
             上下文._仅排位赛任务 = False
             上下文._排位本轮跳过 = False
+
+    排位最多连打 = 12
+
+    def _排位换最稳阵容(self, 上下文) -> tuple[bool, bool]:
+        """rc340：排位不拿还在试打的阵容去打，先换上战绩最好、试满场次的那套。
+
+        返回 (能不能打, 要不要连着打完)。换一次约两分半；正在试别的阵容时，
+        打完排位还得换回去，所以排位连着打完再换。
+        """
+        try:
+            设置 = getattr(上下文, "设置", None)
+            if (getattr(上下文, "数据库", None) is None
+                    or getattr(设置, "是否自适应调整配兵", False) is not True):
+                return True, False
+            from 任务流程.军队配置.编辑军队 import 有待恢复竞赛快照
+            from 模块 import 账号档案
+            from 模块.学习 import 配兵探索
+
+            if isinstance(getattr(上下文, "_部落竞赛配兵配置覆盖", None), dict) or 有待恢复竞赛快照(上下文):
+                return True, False
+            探索态 = 配兵探索.读取探索状态(上下文.数据库)
+            候选 = 配兵探索.候选主世界阵容(账号档案.读取最新(), 配兵探索.生效的超级兵(上下文.数据库))
+            最稳 = 配兵探索.最稳阵容(探索态, "主世界", 候选)
+            if not 最稳:
+                return True, False
+            轮到 = str(配兵探索.选择当前阵容(探索态, "主世界", 候选).get("阵容名") or "")
+            配兵探索.保存探索状态(上下文.数据库, 探索态)
+            if getattr(设置, "阵容预设", "") != 最稳 or not getattr(设置, "是否自动配置军队", False):
+                设置.是否自动配置军队 = True
+                设置.阵容预设 = 最稳
+                上下文.数据库.保存设置(设置)
+            上下文._主世界当前配兵阵容 = 最稳
+            在试 = bool(轮到) and 轮到 != 最稳
+            if 在试:
+                上下文.置脚本状态(f"排位用战绩最好的【{最稳}】，不用还在试打的【{轮到}】；换好后把排位连着打完")
+        except Exception as 异常:
+            记录当前异常()
+            上下文.置脚本状态(f"排位前选阵容出错，照常打：{异常}")
+            return True, False
+        return bool(编辑军队任务(上下文).执行()), 在试
+
+    def _排位还能接着打(self, 上下文, 设置) -> bool:
+        停止 = getattr(上下文, "停止事件", None)
+        if 停止 is not None and 停止.is_set():
+            return False
+        if getattr(上下文, "页面恢复失败", False) or getattr(上下文, "_排位本轮跳过", False):
+            return False
+        if time.monotonic() < float(getattr(上下文, "_排位没就绪到", 0.0) or 0.0):
+            return False
+        try:
+            from 任务流程.主世界打鱼 import 排位状态
+
+            可打, 原因 = 排位状态.托管有待打排位(上下文.数据库, 设置)
+        except Exception:
+            记录当前异常()
+            return False
+        上下文.置脚本状态(f"[排位赛] {'接着打下一场' if 可打 else '不再连打'}：{原因}")
+        return bool(可打)
 
     def _执行账号托管任务(self, 上下文, 检测登录, 轮次: int) -> bool:
         """24小时账号托管完整任务项：
