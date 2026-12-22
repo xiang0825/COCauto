@@ -189,6 +189,7 @@ class 内存保护可恢复与阈值配置测试(unittest.TestCase):
 
         with patch.object(机器人.停止事件, "wait", side_effect=快速等待), \
                 patch("线程.自动化机器人._安全待命单调时间", side_effect=lambda: 时钟[0]), \
+                patch("模块.运行节流与复盘.模型空闲释放协调器.评估释放条件", return_value=(False, "")), \
                 patch("线程.自动化机器人.检测游戏登录状态任务") as 检测登录, \
                 patch("线程.自动化机器人.启动模拟器任务") as 启动模拟器, \
                 patch("线程.自动化机器人.检查图像任务") as 检查图像:

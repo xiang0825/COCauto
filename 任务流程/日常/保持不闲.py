@@ -630,6 +630,37 @@ class 保持不闲任务(基础任务):
         return True
 
     # ------------------------------------------------------------ 工人
+    def _先花快满的(self, 优先级: list[str]) -> list[str]:
+        """哪种资源快满了，就先升花那种资源的建筑和英雄；其余照原来的顺序。
+
+        rc338：以前每次问本地模型，等约 24 秒，两天三十次的答案一字不差（暗黑重油罐 → 圣水瓶 →
+        储金罐 → 兵营），金币满仓、圣水才六成时也叫工人先花圣水。资源和容量都是实测的，直接算。
+        """
+        try:
+            from 模块 import 账号档案
+
+            数据 = getattr(self.数据库.获取最新完整状态(), "状态数据", None) or {}
+            容量 = (数据.get("储罐容量档案") or {}).get("主世界") or {}
+            快满 = []
+            for 币, 有 in self._当前资源快照().items():
+                上限 = int((容量.get(币) or {}).get("上限") or 0)
+                if 上限 > 0 and 有 >= 0.85 * 上限:
+                    快满.append(币)
+            档 = 账号档案.读取最新() if 快满 else None
+            if 档 is None:
+                return 优先级
+            编号表 = 账号档案.编号表()
+            花 = {项.名称: str((编号表.get(项.编号) or {}).get("资源") or "")
+                 for 类 in ("建筑", "英雄") for 项 in 档.某类(类, "主世界")}
+            先 = [名 for 名 in 优先级 if 花.get(名) in 快满]
+            新 = 先 + [名 for 名 in 优先级 if 名 not in 先]
+            if 新 != list(优先级):
+                self.上下文.置脚本状态(f"工人不闲：{'、'.join(快满)}快满了，先升花它的（{' → '.join(新[:4])}）")
+            return 新
+        except Exception:
+            记录当前异常()
+            return 优先级
+
     def 执行工人段(self) -> bool:
         设置 = self.上下文.设置
         优先级 = 规范目标列表(getattr(设置, "不闲建筑优先级", []))
@@ -706,45 +737,8 @@ class 保持不闲任务(基础任务):
                         优先级 = list(优先级) + 补充主力[:6]
             except Exception:
                 记录当前异常()
-        # 工人近期已确认 0 空闲（或仅剩 1 工且配置了留工刷墙）时，不必白白调本地 AI 选升推理
-        允许AI选升 = True
-        try:
-            最新态 = self.数据库.获取最新完整状态() if getattr(self, "数据库", None) is not None else None
-            工人态 = (getattr(最新态, "状态数据", None) or {}).get("工人状态") if 最新态 is not None else None
-            if isinstance(工人态, dict) and 工人态.get("空闲工人") is not None:
-                更新时间 = float(工人态.get("更新时间") or 0.0)
-                if 更新时间 <= 0 or (time.time() - 更新时间) <= 180.0:
-                    空闲工 = int(工人态.get("空闲工人") or 0)
-                    留工 = 1 if (getattr(设置, "留一个工人刷墙", False) and not getattr(设置, "开启账号托管", False)) else 0
-                    if 空闲工 <= 留工:
-                        允许AI选升 = False
-        except Exception:
-            记录当前异常()
-        if 允许AI选升 and self._托管自救启用() and len(优先级) >= 2 and getattr(设置, "是否启用本地模型辅助", False):
-            try:
-                from 模块 import 托管决策脑, 本地模型助手
-
-                档案 = 托管决策脑.读取档案(getattr(self.上下文, "_托管巡检根目录", None))
-                到期扫描 = 托管决策脑.扫描到期项目(档案)
-                在建主世界 = [
-                    {"名称": 项.get("名称"), "剩余分钟": max(1, int(float(项.get("剩余秒") or 0) // 60))}
-                    for 项 in (到期扫描.get("进行中") or [])
-                    if isinstance(项, dict) and 项.get("世界") == "主世界"
-                ]
-                选升结果 = 本地模型助手.智能选升排序(
-                    设置,
-                    优先级,
-                    当前资源=self._当前资源快照(),
-                    在建工期=在建主世界,
-                    策略模式=str(getattr(设置, "托管策略模式", "均衡发育") or "均衡发育"),
-                )
-                if 选升结果 is not None:
-                    优先级, 选升理由 = 选升结果
-                    self.上下文.置脚本状态(
-                        f"本地AI智能选升：优先「{' → '.join(优先级[:4])}」（{选升理由}）"
-                    )
-            except Exception:
-                记录当前异常()
+        if self._托管自救启用():
+            优先级 = self._先花快满的(优先级)
         建筑类 = self.建筑任务类
         if 建筑类 is None:
             from 任务流程.建筑升级 import 建筑升级任务 as 建筑类

@@ -85,28 +85,7 @@ class 建造菜单战宠任务(主世界建造菜单研究任务):
             self._收尾关闭残留面板("关闭建造菜单(战宠小屋忙)")
             return ("忙碌" if 空着 is False else "没打开"), {}
         行们 = 解析战宠行(字)
-        买得起 = [h for h in 行们 if h["价"] + 给王留的黑油 <= 黑油]
-        行 = None
-        if len(买得起) >= 2 and getattr(getattr(self.上下文, "设置", None), "是否启用本地模型辅助", False):
-            try:
-                from 模块 import 本地模型助手
-
-                排优 = 本地模型助手.协同排优战宠与装备(
-                    getattr(self.上下文, "设置", None),
-                    "战宠",
-                    [h["名"] for h in 买得起],
-                    主力阵容=str(getattr(self.上下文, "_主世界当前配兵阵容", "") or getattr(getattr(self.上下文, "设置", None), "阵容预设", "") or ""),
-                    当前资源={"黑油": 黑油},
-                )
-                if 排优 is not None:
-                    新序, 理由 = 排优
-                    行 = next((h for h in 买得起 if h["名"] == 新序[0]), None)
-                    if 行 is not None:
-                        self.上下文.置脚本状态(f"战宠升级（本地AI协同选宠）：优先【{行['名']}】（{理由}）")
-            except Exception:
-                记录当前异常()
-        if 行 is None:
-            行 = 挑战宠(行们, 黑油)
+        行 = 挑战宠(行们, 黑油)
         if 行 is None:
             self._收尾关闭残留面板("关闭建造菜单(没有能升的战宠)")
             return ("黑油不够" if 行们 else "没得升"), {}
