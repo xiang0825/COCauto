@@ -2,7 +2,7 @@
 
 主程序旁边放一个只会睡觉的 /bin/sh：主程序没了以后，三样都满足才重开：
 1. 当时正在挂机（``挂机中.标记`` 还在；正常退出、停止挂机都会删掉它）；
-2. 系统刚留下这个程序的崩溃报告，或者内存不够杀程序的记录（JetsamEvent，这台 Mac 12/16、12/21 都有过）。
+2. 系统刚留下这个程序的崩溃报告，或者内存不够杀程序的记录（JetsamEvent）。
    用户强制退出、结束进程两样都没有，所以不会硬把它拉起来；
 3. 最近一小时重开不到 3 次，免得一开就崩、没完没了。
 
@@ -106,9 +106,15 @@ def 模拟器在跑(程序名: str = "BlueStacks") -> bool:
         return True
 
 
+def 干净环境() -> dict[str, str]:
+    """叫别的程序时用。BlueStacks 也是 Qt 程序，``open`` 会把我们的 QT_*、DYLD_* 一起带过去，它找错插件一开就崩（12/23 实测）。"""
+    return {键: 值 for 键, 值 in os.environ.items() if 键 in ("PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "SHELL")}
+
+
 def 打开模拟器(程序名: str = "BlueStacks") -> bool:
     try:
-        return subprocess.run(["/usr/bin/open", "-g", "-a", 程序名], capture_output=True, timeout=30, check=False).returncode == 0
+        return subprocess.run(["/usr/bin/open", "-g", "-a", 程序名], capture_output=True, timeout=30, check=False,
+                              env=干净环境()).returncode == 0
     except (OSError, subprocess.SubprocessError):
         记录当前异常()
         return False

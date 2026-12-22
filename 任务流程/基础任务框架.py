@@ -2108,6 +2108,20 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                 "请人工检查模拟器视距（进攻照常继续）"
             )
 
+    def 切出去再切回来(self) -> bool:
+        """游戏连接悄悄断了、画面卡着不弹窗时：退到桌面几秒再拉回来，游戏会自己重新连上。不强关游戏。"""
+        设备 = getattr(self, "设备", None) or getattr(getattr(self, "op", None), "设备", None)
+        目标包名 = str(getattr(设备, "_目标包名", "") or "").strip()
+        try:
+            if not 目标包名 or str(设备.获取当前前台包名(强制刷新=True) or "") != 目标包名:
+                return False
+            设备.执行(["shell", "input", "keyevent", "3"], timeout=8)
+        except Exception:
+            记录当前异常()
+            return False
+        self.脚本延时(3000)
+        return self.安全重启游戏应用()
+
     def 安全重启游戏应用(self) -> bool:
         """仅在确认 CoC 不在前台时通过 ``am start`` 拉回前台，严禁 force-stop/kill。
 
@@ -2877,6 +2891,12 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                 # rc355：逐个看对手基地时，换基地的过场有一帧像结算页，会把输入锁住。
                 # rc356：打资源点「下一个」后的云层也一样，两天里 37 次把输入锁住几秒。
                 页面, 依据 = "未知", ("正在换对手，不是战斗结算",)
+                结果 = replace(结果, 页面=页面, 世界=None, 可信度=0.0, 依据=依据)
+            设备 = getattr(self, "设备", None) or getattr(getattr(self, "op", None), "设备", None)
+            尺寸 = getattr(设备, "_最近截图尺寸", None)
+            if 页面 != "未知" and isinstance(尺寸, tuple) and len(尺寸) == 2 and 尺寸[1] > 尺寸[0]:
+                # rc358：游戏永远是横屏。模拟器刚开机停在竖屏的应用中心，曾被认成战斗结算、把输入锁住。
+                页面, 依据 = "未知", ("画面是竖的，不是游戏",)
                 结果 = replace(结果, 页面=页面, 世界=None, 可信度=0.0, 依据=依据)
             if 页面 == "战斗奖励候选超时":
                 if self._超时前再试选奖励():

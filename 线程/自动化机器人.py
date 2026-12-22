@@ -6,6 +6,7 @@ import importlib
 import os
 import queue
 import random
+import re
 import sys
 import threading
 import time
@@ -139,6 +140,15 @@ def _采集进程资源指标() -> dict:
         "handles": None,
     }
     if sys.platform != "win32":
+        from 工具包 import 进程内存
+
+        量 = 进程内存.看()
+        if 量:
+            指标["rss_mb"], 指标["private_mb"] = 量
+        try:
+            指标["handles"] = len(os.listdir("/dev/fd"))
+        except OSError:
+            pass
         return 指标
     try:
         # 独立 WinDLL 实例并声明 64 位 HANDLE 原型：默认 c_int 会把
@@ -204,6 +214,11 @@ class 自动化机器人:
                 片段.append(f"线程={指标['threads']}")
             if 指标.get("handles") is not None:
                 片段.append(f"句柄={指标['handles']}")
+            from 工具包 import 模拟器重开
+
+            模拟器占 = 模拟器重开.占多少MB(getattr(getattr(上下文, "设备", None), "adb路径", ""))
+            if 模拟器占 is not None:
+                片段.append(f"模拟器={模拟器占:.0f}MB")
             消息 = "[系统观测] 进程资源趋势：" + "，".join(片段)
             日志函数 = getattr(上下文, "置脚本状态", None) if 上下文 is not None else None
             if callable(日志函数):
@@ -1166,6 +1181,8 @@ class 自动化机器人:
             记录趋势 = getattr(self, "_记录进程资源趋势", None)
             if callable(记录趋势):
                 记录趋势(上下文)
+            if not self._模拟器占太多就重开(上下文, 检测登录):
+                return False
             if getattr(self, "_待识别", False):
                 self._待识别 = False
                 self._识别玩家数据(上下文)
@@ -6116,7 +6133,7 @@ class 自动化机器人:
             状态.pop("起", None)
             return None
         进程在 = 在不在(目标)
-        类 = "闪退" if 进程在 is False else "桌面" if "launcher" in 前台.lower() or 前台.lower().endswith(".home") else "别的应用"
+        类 = "闪退" if 进程在 is False else "桌面" if re.search(r"launcher|\.home$|bluestacks\.gamecenter", 前台.lower()) else "别的应用"
         if 状态.get("类") != 类 or "起" not in 状态:
             状态.update(类=类, 起=现在)
             上下文.置脚本状态({
@@ -6151,9 +6168,9 @@ class 自动化机器人:
         if sys.platform != "darwin" or "bluestacks" not in str(getattr(设备, "adb路径", "") or "").lower() or 崩溃看护.模拟器在跑():
             return None
         if "模拟器没了" not in 状态:
-            状态["模拟器没了"] = 崩溃看护.刚被系统关掉("BlueStacks")
+            状态["模拟器没了"] = getattr(self, "_模拟器是我们关的", False) or 崩溃看护.刚被系统关掉("BlueStacks")
             上下文.置脚本状态(
-                "模拟器自己没了（崩了或内存不够被系统关掉），重新打开" if 状态["模拟器没了"]
+                "模拟器没开着（崩了、内存不够被系统关掉，或者重开没成），重新打开" if 状态["模拟器没了"]
                 else "模拟器被关掉了，不是崩溃，先不自动打开；要接着挂，打开 BlueStacks 就行")
         记录 = [t for t in (getattr(self, "_重开模拟器时间", None) or []) if 现在 - t < 3600.0]
         self._重开模拟器时间 = 记录
@@ -6163,6 +6180,51 @@ class 自动化机器人:
         if not 崩溃看护.打开模拟器():
             return None
         self.记录日志("模拟器已重新打开，等它启动好再接着做", 300)
+        return True
+
+    def _模拟器占太多就重开(self, 上下文, 检测登录) -> bool:
+        """BlueStacks 开久了越占越多（见 ``工具包.模拟器重开``）：太大了就趁停在主页时正常退出、重开一次。
+
+        返回 False＝重开以后没能回到主页，交给原来的待命恢复。
+        """
+        from 工具包 import 模拟器重开
+
+        现在, 设备 = time.monotonic(), getattr(上下文, "设备", None)
+        if 设备 is None or 现在 < getattr(self, "_下次看模拟器", 0.0):
+            return True
+        self._下次看模拟器 = 现在 + 600.0
+        占 = 模拟器重开.太大了(getattr(设备, "adb路径", ""))
+        if 占 is None or 上下文.识别点击画面(强制=True).页面 != "主世界主页":
+            return True
+        self._下次看模拟器 = 现在 + 模拟器重开.至少隔秒
+        上下文.置脚本状态(f"模拟器开久了，已经占了 {占 / 1024:.1f} GB 内存；现在没在打，重开一次（约一分钟）", 420)
+
+        def 睡(秒: float) -> None:
+            上下文.保活心跳("等模拟器重开", 超时秒=60.0)
+            time.sleep(秒)
+
+        try:
+            设备.执行(["shell", "input keyevent 3; sync"], timeout=15)      # 先回桌面，让游戏自己存好
+        except Exception:
+            记录当前异常()
+        if not 模拟器重开.正常退出(睡=睡):
+            上下文.置脚本状态("模拟器没退掉，先不重开，接着打")
+            上下文.安全重启游戏应用()
+            return bool(检测登录.执行(首次登录=False))
+        self._模拟器是我们关的 = True
+        连上 = 模拟器重开.打开并等连上(lambda 令: 设备.执行(令, timeout=15), self.停止事件.is_set, 睡=睡)
+        self._模拟器是我们关的 = not 连上
+        if not 连上:
+            上下文.页面恢复失败 = True
+            上下文.置脚本状态("模拟器重开后还没连上，先等着")
+            return False
+        设备.设置目标包名(设备._目标包名)      # 清掉显示层、触摸设备这些旧的记录
+        上下文.安全重启游戏应用()
+        if not 检测登录.执行(首次登录=True):
+            上下文.页面恢复失败 = True
+            return False
+        剩 = 模拟器重开.占多少MB(getattr(设备, "adb路径", "")) or 0.0
+        上下文.置脚本状态(f"模拟器重开好了，用了 {time.monotonic() - 现在:.0f} 秒，占用降到 {剩 / 1024:.1f} GB，接着做")
         return True
 
     def _安全待命超时重启游戏(self, 上下文, 上限秒: float, 页面: str) -> bool:
@@ -7000,6 +7062,7 @@ class 自动化机器人:
                     任务轮次 += 1
                     生命周期.准备轮次(上下文, 任务轮次)
                     self._看看要不要换号(上下文, 检测登录)
+                    self._模拟器占太多就重开(上下文, 检测登录)
                     托管模式本轮 = self._是否托管模式(上下文)
                     本轮任务状态映射: dict[str, dict] = {}
                     任务名称表 = {

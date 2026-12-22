@@ -5,6 +5,7 @@ from 工具包.异常记录 import 记录当前异常
 import os
 import queue
 import sys
+import threading
 import traceback
 
 
@@ -166,6 +167,9 @@ def main() -> int:
 
         if 重开参数 in sys.argv:
             控制器.记到日志("程序刚才意外退出，已自动重新打开，接着挂机")
+        from 模块 import 内置AI
+
+        threading.Thread(target=内置AI.清掉崩溃剩下的, name="清内置AI", daemon=True).start()
         看护 = 建看护()
         if 看护 is not None:
             看护计时 = QTimer(应用)
