@@ -386,12 +386,19 @@ def test_rc325_多账号识别自动分槽_防抖2帧_DB状态快照与全目录
     r_jitter = 多账号隔离.切换或绑定账号("AlphaKinq", 数据库=db, 设置=设置)
     assert r_jitter.get("切换") is False and not r_jitter.get("待复核") and r_jitter.get("槽键") == "default"
 
-    # 3) 检测到新账号：第 1 帧待复核不切，第 2 帧一致确认后正式分槽隔离
-    r1 = 多账号隔离.切换或绑定账号("BetaAlt", 数据库=db, 设置=设置)
-    assert r1.get("切换") is False and r1.get("待复核") is True
-    assert 多账号隔离.当前激活槽键() == "default"
+    # 大号坐实（隔开认到过好几次）
+    import time as _时间
+    起 = _时间.time()
+    for i in range(1, 6):
+        多账号隔离.切换或绑定账号("AlphaKing", 数据库=db, 设置=设置, 现在=起 + i * 60)
 
-    r2 = 多账号隔离.切换或绑定账号("BetaAlt", 数据库=db, 设置=设置)
+    # 3) 检测到新账号：隔开看到 3 次、前后至少 45 秒才正式分槽隔离
+    for 秒 in (400, 430):
+        r1 = 多账号隔离.切换或绑定账号("BetaAlt", 数据库=db, 设置=设置, 现在=起 + 秒)
+        assert r1.get("切换") is False and r1.get("待复核") is True
+        assert 多账号隔离.当前激活槽键() == "default"
+
+    r2 = 多账号隔离.切换或绑定账号("BetaAlt", 数据库=db, 设置=设置, 现在=起 + 460)
     assert r2.get("切换") is True and r2.get("是新账号") is True
     新槽 = r2["槽键"]
     assert 新槽.startswith("acc_")
@@ -410,9 +417,12 @@ def test_rc325_多账号识别自动分槽_防抖2帧_DB状态快照与全目录
     db.更新状态("储罐容量档案", {"主世界": {"金币": {"上限": 6_000_000}}})
     托管决策脑.记录事项执行("daily_free", "成功", "小号已领日常")
 
-    # 4) 切回旧号 AlphaKing（2 帧确认）：大号 2250 万储罐、400 万墙价、大号账本与 AI 实战经验完整恢复
-    assert 多账号隔离.切换或绑定账号("AlphaKing", 数据库=db, 设置=设置).get("待复核") is True
-    r_back = 多账号隔离.切换或绑定账号("AlphaKing", 数据库=db, 设置=设置)
+    for i in range(1, 6):
+        多账号隔离.切换或绑定账号("BetaAlt", 数据库=db, 设置=设置, 现在=起 + 500 + i * 60)
+
+    # 4) 切回旧号 AlphaKing（隔开看到 2 次）：大号 2250 万储罐、400 万墙价、大号账本与 AI 实战经验完整恢复
+    assert 多账号隔离.切换或绑定账号("AlphaKing", 数据库=db, 设置=设置, 现在=起 + 900).get("待复核") is True
+    r_back = 多账号隔离.切换或绑定账号("AlphaKing", 数据库=db, 设置=设置, 现在=起 + 1080)
     assert r_back.get("切换") is True and r_back.get("槽键") == "default" and r_back.get("已恢复快照") is True
     大号态 = db.获取最新完整状态().状态数据
     assert 大号态["储罐容量档案"]["主世界"]["金币"]["上限"] == 22_500_000

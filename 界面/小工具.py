@@ -12,9 +12,10 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
-from 界面.组件 import 数据表, 标签, 横排
+from 界面.组件 import 数据表, 标签, 横排, 竖滚动
+from 界面.本级卡 import 本级卡
 from 界面.页面_总览 import 细进度条, 行列表
-from 模块 import 今日活动, 升级建议, 知识库, 账号档案
+from 模块 import 今日活动, 升级建议, 本级进度, 知识库, 账号档案
 
 def _时长(秒: float) -> str:
     分 = max(0, int(秒 // 60))
@@ -61,7 +62,11 @@ class 玩家数据页(QWidget):
         super().__init__()
         self._取资源, self._目录, self._档, self._控制器 = 取资源, 目录, None, 控制器
         self._识别前时间 = None
-        外层 = QVBoxLayout(self)
+        内容 = QWidget()
+        底层 = QVBoxLayout(self)
+        底层.setContentsMargins(0, 0, 0, 0)
+        底层.addWidget(竖滚动(内容))
+        外层 = QVBoxLayout(内容)
         外层.setContentsMargins(16, 14, 16, 16)
         外层.setSpacing(10)
         self.导入按钮 = QPushButton("从剪贴板导入")
@@ -78,6 +83,11 @@ class 玩家数据页(QWidget):
         self._识别计时 = QTimer(self)
         self._识别计时.setInterval(1000)
         self._识别计时.timeout.connect(self._看进度)
+        self._评, self._看本 = None, 0
+        self.本级卡 = 本级卡()
+        self.本级卡.看哪本.connect(self._看哪本)
+        self.本级卡.setVisible(False)
+        外层.addWidget(self.本级卡)
         self.类别卡们: dict[str, _类别卡] = {}
         self._类别格 = QGridLayout()
         self._类别格.setSpacing(8)
@@ -101,6 +111,8 @@ class 玩家数据页(QWidget):
         外层.addLayout(横排(self.世界, self.类别, self.进度, None, self.细看按钮))
         外层.addWidget(self._概况框, 1)
         self.表 = 数据表(self.列, 伸展=0, 贴合=(4,))
+        for 件 in (self.表, self._概况框):        # 窗口小的时候整页往下滚，不把表压成一行
+            件.setMinimumHeight(210)
         外层.addWidget(self.表, 1)
         self.提示 = 标签("", "弱", 换行=True)
         外层.addWidget(self.提示)
@@ -116,6 +128,13 @@ class 玩家数据页(QWidget):
 
     def 刷新(self):
         self._档 = 账号档案.读取最新(self._目录)
+        try:
+            self._评 = 本级进度.评价(self._档) if self._档 else None
+        except Exception:                       # 资料读不全时只是不显示评分，下面的表照看
+            记录当前异常()
+            self._评 = None
+        if self._档 is None or self._看本 > self._档.大本营:
+            self._看本 = 0
         self._写概况()
         self._换世界()
 
@@ -125,8 +144,29 @@ class 玩家数据页(QWidget):
         self._概况框.setVisible(开)
         self.表.setVisible(not 开)
 
+    def _看哪本(self, 本: int):
+        self._看本 = 0 if self._档 is None or 本 == self._档.大本营 else 本
+        self.细看按钮.setChecked(False)
+        self._填表()
+
+    def _在比(self) -> int:
+        """表格现在跟几本的上限比；0 = 不比（夜世界、没有评分）。"""
+        if self._评 is None or self.世界.currentText() != "主世界":
+            return 0
+        return self._看本 or self._评.大本营
+
+    def _差几样(self, 本: int) -> int:
+        return sum(行.等级 < 行.最高 for 类 in 本级进度.权重 for 行 in 本级进度.对照(self._档, 类, 本))
+
     def _写类别卡(self):
-        世界 = self.世界.currentText()
+        世界, 比 = self.世界.currentText(), self._在比()
+        self.本级卡.setVisible(bool(比))
+        各类 = {}
+        if 比:
+            self.本级卡.写(self._评, self._档.工人(time.time())[1], 本级进度.不认识的(self._档), 比,
+                       self._差几样(比) if self._看本 else 0)
+            各类 = ({项.类别: 项.占比 for 项 in self._评.类别们} if 比 == self._评.大本营
+                    else 本级进度.各类按那一本(self._档, 比))
         有 = [类 for 类 in 账号档案.类别顺序 if self._档 and self._档.某类(类, 世界) and self._档.进度(类, 世界) is not None]
         for 序, 类 in enumerate(有):
             卡 = self.类别卡们.get(类)
@@ -134,7 +174,7 @@ class 玩家数据页(QWidget):
                 卡 = self.类别卡们[类] = _类别卡(类)
                 卡.clicked.connect(lambda _=False, 类=类: self._选类别(类))
             self._类别格.addWidget(卡, 序 // 5, 序 % 5)
-            卡.写(self._档.进度(类, 世界))
+            卡.写(各类[类] if 类 in 各类 else None if self._看本 and 比 else self._档.进度(类, 世界))
         for 类, 卡 in self.类别卡们.items():
             卡.setVisible(类 in 有)
             卡.setChecked(类 == self.类别.currentText())
@@ -249,19 +289,26 @@ class 玩家数据页(QWidget):
         self._填表()
 
     def _填表(self, *_):
-        档, 世界, 类 = self._档, self.世界.currentText(), self.类别.currentText()
-        项们 = sorted(档.某类(类, 世界), key=lambda 项: (-项.还差, 项.名称)) if 档 and 类 else []
-        进度 = 档.进度(类, 世界) if 项们 else None
-        self.进度.setText(f"完成 {进度:.0%}" if 进度 is not None else "")
+        档, 世界, 类, 比 = self._档, self.世界.currentText(), self.类别.currentText(), self._在比()
         self._写类别卡()
         现在 = time.time()
-        self.表.setRowCount(len(项们))
-        for 行, 项 in enumerate(项们):
-            升级中 = (项.完成时间 or 0) > 现在
-            状态 = (f"升级中，还要 {_时长(项.完成时间 - 现在)}" if 升级中 else "资料未收录" if 项.上限 is None
-                    else "已到资料上限" if not 项.还差 else f"还差 {项.还差} 级")
-            for 列, 值 in enumerate((项.名称, 项.等级, 项.数量, 项.上限 or "—", 状态)):
-                self.表.setItem(行, 列, QTableWidgetItem(str(值)))
+        if 比 and 类 in 本级进度.权重:
+            行们 = 本级进度.对照(档, 类, 比)
+            进度 = 本级进度.各类按那一本(档, 比).get(类) if self._看本 else next(
+                (项.占比 for 项 in self._评.类别们 if 项.类别 == 类), None)
+            self.进度.setText(f"{比} 本的上限做到 {进度:.0%}" if 进度 is not None else f"{比} 本还没有{类}")
+        else:
+            项们 = sorted(档.某类(类, 世界), key=lambda 项: (-项.还差, 项.名称)) if 档 and 类 else []
+            行们 = [本级进度.对照行(项.名称, 项.等级, 项.数量, 项.上限 or 0, 项) for 项 in 项们]
+            进度 = 档.进度(类, 世界) if 项们 else None
+            self.进度.setText(f"完成 {进度:.0%}" if 进度 is not None else "")
+        self.表.setRowCount(len(行们))
+        for 序, 行 in enumerate(行们):
+            完成 = (行.项.完成时间 or 0) if 行.项 is not None else 0
+            状态 = ("还没有" if 行.项 is None else f"升级中，还要 {_时长(完成 - 现在)}" if 完成 > 现在
+                    else "资料未收录" if not 行.最高 else "到上限了" if 行.等级 >= 行.最高 else f"还差 {行.最高 - 行.等级} 级")
+            for 列, 值 in enumerate((行.名称, 行.等级 or "—", 行.数量, 行.最高 or "—", 状态)):
+                self.表.setItem(序, 列, QTableWidgetItem(str(值)))
 
 
 class 今日活动页(QWidget):
