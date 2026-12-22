@@ -86,7 +86,7 @@ def 该启用哪个(数据库, 黑油: int, 上限: int, 现在: float | None = 
             原因 = "黑油不够，先攒着"
             continue
         没试完 = [名 for 名 in 阵容们 if int((统计.get(名) or {}).get("场次") or 0) < 配兵探索.默认试打场次
-                 and not _试输了(统计.get(名) or {})]
+                 and not _试输了(名, 统计.get(名) or {})]
         if not 没试完:
             原因 = f"{兵}试过了，不如现在的阵容"
         elif 快满:
@@ -96,11 +96,11 @@ def 该启用哪个(数据库, 黑油: int, 上限: int, 现在: float | None = 
     return "", 原因
 
 
-def _试输了(项: dict) -> bool:
+def _试输了(名: str, 项: dict) -> bool:
     from 模块.学习 import 配兵探索
 
     场 = int(项.get("场次") or 0)
-    return 场 >= 配兵探索.默认早退场次 and float(项.get("均星") or 0) < 配兵探索.默认早退均星阈值
+    return 场 >= 配兵探索.早退要打几场(名) and float(项.get("均星") or 0) < 配兵探索.默认早退均星阈值
 
 
 # ------------------------------------------------------------------ 认画面
