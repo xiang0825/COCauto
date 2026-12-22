@@ -29,6 +29,7 @@ from 模块.学习.评估 import 丢星原因, 排位杯数, 现在的打法
 最多截图数 = 300
 过程目录名 = "战斗过程"      # 每场约 2~3 MB
 最多过程数 = 60
+最佳另留几场 = 10           # 打得最漂亮的几场不随旧图一起删，留着看回放
 搜到目录名 = "搜到的基地"      # 以后教程序认建筑用，留原始大小
 最多搜到数 = 500
 进攻侧防空距离 = 190
@@ -76,6 +77,17 @@ def 留对手图(上下文) -> None:
         上下文.置脚本状态(f"对手截图没存成，不影响搜索：{异常}")
 
 
+def _最佳场次(目录: Path, 场次名: set[str]) -> set[str]:
+    """这些场里三星、抢得最多的几场。"""
+    def 抢到(项):
+        利 = 项.get("战利品") if isinstance(项.get("战利品"), dict) else {}
+        return sum(int(利.get(名) or 0) for 名 in ("金币", "圣水"))
+
+    好 = [项 for 项 in 读取(目录) if str(项.get("时间")) in 场次名 and int(项.get("星数") or 0) >= 3]
+    好.sort(key=抢到, reverse=True)
+    return {str(项["时间"]) for 项 in 好[:最佳另留几场]}
+
+
 def _存过程(目录: Path, 时间: int, 线) -> None:
     根 = 目录 / 过程目录名
     本场 = 根 / str(时间)
@@ -83,7 +95,10 @@ def _存过程(目录: Path, 时间: int, 线) -> None:
     for 秒, 数据 in 线.图:
         (本场 / f"{int(秒):03d}.jpg").write_bytes(数据)
     旧的 = sorted((项 for 项 in 根.iterdir() if 项.is_dir()), key=lambda 项: 项.name)[:-最多过程数]
+    留着 = _最佳场次(目录, {项.name for 项 in 旧的}) if 旧的 else set()
     for 项 in 旧的:
+        if 项.name in 留着:
+            continue
         shutil.rmtree(项, ignore_errors=True)
 
 
@@ -169,6 +184,7 @@ def 保存(上下文, 学习记录: dict, 图片库=None) -> dict | None:
             "参加比较": getattr(上下文, "本场参加比较", False) is True,
             "原本方向": getattr(上下文, "本场原本方向", "") or 方向,
             "下兵顺序": getattr(上下文, "本场下兵顺序", "") or None,
+            "技能时机": getattr(上下文, "_主世界技能学习策略", "") or None,
             # 王上场后技能真正点出去的有几个（倒下前没放出来就是白带）。
             "放出技能": len(getattr(上下文, "_本场已释放英雄技能", None) or ()),
             "排位杯": 排位杯数(学习记录.get("星数"), 学习记录.get("摧毁率")),
@@ -183,6 +199,7 @@ def 保存(上下文, 学习记录: dict, 图片库=None) -> dict | None:
             "清外围": getattr(上下文, "本场清外围", None),
             "战利品": 学习记录.get("目标战利品"),
             "英雄技能": {str(名).split("_")[-1]: 值 for 名, 值 in (学习记录.get("英雄技能") or {}).items()},
+            "排位": getattr(上下文, "_本场为排位赛", False) is True,
             "搜了几个": int(getattr(上下文, "本场搜索次数", 0) or 0),
             **分析布局(图像, 图片库, 方向, 进攻任务.地图边界边, 进攻任务.地图边界顶点),
         }

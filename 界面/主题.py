@@ -355,6 +355,15 @@ QFrame#子任务块, QFrame#类别卡, QFrame#徽章卡 {{
 }}
 QFrame#徽章卡[done="true"] {{ background: {色.强调浅}; border-color: {色.强调}; }}
 QLabel#徽章图标 {{ font-size: 26px; }}
+QFrame#回放卡 {{ background: {色.卡片}; border: 1px solid {色.卡片描边}; border-radius: 10px; }}
+QFrame#回放卡:hover {{ border-color: {色.强调}; background: {色.强调浅}; }}
+QLabel#回放星 {{ color: #F5A800; font-size: 20px; }}
+QLabel#回放星小 {{ color: #F5A800; font-size: 13px; }}
+QSlider::groove:horizontal {{ height: 5px; border-radius: 2px; background: {色.分隔}; }}
+QSlider::sub-page:horizontal {{ background: {色.强调}; border-radius: 2px; }}
+QSlider::handle:horizontal {{
+    width: 14px; height: 14px; margin: -5px 0; border-radius: 7px; background: {色.强调};
+}}
 QLabel#徽章名 {{ font-size: 13px; font-weight: 600; }}
 QTabWidget::pane {{ border: none; }}
 QTabBar {{ background: transparent; }}

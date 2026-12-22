@@ -2192,7 +2192,9 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
                     f"当前胜率：{统计['胜率'] if 统计['胜率'] is not None else '待识别'}%；"
                     f"英雄技能：{统计['最近英雄技能状态'] or '无英雄'}；{诊断}"
                 )
-            if 星数 is not None and 摧毁率 is not None:
+            # 排位的对手强很多，又只用最稳的那套打：记进来会把在用的那套拉低，比不公平。
+            能比 = 是否夜世界 or getattr(上下文, "_本场为排位赛", False) is not True
+            if 能比 and 星数 is not None and 摧毁率 is not None:
                 try:
                     from 模块.学习 import 技能学习
 
@@ -2211,7 +2213,7 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
                         )
                 except Exception:
                     记录当前异常()
-            if getattr(getattr(上下文, "设置", None), "是否自适应调整配兵", False) and 星数 is not None and 摧毁率 is not None:
+            if 能比 and getattr(getattr(上下文, "设置", None), "是否自适应调整配兵", False) and 星数 is not None and 摧毁率 is not None:
                 try:
                     from 模块.学习 import 配兵探索
 

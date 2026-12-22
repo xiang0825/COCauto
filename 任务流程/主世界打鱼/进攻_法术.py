@@ -318,6 +318,14 @@ class 法术Mixin:
             return 当前
         return None
 
+    @staticmethod
+    def _闪电格(上下文) -> list[dict]:
+        """兵栏里所有闪电格。自己带的一格，部落援军带来的另占一格（红盾牌）。"""
+        return [
+            项 for 项 in (getattr(上下文, "当前兵栏清单", None) or [])
+            if str(项.get("名称") or "").removesuffix(".bmp") == "法术_闪电法术"
+        ]
+
     def 补放剩余闪电(self, 上下文: 任务上下文) -> None:
         """收尾时闪电卡上还能读到数量就再放一轮；读不到或为 0 不动。"""
         if not isinstance(getattr(上下文, "_战斗开始兵栏画面", None), np.ndarray):
@@ -325,34 +333,42 @@ class 法术Mixin:
         if not self.战斗是否仍在进行(上下文):
             return
         self.战中画面检查(上下文)
-        for 项 in getattr(上下文, "当前兵栏清单", None) or []:
-            if str(项.get("名称") or "").removesuffix(".bmp") != "法术_闪电法术":
+        for 项 in self._闪电格(上下文):
+            if 项.get("闪电放完"):
                 continue
             剩余 = self.读取槽位显示兵量(上下文, 项["区域"], 最大数量=int(项.get("数量") or 0))
             if 剩余:
                 上下文.置脚本状态(f"收尾发现还剩{剩余}个闪电，继续放")
                 self.执行已识别闪电法术(上下文)
-            return
+                return
 
     def 执行已识别闪电法术(
         self, 上下文: 任务上下文, 最长秒数: float | None = None
     ) -> bool:
-        """模板失配时按已确认的真实槽位下闪电，并逐次复核数量。
+        """把每一格闪电都放完：自己带的一格，部落援军带来的另一格。
 
         ``最长秒数`` 只用于开战前置阶段：超时且仍有剩余时返回 False，
         让部队落地后的“其他法术流程”再次按槽位补投剩余闪电。
         """
+        截止 = None if 最长秒数 is None else time.monotonic() + float(最长秒数)
+        格们 = [项 for 项 in self._闪电格(上下文) if 项.get("类别") == "药水" and 项.get("数量已确认")]
+        if not 格们:
+            return False
+        for 序, 项 in enumerate(格们):
+            if 项.get("闪电放完"):
+                continue
+            剩秒 = None if 截止 is None else 截止 - time.monotonic()
+            if 序 and 剩秒 is not None and 剩秒 <= 0:
+                return False
+            if not self._放一格闪电(上下文, 项, 剩秒):
+                return False
+        return True
+
+    def _放一格闪电(self, 上下文: 任务上下文, 法术项: dict, 最长秒数: float | None) -> bool:
+        """模板失配时按已确认的真实槽位下闪电，并逐次复核数量。超时还有剩返回 False。"""
         开始时间 = time.monotonic()
         if 最长秒数 is None:
             self.战中画面检查(上下文)
-        法术项 = next((
-            项 for 项 in (getattr(上下文, "当前兵栏清单", None) or [])
-            if str(项.get("名称") or "").removesuffix(".bmp") == "法术_闪电法术"
-            and 项.get("类别") == "药水"
-            and 项.get("数量已确认")
-        ), None)
-        if 法术项 is None:
-            return False
         数量上限 = max(0, min(15, int(法术项.get("数量") or 0)))
         区域 = 法术项["区域"]
         剩余 = self.读取槽位显示兵量(上下文, 区域, 最大数量=数量上限)
@@ -362,6 +378,7 @@ class 法术Mixin:
             剩余 = 数量上限
             上下文.置脚本状态("闪电法术战中 OCR 暂不可读，改用已确认战前数量并逐次核对卡牌数字变化")
         if 剩余 <= 0:
+            法术项["闪电放完"] = True
             return True
 
         # 优先打认出来的防空火箭；认不出或打完后，沿已选入口把法术集中
@@ -496,6 +513,8 @@ class 法术Mixin:
             落空次数 = 0
             剩余 = 新剩余
             投放前图像 = 投放后图像
+        if 剩余 <= 0:
+            法术项["闪电放完"] = True
         上下文.置脚本状态(
             f"按真实兵栏投放闪电法术{已使用}/{数量上限}个；"
             f"入口={方向}，仅在数量下降后继续"

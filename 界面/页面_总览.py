@@ -242,7 +242,16 @@ class 总览页(QWidget):
         右.addLayout(场行)
         self.星行 = 省略标签("")
         self.星行.setObjectName("次要")
-        右.addWidget(self.星行)
+        self.回放钮 = QPushButton("看回放 ›")     # 看今天最漂亮的那一场
+        self.回放钮.setObjectName("链接")
+        self.回放钮.setCursor(Qt.PointingHandCursor)
+        self.回放钮.clicked.connect(self._放回放)
+        self.回放钮.setVisible(False)
+        self._回放场 = self.回放窗 = None
+        星横 = QHBoxLayout()
+        星横.addWidget(self.星行, 1)
+        星横.addWidget(self.回放钮)
+        右.addLayout(星横)
         self.高光 = 省略标签("")
         self.高光.setObjectName("高光")
         右.addWidget(self.高光)
@@ -388,6 +397,7 @@ class 总览页(QWidget):
         战斗 = 总览数据.读取战斗()
         今日 = self.上下文.控制器.今日概况().今日
         self._写战况(总览数据.整理战况(战斗, 今日, 现在))
+        self._接回放(总览数据.最漂亮一场(总览数据.今天的(战斗, 现在)))
         数据 = 配兵探索.生成学习界面数据(数据库=库, 档=档, 战斗记录们=战斗)
         self._写阵容(数据.get("探索行") or [])
         进行中, 快开始 = self._取活动()
@@ -400,6 +410,18 @@ class 总览页(QWidget):
             段.append(f"正在连赢 {况.连胜} 场")
         self.星行.设置文本(" · ".join(段) or "今天还没开打")
         self.高光.设置文本(f"🏅 {况.最漂亮}" if 况.最漂亮 else "")
+
+    def _接回放(self, 项: dict | None):
+        """最漂亮那场还留着截图才有「看回放」。"""
+        from 应用 import 战斗回放
+
+        self._回放场 = 战斗回放.找一场(项) if self.高光.全文() else None
+        self.回放钮.setVisible(self._回放场 is not None)
+
+    def _放回放(self):
+        from 界面.回放 import 打开回放
+
+        self.回放窗 = 打开回放(self._回放场, self.window())
 
     def _写升级(self, 现在: float):
         色 = self.上下文.配色
@@ -421,7 +443,7 @@ class 总览页(QWidget):
 
     def _写阵容(self, 探索行: list[dict]):
         色 = self.上下文.配色
-        榜 = [*总览数据.阵容榜(探索行, "主世界"), *总览数据.阵容榜(探索行, "夜世界", 最多=1)]
+        榜 = [*总览数据.阵容榜(探索行, "主世界", 连停用的=False), *总览数据.阵容榜(探索行, "夜世界", 最多=1)]
         奖牌 = ("🥇", "🥈", "🥉")
 
         def 填(行, 项, 序):

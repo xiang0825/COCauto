@@ -1,4 +1,4 @@
-"""战绩页：今天打得怎么样、哪套阵容最强、拿到哪些徽章。"""
+"""战绩页：今天打得怎么样、哪套阵容最强、程序在研究什么、战斗回放、拿到哪些徽章。"""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
@@ -9,6 +9,8 @@ from PySide6.QtWidgets import (
 
 from 应用 import 总览数据
 from 界面.小工具 import 学习页
+from 界面.回放 import 回放墙
+from 界面.研究 import 研究墙
 from 界面.方案A部件 import 战报面板
 from 界面.组件 import 卡片, 标签, 横排, 竖滚动
 from 界面.页面_总览 import 大数, 细进度条
@@ -113,10 +115,13 @@ class 战绩页(QWidget):
         self.战报 = 战报面板(上下文.控制器.数据库, 上下文.配色)
         self.阵容 = 学习页(上下文.控制器)
         self.徽章 = 徽章墙页(上下文)
+        self.研究 = 研究墙(上下文)
+        self.回放 = 回放墙()
         self.栈 = QStackedWidget()
         self._组 = QButtonGroup(self)
         self.按钮: dict[str, QPushButton] = {}
-        for 序, (名, 页) in enumerate((("今天", self.战报), ("阵容", self.阵容), ("徽章", self.徽章))):
+        for 序, (名, 页) in enumerate((
+                ("今天", self.战报), ("阵容", self.阵容), ("研究", self.研究), ("回放", self.回放), ("徽章", self.徽章))):
             钮 = QPushButton(名)
             钮.setObjectName("分段")
             钮.setCheckable(True)
@@ -124,7 +129,7 @@ class 战绩页(QWidget):
             钮.clicked.connect(lambda _=False, 序=序: self.切到(序))
             self._组.addButton(钮, 序)
             self.按钮[名] = 钮
-            self.栈.addWidget(页 if 页 is self.徽章 else 竖滚动(页))
+            self.栈.addWidget(页 if 页 in (self.徽章, self.回放) else 竖滚动(页))
         卡.布局.addLayout(横排(标签("战绩", "页标题"), None, *self.按钮.values(), 间距=6))
         卡.布局.addWidget(self.栈, 1)
         self.按钮["今天"].setChecked(True)

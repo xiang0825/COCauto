@@ -151,7 +151,9 @@ def 有空就用(上下文, 方案: list[str]) -> str:
     except Exception:
         档 = None
     首选列表 = _按档案过滤可升建筑(list(首选), 档)
-    其他 = _按档案过滤可升建筑([名 for 名 in 方案 if 名 not in 首选][:8], 档)
+    from 模块 import 本级进度
+
+    其他 = _按档案过滤可升建筑([名 for 名 in 本级进度.去掉大本营(方案) if 名 not in 首选][:8], 档)
     结果 = ""
     try:
         for 目标们, 只要长工期 in ((首选列表, False), (其他, True)):

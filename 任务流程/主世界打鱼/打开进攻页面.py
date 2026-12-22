@@ -427,6 +427,21 @@ class 打开进攻页面任务(基础任务):
             return False
         return bool(点击安全按钮(弹窗["取消"][0], 弹窗["取消"][1], 延时=800))
 
+    def _关掉残留排位弹窗(self, 上下文) -> bool:
+        """入口超时了「确认进攻」还开着：取消、回主页，这一轮按没打成跳过，不当故障。"""
+        try:
+            图 = 上下文.op.获取屏幕图像cv(0, 0, 800, 600, 强制刷新=True)
+            if not self._取消排位进攻弹窗(上下文, 图):
+                return False
+        except Exception:
+            记录当前异常()
+            return False
+        上下文._排位核验 = None
+        上下文.置脚本状态("入口等太久，排位「确认进攻」还开着：已取消并回主页，不消耗进攻次数，下一轮再打")
+        self._关闭军队配置页回主页(上下文)
+        上下文._军队未满待机 = True   # 上层按“这一轮没打成”跳过
+        return True
+
     @classmethod
     def _检测并确认排位进攻弹窗(cls, 上下文, 屏幕图像: np.ndarray) -> bool:
         """识别排位赛点击进攻后弹出的「确认进攻」二次确认弹窗并点击「进攻！」正式开打。
@@ -1610,6 +1625,7 @@ class 打开进攻页面任务(基础任务):
                                 from 任务流程.主世界打鱼 import 排位补援军
 
                                 if 排位补援军.尝试排位奖章补援军(上下文, 屏幕图像).get("已补援"):
+                                    截止时间 = max(截止时间, time.monotonic() + 30.0)
                                     上下文.脚本延时(400)
                                     continue
                             except Exception:
@@ -1631,6 +1647,7 @@ class 打开进攻页面任务(基础任务):
                             from 任务流程.主世界打鱼 import 排位补援军
 
                             if 排位补援军.尝试排位奖章补援军(上下文, 屏幕图像).get("已补援"):
+                                截止时间 = max(截止时间, time.monotonic() + 30.0)
                                 上下文.脚本延时(400)
                                 continue
                         except Exception:
@@ -1660,6 +1677,7 @@ class 打开进攻页面任务(基础任务):
                         页面名称 = str(getattr(复核页面, "页面", "") or "")
                         if 页面名称 not in {"主世界主页", "夜世界主页", "军队配置页"}:
                             已点击 = True
+                            截止时间 = max(截止时间, time.monotonic() + 30.0)
                             if 进度 is not None:
                                 进度.已发起匹配 = True
                             上下文.置脚本状态(
@@ -1670,6 +1688,9 @@ class 打开进攻页面任务(基础任务):
                         上下文.置脚本状态("攻击按钮点击被安全护栏拒绝")
                         return False
                     已点击 = True
+                    # rc342：12/22 15:59 补援军用掉大半个窗口，点完攻击刚好到点，循环直接退出，
+                    # 「确认进攻」弹窗没人处理，这场白等。推进到下一步就重新给足时间。
+                    截止时间 = max(截止时间, time.monotonic() + 30.0)
                     if 进度 is not None:
                         进度.已发起匹配 = True
                     continue
@@ -1728,6 +1749,8 @@ class 打开进攻页面任务(基础任务):
             已点击攻击入口=已点击,
             已点击寻找目标=已点击寻找目标,
         ):
+            return True
+        if 已点击 and getattr(上下文, "_本场为排位赛", False) and self._关掉残留排位弹窗(上下文):
             return True
         if getattr(上下文, "_军队未满待机", False):
             if 排位没就绪:

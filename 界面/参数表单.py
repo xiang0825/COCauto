@@ -108,12 +108,18 @@ class 参数表单(QWidget):
         常用 = [字段 for 字段 in 页.字段 if 字段.字段 not in 计划.专家字段]
         专家 = [字段 for 字段 in 页.字段 if 字段.字段 in 计划.专家字段]
         self._放置字段组(self._布局, 常用, 设置, 默认设置)
+        链接容器 = QWidget()         # 「更多选项」和「说明」并排，展开的内容放在下面；包一层，清空时才一起清掉
+        链接行 = QHBoxLayout(链接容器)
+        链接行.setContentsMargins(0, 0, 0, 0)
+        链接行.setSpacing(16)
+        链接容器.setVisible(bool(专家 or (self._显示提示 and 页.提示)))
+        self._布局.addWidget(链接容器)
         if 专家:
             self.专家按钮 = QPushButton(f"▸ 更多选项（{len(专家)}）")
             self.专家按钮.setObjectName("链接")
             self.专家按钮.setCheckable(True)
             self.专家按钮.toggled.connect(self._切换专家区)
-            self._布局.addWidget(self.专家按钮, 0, Qt.AlignLeft)
+            链接行.addWidget(self.专家按钮)
             self.专家区 = QWidget()
             区布局 = QVBoxLayout(self.专家区)
             区布局.setContentsMargins(0, 0, 0, 0)
@@ -125,11 +131,12 @@ class 参数表单(QWidget):
             if self._显示修改标记 and any(self._已修改(字段.字段) for 字段 in 专家):
                 self.专家按钮.setChecked(True)
         if self._显示提示 and 页.提示:
-            self._放说明(页.提示)
+            self._放说明(页.提示, 链接行)
+        链接行.addStretch(1)
         self._布局.addStretch(1)
         self._刷新字段依赖()
 
-    def _放说明(self, 提示们):
+    def _放说明(self, 提示们, 链接行):
         """长说明收起来，要看再点开；以前整页都是黄条，反而没人看。"""
         区 = QWidget()
         区布局 = QVBoxLayout(区)
@@ -140,7 +147,7 @@ class 参数表单(QWidget):
         区.setVisible(False)
         钮 = self._折叠钮("说明", 区)
         钮.setObjectName("链接")
-        self._布局.addWidget(钮, 0, Qt.AlignLeft)
+        链接行.addWidget(钮)
         self._布局.addWidget(区)
 
     @staticmethod
@@ -231,8 +238,13 @@ class 参数表单(QWidget):
         if 字段.类型 != "bool":
             名 = QLabel(字段.标签)
             名.setObjectName("次要")
-            行布局.addLayout(_横排(名, 恢复))
-            行布局.addWidget(编辑器)
+            if 字段.类型 in ("int", "float"):     # 数字短，跟名字放一行，一张卡省一半高
+                编辑器.setFixedWidth(92)
+                名.setMinimumWidth(160)          # 上下几行的框对齐
+                行布局.addLayout(_横排(名, 编辑器, 恢复))
+            else:
+                行布局.addLayout(_横排(名, 恢复))
+                行布局.addWidget(编辑器)
         else:
             行布局.addLayout(_横排(编辑器, 恢复))
         if 字段.提示:

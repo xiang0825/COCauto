@@ -170,7 +170,7 @@ def 时刻文字(时刻: float, 现在: float) -> str:
 
 
 # ------------------------------------------------------------ 战斗高光与徽章
-def _今天的(战斗: Iterable[dict], 现在: float) -> list[dict]:
+def 今天的(战斗: Iterable[dict], 现在: float) -> list[dict]:
     今 = time.strftime("%Y%m%d", time.localtime(现在))
     return [项 for 项 in 战斗 if time.strftime("%Y%m%d", time.localtime(float(项.get("时间") or 0))) == 今]
 
@@ -197,6 +197,7 @@ def 当前连胜(战斗: list[dict]) -> int:
 
 
 def _抢到(项: dict) -> int:
+    """对手身上能抢的金币加圣水；打满 100% 才等于真抢到的。"""
     利 = _字典(项.get("战利品"))
     return (_整数(利.get("金币")) or 0) + (_整数(利.get("圣水")) or 0)
 
@@ -231,7 +232,7 @@ def _下一关(值: float, 关卡: tuple[int, ...]) -> int:
 def 徽章墙(战斗: list[dict], 今日=None, 档=None, 现在: float | None = None) -> list[徽章]:
     """前一半每天重新来，后一半一直累计。数字全部来自真实战绩。"""
     现在 = time.time() if 现在 is None else 现在
-    今 = _今天的(战斗, 现在)
+    今 = 今天的(战斗, 现在)
     今日三星 = sum(int(项.get("星数") or 0) >= 3 for 项 in 今)
     场次 = int(getattr(今日, "场次", 0) or 0) or len(今)
     金水 = max(0, int(getattr(今日, "金币", 0) or 0)) + max(0, int(getattr(今日, "圣水", 0) or 0))
@@ -266,22 +267,24 @@ class 今日战况:
 
 def 整理战况(战斗: list[dict], 今日=None, 现在: float | None = None) -> 今日战况:
     现在 = time.time() if 现在 is None else 现在
-    今 = _今天的(战斗, 现在)
+    今 = 今天的(战斗, 现在)
     好 = 最漂亮一场(今)
     文 = ""
     if 好 is not None and int(好.get("星数") or 0) > 0:
         文 = f"{int(好['星数'])} 星 {int(float(好.get('摧毁率') or 0))}%"
         if _抢到(好):
-            文 += f"，抢 {_抢到(好) / 10000:.0f} 万"
+            文 += f"，{'抢' if int(float(好.get('摧毁率') or 0)) >= 100 else '可抢'} {_抢到(好) / 10000:.0f} 万"
     return 今日战况(
         int(getattr(今日, "场次", 0) or 0), getattr(今日, "胜率", None), getattr(今日, "平均星数", None),
         当前连胜(今), 文,
     )
 
 
-def 阵容榜(探索行: Iterable[dict], 世界: str, 最多: int = 3, 最少场次: int = 3) -> list[dict[str, Any]]:
+def 阵容榜(探索行: Iterable[dict], 世界: str, 最多: int = 3, 最少场次: int = 3,
+         连停用的: bool = True) -> list[dict[str, Any]]:
     """打过几场以上的阵容，按程序自己的评分从好到差排。"""
-    行们 = [行 for 行 in 探索行 if 行.get("世界") == 世界 and int(行.get("场次") or 0) >= 最少场次]
+    行们 = [行 for 行 in 探索行 if 行.get("世界") == 世界 and int(行.get("场次") or 0) >= 最少场次
+          and (连停用的 or "早退" not in str(行.get("状态") or ""))]
     行们.sort(key=lambda 行: (行.get("状态") != "★ 当前最佳", -float(行.get("评分") or 0)))
     return 行们[:最多]
 
