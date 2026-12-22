@@ -200,8 +200,9 @@ def _读一份索引(路径: Path) -> dict[str, Any] | None:
         return None
     数据.setdefault("版本", 1)
     数据.setdefault("当前槽键", "default")
-    if not isinstance(数据.get("槽位表"), dict):
-        数据["槽位表"] = {}
+    槽表 = 数据.setdefault("槽位表", {})
+    if not isinstance(槽表, dict) or not all(isinstance(项, dict) for 项 in 槽表.values()):
+        return None         # 里面的东西不对：当坏文件，用副本
     return 数据
 
 

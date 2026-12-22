@@ -17,6 +17,8 @@ from typing import Optional
 import numpy as np
 import cv2
 
+from 模块.检测.都城识别 import 在都城
+
 
 @dataclass(frozen=True)
 class 世界识别结果:
@@ -619,6 +621,10 @@ class 世界识别器:
             and 新版入口分数 >= 0.90
             and 夜资源分数 < self.资源图标阈值
         )
+
+        # 部落都城左上角也是红徽章，不是夜世界（12/23 实机）。
+        if 夜徽章证据 and 夜资源分数 < self.资源图标阈值 and 在都城(屏幕图像):
+            夜徽章证据 = False
 
         主资源证据 = self._支持度(主资源分数, self.资源图标阈值)
         夜资源证据 = self._支持度(夜资源分数, self.资源图标阈值)

@@ -63,6 +63,8 @@ _锁 = threading.RLock()
     "achievements_claim": "成就领宝石",
     "helper_assign": "帮手指派",
     "capital_forge_free": "铸币坊",
+    "capital_donate": "都城捐金币",
+    "capital_raid": "都城突袭",
     "craft_event": "铸造活动",
     "trader_free": "商人免费货品",
     "equipment_upgrade": "装备升级",

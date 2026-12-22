@@ -2013,6 +2013,19 @@ class 自动化机器人:
         return 任意推进
 
     @staticmethod
+    def _记都城巡检(上下文, 键: str, 任务, 做成: bool) -> None:
+        """都城两项以前不进巡检账本，几天没做成也没人知道（12/23）。"""
+        try:
+            from 模块 import 托管决策脑, 托管巡检日志
+
+            原因 = str(getattr(任务, "没进去", "") or "")
+            托管巡检日志.记录巡检事件(
+                上下文, 阶段="日常福利", 任务键=键, 任务名=托管决策脑.事项中文名表[键],
+                状态="失败" if not 做成 else "未命中或失败" if 原因 else "成功", 原因=原因, 需要截图=bool(原因) or not 做成)
+        except Exception:
+            记录当前异常()
+
+    @staticmethod
     def _清理已知残余面板回主页(上下文) -> bool:
         """切世界前兜底关闭已知无害残余面板（我的军队/战斗模式选择/建造菜单展开），避免误进安全待命。"""
         识别 = getattr(上下文, "识别点击画面", None)
@@ -2035,6 +2048,11 @@ class 自动化机器人:
             上下文.置脚本状态("有人打开了部落战地图，点「回营」回主页")
             部落战._回主页(上下文, 在地图=True)
             return str(getattr(识别(强制=True), "页面", "") or "") == "主世界主页"
+        if 页面名 == "部落都城":
+            from 任务流程.日常.都城捐金币 import 都城回家
+
+            上下文.置脚本状态("还停在部落都城，点「回营」回主页")
+            return 都城回家(上下文)
         if 页面名 in {"军队配置页", "主世界战斗模式选择"}:
             from 任务流程.主世界打鱼.打开进攻页面 import 打开进攻页面任务
 
@@ -3472,7 +3490,9 @@ class 自动化机器人:
                     return True
                 if not self._日常任务前确认主世界(上下文, 检测登录, "托管都城突袭前"):
                     return False
-                if not 突袭.执行() or getattr(上下文, "页面恢复失败", False):
+                做成 = 突袭.执行()
+                self._记都城巡检(上下文, "capital_raid", 突袭, 做成)
+                if not 做成 or getattr(上下文, "页面恢复失败", False):
                     return False
                 if 已停止():
                     return True
@@ -3490,7 +3510,9 @@ class 自动化机器人:
                     return True
                 if not self._日常任务前确认主世界(上下文, 检测登录, "托管都城捐金币前"):
                     return False
-                if not 捐献.执行() or getattr(上下文, "页面恢复失败", False):
+                做成 = 捐献.执行()
+                self._记都城巡检(上下文, "capital_donate", 捐献, 做成)
+                if not 做成 or getattr(上下文, "页面恢复失败", False):
                     return False
                 if 已停止():
                     return True
@@ -5692,7 +5714,7 @@ class 自动化机器人:
             # 正常累计，防止战斗永久卡死。
             if not (页面 == "战斗中" and 可信度 >= 0.90):
                 非战斗待命已累计秒 += 本轮增量秒
-            if 页面 in {"活动弹窗", "升级详情弹窗", "多按钮弹窗", "未知", "军队配置页", "主世界战斗模式选择", "建造菜单展开", "部落战地图", "部落战侦察"} and getattr(上下文, "op", None) is not None:
+            if 页面 in {"活动弹窗", "升级详情弹窗", "多按钮弹窗", "未知", "军队配置页", "主世界战斗模式选择", "建造菜单展开", "部落战地图", "部落战侦察", "部落都城"} and getattr(上下文, "op", None) is not None:
                 try:
                     上次弹窗清 = float(getattr(上下文, "_上次待命弹窗清理时间", 0.0) or 0.0)
                     if 当前时间 - 上次弹窗清 >= 8.0:
@@ -6085,8 +6107,12 @@ class 自动化机器人:
             前台 = str(取前台(强制刷新=True) or "").strip()
         except Exception:
             记录当前异常()
-            return None
-        if not 前台 or 前台 == 目标:
+            前台 = ""
+        if not 前台:
+            状态["上次结果"] = self._模拟器没了就打开(上下文, 设备, 状态, 现在)
+            return 状态["上次结果"]
+        状态.pop("模拟器没了", None)
+        if 前台 == 目标:
             状态.pop("起", None)
             return None
         进程在 = 在不在(目标)
@@ -6113,6 +6139,30 @@ class 自动化机器人:
             return False
         上下文._战斗中 = False
         self.记录日志(f"游戏不在前台（{类}），已重新打开，等它回到主页再接着做", 120)
+        return True
+
+    def _模拟器没了就打开(self, 上下文, 设备, 状态: dict, 现在: float) -> bool | None:
+        """模拟器整个没了（macOS 的 BlueStacks）：崩了、被系统因内存不够杀掉的，重新打开；用户自己关的只说一声。
+
+        重开后安卓要几十秒才起来，连上以后停在桌面，由上面那段再把游戏打开。
+        """
+        from 工具包 import 崩溃看护
+
+        if sys.platform != "darwin" or "bluestacks" not in str(getattr(设备, "adb路径", "") or "").lower() or 崩溃看护.模拟器在跑():
+            return None
+        if "模拟器没了" not in 状态:
+            状态["模拟器没了"] = 崩溃看护.刚被系统关掉("BlueStacks")
+            上下文.置脚本状态(
+                "模拟器自己没了（崩了或内存不够被系统关掉），重新打开" if 状态["模拟器没了"]
+                else "模拟器被关掉了，不是崩溃，先不自动打开；要接着挂，打开 BlueStacks 就行")
+        记录 = [t for t in (getattr(self, "_重开模拟器时间", None) or []) if 现在 - t < 3600.0]
+        self._重开模拟器时间 = 记录
+        if not 状态["模拟器没了"] or len(记录) >= 3 or (记录 and 现在 - 记录[-1] < 180.0):
+            return None
+        记录.append(现在)
+        if not 崩溃看护.打开模拟器():
+            return None
+        self.记录日志("模拟器已重新打开，等它启动好再接着做", 300)
         return True
 
     def _安全待命超时重启游戏(self, 上下文, 上限秒: float, 页面: str) -> bool:

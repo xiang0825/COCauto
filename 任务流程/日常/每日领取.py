@@ -49,6 +49,11 @@ def 找入口(图像, 名称: str) -> tuple[int, int] | None:
     dx, dy = 入口落点[名称]
     if 分 >= 入口阈值[名称]:
         return x + dx, y + dy
+    if 名称 == "铸币坊":
+        # 村庄布景不同，小岛背后一个是天、一个是海水沙滩，旧图对不上（19 本号 12/23：旧图 0.66，这张 0.95~1.0，别的画面最高 0.62）
+        海岸 = cv2.imdecode(np.fromfile(str(图片库 / "主页入口" / "铸币坊_海岸.png"), np.uint8), cv2.IMREAD_COLOR)
+        _, 分, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(图像, 海岸, cv2.TM_CCOEFF_NORMED))
+        return (x + 11, y + 22) if 分 >= 0.84 else None
     # 冬季雪地/暗色场景下商人帐篷周边草地变白会拉低彩色得分；在左上崖壁固定区用灰度+彩色双重兜底
     if (
         名称 == "商人帐篷"
@@ -247,10 +252,11 @@ def _拖回原位(上下文) -> None:
         _拖地图(上下文, 终点, 起点)
 
 
-def _打开(上下文, 入口: str) -> bool:
+def _拖着找入口(上下文, 入口: str, 轨们) -> tuple[int, int] | None:
+    """看得见就直接返回位置；看不见按 ``轨们`` 一次次拖地图再找，拖过的记下来，办完事由 _拖回原位 拖回去。"""
     图像 = _截图(上下文)
     位置 = 找入口(图像, 入口)
-    for 起点, 终点 in 拖图找入口:
+    for 起点, 终点 in 轨们:
         # 只在干净的主页上拖：选中了建筑时拖动会把建筑挪走。
         if 位置 is not None or _选中着建筑(上下文, 图像) or not _是主世界主页(上下文, 图像) or not _拖地图(上下文, 起点, 终点):
             break
@@ -265,6 +271,11 @@ def _打开(上下文, 入口: str) -> bool:
             上次, 位置 = 位置, 找入口(图像, 入口)
             if 位置 is not None and abs(位置[0] - 上次[0]) <= 2 and abs(位置[1] - 上次[1]) <= 2:
                 break
+    return 位置
+
+
+def _打开(上下文, 入口: str) -> bool:
+    位置 = _拖着找入口(上下文, 入口, 拖图找入口)
     if 位置 is None:
         return False
     _点(上下文, 位置)

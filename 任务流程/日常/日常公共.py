@@ -424,7 +424,7 @@ class 日常面板任务基类:
         停止 = getattr(self.上下文, "停止事件", None)
         return bool(停止 is not None and 停止.is_set())
 
-    def 安全关闭(self, 关闭点, 面板区域, 面板关键词, 说明: str, 已关闭判定=None) -> bool:
+    def 安全关闭(self, 关闭点, 面板区域, 面板关键词, 说明: str, 已关闭判定=None, 已确认: bool = False) -> bool:
         """关闭本任务打开的面板：停止时不点；先重新截图确认面板仍在、关闭点过护栏。
 
         ``已关闭判定(图)`` 为真表示面板已被游戏自己关掉（例如捐满后弹窗自动
@@ -442,9 +442,13 @@ class 日常面板任务基类:
         x, y = 关闭点
         if not self.点击前护栏(图, 扩展区域((x, y), 25, 25), 说明):
             return False
-        return self.点击(x, y, 说明)
+        return self.点击(x, y, 说明, 已确认=已确认)
 
-    def 点击(self, x, y, 说明: str, 等待毫秒: int | None = None) -> bool:
+    def 点击(self, x, y, 说明: str, 等待毫秒: int | None = None, 已确认: bool = False) -> bool:
+        """``已确认``：窗口已由本任务逐项核对过（标题、按钮字、货币图标、没有宝石），不再让通用护栏判是什么窗。
+
+        都城的捐献窗长得像活动弹窗，通用护栏会把「贡献」和关闭都拦下（12/23 实机）。
+        """
         if self.已停止():
             self.日志(f"{说明}：已收到停止信号，不再点击")
             return False
@@ -477,7 +481,9 @@ class 日常面板任务基类:
                 if self.已停止():
                     self.日志(f"{说明}：已收到停止信号，不再点击")
                     return False
-                结果 = self.上下文.点击(int(x), int(y), 是否精确点击=True)
+                已确认点击 = getattr(self.上下文, "点击已确认安全按钮", None) if 已确认 else None
+                结果 = (已确认点击(int(x), int(y)) if callable(已确认点击)
+                      else self.上下文.点击(int(x), int(y), 是否精确点击=True))
             finally:
                 if 可挂钩:
                     鼠标._安全点击检查回调 = 原回调

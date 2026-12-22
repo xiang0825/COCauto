@@ -207,7 +207,7 @@ def 保存(文本: str, 目录: Path | None = None) -> 档案:
 def 读取最新(目录: Path | None = None) -> 档案 | None:
     try:
         return 解析((Path(目录 or 档案目录()) / "最新.json").read_text(encoding="utf-8"))
-    except (OSError, 导出格式错误):
+    except (OSError, ValueError):      # 编码坏了也算（导出格式错误 是 ValueError）
         return None
 
 
@@ -235,7 +235,7 @@ def 读取上一天(档: 档案, 目录: Path | None = None) -> 档案 | None:
             continue
         try:
             旧 = 解析(文件.read_text(encoding="utf-8"))
-        except (OSError, 导出格式错误):
+        except (OSError, ValueError):      # 编码坏了也算（导出格式错误 是 ValueError）
             continue
         if 旧.标签 == 档.标签:
             return 旧

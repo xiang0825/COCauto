@@ -112,7 +112,7 @@ def 获取玩家(令牌: str, 标签: str, 基础地址: str = 默认基础地�
                 time.sleep(2 ** 次数)
                 continue
             raise 官方API错误(异常.code, str(原因)) from None
-        except (urllib.error.URLError, TimeoutError, OSError) as 异常:
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as 异常:      # ValueError：回来的不是 JSON
             if 次数 < 重试次数:
                 time.sleep(2 ** 次数)
                 continue

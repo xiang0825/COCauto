@@ -59,7 +59,7 @@ def 程序版本() -> str:
 
     try:
         return Path(_获取版本文件路径()).read_text(encoding="utf-8").strip()
-    except OSError:
+    except (OSError, ValueError):
         return ""
 
 

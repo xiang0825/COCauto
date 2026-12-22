@@ -333,6 +333,9 @@ class 应用控制器:
         except Exception:
             记录当前异常()
 
+    def 记到日志(self, 文本: str) -> None:
+        self._记录控制器日志(文本)
+
     def _有机器人在运行(self) -> bool:
         机器人 = self._实例
         return 机器人 is not None and str(getattr(机器人, "当前状态", 状态已停止)) != 状态已停止

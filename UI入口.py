@@ -129,7 +129,7 @@ def main() -> int:
     阶段(10, "整理上次日志…")
     _整理上次日志(启动提示, 应用)
 
-    监控中心 = None
+    监控中心 = 看护 = None
     try:
         from 主入口 import 机器人监控中心
         from 应用.控制器 import 应用控制器
@@ -160,6 +160,17 @@ def main() -> int:
         QTimer.singleShot(余下, lambda: 启动提示.淡出并显示主窗(窗口))
         if "--自动开始" in sys.argv:
             QTimer.singleShot(余下 + 500, 控制器.开始或继续)
+        # 挂机时自己崩了就重开接着挂；正常退出、停了挂机、用户强制退出都不重开。
+        from 工具包.崩溃看护 import 建看护, 重开参数
+        from 应用.控制器 import 状态运行中
+
+        if 重开参数 in sys.argv:
+            控制器.记到日志("程序刚才意外退出，已自动重新打开，接着挂机")
+        看护 = 建看护()
+        if 看护 is not None:
+            看护计时 = QTimer(应用)
+            看护计时.timeout.connect(lambda: 看护.更新(控制器.状态 == 状态运行中))
+            看护计时.start(5000)
         退出码 = 应用.exec()
         单实例.关闭()
         return 退出码
@@ -169,6 +180,8 @@ def main() -> int:
         QMessageBox.critical(None, "城控启动失败", f"{type(异常).__name__}: {异常}")
         return 1
     finally:
+        if 看护 is not None:
+            看护.收工()
         # 无论正常关闭还是初始化异常，都回收后台监控线程。
         if 监控中心 is not None:
             try:
