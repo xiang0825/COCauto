@@ -134,7 +134,7 @@ class 日志视图(QTextBrowser):
             字, 深底, 浅底 = _胶囊色[类别]
             胶囊片段 = (f'<span style="color:{字 if 暗 else _浅色字[类别]}; background-color:{深底 if 暗 else 浅底};'
                     f' font-size:11px; font-weight:600;">&nbsp;{类别}&nbsp;</span>')
-            胶囊格 = (f'<td style="padding:3px 8px 3px 0; white-space:nowrap; vertical-align:top;">'
+            胶囊格 = (f'<td width="46" style="padding:3px 8px 3px 0; white-space:nowrap; vertical-align:top;">'
                     f'{胶囊片段}</td>')
         链接 = ""
         链接项 = None
@@ -152,7 +152,7 @@ class 日志视图(QTextBrowser):
         正文 = f"{html.escape(文本)}{重复}{链接}"
         行 = (
             "<tr>"
-            f'<td style="color:{色.弱文字}; padding:3px 10px 3px 0; white-space:nowrap;'
+            f'<td width="66" style="color:{色.弱文字}; padding:3px 10px 3px 0; white-space:nowrap;'
             f' vertical-align:top; font-family:{等宽字体名}, monospace;">{项.时间文本}</td>'
             f"{胶囊格}"
             f'<td style="color:{颜色}; padding:3px 0;">{正文}</td>'

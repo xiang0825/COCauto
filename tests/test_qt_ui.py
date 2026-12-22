@@ -710,7 +710,7 @@ class 主窗口测试(unittest.TestCase):
             self.窗口.打开页面("战绩")
             战报 = self.窗口._取页面("战绩").战报
         战报.显示(战报服务(self.数据库).生成战报())
-        self.assertIn("对比昨日", 战报.副标题.text())
+        self.assertIn("跟昨天同一时刻比", 战报.副标题.text())
         self.assertEqual(set(战报.单元), {键 for 键, *_ in 战报.指标})
         战报.曲线.grab()
 

@@ -146,7 +146,7 @@ class 小时曲线(QWidget):
         self._项 = ()
         self._强调 = QColor("#F59E0B")
         self._文字 = QColor("#9CA3AF")
-        self._线 = QColor(255, 255, 255, 20)
+        self._线 = QColor(128, 134, 145, 45)
 
     def 设置数据(self, 分小时, 强调色: str | None = None, 文字色: str | None = None):
         self._项 = tuple(分小时 or ())
@@ -188,7 +188,7 @@ class 小时曲线(QWidget):
             高 = 区.height() * 项.场次 / 最多场
             x = 区.left() + 区.width() * (项.小时 + 0.5) / 24 - 柱宽 / 2
             画笔.fillRect(QRectF(x, 区.bottom() - 高, 柱宽, 高), 柱色)
-        画笔.setPen(QPen(QColor("#E5E7EB"), 1.6))
+        画笔.setPen(QPen(self._文字, 1.8))
         上一点 = None
         for 项 in self._项:
             x = 区.left() + 区.width() * (项.小时 + 0.5) / 24
@@ -263,18 +263,27 @@ class 战报面板(QWidget):
     def 显示(self, 结果):
         self.结果 = 结果
         今, 昨 = 结果.今日, 结果.昨日
+        # 半天跟一整天比，白天永远是红字；有昨天同一时刻的就跟它比。
+        此时 = getattr(结果, "昨日此时", None)
+        昨名 = "昨日" if 此时 is None else "昨天这时"
+        昨 = 此时 or 昨
         self.昨晚体检.setText("昨晚体检（20:00 到 10:00）  " + 结果.昨晚体检)
-        self.副标题.setText(f"{今.日期} · 对比昨日 {昨.日期}")
+        self.副标题.setText(f"{今.日期} · 跟{'昨天同一时刻' if 此时 is not None else '昨日'}比")
         for 键, _名称, 格式, 越大越好 in self.指标:
             今值, 昨值 = getattr(今, 键), getattr(昨, 键)
             文本, 差 = _对比(今值, 昨值, 格式)
             值框, 差框 = self.单元[键]
             值框.setText(文本)
-            差框.setText(f"昨日 {格式(昨值) if 昨值 is not None else '—'}  {差}".strip())
+            差框.setText(f"{昨名} {格式(昨值) if 昨值 is not None else '—'}  {差}".strip())
             好 = ("↑" in 差) == 越大越好 if 差 and 差 != "持平" else None
             颜色 = "" if 好 is None else (self._配色.成功 if 好 else self._配色.错误)
             差框.setStyleSheet(f"color: {颜色};" if 颜色 else "")
-        self.曲线.设置数据(结果.今日分小时, self._配色.强调, self._配色.次要文字)
+        import time as _time
+
+        self.曲线.设置数据(
+            [项 for 项 in 结果.今日分小时 if 项.小时 <= _time.localtime(结果.生成时间).tm_hour],
+            self._配色.强调, self._配色.次要文字,
+        )
 
 
 # ====================================================================== 现场图

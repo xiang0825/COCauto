@@ -1659,7 +1659,9 @@ class Uma风格ADB强化测试(unittest.TestCase):
         弹窗ctx._排位核验 = time.monotonic()
         self.assertTrue(打开进攻页面任务._检测并确认排位进攻弹窗(弹窗ctx, 假图))
         self.assertFalse(打开进攻页面任务._检测并确认排位进攻弹窗(弹窗ctx, 假图))
-        self.assertEqual(点击点, [(475, 401)])
+        # 没核对过 / 过期：只会点「取消」退回军队页（rc341），「进攻！」只在核对有效时点一次。
+        self.assertEqual([点 for 点 in 点击点 if 点[0] > 410], [(475, 401)])
+        self.assertEqual({点 for 点 in 点击点 if 点[0] <= 410}, {(325, 401)})
 
         危险弹窗ocr = lambda _img: ([
             ([[150, 30], [250, 30], [250, 50], [150, 50]], "确认进攻", 0.99),

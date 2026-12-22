@@ -7,7 +7,8 @@ from typing import Any, Callable
 from PySide6.QtCore import QObject, QPointF, QRectF, QRunnable, Qt, QThreadPool, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QImage, QIcon
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QMessageBox, QSizePolicy, QVBoxLayout, QWidget,
+    QFrame, QHBoxLayout, QHeaderView, QLabel, QMessageBox, QScrollArea, QSizePolicy, QTableWidget, QVBoxLayout,
+    QWidget,
 )
 
 from 界面.主题 import 配色, 状态颜色
@@ -100,6 +101,35 @@ def 分隔线() -> QFrame:
     线.setObjectName("分隔线")
     线.setFrameShape(QFrame.NoFrame)
     return 线
+
+
+def 竖滚动(内容: QWidget) -> QScrollArea:
+    """窗口小的时候往下滚，不把里面的字压扁。"""
+    区 = QScrollArea()
+    区.setWidgetResizable(True)
+    区.setFrameShape(QFrame.NoFrame)
+    区.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    区.setWidget(内容)
+    return 区
+
+
+def 数据表(列, 伸展: int = 0, 贴合=()) -> QTableWidget:
+    """只看不改的表格：表头跟内容同侧对齐、只留横线。"""
+    表 = QTableWidget(0, len(列))
+    表.setHorizontalHeaderLabels(list(列))
+    表.verticalHeader().setVisible(False)
+    表.verticalHeader().setDefaultSectionSize(32)
+    表.setShowGrid(False)
+    表.setEditTriggers(QTableWidget.NoEditTriggers)
+    表.setSelectionMode(QTableWidget.NoSelection)
+    表.setFocusPolicy(Qt.NoFocus)
+    头 = 表.horizontalHeader()
+    头.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+    头.setHighlightSections(False)
+    头.setSectionResizeMode(伸展, QHeaderView.Stretch)
+    for 序 in 贴合:
+        头.setSectionResizeMode(序, QHeaderView.ResizeToContents)
+    return 表
 
 
 def 横排(*控件, 间距: int = 8, 拉伸在末尾: bool = False) -> QHBoxLayout:

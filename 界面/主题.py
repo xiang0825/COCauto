@@ -280,7 +280,6 @@ QPushButton#设备芯片 {{
 QLabel#数据名 {{ color: {色.弱文字}; font-size: 11px; }}
 QLabel#数据值, QLabel#数据值金, QLabel#数据值水 {{
     font-size: 18px; font-weight: 700;
-    font-family: {等宽字体族};
 }}
 QLabel#数据值金 {{ color: {色.警告}; }}
 QLabel#数据值水 {{ color: {"#C4B5FD" if 暗 else "#9b3fb0"}; }}
@@ -314,7 +313,7 @@ QTableWidget {{
     background: {色.卡片}; color: {色.文字}; gridline-color: {色.分隔};
     border: 1px solid {色.卡片描边}; border-radius: 8px;
 }}
-QTableWidget::item {{ padding: 4px 6px; }}
+QTableWidget::item {{ padding: 4px 8px; border-bottom: 1px solid {色.分隔}; }}
 QHeaderView::section {{
     background: {色.输入底}; color: {色.次要文字}; border: none;
     border-bottom: 1px solid {色.分隔}; padding: 6px 8px; font-weight: 600;

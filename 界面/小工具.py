@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
-from 界面.组件 import 标签, 横排
+from 界面.组件 import 数据表, 标签, 横排
 from 界面.页面_总览 import 细进度条, 行列表
 from 模块 import 今日活动, 升级建议, 知识库, 账号档案
 
@@ -100,13 +100,7 @@ class 玩家数据页(QWidget):
         self.进度 = 标签("", "次要")
         外层.addLayout(横排(self.世界, self.类别, self.进度, None, self.细看按钮))
         外层.addWidget(self._概况框, 1)
-        self.表 = QTableWidget(0, len(self.列))
-        self.表.setHorizontalHeaderLabels(self.列)
-        self.表.verticalHeader().setVisible(False)
-        self.表.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.表.setSelectionMode(QTableWidget.NoSelection)
-        self.表.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.表.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        self.表 = 数据表(self.列, 伸展=0, 贴合=(4,))
         外层.addWidget(self.表, 1)
         self.提示 = 标签("", "弱", 换行=True)
         外层.addWidget(self.提示)
@@ -282,15 +276,7 @@ class 今日活动页(QWidget):
         外层.setContentsMargins(16, 14, 16, 16)
         外层.setSpacing(10)
         外层.addWidget(标签("活动", "页标题"))
-        self.表 = QTableWidget(0, len(self.列))
-        self.表.setHorizontalHeaderLabels(self.列)
-        self.表.verticalHeader().setVisible(False)
-        self.表.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.表.setSelectionMode(QTableWidget.NoSelection)
-        头 = self.表.horizontalHeader()
-        头.setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        头.setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        头.setSectionResizeMode(2, QHeaderView.Stretch)
+        self.表 = 数据表(self.列, 伸展=2, 贴合=(0, 1))
         外层.addWidget(self.表, 1)
         self.固定 = 标签("", "次要", 换行=True)
         外层.addWidget(self.固定)
@@ -388,12 +374,7 @@ class 学习页(QWidget):
         阵容容器 = QWidget()
         阵容布 = QVBoxLayout(阵容容器)
         阵容布.setContentsMargins(0, 6, 0, 0)
-        self.阵容表 = QTableWidget(0, len(self.阵容列))
-        self.阵容表.setHorizontalHeaderLabels(self.阵容列)
-        self.阵容表.verticalHeader().setVisible(False)
-        self.阵容表.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.阵容表.setSelectionMode(QTableWidget.NoSelection)
-        self.阵容表.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.阵容表 = 数据表(self.阵容列, 伸展=2)
         阵容布.addWidget(self.阵容表, 1)
         self.标签页.addTab(阵容容器, "试过的阵容")
 
@@ -401,12 +382,7 @@ class 学习页(QWidget):
         实打容器 = QWidget()
         实打布 = QVBoxLayout(实打容器)
         实打布.setContentsMargins(0, 6, 0, 0)
-        self.实打表 = QTableWidget(0, len(self.实打列))
-        self.实打表.setHorizontalHeaderLabels(self.实打列)
-        self.实打表.verticalHeader().setVisible(False)
-        self.实打表.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.实打表.setSelectionMode(QTableWidget.NoSelection)
-        self.实打表.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.实打表 = 数据表(self.实打列, 伸展=0)
         实打布.addWidget(self.实打表, 1)
         self.标签页.addTab(实打容器, "实际上场")
 
@@ -416,12 +392,7 @@ class 学习页(QWidget):
         打法布.setContentsMargins(0, 6, 0, 0)
         self.进度 = 标签("", "次要", 换行=True)
         打法布.addWidget(self.进度)
-        self.表 = QTableWidget(0, len(self.列))
-        self.表.setHorizontalHeaderLabels(self.列)
-        self.表.verticalHeader().setVisible(False)
-        self.表.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.表.setSelectionMode(QTableWidget.NoSelection)
-        self.表.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.表 = 数据表(self.列, 伸展=0)
         打法布.addWidget(self.表, 1)
         self.标签页.addTab(打法容器, "进攻方向")
 

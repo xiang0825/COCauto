@@ -499,7 +499,9 @@ class 主窗口(QMainWindow):
         from PySide6.QtCore import QSize
         from 界面.高级主题 import 创建矢量图标
 
-        self.主按钮.setIcon(创建矢量图标("暂停" if 状态 == 状态运行中 else "运行", "#111318", 16))
+        # 图标跟按钮上的字同色：暗色主题是深字，浅色主题是白字。
+        字色 = "#111318" if 是暗色(self._配色) else "#ffffff"
+        self.主按钮.setIcon(创建矢量图标("暂停" if 状态 == 状态运行中 else "运行", 字色, 16))
         self.停止按钮.setIcon(创建矢量图标("停止", self._配色.错误, 16))
         for 按钮 in (self.主按钮, self.停止按钮):
             按钮.setIconSize(QSize(16, 16))
