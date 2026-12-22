@@ -515,7 +515,8 @@ def test_rc330_实测储罐上限防1400万档误判满仓_多账号op全屏取�
     )
     结果 = 多账号隔离.检测并自动切换主页账号(假ctx)
     assert 结果.get("首次绑定") is True and 结果.get("显示名") == "HeroMain"
-    assert any("HeroMain" in s for s in 状态日志)
+    assert any("认出这个账号了" in s for s in 状态日志)
+    assert not any("HeroMain" in s for s in 状态日志)      # 日志里不写玩家名，用几本和 UID 尾号分辨
     多账号隔离.重置内存状态()
 
 

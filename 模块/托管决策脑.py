@@ -114,6 +114,7 @@ def _空档案() -> dict[str, Any]:
         "最近上线快照": {},
         "事项账本": {},
         "进行中项目": {},
+        "同步时间": {},
         "最近决策": {},
     }
 
@@ -233,10 +234,14 @@ def 记录进行中项目(
     类别: str,
     名称: str,
     剩余秒: float | None,
+    新派: bool = False,
     根目录: str | Path | None = None,
     现在: float | None = None,
 ) -> dict[str, Any] | None:
-    """记录一条正在升级/研究的实时倒计时项目，供后续轮次自动判断是否到期。"""
+    """记录一条正在升级/研究的实时倒计时项目，供后续轮次自动判断是否到期。
+
+    ``新派``＝刚派出去的：同名的已经有一个在升（两座加农炮）就另记一条，不盖掉那一个。
+    """
     if not 名称:
         return None
     名称 = _规范名(名称)
@@ -246,6 +251,10 @@ def 记录进行中项目(
     键 = f"{世界}:{类别}:{名称}"
     with _锁:
         档案 = 读取档案(根目录)
+        if 新派:
+            还在升 = {键名 for 键名, 项 in 档案["进行中项目"].items()
+                   if float((项 or {}).get("预计完成时间戳") or 0) > 时间戳}
+            键 = _不重的键(键, 还在升)
         条目 = {
             "键": 键,
             "世界": 世界,
@@ -261,6 +270,35 @@ def 记录进行中项目(
         档案["进行中项目"][键] = 条目
         保存档案(档案, 根目录, 现在=时间戳)
         return dict(条目)
+
+
+def _不重的键(键: str, 已有) -> str:
+    """同名的第二个写成「…#2」。"""
+    if 键 not in 已有:
+        return 键
+    序 = 2
+    while f"{键}#{序}" in 已有:
+        序 += 1
+    return f"{键}#{序}"
+
+
+def 同步时间(世界: str, 类别: str, 档案: dict | None = None, *, 根目录: str | Path | None = None) -> float:
+    """上一次照着建造菜单顶部把这一类对过一遍的时间；没对过是 0。"""
+    try:
+        return float(((读取档案(根目录) if 档案 is None else 档案).get("同步时间") or {}).get(f"{世界}:{类别}") or 0.0)
+    except (AttributeError, TypeError, ValueError):
+        return 0.0
+
+
+def 多记了几个(忙的人: int, *, 根目录: str | Path | None = None, 现在: float | None = None) -> int:
+    """账本里主世界还没到点的升级，比真正在忙的工人多几个：多出来的就是用书、药水、宝石提早结束的。"""
+    时间戳 = time.time() if 现在 is None else float(现在)
+    在升 = sum(
+        1 for 项 in (读取档案(根目录).get("进行中项目") or {}).values()
+        if isinstance(项, dict) and 项.get("世界") == "主世界" and 项.get("类别") == "建筑"
+        and float(项.get("预计完成时间戳") or 0) > 时间戳 + 60
+    )
+    return max(0, 在升 - max(0, int(忙的人)))
 
 
 def 解析建造菜单顶部升级中项目(ocr结果) -> list[tuple[str, int]]:
@@ -330,6 +368,7 @@ def 批量同步建造菜单升级中项目(
     类别: str,
     项目列表: list[tuple[str, int]],
     *,
+    看全了: bool = False,
     根目录: str | Path | None = None,
     现在: float | None = None,
 ) -> list[dict[str, Any]]:
@@ -345,7 +384,7 @@ def 批量同步建造菜单升级中项目(
             净名 = _规范名(名)
             if not 净名 or not 剩余秒 or int(剩余秒) <= 0:
                 continue
-            键 = f"{前缀}{净名}"
+            键 = _不重的键(f"{前缀}{净名}", 新键集)
             新键集.add(键)
             完工戳 = 时间戳 + int(剩余秒)
             条目 = {
@@ -363,7 +402,8 @@ def 批量同步建造菜单升级中项目(
             表[键] = 条目
             结果.append(dict(条目))
         # 本次亲眼看到该类别的建造菜单顶部列表时，把已不在顶部（已经完工）的旧记录标记清除
-        if 新键集:
+        if 新键集 or 看全了:
+            档案["同步时间"][f"{世界}:{类别}"] = 时间戳
             for 旧键 in list(表.keys()):
                 if 旧键.startswith(前缀) and 旧键 not in 新键集:
                     del 表[旧键]
@@ -380,7 +420,7 @@ def 清除进行中项目(世界: str, 类别: str, 名称: str = "", *, 根目�
         前缀 = f"{世界}:{类别}:{名称}" if 名称 else f"{世界}:{类别}:"
         改动 = False
         for 键 in list(表.keys()):
-            if (名称 and 键 == 前缀) or (not 名称 and 键.startswith(前缀)):
+            if (名称 and (键 == 前缀 or 键.startswith(前缀 + "#"))) or (not 名称 and 键.startswith(前缀)):
                 del 表[键]
                 改动 = True
         if 改动:

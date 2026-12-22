@@ -25,7 +25,8 @@ from 界面.组件 import 卡片, 标签, 横排, 省略标签
     True: {"金币": "#FBBF24", "圣水": "#D58CFF", "黑油": "#8F86E8"},
     False: {"金币": "#C98A04", "圣水": "#A335C9", "黑油": "#4B3FA8"},
 }
-重读间隔秒 = 20
+重读间隔秒 = 2          # 工人、资源、在升什么：读一次约 10 毫秒
+慢的隔多久秒 = 30       # 阵容榜要把几百场重算一遍，约 0.1 秒；打完一场会马上重算，平时半分钟一次
 最多升级行 = 6
 
 
@@ -207,7 +208,8 @@ class 总览页(QWidget):
         super().__init__()
         self.上下文 = 上下文
         self._取活动 = 取活动
-        self._下次重读 = 0.0
+        self._下次重读 = self._下次慢读 = 0.0
+        self._上次战斗: list | None = None
         self._升级: list[总览数据.升级项] = []
         外层 = QVBoxLayout(self)
         外层.setContentsMargins(0, 0, 0, 0)
@@ -270,6 +272,11 @@ class 总览页(QWidget):
         布局.addLayout(self.顶格)
         self._战况 = 战况
         self._宽模式: bool | None = None
+
+        from 界面.账号卡片 import 我的账号
+
+        self.账号 = 我的账号(lambda: 打开页面("设置", "adv_accounts"))
+        布局.addWidget(self.账号)
 
         # ---- 下面两列：左 正在升级、刚刚；右 接下来、最强阵容
         self.升级卡, self.升级副 = 带链接的卡片("正在升级", "看村庄 ›", lambda: 打开页面("村庄"))
@@ -371,6 +378,8 @@ class 总览页(QWidget):
         现在 = time.time()
         if 强制 or time.monotonic() >= self._下次重读:
             self._下次重读 = time.monotonic() + 重读间隔秒
+            if 强制:
+                self._下次慢读 = 0.0
             try:
                 self._重读(现在)
             except Exception:
@@ -388,20 +397,40 @@ class 总览页(QWidget):
             if 格.世界 == "主世界":
                 self.资源卡[格.名称].设置(格)
         档 = 账号档案.读取最新()
-        self._升级 = 总览数据.正在升级(托管决策脑.读取档案(), 档, 现在)
+        工人读 = 状态.get("工人状态")
+        self._升级 = 总览数据.正在升级(托管决策脑.读取档案(), 档, 现在, 工人读)
         工人 = 总览数据.工人数(状态, 档, 现在)
+        self._早完 = 总览数据.提早结束几个(self._升级, 工人)
+        self._没认出 = 0 if 工人 is None else max(
+            0, 工人[1] - 工人[0] - sum(总览数据.占着工人(项) for 项 in self._升级))
+        看的 = 总览数据.多久前(总览数据._数((工人读 or {}).get("更新时间")), 现在)
         self.升级副.setText(" · ".join(文 for 文 in (
             f"{档.大本营} 本" if 档 is not None else "",
             "" if 工人 is None else f"工人 {工人[1] - 工人[0]}/{工人[1]} 在忙",
+            f"{看的}看的" if 工人 is not None and 看的 else "",
         ) if 文))
+        self._写账号(状态, 现在)
         战斗 = 总览数据.读取战斗()
         今日 = self.上下文.控制器.今日概况().今日
         self._写战况(总览数据.整理战况(战斗, 今日, 现在))
+        进行中, 快开始 = self._取活动()
+        self._写接下来(总览数据.接下来(self._升级, 进行中, 快开始, 现在), 现在)
+        if 战斗 is self._上次战斗 and time.monotonic() < self._下次慢读:
+            return
+        self._上次战斗, self._下次慢读 = 战斗, time.monotonic() + 慢的隔多久秒
         self._接回放(总览数据.最漂亮一场(总览数据.今天的(战斗, 现在)))
         数据 = 配兵探索.生成学习界面数据(数据库=库, 档=档, 战斗记录们=战斗)
         self._写阵容(数据.get("探索行") or [])
-        进行中, 快开始 = self._取活动()
-        self._写接下来(总览数据.接下来(self._升级, 进行中, 快开始, 现在), 现在)
+
+    def _写账号(self, 状态: dict, 现在: float):
+        from 应用 import 多账号概览
+        from 模块 import 多账号隔离
+
+        设置 = self.上下文.控制器.数据库.获取设置()
+        self.账号.写(
+            多账号概览.全部账号(状态, getattr(设置, "账号模式", "大号"), 现在),
+            轮流=getattr(设置, "轮流托管多个账号", False) is True, 想换到=多账号隔离.想换到(),
+            运行中=getattr(self.上下文.控制器, "状态", "") == "运行中", 现在=现在)
 
     def _写战况(self, 况: 总览数据.今日战况):
         self.环.设置(况.胜率)
@@ -438,8 +467,13 @@ class 总览页(QWidget):
         self._升级 = [项 for 项 in self._升级 if 项.完成时间 > 现在]
         self.升级列表.显示(self._升级[:最多升级行], 填)
         多 = len(self._升级) - 最多升级行
-        self.还有几项.setText(f"还有 {多} 项" if 多 > 0 else "")
-        self.还有几项.setVisible(多 > 0)
+        早 = getattr(self, "_早完", 0)
+        话 = "，".join(段 for 段 in (
+            f"还有 {多} 项" if 多 > 0 else "",
+            f"有 {早} 个提早结束了，程序回到主页就去看是哪个" if 早 > 0 else "",
+            f"还有 {self._没认出} 个工人在忙，没看到在升什么" if getattr(self, "_没认出", 0) > 0 else "") if 段)
+        self.还有几项.setText(话)
+        self.还有几项.setVisible(bool(话))
 
     def _写阵容(self, 探索行: list[dict]):
         色 = self.上下文.配色

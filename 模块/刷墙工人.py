@@ -193,8 +193,8 @@ def 工期分钟(文本: str) -> int | None:
     return int(中.group(1)) if 中 else None
 
 
-def 这一行工期(结果, 名字框) -> int | None:
-    """工期和名字同一行、在右边；可能被切成两段，按左右拼起来读。坐标都是菜单内的。"""
+def _这一行右边(结果, 名字框) -> str:
+    """和名字同一行、在右边的字按左右拼起来；坐标都是菜单内的。"""
     def 中心(框):
         return sum(点[0] for 点 in 框) / len(框), sum(点[1] for 点 in 框) / len(框)
 
@@ -205,6 +205,19 @@ def 这一行工期(结果, 名字框) -> int | None:
             x, y = 中心(项[0])
             if abs(y - 名y) <= 9 and x > max(名x + 40, 140):
                 段.append((x, str(项[1] or "")))
-        return 工期分钟("".join(文 for _, 文 in sorted(段)))
+        return "".join(文 for _, 文 in sorted(段))
     except (TypeError, IndexError, ValueError, ZeroDivisionError):
-        return None
+        return ""
+
+
+def 这一行工期(结果, 名字框) -> int | None:
+    """这一行的工期（分钟）；可能被切成两段，拼起来读。"""
+    return 工期分钟(_这一行右边(结果, 名字框))
+
+
+def 这一行秒数(结果, 名字框) -> int | None:
+    """这一行的工期换成秒，长活也读；派出去以后写进「正在升级」用，读不准就返回 None。"""
+    from 模块.托管巡检日志 import 解析剩余时长秒
+
+    秒 = 解析剩余时长秒(_这一行右边(结果, 名字框))
+    return int(秒) if 秒 and 60 <= 秒 <= 30 * 86400 else None

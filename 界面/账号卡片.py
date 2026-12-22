@@ -1,0 +1,218 @@
+"""「我的账号」：每个号一块，名字、UID、几本、工人、资源、在升什么；点一下就换到那个号。"""
+from __future__ import annotations
+
+import time
+
+from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtWidgets import QCheckBox, QFrame, QGridLayout, QPushButton, QVBoxLayout, QWidget
+
+from 应用 import 多账号概览, 总览数据
+from 数据库.今日统计 import 大数
+from 界面.参数表单 import 不随滚轮改的下拉
+from 界面.组件 import 卡片, 标签, 横排, 省略标签, 确认
+
+权限说法 = {"新手号": "全部交给程序", "大号": "王、书、药水我自己来"}
+最多列几项 = 4
+
+
+def _状态话(卡: 多账号概览.账号卡, 排上了: bool, 运行中: bool, 现在: float) -> str:
+    if 排上了:
+        return "打完手上的就换过去" if 运行中 else "点“开始”后先换到它"
+    if 卡.没进去过:
+        return "登录过，还没进去看过"
+    if 卡.当前:
+        return "正在跑" if 运行中 else "现在是这个号"
+    if 卡.让开到 > 现在:
+        return f"在别的设备上玩，{总览数据.时刻文字(卡.让开到, 现在)} 前不去"
+    return f"{总览数据.多久前(卡.上次看, 现在) or '还没'}看过"
+
+
+class 账号块(QFrame):
+    def __init__(self, 点了换):
+        super().__init__()
+        self.setObjectName("徽章卡")
+        self.卡: 多账号概览.账号卡 | None = None
+        布局 = QVBoxLayout(self)
+        布局.setContentsMargins(13, 10, 13, 11)
+        布局.setSpacing(5)
+        self.名 = 省略标签("")
+        self.名.setObjectName("徽章名")
+        self.本 = 标签("", "满标签")
+        self.标签 = 标签("", "弱")
+        self.标签.setToolTip("UID，每个号只有一个；可以选中复制")
+        self.状态 = 标签("", "弱")
+        头 = 横排(self.本, 间距=8)
+        头.addWidget(self.名, 1)
+        头.addWidget(self.状态)
+        布局.addLayout(头)
+        self.换钮 = QPushButton("换到这个号")
+        self.换钮.setObjectName("链接")
+        self.换钮.setCursor(Qt.PointingHandCursor)
+        self.换钮.clicked.connect(lambda: 点了换(self.卡))
+        布局.addLayout(横排(self.标签, None, self.换钮, 间距=8))
+        self.忙 = 省略标签("")
+        self.忙.setObjectName("次要")
+        self.升 = 省略标签("")
+        self.升.setObjectName("弱")
+        布局.addWidget(self.忙)
+        布局.addWidget(self.升)
+
+    def 写(self, 卡: 多账号概览.账号卡, 详细: bool, 排上了: bool, 运行中: bool, 现在: float):
+        self.卡 = 卡
+        self.setProperty("done", "true" if 卡.当前 and 详细 else "false")
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.本.setText(f"{卡.大本营} 本")
+        self.本.setVisible(卡.大本营 > 0)
+        self.名.设置文本(卡.名称)
+        self.标签.setText(卡.标签 or "UID 还没读到")
+        self.状态.setText(_状态话(卡, 排上了, 运行中, 现在))
+        self.换钮.setVisible(not 卡.当前)
+        self.换钮.setText("不换了" if 排上了 else "换到这个号")
+        段 = []
+        if 卡.工人:
+            段.append(f"工人 {卡.工人[1] - 卡.工人[0]}/{卡.工人[1]} 在忙")
+        if 卡.实验室空闲 is not None:
+            段.append("实验室空着" if 卡.实验室空闲 else "实验室在忙")
+        段 += [f"{格.名称} {大数(格.现有)}" for 格 in 卡.资源 if 格.现有 is not None]
+        self.忙.设置文本("　".join(段))
+        self.忙.setVisible(详细 and bool(段))
+        升 = [f"{'🌙' if 项.世界 == '夜世界' else ''}{项.名称} {总览数据.剩余文字(项.剩余秒(现在))}" for 项 in 卡.升级]
+        self.升.设置文本("在升：" + "、".join(升[:最多列几项]) + (f" 等 {len(升)} 项" if len(升) > 最多列几项 else "") if 升 else "")
+        self.升.setToolTip("\n".join(升))
+        self.升.setVisible(详细 and bool(升))
+
+
+class 我的账号(卡片):
+    """只有一个号时是窄窄一条；再登录一个号，就并排变成两块。"""
+
+    def __init__(self, 打开设置):
+        super().__init__(边距=16)
+        self.布局.setContentsMargins(16, 13, 16, 14)
+        self.副 = 标签("", "弱")
+        self.设置钮 = QPushButton("轮流托管 ›")
+        self.设置钮.setObjectName("链接")
+        self.设置钮.setCursor(Qt.PointingHandCursor)
+        self.设置钮.clicked.connect(lambda: 打开设置())
+        self.布局.addLayout(横排(标签("我的账号", "卡片标题"), self.副, None, self.设置钮))
+        self.格 = QGridLayout()
+        self.格.setSpacing(10)
+        self.布局.addLayout(self.格)
+        self.块们: list[账号块] = []
+        self._列数 = 0
+        self._几个 = 0
+        self._运行中 = False
+
+    def 写(self, 卡们: list[多账号概览.账号卡], *, 轮流: bool, 想换到: dict | None, 运行中: bool, 现在: float | None = None):
+        现在 = time.time() if 现在 is None else 现在
+        self._运行中 = 运行中
+        while len(self.块们) < len(卡们):
+            self.块们.append(账号块(self._点换))
+        多个 = len(卡们) > 1
+        for 序, 块 in enumerate(self.块们):
+            块.setVisible(序 < len(卡们))
+            if 序 < len(卡们):
+                块.写(卡们[序], 多个, _是这个(想换到, 卡们[序]), 运行中, 现在)
+        self.副.setText(
+            ("轮流托管已开" if 轮流 else "轮流托管没开，只跑现在这个") if 多个
+            else "" if 卡们 else "开始挂机后，会认出现在是哪个号")
+        self.setToolTip("" if 多个 else "在游戏的「设置 → 切换账号」里再登录一个号，这里就会多一块")
+        self._几个 = len(卡们)
+        self._排()
+
+    def _排(self):
+        列 = 2 if self._几个 > 1 and self.width() >= 700 else 1
+        if (列, self._几个) == self._列数:
+            return
+        self._列数 = (列, self._几个)
+        for 序, 块 in enumerate(self.块们[:self._几个]):
+            self.格.addWidget(块, 序 // 列, 序 % 列)
+        for 序 in range(2):
+            self.格.setColumnStretch(序, 1 if 序 < 列 else 0)
+
+    def resizeEvent(self, 事件):
+        super().resizeEvent(事件)
+        self._排()
+
+    def _点换(self, 卡: 多账号概览.账号卡 | None):
+        from 模块 import 多账号隔离
+
+        if 卡 is None:
+            return
+        if _是这个(多账号隔离.想换到(), 卡):
+            多账号隔离.想换到(取消=True)
+        elif 确认(self, "换账号", f"换到{f' {卡.大本营} 本的' if 卡.大本营 else ''}「{卡.名称}」{卡.标签}？\n\n"
+                 "这个号要是正在手机或别的电脑上开着，会被挤下线。\n"
+                 + ("程序打完手上这一场就换。" if self._运行中 else "点“开始”以后先换过去。")):
+            多账号隔离.想换到({"槽键": 卡.槽键, "名": 卡.名称, "标签": 卡.标签, "大本营": 卡.大本营})
+        想 = 多账号隔离.想换到()
+        for 块 in self.块们[:self._几个]:
+            if 块.卡 is not None:
+                块.写(块.卡, self._几个 > 1, _是这个(想, 块.卡), self._运行中, time.time())
+
+
+def _是这个(想换到: dict | None, 卡: 多账号概览.账号卡) -> bool:
+    if not 想换到 or 卡.当前:
+        return False
+    return 想换到.get("槽键") == 卡.槽键 if 卡.槽键 else (not 想换到.get("槽键") and 想换到.get("名") == 卡.名称)
+
+
+class 账号权限表(QWidget):
+    """设置页：每个号交给程序多少权限、要不要参加轮流。"""
+
+    def __init__(self):
+        super().__init__()
+        self.格 = QGridLayout(self)
+        self.格.setContentsMargins(0, 8, 0, 4)
+        self.格.setHorizontalSpacing(14)
+        self.格.setVerticalSpacing(8)
+        self.格.setColumnStretch(0, 1)
+        self.空 = 标签("还没认出账号。开始挂机后，这里会列出每个号。", "弱")
+        self.格.addWidget(self.空, 0, 0, 1, 3)
+        self.行们: list[tuple] = []
+        self._槽们: list[dict] = []
+        self._默认权限 = "大号"
+
+    def showEvent(self, 事件):
+        super().showEvent(事件)
+        self.载入()
+
+    def 载入(self, 默认权限: str | None = None):
+        from 模块 import 多账号隔离
+
+        self._默认权限 = 默认权限 or self._默认权限
+        self._槽们 = 多账号隔离.列出全部账号槽()
+        self.空.setVisible(not self._槽们)
+        while len(self.行们) < len(self._槽们):
+            序 = len(self.行们)
+            名, 拉, 勾 = 省略标签(""), 不随滚轮改的下拉(), QCheckBox("参加轮流")
+            拉.addItems(list(权限说法.values()))
+            拉.setToolTip("“王、书、药水我自己来”：只派工人升建筑、做研究、打仗、领免费的；升王、用书、开超级兵都不碰。\n"
+                        "宝石和真钱，两种都不会花你的。正在跑的号，下次开始才生效。")
+            拉.currentIndexChanged.connect(lambda _=0, 序=序: self._改(序))
+            勾.toggled.connect(lambda _=False, 序=序: self._改(序))
+            for 列, 件 in enumerate((名, 拉, 勾)):
+                self.格.addWidget(件, 序 + 1, 列)
+            self.行们.append((名, 拉, 勾))
+        for 序, (名, 拉, 勾) in enumerate(self.行们):
+            有 = 序 < len(self._槽们)
+            for 件 in (名, 拉, 勾):
+                件.setVisible(有)
+            if 有:
+                槽 = self._槽们[序]
+                名.设置文本(" ".join(段 for 段 in (槽["显示名"], 槽["标签"], f"{槽['大本营']} 本" if 槽["大本营"] else "") if 段))
+                with QSignalBlocker(拉), QSignalBlocker(勾):
+                    拉.setCurrentText(权限说法.get(槽["角色"] or self._默认权限, 权限说法["大号"]))
+                    勾.setChecked(槽["轮流"])
+
+    def _改(self, 序: int):
+        from 模块 import 多账号隔离
+
+        if 序 >= len(self._槽们):
+            return
+        _, 拉, 勾 = self.行们[序]
+        角色 = next(键 for 键, 说 in 权限说法.items() if 说 == 拉.currentText())
+        多账号隔离.设置账号选项(self._槽们[序]["槽键"], 角色=角色, 轮流=勾.isChecked())
+
+
+__all__ = ["我的账号", "账号块", "账号权限表", "权限说法"]

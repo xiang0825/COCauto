@@ -108,6 +108,17 @@ class 主世界建造菜单研究任务(夜世界发育任务):
             return ""
         return f"{目标名}要{币}{价格:,}，现在只有{int(余额):,}，不点（点了会弹宝石补足）"
 
+    def _这一行多久(self, 目标名: str) -> int | None:
+        """研究页上这一项写着要多久（秒）；读不到返回 None。"""
+        try:
+            from 模块.刷墙工人 import 这一行秒数
+
+            框 = next((项[0] for 项 in self._研究页 or () if 同名(目标名, str(项[1] or ""))), None)
+            return 这一行秒数(self._研究页, 框) if 框 is not None else None
+        except Exception:
+            记录当前异常()
+            return None
+
     def 研究(self, 目标列表: list[str], *, 允许兜底: bool = False) -> tuple[str, str, str]:
         """返回 (状态, 目标, 说明)。
 
@@ -172,6 +183,7 @@ class 主世界建造菜单研究任务(夜世界发育任务):
             self._研究页 = getattr(self, "_命中菜单页", self._研究页)
             图标 = 外观记忆.图标(getattr(self,"_最近建造菜单帧ROI",None),坐标[1])
             记录菜单价格(self.上下文, "研究", [目标名], self._研究页, 同名)
+            研究秒 = self._这一行多久(目标名)
             # rc248：先比价再点。点了买不起的研究会弹「用宝石补足」，宝石保护
             # 锁住后整个托管停在待命（12/18 00:14 研究飞龙要 525 万圣水，只有 50 万）。
             不够 = self._余额不够(目标名)
@@ -207,6 +219,15 @@ class 主世界建造菜单研究任务(夜世界发育任务):
             外观记忆.已确认(self.上下文,目标名,图标)
             清除已提交价格(self.上下文, 目标名)
             self.上下文._最近存在合法消耗 = True
+            if 研究秒:
+                self.上下文._最近研究提交耗时秒 = 研究秒
+                try:
+                    from 模块 import 托管决策脑
+
+                    托管决策脑.记录进行中项目(世界="主世界", 类别="实验室", 名称=目标名, 剩余秒=研究秒, 新派=True,
+                                       根目录=getattr(self.上下文, "_托管巡检根目录", None))
+                except Exception:
+                    记录当前异常()
             return "已提交", 目标名, 说明
         统计(self.上下文,"研究","确认未通过",目标名)
         return "资源不足", 目标名, 说明

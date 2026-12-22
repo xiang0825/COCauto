@@ -76,7 +76,8 @@ class 战斗时间线:
 
 
 def 开始(上下文) -> 战斗时间线:
-    线 = 战斗时间线()
+    留 = getattr(getattr(上下文, "设置", None), "保存战斗回放", True) is not False
+    线 = 战斗时间线() if 留 else 战斗时间线(最多留图=0)        # 关了回放也照样记时间和投放
     上下文._战斗时间线 = 线
     op = getattr(上下文, "op", None)
     if op is not None:

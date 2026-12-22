@@ -179,7 +179,7 @@ class 主窗口(QMainWindow):
 
         self.运行页 = 运行页(self.上下文, self.切换悬浮窗, self.打开高级设置)
         self.任务页 = 任务页(self.运行页.计划)
-        self.总览 = 总览页(self.上下文, self.打开页面, self.今日活动, self._解除排位暂停)
+        self.总览 = 总览页(self.上下文, self._总览去, self.今日活动, self._解除排位暂停)
         # 其余几页第一次点开才建，启动更快。
         self._页面: dict[str, QWidget] = {"总览": self.总览, "任务": self.任务页, "日志": self.运行页}
         for 页 in self._页面.values():
@@ -424,6 +424,12 @@ class 主窗口(QMainWindow):
             清理过期更新缓存(self.版本号)
         except Exception:
             pass
+
+    def _总览去(self, 名称: str, 设置页键: str = ""):
+        if 设置页键:
+            self.打开高级设置(设置页键)
+        else:
+            self.打开页面(名称)
 
     def 打开页面(self, 名称: str):
         名称 = {"一键运行": "日志", "模拟器连接": "设置", "": "总览", None: "总览"}.get(名称, 名称)

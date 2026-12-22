@@ -362,6 +362,7 @@ class 建筑升级任务(夜世界基础任务):
                 清除已提交价格(self.上下文, self.当前建筑)
                 self.本轮已升级建筑.append(str(self.当前建筑))
                 登记(self.上下文, "建筑", self.当前建筑)
+                self._记进行中(self.当前建筑, getattr(寻找任务, "当前工期秒", None))
                 self.上下文.置脚本状态(f"建筑升级已提交：{self.当前建筑}，待档案复核")
                 本轮已提交建筑.add(self.当前建筑)
                 if self.当前建筑 in 寻找建筑.英雄名称集合:
@@ -408,6 +409,19 @@ class 建筑升级任务(夜世界基础任务):
             self.异常处理(e, 是否重启机器人=False)
             self.记录失败(f"任务异常: {str(e)}")
             return False
+
+    def _记进行中(self, 名称: str, 秒) -> None:
+        """刚派出去的马上写进「正在升级」。以前要等下次看菜单，界面上工人全忙、列表却少一个。"""
+        if not 秒:
+            return
+        try:
+            from 模块 import 托管决策脑
+
+            托管决策脑.记录进行中项目(
+                世界="主世界", 类别="建筑", 名称=str(名称), 剩余秒=秒, 新派=True,
+                根目录=getattr(self.上下文, "_托管巡检根目录", None))
+        except Exception:
+            记录当前异常()
 
     def _本轮任务已执行(self) -> bool:
         """识别同一计划轮次中重复调度的 building/hero 共用入口。"""

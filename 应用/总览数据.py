@@ -70,40 +70,137 @@ class 升级项:
 
 
 _研究类 = ("兵种", "法术", "攻城器械")
+_占工人类 = ("建筑", "英雄", "陷阱", "城墙")
 
 
 def _显示类别(类别: str) -> str:
     return "实验室" if 类别 in _研究类 or 类别 == "实验室" else 类别
 
 
-def 正在升级(账本: dict | None, 档=None, 现在: float | None = None) -> list[升级项]:
-    """合并托管账本和账号档案。同一件事两边都有时用档案的名字（账本是认字读来的，偶尔差一个字）。"""
+def _账本类别(显示类别: str) -> str:
+    """账本只分三本账：派工人的都记在「建筑」下面。"""
+    return 显示类别 if 显示类别 in ("实验室", "战宠") else "建筑"
+
+
+def _细分(名称: str, 世界: str, 类别: str) -> str:
+    """账本把英雄、陷阱都记成「建筑」，按名录分开，颜色和说明才对。"""
+    if 类别 != "建筑":
+        return 类别
+    try:
+        from 模块.名称识别 import 名录
+
+        类们 = [str(类) for _, 世, 类 in 名录().get(名称, ()) if 世 == 世界]
+    except Exception:
+        return 类别
+    return 类们[0] if 类们 and "建筑" not in 类们 else 类别
+
+
+def _数(值) -> float:
+    try:
+        return float(值 or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _像同名(甲: str, 乙: str) -> bool:
+    return 甲 == 乙 or (len(甲) == len(乙) and sum(一 != 二 for 一, 二 in zip(甲, 乙)) <= 1)
+
+
+def _找同一件(名称: str, 世界: str, 完成: float, 账项们: list, 用过: set, 现在: float) -> int | None:
+    """先找时间也对得上的；同名但时间差很多的（吃过药水）排第二。同名两个各配各的。"""
+    # 剩余时间只读到小时或分钟，两边会差一点；越久的差得越多。
+    容差 = max(600.0, (完成 - 现在) * 0.03)
+    备选 = None
+    for 序, 账 in enumerate(账项们):
+        if 序 in 用过 or 账["世界"] != 世界 or not _像同名(账["名称"], 名称):
+            continue
+        if abs(账["完成"] - 完成) <= 容差:
+            return 序
+        if 备选 is None and 账["名称"] == 名称:
+            备选 = 序
+    return 备选
+
+
+def 正在升级(账本: dict | None, 档=None, 现在: float | None = None, 工人状态: dict | None = None) -> list[升级项]:
+    """合并托管账本和账号档案，谁更新听谁的。
+
+    同一件事两边都有时用档案的名字（账本是认字读来的，偶尔差一个字）。只有旧的那边有的，
+    多半已经升完或提早结束了：按现在忙着的工人数补足，补满了就不再列。
+    """
     现在 = time.time() if 现在 is None else 现在
-    结果: list[升级项] = []
-    if 档 is not None:
-        for 项 in 档.升级中(现在):
-            结果.append(升级项(项.名称, 项.世界, _显示类别(项.类别), float(项.完成时间), float(档.时间)))
+    同步 = _字典(_字典(账本).get("同步时间"))
+    账项们 = []
     for 项 in _字典(_字典(账本).get("进行中项目")).values():
         if not isinstance(项, dict):
             continue
-        try:
-            完成, 记录 = float(项.get("预计完成时间戳") or 0), float(项.get("记录时间戳") or 0)
-        except (TypeError, ValueError):
-            continue
         名称, 世界 = str(项.get("名称") or ""), str(项.get("世界") or "主世界")
+        完成, 记录 = _数(项.get("预计完成时间戳")), _数(项.get("记录时间戳"))
         if 完成 <= 现在 or not 名称:
             continue
-        # 剩余时间只读到小时或分钟，两边会差一点；越久的差得越多。
-        容差 = max(600.0, (完成 - 现在) * 0.03)
-        同一 = next((序 for 序, 旧 in enumerate(结果) if 旧.世界 == 世界 and (
-            旧.名称 == 名称 or (len(旧.名称) == len(名称) and sum(甲 != 乙 for 甲, 乙 in zip(旧.名称, 名称)) <= 1
-                            and abs(旧.完成时间 - 完成) <= 容差))), None)
-        if 同一 is None:
-            结果.append(升级项(名称, 世界, _显示类别(str(项.get("类别") or "")), 完成, 记录))
-        elif 记录 and 记录 < 结果[同一].开始记录:
-            旧 = 结果[同一]
-            结果[同一] = 升级项(旧.名称, 旧.世界, 旧.类别, 旧.完成时间, 记录)
-    return sorted(结果, key=lambda 项: 项.完成时间)
+        类 = _细分(名称, 世界, _显示类别(str(项.get("类别") or "")))
+        账项们.append({"名称": 名称, "世界": 世界, "类别": 类, "完成": 完成, "记录": 记录,
+                     "新度": max(记录, _数(同步.get(f"{世界}:{_账本类别(类)}")))})
+    准的: list[升级项] = []
+    疑的: list[升级项] = []
+    用过: set[int] = set()
+    档时 = float(档.时间) if 档 is not None else 0.0
+    for 项 in (档.升级中(现在) if 档 is not None else ()):
+        类, 完成 = _显示类别(项.类别), float(项.完成时间)
+        序 = _找同一件(项.名称, 项.世界, 完成, 账项们, 用过, 现在)
+        if 序 is None:
+            对过 = _数(同步.get(f"{项.世界}:{_账本类别(类)}"))
+            (疑的 if 对过 > 档时 else 准的).append(升级项(项.名称, 项.世界, 类, 完成, 档时))
+            continue
+        用过.add(序)
+        账 = 账项们[序]
+        起 = min(档时, 账["记录"]) if 账["记录"] else 档时
+        准的.append(升级项(项.名称, 项.世界, 类, 账["完成"] if 账["新度"] > 档时 else 完成, 起))
+    for 序, 账 in enumerate(账项们):
+        if 序 not in 用过:
+            (疑的 if 账["新度"] < 档时 else 准的).append(
+                升级项(账["名称"], 账["世界"], 账["类别"], 账["完成"], 账["记录"]))
+    return sorted(准的 + _还能信的(疑的, 准的, 工人状态, 档时), key=lambda 项: 项.完成时间)
+
+
+def _还能信的(疑的: list[升级项], 准的: list[升级项], 工人状态: dict | None, 档时: float) -> list[升级项]:
+    读 = _字典(工人状态)
+    闲, 总, 读时 = _整数(读.get("空闲工人")), _整数(读.get("工人总数")), _数(读.get("更新时间"))
+    if 闲 is None or not 总 or 读时 < 档时:
+        return 疑的
+    还缺 = max(0, 总 - 闲 - sum(占着工人(项) for 项 in 准的))
+    结果 = []
+    for 项 in sorted(疑的, key=lambda 项: -项.完成时间):
+        if 占着工人(项):
+            if 还缺 <= 0:
+                continue
+            还缺 -= 1
+        elif 项.世界 == "主世界" and 项.类别 == "实验室" and (_整数(读.get("实验室空闲")) or 0) > 0:
+            continue
+        结果.append(项)
+    return 结果
+
+
+def 占着工人(项: 升级项) -> bool:
+    return 项.世界 == "主世界" and 项.类别 in _占工人类
+
+
+def 提早结束几个(升级: Iterable[升级项], 工人: tuple[int, int] | None) -> int:
+    """列出来在升的比忙着的工人多几个；右下角只写空几个，不写是哪一个空出来。"""
+    if 工人 is None:
+        return 0
+    return max(0, sum(占着工人(项) for 项 in 升级) - (工人[1] - 工人[0]))
+
+
+def 多久前(时间戳: float, 现在: float) -> str:
+    """“刚刚”“3 分钟前”“2 小时前”；没看过是空的。"""
+    if not 时间戳:
+        return ""
+    秒 = max(0, int(现在 - 时间戳))
+    if 秒 < 60:
+        return "刚刚"
+    if 秒 < 3600:
+        return f"{秒 // 60} 分钟前"
+    return f"{秒 // 3600} 小时前" if 秒 < 86400 else f"{秒 // 86400} 天前"
 
 
 def 工人数(状态数据: dict | None, 档=None, 现在: float | None = None) -> tuple[int, int] | None:
@@ -137,7 +234,7 @@ class 预告:
 
 
 _升完后 = {
-    "建筑": "工人空出来，马上派下一个", "英雄": "升完就能上场", "战宠": "派下一只去升",
+    "建筑": "工人空出来，马上派下一个", "陷阱": "工人空出来，马上派下一个", "英雄": "升完就能上场", "战宠": "派下一只去升",
     "实验室": "接着研究下一个",
 }
 
@@ -294,7 +391,7 @@ _战斗缓存: dict[str, tuple[tuple[float, int], list[dict]]] = {}
 
 
 def 读取战斗() -> list[dict]:
-    """战斗档案只在文件变了才重读（一千场约 30 毫秒，每次刷新都读太浪费）。"""
+    """现在这个账号的战绩；只在文件变了才重读（一千场约 30 毫秒，每次刷新都读太浪费）。"""
     from 任务流程.主世界打鱼 import 战斗档案
 
     目录 = 战斗档案.档案目录()
@@ -304,7 +401,7 @@ def 读取战斗() -> list[dict]:
         信息 = (目录 / "战斗档案.jsonl").stat()
     except OSError:
         return []
-    签名, 键 = (信息.st_mtime, 信息.st_size), str(目录)
+    签名, 键 = (信息.st_mtime, 信息.st_size), f"{目录}|{战斗档案.当前账号键()}"
     旧 = _战斗缓存.get(键)
     if 旧 is None or 旧[0] != 签名:
         旧 = _战斗缓存[键] = (签名, 战斗档案.读取(目录))

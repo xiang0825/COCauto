@@ -102,5 +102,13 @@ def 是否禁止自动恢复(异常: BaseException | str | None) -> bool:
         return False
     return 文本命中安全锁(异常)
 
+class 换号后重新开始(BaseException):
+    """已经点了另一个账号：旧账号的画面、坐标、冷却全部作废，换一份干净的上下文重新进村。"""
+
+    def __init__(self, 目标: dict, 原来的: dict):
+        super().__init__("换账号")
+        self.目标, self.原来的 = 目标, 原来的
+
+
 class 暂停后重新识别(BaseException):
     """退出已计算坐标的任务栈，防止局部 except Exception 继续使用旧帧。"""

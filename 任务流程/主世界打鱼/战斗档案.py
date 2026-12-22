@@ -44,6 +44,16 @@ def 档案目录() -> Path | None:
     return 根 / "数据集" / "战斗档案" if 根 is not None else None
 
 
+def 当前账号键() -> str:
+    """现在这个游戏账号的槽键；战绩按它分开算，两个号的阵容不混着比。"""
+    try:
+        from 模块 import 多账号隔离
+
+        return 多账号隔离.当前激活槽键()
+    except Exception:
+        return "default"
+
+
 def 程序版本() -> str:
     from 工具包.版本管理 import _获取版本文件路径
 
@@ -83,7 +93,7 @@ def _最佳场次(目录: Path, 场次名: set[str]) -> set[str]:
         利 = 项.get("战利品") if isinstance(项.get("战利品"), dict) else {}
         return sum(int(利.get(名) or 0) for 名 in ("金币", "圣水"))
 
-    好 = [项 for 项 in 读取(目录) if str(项.get("时间")) in 场次名 and int(项.get("星数") or 0) >= 3]
+    好 = [项 for 项 in 读取(目录, 全部账号=True) if str(项.get("时间")) in 场次名 and int(项.get("星数") or 0) >= 3]
     好.sort(key=抢到, reverse=True)
     return {str(项["时间"]) for 项 in 好[:最佳另留几场]}
 
@@ -180,6 +190,7 @@ def 保存(上下文, 学习记录: dict, 图片库=None) -> dict | None:
         记录 = {
             "时间": int(学习记录.get("时间") or time.time()),
             "版本": 程序版本(),
+            "账号": 当前账号键(),
             "打法": getattr(上下文, "本场打法", "") or 现在的打法,
             "选中概率": float(getattr(上下文, "本场打法概率", 0) or 1.0),
             "参加比较": getattr(上下文, "本场参加比较", False) is True,
@@ -216,7 +227,7 @@ def 保存(上下文, 学习记录: dict, 图片库=None) -> dict | None:
         with open(目录 / 文件名, "a", encoding="utf-8") as 句柄:
             句柄.write(json.dumps(记录, ensure_ascii=False) + "\n")
         _保存截图(目录, 记录["时间"], 图像)
-        if 有线:
+        if 有线 and 线.图:
             _存过程(目录, 记录["时间"], 线)
         return 记录
     except Exception as 异常:
@@ -239,15 +250,19 @@ def 打强对手吃力(记录们: list[dict] | None = None, 现在: float | None
     return len(星) >= 4 and sum(星) / len(星) < 0.8
 
 
-def 读取(目录: Path | None = None) -> list[dict]:
+def 读取(目录: Path | None = None, *, 全部账号: bool = False) -> list[dict]:
+    """默认只给现在这个账号的；rc351 以前没记账号，都算第一个号的。"""
     目录 = 目录 or 档案目录()
     文件 = Path(目录) / 文件名 if 目录 else None
     if 文件 is None or not 文件.is_file():
         return []
+    账号 = "" if 全部账号 else 当前账号键()
     结果 = []
     for 行 in 文件.read_text(encoding="utf-8").splitlines():
         try:
-            结果.append(json.loads(行))
+            项 = json.loads(行)
         except ValueError:
             continue      # 断电等造成的半行
+        if not 账号 or (项.get("账号") or "default") == 账号:
+            结果.append(项)
     return 结果

@@ -103,6 +103,7 @@ class 寻找建筑(夜世界基础任务):
         self.工期上限分钟 = 工期上限分钟
         self.开始时间 = None
         self.当前建筑: str | None = None  # 新增实例变量，用于保存找到的建筑，然后升级建筑任务读取这个变量，用于根据不同的建筑类型执行升级操作
+        self.当前工期秒: int | None = None      # 选中那一行写着要多久
         self.安全跳过 = False
 
 
@@ -645,6 +646,9 @@ class 寻找建筑(夜世界基础任务):
                 continue
             self.上下文.置脚本状态(f"找到目标英雄: {目标}, 尝试选中升级")
             self.当前建筑 = 目标
+            from 模块.刷墙工人 import 这一行秒数
+
+            self.当前工期秒 = 这一行秒数(ocr结果, 识别项[0])
             return self.选中建筑(x1, y1, x2, y2)
         return False
 
@@ -1227,10 +1231,10 @@ class 寻找建筑(夜世界基础任务):
                 )
                 continue
 
+            from 模块.刷墙工人 import 这一行工期, 这一行秒数
+
             上限 = getattr(self, "工期上限分钟", None)
             if 上限:
-                from 模块.刷墙工人 import 这一行工期
-
                 工期 = 这一行工期(ocr结果, 识别项[0])
                 if 工期 is None or 工期 > 上限:
                     continue
@@ -1250,6 +1254,7 @@ class 寻找建筑(夜世界基础任务):
 
             self.上下文.置脚本状态(f"找到目标建筑: {str(文本内容)}, 尝试选中升级")
             self.当前建筑 = 命中目标
+            self.当前工期秒 = 这一行秒数(ocr结果, 识别项[0])      # 派出去以后马上记进「正在升级」
             return self.选中建筑(x1, y1, x2, y2)
 
         return False

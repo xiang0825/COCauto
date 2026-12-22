@@ -114,4 +114,33 @@ def 找一场(项: dict | None, 根: Path | None = None) -> 一场回放 | None:
     return _一场(项, 目录) if 目录.is_dir() else None
 
 
-__all__ = ["一场回放", "帧", "列出", "找一场", "最漂亮一场", "过程目录"]
+def 占用(根: Path | None = None) -> tuple[int, int]:
+    """（几场, 多少字节）。"""
+    根 = 根 or 过程目录()
+    if 根 is None or not 根.is_dir():
+        return 0, 0
+    场们 = [项 for 项 in 根.iterdir() if 项.is_dir()]
+    大小 = 0
+    for 场 in 场们:
+        for 文件 in 场.glob("*.jpg"):
+            try:
+                大小 += 文件.stat().st_size
+            except OSError:
+                continue            # 刚好被新的一场挤掉
+    return len(场们), 大小
+
+
+def 清空(根: Path | None = None) -> int:
+    """删掉全部回放截图，战绩数字不动；返回删了几场。"""
+    import shutil
+
+    根 = 根 or 过程目录()
+    if 根 is None or not 根.is_dir() or 根.is_symlink():
+        return 0
+    场们 = [项 for 项 in 根.iterdir() if 项.is_dir() and not 项.is_symlink() and 项.name.isdigit()]
+    for 场 in 场们:
+        shutil.rmtree(场, ignore_errors=True)
+    return len(场们)
+
+
+__all__ = ["一场回放", "帧", "列出", "找一场", "最漂亮一场", "过程目录", "占用", "清空"]

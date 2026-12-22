@@ -13,6 +13,9 @@ import time
 from pathlib import Path
 
 
+闪电诊断最多张数 = 200
+
+
 class 法术Mixin:
     def 阵营中心(self) -> tuple[int, int]:
         """几何地图边界的中心，作为“推进终点/核心区”的近似（看不到防御建筑）。"""
@@ -186,6 +189,8 @@ class 法术Mixin:
 
             目录 = 解析数据子路径("数据集", "闪电诊断")
             目录.mkdir(parents=True, exist_ok=True)
+            if sum(1 for _ in 目录.iterdir()) >= 闪电诊断最多张数:
+                return              # 够查问题了；以前一直存，十天存了 114 MB
             前缀 = 目录 / f"{int(time.time() * 1000)}_已用{已使用}"
             if isinstance(槽位图像, np.ndarray) and 槽位图像.size:
                 cv2.imencode(".png", 槽位图像)[1].tofile(f"{前缀}_槽位.png")

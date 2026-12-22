@@ -10,7 +10,12 @@ from __future__ import annotations
 
 
 def 当前模式(设置) -> str:
-    return 新手号 if getattr(设置, "账号模式", 大号) == 新手号 else 大号
+    """多账号时每个号的权限分开定：这个号单独定成「大号」的，开着托管也不放开。"""
+    if getattr(设置, "账号模式", 大号) != 新手号:
+        return 大号
+    from 模块 import 多账号隔离
+
+    return 大号 if 多账号隔离.当前角色() == 大号 else 新手号
 
 
 def 可以派工人(模式: str) -> bool:

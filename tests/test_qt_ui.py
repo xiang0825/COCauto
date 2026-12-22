@@ -130,14 +130,14 @@ class 主窗口测试(unittest.TestCase):
         return self.窗口.任务页 if 键 == "adv_daily" else self.窗口.设置页
 
     # ------------------------------------------------------------ 结构
-    def test_只有一个游戏_设置页四栏(self):
+    def test_只有一个游戏_设置页五栏(self):
         self.assertIsNotNone(self.监控中心.机器人)
         self.assertFalse(hasattr(self.窗口, "机器人选择"))
         self.assertEqual(self.窗口.minimumWidth(), 800)
         self.assertIsNone(self.窗口.设置页)      # 第一次点开才建
         设置页 = self._打开高级页("connection")
         导航 = [设置页.导航.item(行).text() for 行 in range(设置页.导航.count())]
-        self.assertEqual(导航, ["模拟器", "本地 AI", "常规", "高级参数"])
+        self.assertEqual(导航, ["模拟器", "多账号", "本地 AI", "常规", "高级参数"])
 
     def test_主题可切换(self):
         原 = self.窗口._配色.名称

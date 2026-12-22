@@ -651,7 +651,7 @@ class 启动资源基线测试(unittest.TestCase):
 
         from 线程.自动化机器人 import 自动化机器人
 
-        self.assertIn("_本会话资源基线已确认 = False", inspect.getsource(自动化机器人._初始化任务上下文))
+        self.assertIn("_本会话资源基线已确认 = False", inspect.getsource(自动化机器人._建任务上下文))
 
 
 # ---------------------------------------------------------------- 7. 冰霜大雪怪

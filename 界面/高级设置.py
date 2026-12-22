@@ -21,7 +21,7 @@ from 界面.组件 import 后台执行, 提示信息, 提示错误, 标签, 横�
 连接页键 = "connection"
 每日页键 = "adv_daily"          # 放在任务页里，不在设置页
 共享刷墙字段 = ("满仓自动顺手刷墙", "夜世界满仓自动刷墙")
-页顺序 = (连接页键, "adv_local_ai", "adv_general", "adv_more")
+页顺序 = (连接页键, "adv_accounts", "adv_local_ai", "adv_general", "adv_more")
 页名 = {连接页键: "模拟器"}
 
 
@@ -199,6 +199,11 @@ class 设置页(QWidget):
         )
         self.问题包按钮.clicked.connect(self._导出问题包)
         常规布局.addLayout(横排(标签("排查问题", "次要"), self.问题包按钮, None))
+        self.回放占用 = 标签("", "弱")
+        self.清回放按钮 = QPushButton("清空回放")
+        self.清回放按钮.setToolTip("删掉全部回放截图；战绩、星数和阵容成绩都不动")
+        self.清回放按钮.clicked.connect(self._清回放)
+        常规布局.addLayout(横排(标签("战斗回放", "次要"), self.回放占用, self.清回放按钮, None))
         self.合盖提示标签 = 标签("合上电脑盖子会停；熄屏、锁屏可以继续跑。", "弱")
         self.合盖提示标签.setWordWrap(True)
         self.合盖提示标签.setVisible(sys.platform == "darwin")
@@ -226,7 +231,10 @@ class 设置页(QWidget):
         本地AI布局.setSpacing(8)
         本地AI布局.addWidget(self.本地AI状态标签)
         本地AI布局.addLayout(横排(self.本地AI测试按钮, self.本地AI体检按钮, self.扫描局域网AI按钮, None))
-        附加 = {"adv_local_ai": [本地AI附加], "adv_general": [常规附加]}
+        from 界面.账号卡片 import 账号权限表
+
+        self.账号权限 = 账号权限表()
+        附加 = {"adv_local_ai": [本地AI附加], "adv_general": [常规附加], "adv_accounts": [self.账号权限]}
         for 键 in 页顺序[1:]:
             self.页面[键] = 参数设置页(键, 计划组件, 附加.get(键), self.内置AI if 键 == "adv_local_ai" else None)
         for 键 in 页顺序:
@@ -249,6 +257,8 @@ class 设置页(QWidget):
                 if isinstance(页, 参数设置页):
                     页.载入()
             设置 = self._计划.设置
+            self.账号权限.载入(getattr(设置, "账号模式", "大号") or "大号")
+            self._写回放占用()
             self.服务器.setCurrentText(getattr(设置, "服务器", "国际服") or "国际服")
             if self._托盘开关 is not None:
                 self.托盘开关.setChecked(bool(self._托盘开关[0]()))
@@ -259,6 +269,22 @@ class 设置页(QWidget):
                 self._写内置AI()
         finally:
             self._载入中 = False
+
+    def _写回放占用(self):
+        from 应用 import 战斗回放
+
+        def 写(结果):
+            场, 字节 = 结果
+            self.回放占用.setText(f"现在 {场} 场，占硬盘 {字节 / 1e6:.0f} MB" if 场 else "现在没有")
+            self.清回放按钮.setEnabled(场 > 0)
+
+        后台执行(战斗回放.占用, 写)
+
+    def _清回放(self):
+        from 应用 import 战斗回放
+
+        if 确认(self, "清空回放", "删掉全部回放截图？战绩、星数和阵容成绩都不动，以后打的还会继续存。"):
+            后台执行(战斗回放.清空, lambda _: self._写回放占用())
 
     def _写内置AI(self, *_):
         表单 = self.页面["adv_local_ai"].表单.编辑器

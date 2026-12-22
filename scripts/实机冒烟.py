@@ -5,6 +5,7 @@
 
     python scripts/实机冒烟.py            # 主世界＋夜世界
     python scripts/实机冒烟.py 主          # 只看主世界
+    python scripts/实机冒烟.py 号          # 读 UID、看「切换ID」名单认不认得；只看，不换号
 
 数据库和账本用副本，不影响挂机的记录。全部认得返回 0，有不认得的返回 1。
 """
@@ -24,7 +25,7 @@ def 准备():
     if subprocess.run(["pgrep", "-x", "COCauto"], capture_output=True).stdout:
         sys.exit("挂机还开着，先停掉再跑")
     根 = Path(tempfile.mkdtemp(prefix="coc_smoke_"))
-    for 名 in ("数据库", "托管巡检"):
+    for 名 in ("数据库", "托管巡检", "账号分档"):
         if (真 / 名).exists():
             shutil.copytree(真 / 名, 根 / 名, ignore=shutil.ignore_patterns("备份", "日志归档", "*.png", "*.jpg"))
     if (真 / "数据集/账号档案").exists():
@@ -66,8 +67,28 @@ def 看一个窗(ctx, 说明, 任务, 标签, 夜世界, 挑, 认):
         任务._收尾关闭残留面板(f"冒烟检查{说明}收尾")
 
 
+def 看账号(ctx):
+    """名片上的 UID 等于记着的，名单里每个号都有名字和几本，挑得出「另一个号」。不印名字和 UID。"""
+    from 任务流程.日常 import 切换账号
+    from 模块 import 多账号隔离
+
+    片 = 切换账号.读名片(ctx)
+    if not 片:
+        return "不认得", "UID 没读出来"
+    记着 = 多账号隔离.当前账号信息()
+    if 记着.get("标签") and not 多账号隔离.标签相同(记着["标签"], 片["标签"]):
+        return "不认得", f"读到的 UID 尾号 {片['标签'][-4:]}，和记着的不一样"
+    名单 = 切换账号.看名单(ctx)
+    if not 名单:
+        return "不认得", "「切换ID」名单没打开或没读到号"
+    挑到 = [切换账号.挑卡片(名单, {"显示名": 卡["名"], "大本营": 卡["大本营"]}) for 卡 in 名单]
+    if 挑到 != 名单:
+        return "不认得", "名单里有号分不出来"
+    return "认得", f"UID 尾号 {片['标签'][-4:]}；名单 {len(名单)} 个号：" + "、".join(f"{卡['大本营']} 本" for 卡 in 名单)
+
+
 def 主():
-    要 = set(sys.argv[1:]) or {"主", "夜"}
+    要 = set(sys.argv[1:]) or {"主", "夜", "号"}
     根, ctx = 准备()
     from 任务流程.世界跳转.到主世界任务 import 到主世界任务
     from 任务流程.世界跳转.到夜世界任务 import 到夜世界任务
@@ -84,6 +105,11 @@ def 主():
         print(f"=== {说明}：{结果}　{话}", flush=True)
 
     try:
+        if "号" in 要:
+            if not 到主世界任务(ctx).执行():
+                sys.exit("回不到主世界")
+            果.append(("认账号", *看账号(ctx)))
+            print("=== {}：{}　{}".format(*果[-1]), flush=True)
         if "主" in 要:
             if not 到主世界任务(ctx).执行():
                 sys.exit("回不到主世界")
