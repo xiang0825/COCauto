@@ -2758,6 +2758,37 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             .lower()
         )
 
+    def _是否主页右侧商店HUD图标(self, 识别项) -> bool:
+        """排除中央刷墙确认窗背后露出的主世界最右侧「商店」HUD 图标（实机 04:06 坐落 (759,326)）。"""
+        if not isinstance(识别项, (list, tuple)) or len(识别项) < 2:
+            return False
+        规范 = self._规范OCR文本(识别项[1]).lower()
+        if 规范 not in {"商店", "shop"}:
+            return False
+        try:
+            x1, y1, x2, y2 = self.解析OCR坐标(识别项[0])
+        except Exception:
+            return False
+        cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+        return cx >= 680 and 260 <= cy <= 400
+
+    def _定位确认弹窗取消按钮(self, ocr结果) -> tuple[int, int] | None:
+        """定位整行/单块确认窗左侧橙色「取消」按钮，触发高风险中止时安全关窗不留残余弹窗。"""
+        for 识别项 in ocr结果 or []:
+            if len(识别项) < 2:
+                continue
+            文本 = self._规范OCR文本(识别项[1]).lower()
+            if len(文本) > 6 or not any(词 in 文本 for 词 in ("取消", "cancel")):
+                continue
+            try:
+                x1, y1, x2, y2 = self.解析OCR坐标(识别项[0])
+            except Exception:
+                continue
+            cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+            if 220 <= cx <= 400 and 345 <= cy <= 445:
+                return (cx, cy)
+        return None
+
     def 定位整行城墙确认按钮(self, ocr结果) -> tuple[int, int] | None:
         """定位整行城墙升级二次确认弹窗（「升级城墙 / 您确定要花费...升级选中的城墙吗？」）右侧「确定」按钮。"""
         for 识别项 in ocr结果 or []:
@@ -2804,7 +2835,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         合并文本 = " ".join(
             self._规范城墙升级确认标题(项[1])
             for 项 in (确认OCR or [])
-            if len(项) >= 2
+            if len(项) >= 2 and not self._是否主页右侧商店HUD图标(项)
         )
         # 严禁触碰任何宝石/商店/城墙戒指/立即完成确认弹窗
         if any(
@@ -2813,6 +2844,12 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         ):
             上下文.置脚本状态("城墙升级确认页出现宝石/商店/戒指高风险词，拒绝点击并安全退出")
             上下文.刷墙安全中止 = True
+            取消点 = self._定位确认弹窗取消按钮(确认OCR)
+            if 取消点 is not None:
+                try:
+                    上下文.点击(取消点[0], 取消点[1], 延时=400, 是否精确点击=True)
+                except Exception:
+                    记录当前异常()
             return False
         是整行确认框 = (
             "升级城墙" in 合并文本
@@ -2881,7 +2918,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                 验证文本 = " ".join(
                     self._规范城墙升级确认标题(项[1])
                     for 项 in (验证OCR or [])
-                    if len(项) >= 2
+                    if len(项) >= 2 and not self._是否主页右侧商店HUD图标(项)
                 )
                 # 建筑工人/宝石提示会覆盖确认页，但底下的“将城墙升至…”
                 # 仍然可被 OCR 读到。因此危险文字必须优先于确认标题判断，
