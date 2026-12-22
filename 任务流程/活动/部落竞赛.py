@@ -424,6 +424,7 @@ class 任务候选:
     禁点原因: str | None = None
     开始点: tuple[int, int] | None = None
     详情超时: bool = False
+    卡面分: int | None = None
 
 
 def 选择任务(候选列表: Iterable[任务候选], 启用白名单: Iterable[str], 配置: dict) -> 任务候选 | None:
@@ -1624,6 +1625,8 @@ class 部落竞赛任务(基础任务):
         self._进度 = self._读取进度(项列表)
         if self._进度 and self._进度[0] >= self._进度[1]:
             self._日志(f"当前任务进度 {self._进度[0]}/{self._进度[1]} 已完成，立即挑选新任务")
+            # 做完的那张收走后，后面的卡会往前挪一格；不等它挪好，记下的位置和分数就对不上
+            self._延时(2500)
         elif self._存在进行中任务(面板["图像"], 项列表):
             记录 = self._读状态()
             缓存类型 = self._记录任务类型(记录)
@@ -2081,7 +2084,9 @@ class 部落竞赛任务(基础任务):
         if 目标页 < 当前页:
             回滑 = self.配置.get("面板", {}).get("回到第一页滑动")
             if 回滑:
-                for _ in range(max(1, 当前页 - 目标页)):
+                # 一定要滑到最顶再往下翻：从第 3 页只回滑一次到不了顶，再翻到第 2 页就差一截，
+                # 记下的位置点空（12/22 17:50 选好的 600 分任务没接到，白等 30 分钟）。
+                for _ in range(max(1, 当前页)):
                     self._滑动(回滑)
                     self._延时(600)
             当前页 = 0
@@ -2233,6 +2238,7 @@ class 部落竞赛任务(基础任务):
                         break
                     continue
                 连续超时 = 0
+                候选.卡面分 = 卡面积分
                 候选.积分 = 候选.积分 or 卡面积分
                 键 = (候选.文本, 候选.积分)
                 if 候选.文本 and 键 in 已读:
@@ -2289,10 +2295,20 @@ class 部落竞赛任务(基础任务):
             "卡位": [list(项) for 项 in 卡位],
         }
 
+    def _对准卡(self, 目标: 任务候选) -> tuple[int, int]:
+        """翻页回来位置会差一点：在当前画面里找同一列、分数一样、离得最近的那张。"""
+        if not 目标.卡面分:
+            return tuple(目标.位置)
+        同样 = [
+            位置 for 位置, 分 in 识别卡片和积分(self._OCR(self._截图(), self._卡片区()), self.配置)
+            if 分 == 目标.卡面分 and abs(位置[0] - 目标.位置[0]) <= 40
+        ]
+        return min(同样, key=lambda 点: abs(点[1] - 目标.位置[1]), default=tuple(目标.位置))
+
     def _开始任务(self, 目标: 任务候选) -> str:
         当前页 = getattr(self, "_当前页", 0)
         self._切换到页(当前页, 目标.页)
-        if not self._点击(目标.位置, "选中的任务卡"):
+        if not self._点击(self._对准卡(目标), "选中的任务卡"):
             return "护栏阻止"
         详情 = self._等待(lambda: self._识别详情(), "选中任务详情")
         if not 详情:
