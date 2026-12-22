@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 import cv2
 import numpy as np
@@ -34,6 +35,21 @@ def 找红叉(图: np.ndarray) -> tuple[int, int] | None:
         return None
     最亮 = max(项[0] for 项 in 候选)
     return min((x, y) for 亮, x, y in 候选 if 亮 >= 最亮 - 12)
+
+
+def 两帧都有红叉(上下文) -> tuple[int, int] | None:
+    """重新截两张，红叉都在同一处才算数（载入过渡帧上的叉下一张就没了，点下去会落到宝石栏）。"""
+    点们 = []
+    for 次 in range(2):
+        if 次:
+            time.sleep(0.4)
+        图 = 上下文.op.获取屏幕图像cv(0, 0, 800, 600, 强制刷新=True)
+        点 = 找红叉(图) if 图 is not None and getattr(图, "ndim", 0) == 3 else None
+        if 点 is None:
+            return None
+        点们.append(点)
+    (x1, y1), (x2, y2) = 点们
+    return (x2, y2) if max(abs(x1 - x2), abs(y1 - y2)) <= 6 else None
 
 
 def _像叉(白: np.ndarray) -> bool:

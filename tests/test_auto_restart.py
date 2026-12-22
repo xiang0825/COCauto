@@ -40,7 +40,7 @@ class 策略测试(unittest.TestCase):
         self.assertEqual(self.策略.判定(线程, "未处理异常：x", False), "check")
         self.assertEqual(self.策略.判定(线程, "未处理异常：x", False), "ignore")
 
-    def test_无心跳第一次一分钟就复核_没确认不计失败_之后十分钟一次(self):
+    def test_第一次一分钟就复核_没确认不计失败_之后两分钟一次(self):
         线程 = object()
         self.assertEqual(self.策略.判定(线程, "无心跳", False), "wait")
         self.时钟.t = 59
@@ -49,12 +49,12 @@ class 策略测试(unittest.TestCase):
         self.assertEqual(self.策略.判定(线程, "无心跳", False), "check")
         self.策略.复核结果(已重启=False)
         self.assertEqual(self.策略.连续失败(), 0)
-        self.时钟.t = 659
+        self.时钟.t = 179
         self.assertEqual(self.策略.判定(线程, "无心跳", False), "wait")
-        self.时钟.t = 660
+        self.时钟.t = 180
         self.assertEqual(self.策略.判定(线程, "无心跳", False), "check")
         self.策略.复核结果(已重启=False)
-        self.assertEqual(self.策略.连续失败(), 1)
+        self.assertEqual((self.策略.连续失败(), self.策略.未确认次数()), (0, 2))
 
     def test_快速重启后很快又无心跳_不再走一分钟(self):
         线程1, 线程2 = object(), object()
@@ -67,17 +67,33 @@ class 策略测试(unittest.TestCase):
         self.时钟.t = 300
         self.assertEqual(self.策略.判定(线程2, "无心跳", False), "wait")
 
-    def test_未确认主页三次后放弃且只提醒一次(self):
+    def test_一直没确认主页_就一直每两分钟看_不放弃(self):
+        线程 = object()
+        self.assertEqual(self.策略.判定(线程, "未处理异常：x", False), "wait")
+        for _ in range(60):
+            self.时钟.t += 120
+            self.assertEqual(self.策略.判定(线程, "未处理异常：x", False), "check")
+            self.策略.复核结果(已重启=False)
+        self.assertEqual(self.策略.连续失败(), 0)
+
+    def test_连着起不来三次_提醒一次_歇半小时再试(self):
         线程 = object()
         self.assertEqual(self.策略.判定(线程, "未处理异常：x", False), "wait")
         for 次 in range(3):
-            self.时钟.t += 600
+            self.时钟.t += 120
             self.assertEqual(self.策略.判定(线程, "未处理异常：x", False), "check")
-            self.策略.复核结果(已重启=False)
-        self.时钟.t += 600
+            self.策略.复核结果(已重启=False, 启动失败=True)
+        self.时钟.t += 120
         self.assertEqual(self.策略.判定(线程, "未处理异常：x", False), "give_up")
-        self.时钟.t += 600
+        self.时钟.t += 1799
         self.assertEqual(self.策略.判定(线程, "未处理异常：x", False), "ignore")
+        self.时钟.t += 1
+        self.assertEqual(self.策略.判定(线程, "未处理异常：x", False), "check")
+        self.策略.复核结果(已重启=False, 启动失败=True)      # 又起不来：再歇半小时，不是永远放弃
+        self.时钟.t += 120
+        self.assertEqual(self.策略.判定(线程, "未处理异常：x", False), "give_up")
+        self.时钟.t += 1800
+        self.assertEqual(self.策略.判定(线程, "未处理异常：x", False), "check")
 
     def test_重启后很快又停算失败_稳定运行后清零(self):
         线程1, 线程2, 线程3 = object(), object(), object()
@@ -151,7 +167,7 @@ class 策略测试(unittest.TestCase):
         def 工作():
             屏障.wait()
             for _ in range(2000):
-                策略.复核结果(已重启=False)
+                策略.复核结果(已重启=False, 启动失败=True)
                 策略.判定("同一停止", "无心跳", False)
 
         线程们 = [threading.Thread(target=工作) for _ in range(8)]
@@ -209,7 +225,10 @@ class 监控中心接线测试(unittest.TestCase):
         中心.自动重启._取()
         中心._复核并自动重启(机器人, "无心跳", 机器人.主线程)
         机器人.启动.assert_not_called()
-        self.assertEqual(中心.自动重启.连续失败(), 1)
+        self.assertEqual((中心.自动重启.连续失败(), 中心.自动重启.未确认次数()), (0, 1))
+        for _ in range(4):
+            中心._复核并自动重启(机器人, "无心跳", 机器人.主线程)
+        机器人.记录日志.assert_called_once()                # 每 2 分钟看一次，日志 10 分钟才写一条
 
     def test_复核期间人工暂停则放弃这次重启(self):
         中心 = self._中心()
@@ -274,7 +293,7 @@ class 监控中心接线测试(unittest.TestCase):
         with mock.patch("threading.Thread") as 线程类:
             中心._检查自动重启(机器人)
         线程类.assert_not_called()
-        self.assertIn("不再自动重启", 机器人.记录日志.call_args[0][0])
+        self.assertIn("歇 30 分钟再试", 机器人.记录日志.call_args[0][0])
 
 
 

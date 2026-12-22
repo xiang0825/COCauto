@@ -536,6 +536,9 @@ class 检测游戏登录状态任务(基础任务):
             未复现次数 = int(getattr(self, "_活动弹窗未复现次数", 0) or 0) + 1
             self._活动弹窗未复现次数 = 未复现次数
             观察上限 = max(1, int(getattr(self, "活动弹窗未复现观察上限", 5) or 5))
+            if 未复现次数 >= 2 and self._启动阶段关红叉窗():
+                self._活动弹窗未复现次数 = 0
+                return True
             if 未复现次数 <= 观察上限:
                 上下文.置脚本状态(
                     f"启动时活动面板X未在新帧复现（第{未复现次数}/{观察上限}次），未发送输入；稍后重新识别"
@@ -563,6 +566,29 @@ class 检测游戏登录状态任务(基础任务):
         )
         上下文.脚本延时(500)
         return True
+
+    def _启动阶段关红叉窗(self, 屏幕图像=None) -> bool:
+        """别的处理都不认得、右上角却一直有红叉的窗口，点红叉关掉；一次登录最多关 3 个。
+
+        12/22 18:48 停在「我的军队」页开始：活动关闭器说「不是主世界主页」一直不点，等到登录超时停机。
+        """
+        from 模块 import 找关窗钮
+
+        上下文, 次数 = self.上下文, int(getattr(self, "_启动关窗次数", 0) or 0)
+        if 次数 >= 3 or getattr(上下文, "_战斗中", False) or getattr(上下文, "op", None) is None:
+            return False
+        try:
+            if 屏幕图像 is not None and 找关窗钮.找红叉(屏幕图像) is None:
+                return False
+            点 = 找关窗钮.两帧都有红叉(上下文)
+        except Exception:
+            记录当前异常()
+            return False
+        if 点 is None:
+            return False
+        self._启动关窗次数 = 次数 + 1
+        上下文.置脚本状态(f"启动时挡着一个窗口，点红叉({点[0]},{点[1]})关掉")
+        return bool(上下文.点击已确认安全按钮(*点, 延时=900))
 
     def _启动阶段处理部落竞赛面板(self, 屏幕图像, 当前页面=None) -> bool:
         """启动时游戏停在部落竞赛面板/任务详情：安全关闭后再确认主页。
@@ -1428,6 +1454,15 @@ class 检测游戏登录状态任务(基础任务):
             if self._启动阶段处理主世界活动弹窗(屏幕图像):
                 if getattr(上下文, "停止事件", None) is not None and 上下文.停止事件.is_set():
                     return False
+                开始检测时间 = time.monotonic()
+                检测轮次 = 0
+                continue
+
+            if (
+                getattr(当前页面, "页面", "") == "未知"
+                and time.monotonic() - 开始检测时间 > 12
+                and self._启动阶段关红叉窗(屏幕图像)
+            ):
                 开始检测时间 = time.monotonic()
                 检测轮次 = 0
                 continue

@@ -320,8 +320,7 @@ def 监控中心应继续等待(监控系统) -> bool:
     自动重启 = getattr(监控系统, "自动重启", None)
     if 自动重启 is None or not 自动重启.原因可自动重启(原因):
         return False
-    状态 = getattr(自动重启, "_状态", None) or {}
-    return not bool(状态.get("已放弃", False))
+    return True      # 连着失败也只是歇 30 分钟再试，不退出
 
 
 def 启动无人值守运行(路径表: dict[str, Path], *, adb端口: int | None = None) -> int:
