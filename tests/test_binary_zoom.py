@@ -72,16 +72,21 @@ def test_禁止错误设备和越界参数():
         捏合参数(间隔毫秒=0)
 
 
+def _改写到文件(脚本, 目录, 路径):
+    return (脚本.replace("/data/local/tmp", shlex.quote(str(目录)))
+            .replace(" of=/dev/input/event2", "").replace(" conv=notrunc 2>/dev/null", f" 2>/dev/null >>{shlex.quote(str(路径))}"))
+
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX shell 二进制检查仅用于 macOS/Linux")
 @pytest.mark.parametrize("位数", [32, 64])
 def test_shell输出是真正的二进制事件流(tmp_path, 位数):
+    """真机按整包写；这里把 dd 的输出接到普通文件末尾，再逐字节核对。"""
     帧 = 生成事件帧(32767, 32767, 捏合参数(步数=4, 位数=位数), 1600, 0)
     路径 = tmp_path / "events.bin"
-    脚本 = 生成手势命令("/dev/input/event2", 帧, 位数).replace(
-        "/dev/input/event2", shlex.quote(str(路径))
-    )
+    脚本 = _改写到文件(生成手势命令("/dev/input/event2", 帧, 位数), tmp_path, 路径)
     subprocess.run(["sh", "-c", 脚本], check=True, timeout=4)
-    assert 路径.read_bytes() == b"".join(编码(事件, 位数) for _, 事件 in 帧)
+    assert 路径.read_bytes() == b"".join(编码(事件, 位数) for _, 事件 in [*帧, 帧[0]])   # 收尾再抬一次指
+    assert list(tmp_path.glob("coc_zoom_*")) == []      # 临时文件删掉了
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX 信号处理仅用于 macOS/Linux")
@@ -91,9 +96,7 @@ def test_shell中断时退出处理器释放两根手指(tmp_path):
     睡眠 = tmp_path / "sleep"
     睡眠.write_text('#!/bin/sh\nkill -TERM "$PPID"\n', encoding="utf-8")
     睡眠.chmod(0o755)
-    脚本 = 生成手势命令("/dev/input/event2", 帧, 64).replace(
-        "/dev/input/event2", shlex.quote(str(路径))
-    )
+    脚本 = _改写到文件(生成手势命令("/dev/input/event2", 帧, 64), tmp_path, 路径)
     结果 = subprocess.run(["sh", "-c", 脚本], timeout=4,
                         env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"})
     assert 结果.returncode != 0

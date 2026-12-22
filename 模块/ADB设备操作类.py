@@ -4357,6 +4357,16 @@ class ADB设备操作类:
                         return False
                     当前基数 = self._BlueStacks捏合追踪序号
                     continue
+                快 = self._快捏合(触摸设备, 当前基数, 序号)
+                if 快 == "停止":
+                    return False
+                if 快 == "好了":
+                    当前基数 = 1600 + ((当前基数 - 1600 + 2) % 50000)
+                    self._BlueStacks捏合追踪序号 = 当前基数
+                    if 序号 >= 1:
+                        return True      # 快手势捏两次就到最远
+                    time.sleep(0.08)
+                    continue
                 self._验证输入前台()
                 脚本 = self._生成通用双指缩放脚本(
                     事件设备,
@@ -4404,6 +4414,23 @@ class ADB设备操作类:
             if 序号 + 1 < 次数:
                 time.sleep(间隔毫秒 / 1000)
         return True
+
+    def _快捏合(self, 触摸设备, 追踪基数: int, 方向: int) -> str:
+        """rc337：整包写触摸事件，一次约 0.8 秒（逐条 sendevent 一次约 3.2 秒，一天要拉远约 170 次）。
+
+        12/22 实机：从最近处捏两次就到最远，6 次都和旧手势停在同一画面，没有残留触点。
+        写不进去就记住，这次运行都改用旧手势；上一次没拉远成功的重试也用旧手势。
+        """
+        if getattr(self, "_快捏合不可用", False) or getattr(self, "_重试用旧捏合", False):
+            return "用旧的"
+        from 模块.连续捏合 import 执行捏合, 捏合参数
+
+        try:
+            return "好了" if 执行捏合(self, 触摸设备, 捏合参数(), 追踪基数, 方向) else "停止"
+        except (ADB错误, ValueError):
+            记录当前异常()
+            self._快捏合不可用 = True
+            return "用旧的"
 
     # dumpsys input 里能区分“Android 层残留按下触点”与“游戏内部幽灵触点”的行。
     _触控诊断关键词 = (

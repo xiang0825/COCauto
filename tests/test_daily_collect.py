@@ -181,6 +181,12 @@ def test_活动结束后不进去(引擎, monkeypatch):
     assert 领.顺手做一遍(上下文) == 0 and 点击 == []
 
 
+@pytest.fixture(autouse=True)
+def _商店另测(monkeypatch):
+    """这些主页截图的商店图标上正好写着「免费！」，商店那项在 test_rc337_shop_free.py 单独测。"""
+    monkeypatch.setattr(领, "_领商店免费", lambda _上下文: False)
+
+
 # ---------------------------------------------------------------- 商人
 def test_商人售罄就关掉(引擎):
     def 转移(页, x, y):

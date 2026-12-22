@@ -1546,6 +1546,10 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             if 第几次 == 1 and not 连续 and 缩放前 is not None and self._拉远前取消选中(缩放前):
                 缩放前 = 取新帧()
             本轮次数 = 1 if 连续 else max(1, min(3, int(次数)))
+            try:
+                设备._重试用旧捏合 = 第几次 > 1      # 快手势没拉到底，重试换原来的慢手势
+            except AttributeError:
+                pass
             执行结果 = bool(操作(次数=本轮次数))
             if callable(保活):
                 try:

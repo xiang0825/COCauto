@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 from 任务流程.基础任务框架 import 任务上下文
-from 模块.ADB设备操作类 import ADB设备操作类
+from 模块.ADB设备操作类 import ADB设备操作类, ADB错误
 
 
 def _造纹理测试图(宽: int = 800, 高: int = 600, 缩放比: float = 1.0) -> np.ndarray:
@@ -94,15 +94,29 @@ add device 2: /dev/input/event1
         设备._获取BlueStacks触摸事件设备 = mock.Mock(return_value=("/dev/input/event2", 32767, 32767))
         设备.执行 = mock.Mock(return_value=b"")
 
-        with mock.patch("模块.ADB设备操作类.sys.platform", "darwin"):
-            self.assertTrue(设备.游戏内拉远视距(次数=2))
-        self.assertEqual(设备.执行.call_count, 2)
-        for 调用 in 设备.执行.call_args_list:
-            参数 = 调用.args[0]
-            self.assertEqual(参数[0], "shell")
-            self.assertTrue(参数[1].startswith("sh -c '"))
-            self.assertIn("sendevent /dev/input/event2", 参数[-1])
-            self.assertNotIn("keyevent", " ".join(参数))
+        def 发了什么(次数):
+            设备.执行.reset_mock()
+            with mock.patch("模块.ADB设备操作类.sys.platform", "darwin"):
+                self.assertTrue(设备.游戏内拉远视距(次数=次数))
+            for 调用 in 设备.执行.call_args_list:
+                参数 = 调用.args[0]
+                self.assertEqual(参数[0], "shell")
+                self.assertTrue(参数[1].startswith("sh -c '"))
+                self.assertNotIn("keyevent", " ".join(参数))
+            return ["快" if "of=/dev/input/event2" in 调用.args[0][-1] else
+                    "慢" if "sendevent /dev/input/event2" in 调用.args[0][-1] else "?" for 调用 in 设备.执行.call_args_list]
+
+        # rc337：快手势捏两次就到最远，不用捏第三次。
+        self.assertEqual(发了什么(3), ["快", "快"])
+        # 上次没拉到底的重试改用原来的慢手势。
+        设备._重试用旧捏合 = True
+        self.assertEqual(发了什么(3), ["慢"] * 3)
+        # 快手势写不进去：当场补抬指、换慢手势，以后也不再试快的。
+        设备._重试用旧捏合 = False
+        设备.执行.side_effect = lambda 参数, **_: (_ for _ in ()).throw(
+            ADB错误("Invalid argument")) if "of=/dev/input/event2" in 参数[-1] else b""
+        self.assertEqual(发了什么(2), ["快", "快", "慢", "慢"])      # 第 2 个「快」是补抬指
+        self.assertEqual(发了什么(2), ["慢", "慢"])
 
     def test_Windows版BlueStacks保持旧缩放路径不发sendevent(self):
         for 平台, 路径 in (

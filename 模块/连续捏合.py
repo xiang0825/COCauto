@@ -56,24 +56,29 @@ def 编码(事件, 位数):
 
 
 def 生成手势命令(路径, 帧, 位数):
-    """一条 shell 命令，按帧写 input_event。printf 的八进制转义可保留 NUL。"""
+    """一条 shell 命令，按帧写 input_event。
+
+    rc337 实机：安卓 13 的 printf 是逐字节 write 的，触摸设备只收整个 input_event（64 位 24 字节），
+    直接写会报 Invalid argument。所以先把全部事件写进临时文件，再用 dd 按整包写进去。
+    """
     if not re.fullmatch(r"/dev/input/event[0-9]+", 路径):
         raise ValueError("必须是已核实的触摸事件设备")
+    单包 = {32: 16, 64: 24}[位数]
+    帧们 = [(0, _释放), *帧]                      # 开头那份专门给收尾抬指用
+    数据 = "".join(f"\\0{字节:03o}" for _, 事件 in 帧们 for 字节 in 编码(事件, 位数))
 
-    def 写入(事件):
-        数据 = "".join(f"\\0{字节:03o}" for 字节 in 编码(事件, 位数))
-        return f"printf '%b' '{数据}' >&3"
+    def 写入(起, 个):
+        return f"dd if=$f of={路径} bs={单包} skip={起} count={个} conv=notrunc 2>/dev/null"
 
-    指令 = ["set -e", f"exec 3>{路径}"]
-    if not 帧:
-        指令.append(写入(_释放))
-    else:
-        指令.extend(["release() { " + 写入(_释放) + "; }", "trap release EXIT", "trap 'exit 1' HUP INT TERM"])
-        for 延时, 事件 in 帧:
-            指令.append(写入(事件))
-            if 延时:
-                指令.append(f"sleep {延时 / 1000:.3f}")
-        指令.append("trap - EXIT")
+    指令 = ["set -e", "f=/data/local/tmp/coc_zoom_$$.bin", f"printf '%b' '{数据}' >$f",
+          "release() { " + 写入(0, len(_释放)) + "; rm -f $f; }",
+          "trap release EXIT", "trap 'exit 1' HUP INT TERM"]
+    起 = len(_释放)
+    for 延时, 事件 in 帧:
+        指令.append(写入(起, len(事件)))
+        起 += len(事件)
+        if 延时:
+            指令.append(f"sleep {延时 / 1000:.3f}")
     return "; ".join(指令)
 
 
