@@ -214,10 +214,11 @@ class 战报面板(QWidget):
         ("平均搜敌次数", "平均搜敌", lambda 值: f"{值:.1f}", False),
     )
 
-    def __init__(self, 数据库, 配色, 父=None):
+    def __init__(self, 数据库, 配色, 父=None, 取账号=None):
         super().__init__(父)
         self._数据库 = 数据库
         self._配色 = 配色
+        self._取账号 = 取账号 or (lambda: None)
         self.结果 = None
 
         布局 = QVBoxLayout(self)
@@ -257,8 +258,14 @@ class 战报面板(QWidget):
         self.副标题.setText("正在统计…")
         from 应用.战报服务 import 战报服务
 
-        服务 = 战报服务(self._数据库)
-        后台执行(lambda: 服务.生成战报(), self.显示, lambda 信息: self.副标题.setText(f"统计失败：{信息}"))
+        账号 = self._取账号()
+        服务 = 战报服务(self._数据库, 账号)
+
+        def 显示(结果):
+            if self._取账号() == 账号:          # 统计到一半换了号，旧的那份不要
+                self.显示(结果)
+
+        后台执行(lambda: 服务.生成战报(), 显示, lambda 信息: self.副标题.setText(f"统计失败：{信息}"))
 
     def 显示(self, 结果):
         self.结果 = 结果

@@ -338,9 +338,13 @@ def _局势(数据库, 键: str) -> dict:
 
 
 def _新日志(数据库, 起: float) -> list[tuple[float, str]]:
+    """只要现在这个号的：换回来以后，不能把另一个号那几小时的失败算到它头上。"""
+    from 模块 import 多账号隔离
+
+    归, 我 = 多账号隔离.归属(), 多账号隔离.当前激活槽键()
     with 数据库._获取连接() as 库:
         return [(float(r[0]), str(r[1] or "")) for r in 库.execute(
-            "SELECT 记录时间, 日志内容 FROM 任务日志 WHERE 记录时间 > ? ORDER BY 记录ID", (起,))]
+            "SELECT 记录时间, 日志内容 FROM 任务日志 WHERE 记录时间 > ? ORDER BY 记录ID", (起,)) if 归(r[0]) == 我]
 
 
 def _最近白打(数据库, 现在: float) -> dict | None:

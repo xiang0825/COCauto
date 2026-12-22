@@ -84,6 +84,10 @@ def _空日() -> dict:
 
 
 def 读取全部(数据库) -> dict:
+    快照 = getattr(数据库, "快照状态", None)          # 看另一个号时，用它离开时存下来的那一份
+    if isinstance(快照, dict):
+        按日 = (快照.get(状态类型) or {}).get("按日")
+        return {"按日": dict(按日) if isinstance(按日, dict) else {}}
     try:
         with 数据库._获取连接() as conn:
             行 = conn.execute(

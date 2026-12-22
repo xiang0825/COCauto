@@ -21,6 +21,7 @@
 """
 from __future__ import annotations
 
+from bisect import bisect_right
 import copy
 from difflib import SequenceMatcher
 import hashlib
@@ -275,6 +276,40 @@ def 当前账号信息(基础根: str | Path | None = None) -> dict[str, Any]:
     }
 
 
+时段最多 = 400
+
+
+def _时段(索引: dict[str, Any]) -> list[list]:
+    """[[从什么时候, 是哪个号在跑], …]，时间从早到晚。总日志没记是谁打的，战绩靠它按时间拆开。"""
+    段 = 索引.get("时段")
+    if isinstance(段, list):
+        return [[float(项[0]), str(项[1])] for 项 in 段 if isinstance(项, (list, tuple)) and len(项) == 2]
+    # rc351 只记了每个号最近一次是什么时候到的；更早的都算第一个号
+    到 = sorted((float(项.get("到达时间") or 0.0), str(键)) for 键, 项 in (索引.get("槽位表") or {}).items()
+               if isinstance(项, dict) and 项.get("到达时间"))
+    段 = [[0.0, "default"]]
+    for 时, 键 in 到:
+        if 键 != 段[-1][1]:
+            段.append([时, 键])
+    return 段
+
+
+def _开时段(索引: dict[str, Any], 旧键: str, 键: str, 现在: float, 丢旧槽: bool = False) -> None:
+    段 = _时段(索引)
+    if 丢旧槽:                  # 认错字建出来的假号：那段时间其实就是现在认回来的这个号
+        段 = [[时, 键 if 谁 == 旧键 else 谁] for 时, 谁 in 段]
+    if not 段 or 段[-1][1] != 键:
+        段.append([现在, 键])
+    索引["时段"] = 段[-时段最多:]
+
+
+def 归属(基础根: str | Path | None = None):
+    """返回一个函数：给时间，答那时候是哪个号在跑（槽键）。"""
+    段 = _时段(读取索引(基础根)) or [[0.0, "default"]]
+    起们 = [时 for 时, _ in 段]
+    return lambda 时间戳: 段[max(0, bisect_right(起们, float(时间戳)) - 1)][1]
+
+
 def 列出全部账号槽(基础根: str | Path | None = None) -> list[dict[str, Any]]:
     索引 = 读取索引(基础根)
     当前 = str(索引.get("当前槽键") or "default")
@@ -369,11 +404,16 @@ def 记切换名单(账号们: list[dict[str, Any]], 现在: float | None = None
         保存索引(索引, 基础根)
 
 
+def _名单上的(索引: dict[str, Any]) -> list[dict[str, Any]]:
+    名单 = 索引.get("切换名单")
+    号们 = 名单.get("账号") if isinstance(名单, dict) else None
+    return [号 for 号 in 号们 or [] if isinstance(号, dict) and 号.get("名")]
+
+
 def 没进去过的(基础根: str | Path | None = None) -> list[dict[str, Any]]:
     索引 = 读取索引(基础根)
-    名单 = ((索引.get("切换名单") or {}).get("账号") or []) if isinstance(索引.get("切换名单"), dict) else []
     槽们 = [项 for 项 in (索引.get("槽位表") or {}).values() if isinstance(项, dict)]
-    return [号 for 号 in 名单 if isinstance(号, dict) and 号.get("名") and not any(
+    return [号 for 号 in _名单上的(索引) if not any(
         _原名对得上(项, 号["名"]) or _名称相似(号["名"], str(项.get("显示名") or "")) for 项 in 槽们)]
 
 
@@ -405,6 +445,17 @@ def 记换号歇到(时间戳: float, 基础根: str | Path | None = None) -> No
     with _锁:
         索引 = 读取索引(基础根)
         索引["换号歇到"] = float(时间戳)
+        保存索引(索引, 基础根)
+
+
+def 记换号建议(建议: dict[str, Any] | None, 基础根: str | Path | None = None) -> None:
+    """换号参谋想好的：换不换、换去哪、先做什么；界面和下一轮开头都看它。"""
+    with _锁:
+        索引 = 读取索引(基础根)
+        if 建议 is None:
+            索引.pop("换号建议", None)
+        else:
+            索引["换号建议"] = 建议
         保存索引(索引, 基础根)
 
 
@@ -724,6 +775,7 @@ def _正式切换(索引, 当前键: str, 目标键: str | None, 显示名: str,
         目标键 = 生成账号槽键(标签 or 显示名)
         槽表[目标键] = {
             "显示名": 显示名,
+            "大本营": next((int(号.get("大本营") or 0) for 号 in _名单上的(索引) if _名称相似(号["名"], 显示名)), 0),
             "规范名们": [_规范玩家名(显示名)],
             "使用原有根目录": False,
             "见过次数": 坐实要见几次 if 标签 else 1,
@@ -731,6 +783,7 @@ def _正式切换(索引, 当前键: str, 目标键: str | None, 显示名: str,
             "角色": 大号,             # 没见过的号先保守着来：不升王、不用书、不碰宝石，要放手由用户在界面上改
         }
     目标项 = 槽表.setdefault(目标键, {"显示名": 显示名, "规范名们": []})
+    _开时段(索引, 当前键, 目标键, 现在, 丢旧槽)
     目标项.update({"更新时间": 现在, "到达时间": 现在})
     索引["当前槽键"] = 目标键
     if 丢旧槽:

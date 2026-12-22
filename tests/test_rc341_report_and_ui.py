@@ -74,7 +74,7 @@ def test_小窗里战绩页能往下滚(monkeypatch):
     from 界面.主题 import 按名称取配色
 
     app = QApplication.instance() or QApplication([])
-    def 高页(*_):
+    def 高页(*_, **__):
         件 = QWidget()
         件.setMinimumHeight(700)
         件.刷新 = lambda: None

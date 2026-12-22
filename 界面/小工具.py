@@ -12,7 +12,9 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
+from 应用.看账号 import 看哪个号
 from 界面.组件 import 数据表, 标签, 横排, 竖滚动
+from 界面.账号卡片 import 看号下拉
 from 界面.本级卡 import 本级卡
 from 界面.页面_总览 import 细进度条, 行列表
 from 模块 import 今日活动, 升级建议, 本级进度, 知识库, 账号档案
@@ -62,6 +64,11 @@ class 玩家数据页(QWidget):
         super().__init__()
         self._取资源, self._目录, self._档, self._控制器 = 取资源, 目录, None, 控制器
         self._识别前时间 = None
+        self._看 = 看哪个号(控制器) if 控制器 is not None and 目录 is None else None
+        self.选号 = 看号下拉(self._看, self.刷新) if self._看 is not None else None
+        self._盯换号 = QTimer(self)            # 程序换了号，这一页也跟着换
+        self._盯换号.setInterval(3000)
+        self._盯换号.timeout.connect(lambda: self.刷新() if self.选号.更新() else None)
         内容 = QWidget()
         底层 = QVBoxLayout(self)
         底层.setContentsMargins(0, 0, 0, 0)
@@ -79,7 +86,7 @@ class 玩家数据页(QWidget):
         self.识别按钮.setVisible(控制器 is not None)
         self.大标题 = 标签("我的村庄", "页标题")
         self.读取时间 = 标签("", "弱")
-        外层.addLayout(横排(self.大标题, self.读取时间, None, self.导入按钮, self.识别按钮))
+        外层.addLayout(横排(self.大标题, *([self.选号] if self.选号 else []), self.读取时间, None, self.导入按钮, self.识别按钮))
         self._识别计时 = QTimer(self)
         self._识别计时.setInterval(1000)
         self._识别计时.timeout.connect(self._看进度)
@@ -121,13 +128,32 @@ class 玩家数据页(QWidget):
 
     def showEvent(self, 事件):
         super().showEvent(事件)
+        if self.选号 is not None:
+            self.选号.更新()
+            self._盯换号.start()
         self.刷新()
         if self._控制器 is not None and self._控制器.识别中:
             self._识别计时.start()
         self._看进度()
 
+    def hideEvent(self, 事件):
+        self._盯换号.stop()
+        super().hideEvent(事件)
+
+    @property
+    def _看别的号(self) -> bool:
+        return self._看 is not None and not self._看.是当前
+
+    def _多个号(self) -> bool:
+        return self.选号 is not None and self.选号.count() > 1
+
+    def _档案目录(self):
+        return self._看.档案目录() if self._看别的号 else self._目录
+
     def 刷新(self):
-        self._档 = 账号档案.读取最新(self._目录)
+        for 钮 in (self.导入按钮, self.识别按钮):      # 读档案要在那个号里读，看别的号时不能点
+            钮.setVisible(not self._看别的号 and (钮 is self.导入按钮 or self._控制器 is not None))
+        self._档 = 账号档案.读取最新(self._档案目录())
         try:
             self._评 = 本级进度.评价(self._档) if self._档 else None
         except Exception:                       # 资料读不全时只是不显示评分，下面的表照看
@@ -217,19 +243,21 @@ class 玩家数据页(QWidget):
     def _写概况(self):
         档 = self._档
         if 档 is None:
-            self.大标题.setText("我的村庄")
-            self.读取时间.setText("还没有数据，点右边“开始识别”读一次")
-            self.概况.setText("还没有数据。点右上角“开始识别”读一次。")
+            self.大标题.setText("村庄" if self._多个号() else "我的村庄")
+            话 = ("还没有数据，换到这个号以后程序会自己读" if self._看别的号
+                 else "还没有数据，托管时程序会自己读，也可以点右边“开始识别”")
+            self.读取时间.setText(话)
+            self.概况.setText(话)
             self.提示.setText("")
             return
         现在 = time.time()
         空闲, 总数 = 档.工人(现在)
-        self.大标题.setText(f"{档.大本营} 本")
+        self.大标题.setText("村庄" if self._多个号() else f"{档.大本营} 本")      # 选号框里已经写了几本
         self.读取时间.setText(f"夜世界 {档.夜世界大本营} 本 · 工人 {总数 - 空闲}/{总数} 在忙 · "
                           + time.strftime("%m-%d %H:%M 读的", time.localtime(档.时间)))
         行 = [f"{档.大本营} 本（夜世界 {档.夜世界大本营} 本）　工人空闲 {空闲}/{总数}　识别于 "
               + time.strftime("%m-%d %H:%M", time.localtime(档.时间))]
-        资源 = self._取资源() if callable(self._取资源) else None
+        资源 = self._取资源() if callable(self._取资源) and not self._看别的号 else None
         if 资源:
             储罐 = 资源.get("储罐容量档案") if isinstance(资源.get("储罐容量档案"), dict) else {}
             主罐 = 储罐.get("主世界") if isinstance(储罐.get("主世界"), dict) else {}
@@ -270,7 +298,7 @@ class 玩家数据页(QWidget):
         if 提醒:
             行.append("现在空着：" + "、".join(提醒))
         行 += [f"建议　{文}" for 文 in 升级建议.现在可以做(档, 现在=现在)]
-        旧 = 账号档案.读取上一天(档, self._目录)
+        旧 = 账号档案.读取上一天(档, self._档案目录())
         变化 = 账号档案.变化(旧, 档) if 旧 else []
         if 变化:
             行.append(f"比 {time.strftime('%m-%d', time.localtime(旧.时间))} 多了：" + "、".join(变化[:8]))
@@ -372,9 +400,9 @@ class 学习页(QWidget):
     阵容列 = ("世界", "阵容名称", "配兵构成", "状态", "场数", "均星", "2 星以上", "3 星", "均摧毁", "评分")
     实打列 = ("实际出战阵容（含兵种与英雄）", "是哪一套", "场数", "均星", "2 星以上", "3 星", "均摧毁", "战宠状态", "最近一次")
 
-    def __init__(self, 控制器=None, 目录=None, 数据库=None):
+    def __init__(self, 控制器=None, 目录=None, 数据库=None, 看=None):
         super().__init__()
-        self._控制器, self._目录 = 控制器, 目录
+        self._控制器, self._目录, self._看 = 控制器, 目录, 看
         self._数据库 = 数据库
         外层 = QVBoxLayout(self)
         外层.setContentsMargins(0, 0, 0, 0)
@@ -513,7 +541,7 @@ class 学习页(QWidget):
         self.试打法.setChecked(开)
         self.试打法.blockSignals(False)
         目录 = self._目录 or 战斗档案.档案目录()
-        打的 = 战斗档案.读取(目录) if 目录 else []
+        打的 = self._看.战斗() if self._看 is not None else 战斗档案.读取(目录) if 目录 else []
         手动 = 示范.读取全部(目录 / 示范.目录名) if 目录 else []
         总 = 评估.汇总(打的)
         if not 总["场次"]:
@@ -528,7 +556,10 @@ class 学习页(QWidget):
                 f"0 星 {丢.get('大本营没掉，也不到一半', 0)} 场；大本营掉了但不到一半 {丢.get('不到一半', 0)} 场",
             )))
         数据库 = self._数据库 if self._数据库 is not None else getattr(self._控制器, "数据库", None)
-        界面数据 = 配兵探索.生成学习界面数据(数据库=数据库, 战斗记录们=打的)
+        档 = None
+        if self._看 is not None and not self._看.是当前:
+            数据库, 档 = self._看.库(), self._看.档案()
+        界面数据 = 配兵探索.生成学习界面数据(数据库=数据库, 档=档, 战斗记录们=打的)
         战宠说明 = str((界面数据.get("英雄战宠") or {}).get("说明") or "")
         看排行 = not self.细看按钮.isChecked()
         self.战宠概况.setVisible(看排行 and bool(战宠说明))

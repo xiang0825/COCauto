@@ -275,7 +275,7 @@ def _槽(键, 当前=False, 看=0.0, 到=0.0, **其他):
 
 
 def _设(**改):
-    return 玩家设置(**{"轮流托管多个账号": True, "留一个工人刷墙": False, **改})
+    return 玩家设置(**{"轮流托管多个账号": True, "留一个工人刷墙": False, "换号时机": "工人和实验室都忙", **改})
 
 
 def _忙状态(空=0, 实验室=0, 金=0):
@@ -394,7 +394,7 @@ def test_换号后用干净的上下文重新进村(monkeypatch, 库):
     人 = _机器人(monkeypatch, 库)
     旧, 新, 进 = NS(op=NS(), _共享OCR引擎="引擎", _外层任务下次检查时间={"a": 1}), NS(op=NS()), []
     monkeypatch.setattr(type(人), "_初始化任务上下文", lambda self: (None, 旧))
-    monkeypatch.setattr(type(人), "_建任务上下文", lambda self, 设: 新)
+    monkeypatch.setattr(type(人), "_建任务上下文", lambda self, 设, 说模式=True: 新)
     monkeypatch.setattr(任务生命周期, "绑定会话", lambda *_: 人.继续事件)
     monkeypatch.setattr(任务生命周期, "结束会话", lambda _人, 上: 进.append(("收尾", 上)))
 

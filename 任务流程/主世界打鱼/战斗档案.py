@@ -250,13 +250,13 @@ def 打强对手吃力(记录们: list[dict] | None = None, 现在: float | None
     return len(星) >= 4 and sum(星) / len(星) < 0.8
 
 
-def 读取(目录: Path | None = None, *, 全部账号: bool = False) -> list[dict]:
-    """默认只给现在这个账号的；rc351 以前没记账号，都算第一个号的。"""
+def 读取(目录: Path | None = None, *, 全部账号: bool = False, 账号: str | None = None) -> list[dict]:
+    """默认只给现在这个账号的，也可以指定看哪个号；rc351 以前没记账号，都算第一个号的。"""
     目录 = 目录 or 档案目录()
     文件 = Path(目录) / 文件名 if 目录 else None
     if 文件 is None or not 文件.is_file():
         return []
-    账号 = "" if 全部账号 else 当前账号键()
+    账号 = "" if 全部账号 else 账号 or 当前账号键()
     结果 = []
     for 行 in 文件.read_text(encoding="utf-8").splitlines():
         try:

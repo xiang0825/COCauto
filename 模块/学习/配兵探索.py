@@ -250,6 +250,10 @@ def 按实际兵种认阵容(签名: str, 候选: list[str] | None = None) -> st
         return None
     总 = sum(数 * 兵种资料.人口(名) for 名, 数 in 兵.items())
     实际 = {名: 数 * 兵种资料.人口(名) / 总 for 名, 数 in 兵.items()}
+    if len(实际) > 1 and 实际.get(兵种资料.凑数兵, 1.0) <= 兵种资料.凑数最多占:      # 补空位的几个不算阵容的一部分
+        去掉凑数 = {名: 占 for 名, 占 in 实际.items() if 名 != 兵种资料.凑数兵}
+    else:
+        去掉凑数 = None
     名单 = list(候选) if 候选 else [预.名称 for 预 in 阵容预设.预设列表]
     最好: tuple[float, str] | None = None
     for 名 in 名单:
@@ -257,16 +261,22 @@ def 按实际兵种认阵容(签名: str, 候选: list[str] | None = None) -> st
         if 预 is None:
             continue
         权重 = {兵名: float(值) for 兵名, 值 in 预.兵种权重.items() if float(值) > 0}
-        if set(权重) != set(实际):
-            continue
+        用 = 实际 if set(权重) == set(实际) else (去掉凑数 or 实际)
         合计 = sum(权重.values())
-        差 = sum(abs(实际[兵名] - 权重[兵名] / 合计) for 兵名 in 权重)
+        缺 = set(权重) - set(用)
+        if 缺 and not 缺 & set(预.关键兵种) and sum(权重[兵名] for 兵名 in 缺) <= 合计 * 配角最多占:
+            权重 = {兵名: 值 for 兵名, 值 in 权重.items() if 兵名 not in 缺}      # 少了一两个配角，主力没变，还是这一套
+            合计 = sum(权重.values())
+        if set(权重) != set(用):
+            continue
+        差 = sum(abs(用[兵名] - 权重[兵名] / 合计) for 兵名 in 权重)
         if 最好 is None or 差 < 最好[0]:
             最好 = (差, 名)
     # 两兵种时 0.2 相当于人口占比差 10 个百分点（配兵取整会差几个百分点）。
     return 最好[1] if 最好 is not None and 最好[0] <= 0.2 else None
 
 
+配角最多占 = 0.1      # 天使这类跟在后面的；卡片认不出来、没配上时，战绩照样记给这一套
 配不出冷却秒 = 3 * 24 * 3600
 
 
@@ -808,13 +818,19 @@ def _生成排行(统计表: dict, 候选: list[str], 世界: str) -> list[dict]
     return 行
 
 
-def 当前账号标签() -> str:
-    """按最近一次读到的账号档案分开记；读不到就记在「未知账号」下。"""
+未知账号 = "未知账号"
+
+
+def 当前账号标签(数据库=None) -> str:
+    """按最近一次读到的账号档案分开记；读不到就记在「未知账号」下。看另一个号时，库里带着它的标签。"""
+    带着 = getattr(数据库, "账号标签", None)
+    if isinstance(带着, str) and 带着:
+        return 带着
     try:
         档 = 账号档案.读取最新()
     except Exception:
         档 = None
-    return str(getattr(档, "标签", "") or "未知账号")
+    return str(getattr(档, "标签", "") or 未知账号)
 
 
 def _整份记录(数据库) -> dict:
@@ -823,17 +839,26 @@ def _整份记录(数据库) -> dict:
     if "账号" not in 记录:
         # rc240 以前不分账号：旧战绩归到当前账号（12/14 起这台主要跑的就是它）。
         旧 = {键: 值 for 键, 值 in 记录.items() if 键 in ("主世界", "夜世界")}
-        记录 = {"账号": {当前账号标签(): 旧} if 旧 else {}}
+        记录 = {"账号": {当前账号标签(数据库): 旧} if 旧 else {}}
     if not isinstance(记录.get("账号"), dict):
         记录["账号"] = {}
     return 记录
+
+
+def _打过几场(状态) -> int:
+    """主世界、夜世界加起来有几场战绩；只排了下一套、还没打过的算 0。"""
+    节点们 = [节点 for 节点 in (状态 if isinstance(状态, dict) else {}).values() if isinstance(节点, dict)]
+    return sum(_总场次(节点["阵容统计"]) for 节点 in 节点们 if isinstance(节点.get("阵容统计"), dict))
 
 
 def 读取探索状态(数据库) -> dict:
     """返回当前账号自己的探索状态（换号后从头试，不和别的号混在一起）。"""
     if 数据库 is None:
         return {}
-    分账号 = _整份记录(数据库)["账号"].get(当前账号标签())
+    表 = _整份记录(数据库)["账号"]
+    # 刚换过去的号还没读过档案，头几场记在「未知账号」下；读到档案后接着算，不从零开始（每个号的状态本来就分开存）
+    自己的, 没名的 = 表.get(当前账号标签(数据库)), 表.get(未知账号)
+    分账号 = 没名的 if _打过几场(没名的) and not _打过几场(自己的) else 自己的 or 没名的
     return dict(分账号) if isinstance(分账号, dict) else {}
 
 
@@ -841,7 +866,10 @@ def 保存探索状态(数据库, 状态: dict) -> None:
     if 数据库 is None or not hasattr(数据库, "更新状态"):
         return
     记录 = _整份记录(数据库)
-    记录["账号"][当前账号标签()] = 状态
+    标签 = 当前账号标签(数据库)
+    记录["账号"][标签] = 状态
+    if 标签 != 未知账号:
+        记录["账号"].pop(未知账号, None)
     日常公共.写入任务记录(数据库, 任务键, 记录)
 
 

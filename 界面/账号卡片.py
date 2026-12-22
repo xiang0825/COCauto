@@ -4,12 +4,13 @@ from __future__ import annotations
 import time
 
 from PySide6.QtCore import QSignalBlocker, Qt
-from PySide6.QtWidgets import QCheckBox, QFrame, QGridLayout, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QComboBox, QFrame, QGridLayout, QPushButton, QVBoxLayout, QWidget
 
 from 应用 import 多账号概览, 总览数据
 from 数据库.今日统计 import 大数
 from 界面.参数表单 import 不随滚轮改的下拉
 from 界面.组件 import 卡片, 标签, 横排, 省略标签, 确认
+from 模块 import 换号参谋
 
 权限说法 = {"新手号": "全部交给程序", "大号": "王、书、药水我自己来"}
 最多列几项 = 4
@@ -98,12 +99,16 @@ class 我的账号(卡片):
         self.格 = QGridLayout()
         self.格.setSpacing(10)
         self.布局.addLayout(self.格)
+        self.建议行 = 省略标签("")
+        self.建议行.setObjectName("次要")
+        self.布局.addWidget(self.建议行)
         self.块们: list[账号块] = []
         self._列数 = 0
         self._几个 = 0
         self._运行中 = False
 
-    def 写(self, 卡们: list[多账号概览.账号卡], *, 轮流: bool, 想换到: dict | None, 运行中: bool, 现在: float | None = None):
+    def 写(self, 卡们: list[多账号概览.账号卡], *, 轮流: bool, 想换到: dict | None, 运行中: bool,
+          建议: dict | None = None, 现在: float | None = None):
         现在 = time.time() if 现在 is None else 现在
         self._运行中 = 运行中
         while len(self.块们) < len(卡们):
@@ -117,6 +122,9 @@ class 我的账号(卡片):
             ("轮流托管已开" if 轮流 else "轮流托管没开，只跑现在这个") if 多个
             else "" if 卡们 else "开始挂机后，会认出现在是哪个号")
         self.setToolTip("" if 多个 else "在游戏的「设置 → 切换账号」里再登录一个号，这里就会多一块")
+        话 = 建议话(建议, 卡们, 现在) if 多个 else ""
+        self.建议行.设置文本(话)
+        self.建议行.setVisible(bool(话))
         self._几个 = len(卡们)
         self._排()
 
@@ -151,10 +159,53 @@ class 我的账号(卡片):
                 块.写(块.卡, self._几个 > 1, _是这个(想, 块.卡), self._运行中, time.time())
 
 
+def 建议话(建议: dict | None, 卡们: list[多账号概览.账号卡], 现在: float) -> str:
+    """参谋最近一次怎么说：换不换、接着先忙哪样、为什么。换了号或超过两小时的不再显示。"""
+    当前 = next((卡 for 卡 in 卡们 if 卡.当前), None)
+    if not 建议 or 当前 is None or 建议.get("从") != 当前.槽键 or not 0 <= 现在 - float(建议.get("时间") or 0) < 7200:
+        return ""
+    去 = f"换到 {建议.get('大本营') or ''} 本的「{建议.get('名')}」" if 建议.get("换") else "先留在这个号"
+    先 = f"，{换号参谋.先做话(建议['先做'])}" if 建议.get("先做") else ""
+    谁 = "🤖 AI 建议" if 建议.get("来源") == "AI" else "💡 建议"
+    return f"{谁}：{去}{先} — {建议.get('原因') or ''}（{总览数据.多久前(float(建议['时间']), 现在)}）"
+
+
 def _是这个(想换到: dict | None, 卡: 多账号概览.账号卡) -> bool:
     if not 想换到 or 卡.当前:
         return False
     return 想换到.get("槽键") == 卡.槽键 if 卡.槽键 else (not 想换到.get("槽键") and 想换到.get("名") == 卡.名称)
+
+
+class 看号下拉(不随滚轮改的下拉):
+    """战绩、村庄页选看哪个号；只有一个号时藏起来。换号了选项自己跟着变。"""
+
+    def __init__(self, 看, 变了):
+        super().__init__()
+        self._看, self._变了, self._上次 = 看, 变了, None
+        self.setToolTip("每个号的数据分开存。选另一个号，看的是它离开时存下的那一份")
+        self.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        self.currentIndexChanged.connect(self._选)
+        self.更新()
+
+    def 更新(self) -> bool:
+        """返回看的号有没有变（正在跑的号换了也算）。"""
+        项们, 键 = self._看.选项(), self._看.键
+        签 = (tuple(项们), self._看.选了)
+        变 = self._上次 is not None and self._上次[0] != 键
+        if self._上次 is None or self._上次[1] != 签:
+            with QSignalBlocker(self):
+                self.clear()
+                for 槽键, 字 in 项们:
+                    self.addItem(字, 槽键)
+                self.setCurrentIndex(max(0, self.findData(self._看.选了)))
+            self.setVisible(bool(项们))
+        self._上次 = (键, 签)
+        return 变
+
+    def _选(self, _序: int):
+        self._看.选了 = str(self.currentData() or "")
+        self.更新()
+        self._变了()
 
 
 class 账号权限表(QWidget):

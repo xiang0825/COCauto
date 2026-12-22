@@ -1,10 +1,14 @@
 """这一本升到几成、还差什么、能不能升大本营（纯计算，不点屏幕）。
 
-用户 2026-12-22 定：稳稳升到这一本的全部上限，才可以升大本营，不可以速本。
+用户 2026-12-22 定：稳稳升到这一本的全部上限，才可以升大本营，不可以速本；当晚补一句：
+影响不大的可以先跳过，升本以后再补回来。
 每一本的上限来自 资源/账号/游戏编号.json（每一级要几本）和 建筑资料.json（每一本能建几座）。
 
-- 门槛：建筑、城墙、陷阱、英雄、兵种、法术、攻城器械、战宠全部到顶，没有漏建，没有正在升的，
-  才放行；档案太旧、读不到也不放行。升大本营没有回头路，拿不准就不升。
+- 门槛：建筑、城墙、陷阱、英雄全部到顶，没有漏建，没有正在升的，才放行；档案太旧、读不到也不放行。
+  升大本营没有回头路，拿不准就不升。
+- 可以先跳过的只有研究所和战宠小屋那边（一次只能升一样，16 本全部研究完要两年多）：
+  最近 100 场打仗用不到的兵种、法术；攻城器械有 1 种满级就行，战宠有 4 只满级就行（一场上 4 个英雄）。
+  跳过的升本后照样排队研究。读不到打仗记录就不跳，照旧全部要满。
 - 装备靠矿石慢慢攒、帮手要宝石，两样只显示，不卡升本。
 - 评分：等级加起来 ÷ 上限加起来，按类别加权，满分 100。
 """
@@ -95,9 +99,10 @@ class 本级评价:
     相当于: int                # 前面哪一本真的升满了
     类别们: tuple[类别进度, ...]
     各本: tuple[tuple[int, float], ...]      # (几本, 那一本的上限做到几成)
-    还差: tuple[str, ...]      # 升大本营前还差什么；空的就是全满
+    还差: tuple[str, ...]      # 升大本营前还差什么；空的就可以升
     工期: dict[str, int]      # 工人 / 研究所 / 战宠小屋 → 升满这一本还要多少秒（工人是全部人加起来）
     费用: dict[str, int]
+    先跳过: tuple[str, ...] = ()      # 没满、但打仗用不到，不挡升本，以后再补
 
 
 def _真上限(项) -> int:
@@ -183,10 +188,12 @@ def 对照(档, 类: str, 本: int) -> list[对照行]:
     return sorted(行们, key=lambda 行: (-(行.最高 - 行.等级), 行.名称))
 
 
-def _评语(分: int, 上一本: float, 相当: int, 满了: bool, 最高本: bool = False) -> str:
+def _评语(分: int, 上一本: float, 相当: int, 满了: bool, 最高本: bool = False, 跳过: int = 0) -> str:
     """分数低不一定是升快了：刚升上来、上一本是满的，也只有几十分。所以看上一本满没满。"""
-    if 满了:
-        return "全部满级了" if 最高本 else "这一本全满了，可以升大本营"
+    if 满了 and 最高本 and not 跳过:
+        return "全部满级了"
+    if 满了 and not 最高本:
+        return f"要紧的都满了，可以升大本营（{跳过} 样以后再补）" if 跳过 else "这一本全满了，可以升大本营"
     if 上一本 >= 算满:
         return "快满了" if 分 >= 90 else "底子扎实，接着往上升"
     if 上一本 >= 0.8:
@@ -194,8 +201,8 @@ def _评语(分: int, 上一本: float, 相当: int, 满了: bool, 最高本: bo
     return f"以前升本太快，实力相当于满 {相当} 本，正在补"
 
 
-def 剩余工期(档) -> tuple[dict[str, int], dict[str, int]]:
-    """全部升到这一本上限，（工人、研究所、战宠小屋各要多少秒, 各种资源还要多少）。资料里没有的不算。"""
+def 剩余工期(档, 跳过=()) -> tuple[dict[str, int], dict[str, int]]:
+    """升到这一本上限，（工人、研究所、战宠小屋各要多少秒, 各种资源还要多少）。资料里没有的、跳过的不算。"""
     资料, 费 = _建筑资料(), {}
     工期 = {"工人": 0, "研究所": 0, "战宠小屋": 0}
     for 类, 谁 in 排队.items():
@@ -203,6 +210,8 @@ def 剩余工期(档) -> tuple[dict[str, int], dict[str, int]]:
         if 类 not in ("建筑", "城墙", "陷阱"):
             有 = {项.名称: 项.等级 for 项 in 档.某类(类)}
             for 名, (_, 最高) in 表.items():
+                if 名 in 跳过:
+                    continue
                 等级表 = _研究英雄资料().get(名, {})
                 for 级 in range(有.get(名, 0) + 1, 最高 + 1):
                     时, 钱, 资源 = 等级表.get(str(级)) or (0, 0, "")
@@ -237,15 +246,88 @@ def 评价(档, 现在: float | None = None) -> 本级评价:
         if 占 < 算满:
             break
         相当 = 本
-    缺 = [样 for 样 in 升本缺口(档, 现在) if 样 != 已是最高本]
+    缺, 跳过 = 升本还差什么(档, 现在)
+    缺 = [样 for 样 in 缺 if 样 != 已是最高本]
     上一本 = 各本[-2][1] if len(各本) > 1 else 1.0
-    工期, 费 = 剩余工期(档)
-    return 本级评价(档.大本营, 分, _评语(分, 上一本, 相当, not 缺, 档.大本营 >= 知识库.最高大本营), 相当, 类别们, 各本, tuple(缺), 工期, 费)
+    工期, 费 = 剩余工期(档, 可先跳过的(档, 平时出战(档)))
+    return 本级评价(档.大本营, 分, _评语(分, 上一本, 相当, not 缺, 档.大本营 >= 知识库.最高大本营, len(跳过)),
+                相当, 类别们, 各本, tuple(缺), 工期, 费, tuple(跳过))
 
 
 # ---------------------------------------------------------------- 升本门槛
+看最近几场 = 100
+算用得到 = 0.1      # 十场里有一场用到，就算平时在用
+满级几只战宠 = 4      # 一场上 4 个英雄，各带一只
+_出战缓存: dict = {}
+
+
+def 平时出战(档=None) -> frozenset[str] | None:
+    """这个档案的号最近 100 场主世界战斗里常用的兵种和法术（程序里的叫法）。场次太少、读不到返回 None。"""
+    from 任务流程.主世界打鱼 import 战斗档案
+    from 模块 import 多账号隔离
+
+    try:
+        账号 = 多账号隔离.按标签找槽(多账号隔离.读取索引(), getattr(档, "标签", "")) or 战斗档案.当前账号键()
+        目录 = 战斗档案.档案目录()
+        if 目录 is None:
+            return None
+        信息 = (目录 / 战斗档案.文件名).stat()
+        键 = (str(目录), 账号, 信息.st_mtime, 信息.st_size)
+        if _出战缓存.get("键") != 键:
+            _出战缓存.update(键=键, 用=_数出战(战斗档案.读取(目录, 账号=账号)[-看最近几场:]))
+        return _出战缓存["用"]
+    except (OSError, ValueError):
+        return None
+
+
+def _数出战(场们: list[dict]) -> frozenset[str] | None:
+    if len(场们) < 30:
+        return None
+    次 = {}
+    for 场 in 场们:
+        投 = 场.get("投放") if isinstance(场.get("投放"), dict) else {}
+        名们 = {知识库.程序名(段.split("x")[0]) for 段 in str(场.get("阵容") or "").split("+") if 段}
+        for 键 in 投:
+            种, _, 名 = str(键).partition("_")
+            if 种 == "法术" and 名:
+                名们.add(知识库.程序名(名 if 名.endswith("法术") else 名 + "法术"))
+        for 名 in 名们:
+            次[名] = 次.get(名, 0) + 1
+    return frozenset(名 for 名, 几 in 次.items() if 几 >= len(场们) * 算用得到)
+
+
+def 可先跳过的(档, 用得到: frozenset[str] | None) -> set[str]:
+    """研究所和战宠小屋里打仗用不到的，没满也不挡升本。不知道平时用什么，就一样都不跳。"""
+    if not 用得到:
+        return set()
+    本 = 档.大本营
+    跳 = {名 for 类 in ("兵种", "法术") for 名 in {*每本上限(本).get(类, {}), *(项.名称 for 项 in 档.某类(类))}
+         if 知识库.程序名(名) not in 用得到 and 知识库.程序名(名).removeprefix("超级") not in
+         {用.removeprefix("超级") for 用 in 用得到}}
+    for 类, 要几个 in (("攻城器械", 1), ("战宠", 满级几只战宠)):
+        表 = 每本上限(本).get(类, {})
+        满 = [项 for 项 in 档.某类(类) if 项.等级 >= (_真上限(项) or 表.get(项.名称, (0, 99))[1])]
+        if len(满) >= min(要几个, len(表)):
+            跳 |= {*表, *(项.名称 for 项 in 档.某类(类))}
+        else:      # 差几个，就只等等级最高的那几个
+            近 = sorted((项 for 项 in 档.某类(类) if 项 not in 满), key=lambda 项: -项.等级)
+            等 = {项.名称 for 项 in 近[:要几个 - len(满)]}
+            if len(满) + len(等) >= min(要几个, len(表)):
+                跳 |= set(表) - 等
+    return 跳
+
+
 def 没满的(档, 现在: float | None = None) -> list[str]:
     """已有的东西里没到这一本上限的、正在升的。活动兵、超级兵没有自己的上限，不算。"""
+    return [话 for _, 话 in _没满的(档, 现在)]
+
+
+def 要紧没满的(档, 现在: float | None = None) -> list[str]:
+    可跳 = 可先跳过的(档, 平时出战(档))
+    return [话 for 名, 话 in _没满的(档, 现在) if 名 not in 可跳]
+
+
+def _没满的(档, 现在: float | None = None) -> list[tuple[str, str]]:
     现在 = time.time() if 现在 is None else 现在
     缺 = []
     for 类 in 升本要满的:
@@ -257,9 +339,9 @@ def 没满的(档, 现在: float | None = None) -> list[str]:
             if not 最高:
                 continue      # 活动兵、小博木屋这些没有等级表的不用升；见 不认识的()
             if (项.完成时间 or 0) > 现在:
-                缺.append(f"{项.名称}升级中")
+                缺.append((项.名称, f"{项.名称}升级中"))
             elif 项.等级 < 最高:
-                缺.append(f"{项.名称}未满")
+                缺.append((项.名称, f"{项.名称}未满"))
     return list(dict.fromkeys(缺))
 
 
@@ -268,12 +350,17 @@ def 没满的(档, 现在: float | None = None) -> list[str]:
 
 def 升本缺口(档, 现在: float | None = None) -> list[str]:
     """空列表才可以升大本营。"""
+    return 升本还差什么(档, 现在)[0]
+
+
+def 升本还差什么(档, 现在: float | None = None) -> tuple[list[str], list[str]]:
+    """（挡着升本的, 没满但可以升本以后再补的）。"""
     现在 = time.time() if 现在 is None else 现在
     if 档 is None:
-        return ["读不到账号档案"]
+        return ["读不到账号档案"], []
     if not 每本上限(档.大本营)["建筑"]:
-        return ["读不到每一本的上限资料"]
-    缺 = []
+        return ["读不到每一本的上限资料"], []
+    缺, 跳过, 可跳 = [], [], 可先跳过的(档, 平时出战(档))
     本们 = [项 for 项 in 档.某类("建筑") if 项.名称 == "大本营"]
     if len(本们) != 1 or 本们[0].等级 != 档.大本营:
         缺.append("大本营等级待核实")
@@ -281,15 +368,16 @@ def 升本缺口(档, 现在: float | None = None) -> list[str]:
         缺.append("大本营升级中")
     if 档.大本营 >= 知识库.最高大本营:
         缺.append(已是最高本)
-    缺 += 没满的(档, 现在)
+    for 名, 话 in _没满的(档, 现在):
+        (跳过 if 名 in 可跳 else 缺).append(话)
     for 类 in 升本要满的:
         有 = {}
         for 项 in 档.某类(类):
             有[项.名称] = 有.get(项.名称, 0) + 项.数量
         for 名, (几座, _) in 每本上限(档.大本营).get(类, {}).items():
             if 有.get(名, 0) < 几座 and not _不算漏建(名, 档.大本营):
-                缺.append(f"{名}数量待核实（应有{几座}）")
-    return list(dict.fromkeys(缺))
+                (跳过 if 名 in 可跳 else 缺).append(f"{名}还没有" if 名 in 可跳 else f"{名}数量待核实（应有{几座}）")
+    return list(dict.fromkeys(缺)), list(dict.fromkeys(跳过))
 
 
 def 可以升大本营(现在: float | None = None) -> tuple[bool, str]:
@@ -299,12 +387,13 @@ def 可以升大本营(现在: float | None = None) -> tuple[bool, str]:
         档 = 账号档案.读取最新()
         if 档 is not None and 现在 - 档.时间 > 档案最久秒:
             return False, "账号档案超过一天没更新，不确定是不是全满了"
-        缺 = 升本缺口(档, 现在)
+        缺, 跳过 = 升本还差什么(档, 现在)
     except Exception as 异常:
         return False, f"核对这一本进度出错（{type(异常).__name__}）"
     if 缺:
         return False, f"{档.大本营 if 档 else '这一'} 本还有 {len(缺)} 样没升满（{'、'.join(缺[:4])}{'…' if len(缺) > 4 else ''}）"
-    return True, f"{档.大本营} 本全部升满了"
+    return True, (f"{档.大本营} 本要紧的都升满了，{len(跳过)} 样打仗用不到的升本后再补（{'、'.join(跳过[:4])}…）" if 跳过
+                  else f"{档.大本营} 本全部升满了")
 
 
 def 不认识的(档) -> list[str]:
@@ -313,7 +402,7 @@ def 不认识的(档) -> list[str]:
 
 
 def 去掉大本营(名单, 说=None) -> list:
-    """工人名单里的大本营，这一本没全满就拿掉。说：把原因告诉用户的函数。"""
+    """工人名单里的大本营，这一本要紧的没全满就拿掉。说：把原因告诉用户的函数。"""
     名单 = list(名单 or [])
     if not any(是大本营(名) for 名 in 名单):
         return 名单

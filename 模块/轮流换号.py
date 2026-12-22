@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-时机_都忙, 时机_满仓, 时机_到点 = "工人和实验室都忙", "仓库也满了", "到时间就换"
+时机_看情况, 时机_都忙, 时机_满仓, 时机_到点 = "AI 看情况", "工人和实验室都忙", "仓库也满了", "到时间就换"
 换不成歇秒 = 1800.0
 名单多久看一次 = 24 * 3600.0
 # 手上有打到一半的竞赛任务、排位时最多再多待这么久
@@ -47,8 +47,8 @@ def 手上有事(状态: dict[str, Any], 现在: float) -> str:
 
 
 def 该换到(槽们: list[dict[str, Any]], 设置, 状态: dict[str, Any], *, 有事: str = "", 别处在用: bool = False,
-        歇到: float = 0.0, 现在: float | None = None) -> tuple[dict[str, Any], str] | None:
-    """返回（目标, 为什么）；不用换返回 None。"""
+        歇到: float = 0.0, 建议: dict[str, Any] | None = None, 现在: float | None = None) -> tuple[dict[str, Any], str] | None:
+    """返回（目标, 为什么）；不用换返回 None。``建议``：``换号参谋`` 刚给的，只在「AI 看情况」时用。"""
     现在 = time.time() if 现在 is None else 现在
     if getattr(设置, "轮流托管多个账号", False) is not True or 现在 < 歇到:
         return None
@@ -67,7 +67,16 @@ def 该换到(槽们: list[dict[str, Any]], 设置, 状态: dict[str, Any], *, �
         return 目标, "这个号待满时间了"
     if 有事:
         return None
-    时机 = str(getattr(设置, "换号时机", 时机_都忙) or 时机_都忙)
+    时机 = str(getattr(设置, "换号时机", 时机_看情况) or 时机_看情况)
+    if 时机 == 时机_看情况:
+        if not 建议 or not 建议.get("换"):
+            return None
+        听谁的 = next((项 for 项 in 槽们 if 建议.get("槽键") and 项["槽键"] == 建议["槽键"]), None)
+        if 听谁的 is None and not 建议.get("槽键"):
+            听谁的 = dict(建议)                  # 登录了还没进去过的号，只有名字和几本
+        if 听谁的 is None or 听谁的.get("当前") or 听谁的.get("轮流") is False or _数(听谁的.get("让开到")) > 现在:
+            return None
+        return {**听谁的, "先做": 建议.get("先做") or ""}, f"{建议.get('来源') or '规则'}说{建议.get('原因') or '那边更有事做'}"
     if 时机 == 时机_到点:
         return 目标, "这个号待够时间了"
     if not 都忙着(状态, 设置, 现在):

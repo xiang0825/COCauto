@@ -1,4 +1,5 @@
 from 工具包.异常记录 import 记录当前异常
+import re
 import time
 
 import cv2
@@ -103,6 +104,30 @@ class 检测游戏登录状态任务(基础任务):
         return True
 
     结算页回营无效重置阈值 = 3
+
+    def _定位防守结算回营(self, 图像):
+        """换号或重连进去时，这个号正好在挨打：打完会停在「防守」结算页，回营是左下角的米色卡片，
+        平时认绿色按钮的办法认不到（2026-12-22 换回副号时停了两分多钟）。上面要同时写着防守和进攻。"""
+        获取OCR = getattr(self.上下文, "获取OCR引擎", None)
+        if not callable(获取OCR) or not isinstance(图像, np.ndarray) or 图像.shape[:2] != (600, 800):
+            return None
+
+        def 读(x1, y1, x2, y2):
+            回 = 获取OCR()(cv2.resize(图像[y1:y2, x1:x2], None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC))
+            return [(str(项[1]), x1 + float(np.mean([点[0] for 点 in 项[0]])) / 2, y1 + float(np.mean([点[1] for 点 in 项[0]])) / 2)
+                    for 项 in ((回[0] if isinstance(回, tuple) else 回) or [])]
+
+        try:
+            钮 = next(((x, y) for 文, x, y in 读(0, 470, 120, 600) if "回营" in 文 or "回營" in 文), None)
+            if 钮 is None:
+                return None
+            标题 = "".join(文 for 文, _, _ in 读(220, 40, 620, 100))
+        except Exception:
+            记录当前异常()
+            return None
+        if "防守" not in 标题 or not re.search("进攻|進攻", 标题):
+            return None
+        return int(钮[0]), int(钮[1]) - 22      # 字在卡片下半截，往上一点点到卡片中间
 
     def _结算页回营点击无效时重置触控(self) -> bool:
         """rc183 实机 N183D：夜世界结算页回营按钮双帧定位正确，但连续 16 分钟点击无效
@@ -251,6 +276,12 @@ class 检测游戏登录状态任务(基础任务):
                     上下文.停止事件.set()
                     return True
                 上下文.脚本延时(1200)
+                return True
+            防守点 = self._定位防守结算回营(前一图像)
+            if 防守点 is not None:
+                上下文.置脚本状态("刚进来就碰上别人打完这个号，关掉这张防守结算，回主页")
+                上下文.点击已确认安全按钮(*防守点, 延时=300)
+                上下文.脚本延时(1500)
                 return True
             if not getattr(上下文, "页面恢复失败", False):
                 上下文.置脚本状态(

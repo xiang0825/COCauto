@@ -115,7 +115,7 @@ def test_自动配兵法术未满不缓存签名():
 
 def test_未带满兵的残阵战绩不污染配兵探索统计(monkeypatch):
     库, _ = _模拟库({"自动配兵": {"人口": [300, 300]}})
-    monkeypatch.setattr(配兵探索, "当前账号标签", lambda: "#TEST")
+    monkeypatch.setattr(配兵探索, "当前账号标签", lambda *_: "#TEST")
 
     # 160/300 残阵不计入
     说明 = 配兵探索.记录本场阵容战果(

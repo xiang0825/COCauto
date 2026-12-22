@@ -272,8 +272,19 @@ class 每日战报结果:
 class 战报服务:
     """只读聚合今日/昨日战报与 0~23 时分小时效率曲线。"""
 
-    def __init__(self, 数据库: 任务数据库 | str | Path | None = None):
+    def __init__(self, 数据库: 任务数据库 | str | Path | None = None, 账号: str | None = None):
+        """账号：只算这个号（槽键）的；不给就是全部加在一起。"""
         self._数据库 = 数据库
+        self._账号 = 账号
+
+    def _只留本号(self, 行们: list) -> list:
+        """总日志没记是哪个号打的，按那时候是谁在跑来分。每行第一项是时间。"""
+        if not self._账号:
+            return 行们
+        from 模块 import 多账号隔离
+
+        归 = 多账号隔离.归属()
+        return [行 for 行 in 行们 if 归(行[0]) == self._账号]
 
     def _只读连接(self):
         """以只读语义打开连接；路径不存在时不创建新数据库文件。"""
@@ -356,7 +367,7 @@ class 战报服务:
                 ).fetchall()
             except sqlite3.Error:
                 学习行 = []
-            return 日志行, 状态行, 学习行
+            return self._只留本号(日志行), self._只留本号(状态行), self._只留本号(学习行)
 
         if hasattr(conn_or_cm, "__enter__"):
             with conn_or_cm as conn:
@@ -729,13 +740,18 @@ class 战报服务:
                 from 数据库.日志统计归档 import 读取归档行
                 已有 = {(时间, 内容) for 时间, 内容 in 行列表}
                 行列表.extend(项 for 项 in 读取归档行(conn, 起始时间, 截止时间) if 项 not in 已有)
-                for _ts, 内容 in 行列表:
+                for _ts, 内容 in self._只留本号(行列表):
                     匹配 = _夜世界战绩正则.search(str(内容 or ""))
                     if 匹配:
                         日志星数.append(_安全整数(匹配.group("星数")))
                         日志摧毁.append(_安全浮点(匹配.group("摧毁率")))
                 if 日志星数 or 日志摧毁:
                     return 聚合夜世界战绩(日志星数, 日志摧毁, 总场次=len(日志星数))
+                if self._账号:
+                    from 模块 import 多账号隔离
+
+                    if 多账号隔离.当前激活槽键() != self._账号:      # 下面读的是正在跑的那个号的状态
+                        return 夜世界战绩汇总()
 
                 try:
                     学习行 = conn.execute(
