@@ -239,8 +239,9 @@ _升完后 = {
 }
 
 
-def 接下来(升级: Iterable[升级项], 进行中活动=(), 快开始活动=(), 现在: float | None = None, 最多: int = 5) -> list[预告]:
-    """按时间排好的“下一步会发生什么”。"""
+def 接下来(升级: Iterable[升级项], 进行中活动=(), 快开始活动=(), 现在: float | None = None, 最多: int = 5,
+         部落战=()) -> list[预告]:
+    """按时间排好的“下一步会发生什么”。``部落战``：[(时间, 文字)]，一定留着，不被升级挤掉。"""
     现在 = time.time() if 现在 is None else 现在
     结果 = []
     for 项 in 升级:
@@ -252,7 +253,11 @@ def 接下来(升级: Iterable[升级项], 进行中活动=(), 快开始活动=(
     for 项 in 进行中活动:
         if 项.主要 and 项.结束:
             结果.append(预告(项.结束, f"{项.名称}结束", "活动"))
-    return sorted((项 for 项 in 结果 if 项.时间 > 现在), key=lambda 项: 项.时间)[:最多]
+    def 按时间(项们):
+        return sorted((项 for 项 in 项们 if 项.时间 > 现在), key=lambda 项: 项.时间)
+
+    战 = 按时间(预告(时, 文, "部落战") for 时, 文 in 部落战)
+    return 按时间(战 + 按时间(结果)[:max(0, 最多 - len(战))])
 
 
 def 时刻文字(时刻: float, 现在: float) -> str:

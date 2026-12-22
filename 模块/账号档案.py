@@ -211,6 +211,22 @@ def 读取最新(目录: Path | None = None) -> 档案 | None:
         return None
 
 
+def 自己几本(目录: Path | None = None) -> int | None:
+    """这个号现在几本；没导出过档案返回 None。文件没变就用上次读的（挑对手时每个对手都会问）。"""
+    文件 = Path(目录 or 档案目录()) / "最新.json"
+    try:
+        键 = (str(文件), 文件.stat().st_mtime)
+    except OSError:
+        return None
+    if _几本缓存.get("键") != 键:
+        档 = 读取最新(目录)
+        _几本缓存.update(键=键, 本=int(档.大本营) if 档 and 档.大本营 else None)
+    return _几本缓存["本"]
+
+
+_几本缓存: dict = {}
+
+
 def 读取上一天(档: 档案, 目录: Path | None = None) -> 档案 | None:
     """同一个账号、比 ``档`` 更早一天的最近一份。"""
     日 = time.strftime("%Y%m%d", time.localtime(档.时间))

@@ -839,10 +839,12 @@ class 搜索目标敌人任务(基础任务):
     @staticmethod
     def _数高级防空(屏幕图像) -> int:
         from 任务流程.主世界打鱼.进攻 import 进攻任务
+        from 模块 import 账号档案
         from 模块.检测.防空识别 import 高级防空数
 
         顶点 = [(点.x, 点.y) for 点 in 进攻任务.地图边界顶点]
-        return int(高级防空数(屏幕图像, Path(__file__).resolve().parents[2] / "img" / "防空火箭", 顶点))
+        图库 = Path(__file__).resolve().parents[2] / "img" / "防空火箭"
+        return int(高级防空数(屏幕图像, 图库, 顶点, 账号档案.自己几本()))
 
     拿星最多挑几个 = 12
 

@@ -16,20 +16,30 @@ import numpy as np
 仍存在阈值 = 0.60      # 实机 5 场：完好 ≥0.64，废墟 ≤0.42，爆炸烟雾最高 0.57
 模板宽, 模板高 = 34, 42
 最多数量 = 4
-# 高等级防空的外观（img/防空火箭 的文件名）。12/18 用 16 本号 125 场核对：对手有这几种防空时
-# 102 场只有 12 场过半，没有时 23 场过半 15 场；英雄数一样时差别也一样大。
-高级外观 = ("red", "red_purple", "green", "crystal")
+# 每种外观（img/防空火箭 的文件名）是几本才有的防空。12/23 用 19 本号自己家核对：3 座 17 本防空是 green、
+# 1 座 18 本防空是 blue；235 场对手也对得上，16 本号打它们的平均星：13 本 2.1、14 本 1.5、15 本 0.75、16 本 0.6、17 本 0.1。
+外观本 = {"gold_red": 13, "gold_purple": 14, "red_purple": 15, "red": 16, "green": 17, "blue": 18, "crystal": 19}
+默认几本 = 16
 
 
-@lru_cache(maxsize=4)
-def _加载模板(目录: str, 高: int = 模板高, 宽: int = 模板宽, 高级: bool | None = None) -> tuple:
+def 高级外观(几本: int | None = None) -> frozenset[str]:
+    """对这个号来说算「高级」的防空：比自己低一本以内的和更高的。
+
+    12/18 用 16 本号 125 场核对：对手有 15 本以上的防空时，102 场只有 12 场过半；没有时 23 场过半 15 场。
+    rc355 以前不管几本都按 16 本算，19 本号会躲开好打的 16 本，却把 18 本防空当成普通的。
+    """
+    return frozenset(名 for 名, 本 in 外观本.items() if 本 >= min(int(几本 or 默认几本), 19) - 1)
+
+
+@lru_cache(maxsize=24)
+def _加载模板(目录: str, 高: int = 模板高, 宽: int = 模板宽, 只要: frozenset | None = None) -> tuple:
     """返回 ((轮廓权重, [去均值模板, 模板能量]…)…)；相同轮廓的放一组，少算几次。
 
-    ``高级``：True 只要高等级外观，False 只要其余的，None 全部。
+    ``只要``：只加载这几个文件名的，None 全部。
     """
     组: dict[bytes, tuple] = {}
     for 文件 in sorted(Path(目录).glob("*.png")):
-        if 高级 is not None and (文件.stem in 高级外观) != 高级:
+        if 只要 is not None and 文件.stem not in 只要:
             continue
         图 = cv2.imdecode(np.fromfile(str(文件), dtype=np.uint8), cv2.IMREAD_UNCHANGED)
         if 图 is None or 图.shape != (高, 宽, 4):
@@ -72,11 +82,12 @@ def 查找防空火箭(图像: np.ndarray, 模板目录, 基地顶点=None) -> l
     return _取峰(_得分图(图像[:500], 模板组).copy(), 基地顶点)
 
 
-def 高级防空数(图像: np.ndarray, 模板目录, 基地顶点=None) -> int:
-    """对手有几座高等级防空（0~4）；挑对手用，认不出来的等级不算。"""
+def 高级防空数(图像: np.ndarray, 模板目录, 基地顶点=None, 几本: int | None = None) -> int:
+    """对手有几座对自己来说高级的防空（0~4）；``几本`` 是自己的大本营，认不出来的等级不算。"""
     if not isinstance(图像, np.ndarray) or 图像.shape != (600, 800, 3):
         return 0
-    高, 低 = (_加载模板(str(模板目录), 高级=值) for 值 in (True, False))
+    高们 = 高级外观(几本)
+    高, 低 = (_加载模板(str(模板目录), 只要=只要) for 只要 in (高们, frozenset(外观本) - 高们))
     if not 高:
         return 0
     高分 = _得分图(图像[:500], 高)
@@ -85,6 +96,21 @@ def 高级防空数(图像: np.ndarray, 模板目录, 基地顶点=None) -> int:
         bool(高分[y - 30, x - 模板宽 // 2] >= 低分[y - 30, x - 模板宽 // 2])
         for x, y, _ in _取峰(np.maximum(高分, 低分), 基地顶点)
     )
+
+
+def 防空几本(图像: np.ndarray, 模板目录, 基地顶点=None) -> list[int]:
+    """每座认出来的防空像几本的（见 ``外观本``）。"""
+    果 = []
+    for x, y, _ in 查找防空火箭(图像, 模板目录, 基地顶点):
+        左, 上 = max(0, x - 模板宽 // 2 - 3), max(0, y - 30 - 3)
+        块 = 图像[上:上 + 模板高 + 6, 左:左 + 模板宽 + 6]
+        分们 = {
+            本: float(_得分图(块, 组).max()) for 名, 本 in 外观本.items()
+            if (组 := _加载模板(str(模板目录), 只要=frozenset((名,)))) and 块.shape[0] >= 模板高 and 块.shape[1] >= 模板宽
+        }
+        if 分们:
+            果.append(max(分们, key=分们.get))
+    return 果
 
 
 def _取峰(得分: np.ndarray, 基地顶点) -> list[tuple[int, int, float]]:
