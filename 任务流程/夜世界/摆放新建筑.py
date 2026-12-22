@@ -3,6 +3,7 @@
 12/22 实机：建筑大师大本营点开是「升级尚未解锁：请先建造以下建筑」，以前一直跳过新卡，
 所以大本营永远升不了、金币一直满着。点新卡后游戏自己挑好空位，亮出红叉和绿勾，点绿勾就成；
 陷阱当场摆好、不占建筑大师；城墙和别的建筑都要有空闲大师，没有就弹「8 宝石」催完成的窗。
+熔岩火炮、撼地巨石这类点了先进商店页，还要再点一次箭头指着的那张卡。
 
 只摆金币、圣水、免费三种；价格是宝石的（博仔棚屋 1000 宝石）和看不清图标的一律不碰。
 """
@@ -88,25 +89,70 @@ def 找新卡(ocr结果, 菜单图, 左: int = 585) -> list[dict]:
 
 
 def 找摆放按钮(图) -> tuple[tuple[int, int], tuple[int, int]] | None:
-    """摆放时飘在建筑上面的一对按钮：(红叉, 绿勾)，800×600 坐标。绿勾变灰（位置不行）就返回 None。"""
+    """摆放时飘在建筑上面的一对按钮：(红叉, 绿勾)，800×600 坐标。绿勾变灰（位置不行）就返回 None。
+
+    按钮跟着镜头缩放：近景 39×51，拉到最远只有 16×23（12/22 12:06 特斯拉电磁塔、城墙就是这样漏掉的），
+    灯光外还会暗一截。所以不认死尺寸，只认「一样大、并排、隔 1.6 个身位、中间有白色图案」。
+    """
     if not isinstance(图, np.ndarray) or 图.ndim != 3:
         return None
     图 = 图 if 图.shape[:2] == (600, 800) else cv2.resize(图, (800, 600))
     hsv = cv2.cvtColor(图, cv2.COLOR_BGR2HSV)
     h, s, v = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+    白 = (s <= 85) & (v >= 135)
 
     def 方块(掩):
-        # 实机 39×51；中间白色的叉、勾和上沿高光占掉一半，填充率只有 0.51～0.70。
+        # 中间白色的叉、勾和上沿高光占掉一半，填充率只有 0.51～0.70。
         _, _, 表, _ = cv2.connectedComponentsWithStats(掩.astype(np.uint8))
         return [
-            (int(x + w // 2), int(y + 高 // 2)) for x, y, w, 高, 面 in 表[1:]
-            if 34 <= w <= 48 and 44 <= 高 <= 60 and 面 >= 0.42 * w * 高
+            (int(x + w // 2), int(y + 高 // 2), int(w), int(高)) for x, y, w, 高, 面 in 表[1:]
+            if 14 <= w <= 48 and 1.1 <= 高 / w <= 1.6 and 面 >= 0.42 * w * 高
+            and 0.06 <= float(白[y:y + 高, x:x + w].mean()) <= 0.5
         ]
 
-    红们 = 方块(((h <= 6) | (h >= 174)) & (s >= 115) & (v >= 120))
-    绿们 = 方块((h >= 32) & (h <= 65) & (s >= 120) & (v >= 120))
-    对 = [(红, 绿) for 红 in 红们 for 绿 in 绿们 if 56 <= 绿[0] - 红[0] <= 75 and abs(绿[1] - 红[1]) <= 6]
+    红们 = 方块(((h <= 6) | (h >= 166)) & (s >= 110) & (v >= 75))
+    绿们 = 方块((h >= 32) & (h <= 65) & (s >= 105) & (v >= 85))
+    对 = [
+        (红[:2], 绿[:2]) for 红 in 红们 for 绿 in 绿们
+        if abs(红[2] - 绿[2]) <= max(3, 红[2] * 0.2) and abs(红[3] - 绿[3]) <= max(4, 红[3] * 0.2)
+        and 1.4 <= (绿[0] - 红[0]) / max(红[2], 绿[2]) <= 1.95 and abs(绿[1] - 红[1]) <= max(3, 红[3] * 0.12)
+    ]
     return 对[0] if len(对) == 1 else None
+
+
+def 找商店卡(ocr结果, 图, 卡: dict) -> tuple[int, int] | None:
+    """有的新卡点了先进商店「建筑和陷阱」页，要再点一次那张卡才开始摆。返回卡中间的点。
+
+    这一页左边有真钱礼包、旁边有宝石价的博仔棚屋：名字、价格数字、价格图标三样都和菜单里的卡对上才点。
+    """
+    if not isinstance(图, np.ndarray) or 图.ndim != 3 or not ocr结果 or 卡.get("资源") not in ("金币", "圣水"):
+        return None
+    图 = 图 if 图.shape[:2] == (600, 800) else cv2.resize(图, (800, 600))
+    项们 = []
+    for 项 in ocr结果:
+        try:
+            xs = [float(p[0]) for p in 项[0]]
+            项们.append((min(xs), max(xs), _中心(项)[1], str(项[1] or "").replace(" ", "")))
+        except (TypeError, ValueError, IndexError, ZeroDivisionError):
+            continue
+    if not any(re.search(r"建[筑築]和陷[阱井]", 文) and 110 <= y <= 180 for _, _, y, 文 in 项们):
+        return None
+    中们 = []
+    for 左, _右, y, 文 in 项们:
+        if not (215 <= y <= 270 and 左 >= 215) or 标准名(文) != 卡["名称"]:
+            continue
+        列 = [项 for 项 in 项们 if 左 - 12 <= 项[0] and 项[1] <= 左 + 172 and 项[2] > y]
+        价们 = [项 for 项 in 列 if 465 <= 项[2] <= 515 and re.sub(r"\D", "", 项[3]) == str(卡["价"])]
+        if len(价们) != 1 or re.search(r"[A-Za-z$¥￥]", 价们[0][3]):
+            continue
+        # 图标可能被文字框圈进去一点，从文字右端往左右各看一段。
+        右 = int(价们[0][1])
+        块 = 图[int(价们[0][2]) - 12:int(价们[0][2]) + 13, max(0, 右 - 22):min(800, 右 + 28)]
+        hsv = cv2.cvtColor(np.ascontiguousarray(块), cv2.COLOR_BGR2HSV)
+        低, 高, _门 = _图标[卡["资源"]]
+        if _占比(hsv, 低, 高) >= 0.12 and _占比(hsv, 40, 80) < 0.05:
+            中们.append((int(左) + 77, 365))
+    return 中们[0] if len(中们) == 1 else None
 
 
 def _等按钮(任务, 秒: float):
@@ -151,6 +197,11 @@ def 摆出来(任务, 卡: dict) -> tuple[bool, str]:
         return False, f"{名} 点新卡被拒"
     成 = 0
     try:
+        进店 = 找商店卡(任务.执行OCR识别((0, 0, 800, 600)), 任务._公共_取最新画面兼容(上下文), 卡)
+        if 进店 is not None:
+            上下文.置脚本状态(f"夜世界发育：进了商店页，点【{名}】卡片开始摆")
+            if 上下文.点击已确认安全按钮(*进店, 延时=900) is False:
+                return False, f"{名} 商店里点卡被拒"
         for _ in range(max(1, min(50, 卡["数量"]))):
             对 = _等稳(任务, 3.0 if not 成 else 1.5)
             if 对 is None:

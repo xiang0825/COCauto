@@ -149,8 +149,8 @@ def 摘要(日常记录: dict | None, 现在: float | None = None) -> str:
     return "停摆：" + "；".join(f"{项['名称']} {项['原因']}" for 项 in 记["名单"][:4])
 
 
-def 读库摘要(数据库, 现在: float | None = None) -> str:
-    """战报既可传运行中的数据库对象，也可传只读路径。按报表时刻判断时效。"""
+def 读库日常记录(数据库) -> dict:
+    """战报既可传运行中的数据库对象，也可传只读路径。"""
     import json
     import sqlite3
     from contextlib import closing
@@ -165,14 +165,19 @@ def 读库摘要(数据库, 现在: float | None = None) -> str:
         if isinstance(数据库, (str, Path)):
             文件 = Path(数据库)
             if not 文件.is_file():
-                return ""
+                return {}
             with closing(sqlite3.connect(文件.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)) as 库:
                 行 = 库.execute(
                     "SELECT 状态值 FROM 运行时状态 WHERE 状态类型 = ? ORDER BY 记录ID DESC LIMIT 1",
                     (日常公共.记录状态类型,),
                 ).fetchone()
-            return 摘要(json.loads(行[0]), 现在) if 行 else ""
+            return json.loads(行[0]) if 行 else {}
         状态 = getattr(数据库.获取最新完整状态(), "状态数据", None) or {}
-        return 摘要(状态.get(日常公共.记录状态类型), 现在)
+        return 状态.get(日常公共.记录状态类型) or {}
     except (sqlite3.Error, OSError, TypeError, ValueError, AttributeError, KeyError):
-        return ""
+        return {}
+
+
+def 读库摘要(数据库, 现在: float | None = None) -> str:
+    """按报表时刻判断时效。"""
+    return 摘要(读库日常记录(数据库), 现在)

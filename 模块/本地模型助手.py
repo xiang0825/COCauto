@@ -5,7 +5,7 @@
 2. 所有模型给出的点击/操作建议必须先过本地硬性安全护栏：
    - 严禁宝石、商店、真钱、购买、立即完成、放弃、退部落、发起突袭；
    - 视觉坐标必须落在安全画面区域，且周边 OCR 不能含任何危险词；
-   - 宏观参谋/按钮匹配只能从本地白名单候选中选择，绝不信任自由发挥。
+   - 参谋/按钮匹配只能从本地白名单候选中选择，绝不信任自由发挥。
 3. 自带请求节流与失败退避（服务离线时退避 5 分钟，不反复空撞端口）。
 """
 from __future__ import annotations
@@ -50,13 +50,10 @@ _锁 = threading.RLock()
 _离线退避截止: dict[str, float] = {}
 _模型缓存: dict[str, tuple[float, str]] = {}
 _最近视觉救场时间: float = 0.0
-_最近参谋时间: float = 0.0
 _最近选升时间: float = 0.0
 _最近选升缓存: tuple[tuple[str, ...], list[str], str] | None = None
-_最近复盘时间: float = 0.0
 _最近药水评估时间: float = 0.0
 _最近竞赛评估时间: float = 0.0
-_最近故障诊断时间: float = 0.0
 _最近协同排优缓存: dict[str, tuple[float, tuple[str, ...], list[str], str]] = {}
 
 
@@ -230,19 +227,16 @@ def _标记离线退避(地址: str, 秒: float = 300.0) -> None:
 
 def 重置运行状态() -> None:
     """仅供测试重置节流与离线缓存。"""
-    global _最近视觉救场时间, _最近参谋时间, _最近选升时间, _最近选升缓存
-    global _最近复盘时间, _最近药水评估时间, _最近竞赛评估时间, _最近故障诊断时间
+    global _最近视觉救场时间, _最近选升时间, _最近选升缓存
+    global _最近药水评估时间, _最近竞赛评估时间
     with _锁:
         _离线退避截止.clear()
         _模型缓存.clear()
         _最近视觉救场时间 = 0.0
-        _最近参谋时间 = 0.0
         _最近选升时间 = 0.0
         _最近选升缓存 = None
-        _最近复盘时间 = 0.0
         _最近药水评估时间 = 0.0
         _最近竞赛评估时间 = 0.0
-        _最近故障诊断时间 = 0.0
         _最近协同排优缓存.clear()
 
 
@@ -526,67 +520,6 @@ def 分析未知画面安全建议(
     }
 
 
-def 宏观托管参谋(
-    设置: Any,
-    局势摘要: dict[str, Any],
-    候选动作: list[str],
-    *,
-    最小间隔秒: float = 1800.0,
-) -> dict[str, Any] | None:
-    """每 30 分钟最多调用一次纯文本模型，给出宏观优先级微调建议（只从候选动作白名单选择）。"""
-    global _最近参谋时间
-    配置 = 从设置读取配置(设置)
-    if not 配置.get("启用") or not 配置.get("托管参谋") or not 候选动作:
-        return None
-    现在 = time.monotonic()
-    with _锁:
-        if 现在 - _最近参谋时间 < max(60.0, float(最小间隔秒)):
-            return None
-        _最近参谋时间 = 现在
-    候选表 = [str(x) for x in 候选动作 if str(x)]
-    from 模块 import AI经验库
-
-    认知 = _拼装场景认知与经验("宏观参谋", 最多条数=2)
-    系统词 = f"你是部落冲突24小时托管策略参谋，严禁建议花宝石。只输出严格JSON。\n{认知}".strip()
-    提示 = (
-        f"当前账号实时状态：{json.dumps(局势摘要, ensure_ascii=False)}\n"
-        f"当前真正可执行白名单（已过滤冷却与不可进入项）：{json.dumps(候选表, ensure_ascii=False)}\n"
-        "请严格依据上面的【当前账号实时状态】，先用15字写出关键原因，"
-        "再从白名单中选出最值得最先执行的一项，并单独说明【主世界】优先攒哪种资源(金币/圣水/黑油/均衡)。\n"
-        "只输出严格JSON（reason必须写在前面）：{\"reason\":\"15字内分析\",\"prefer_action\":\"白名单中一项\",\"main_loot_focus\":\"金币|圣水|黑油|均衡\"}"
-    )
-    结果 = 调用聊天补全(
-        配置,
-        [
-            {"role": "system", "content": 系统词},
-            {"role": "user", "content": 提示},
-        ],
-        最大token=220,
-    )
-    数据 = 结果.get("JSON") if isinstance(结果, dict) else None
-    if not isinstance(数据, dict):
-        return None
-    偏好 = str(数据.get("prefer_action") or "").strip()
-    if 偏好 not in 候选表:
-        return None
-    焦点 = str(数据.get("main_loot_focus") or 数据.get("loot_focus") or "均衡").strip()
-    if 焦点 not in ("金币", "圣水", "黑油", "均衡"):
-        焦点 = "均衡"
-    理由 = str(数据.get("reason") or "")[:80]
-    AI经验库.记录AI经验(
-        "宏观参谋", f"优先={偏好} / 主世界焦点={焦点}",
-        输入摘要=f"候选={候选表}", 理由=理由, 反馈="已采纳",
-        模型=str(结果.get("模型") or ""),
-        原始问答={"system": 系统词, "user": 提示, "assistant": str(结果.get("内容") or "")},
-    )
-    return {
-        "优先动作": 偏好,
-        "资源焦点": 焦点,
-        "理由": 理由,
-        "模型": 结果.get("模型", ""),
-    }
-
-
 def 智能选升排序(
     设置: Any,
     候选建筑: list[str],
@@ -720,58 +653,6 @@ def 评估魔法物品时机(
     }
 
 
-def 复盘近期战斗(
-    设置: Any,
-    战报摘要: dict[str, Any],
-    *,
-    最小间隔秒: float = 1800.0,
-) -> dict[str, Any] | None:
-    """每 10 场战后纯文本复盘，输出一句人话诊断与白名单调优建议。"""
-    global _最近复盘时间
-    配置 = 从设置读取配置(设置)
-    if not 配置.get("启用") or not 配置.get("托管参谋") or not 战报摘要:
-        return None
-    现在 = time.monotonic()
-    with _锁:
-        if (现在 - _最近复盘时间) < max(60.0, float(最小间隔秒)):
-            return None
-        _最近复盘时间 = 现在
-    允许建议 = ("保持当前", "优先试选边", "探索新阵容", "放宽搜敌门槛")
-    认知 = _拼装场景认知与经验("战后复盘", 最多条数=2)
-    系统词 = f"你是部落冲突战斗复盘教练。只输出严格JSON。\n{认知}".strip()
-    提示 = (
-        f"近期战斗统计：{json.dumps(战报摘要, ensure_ascii=False)}\n"
-        f"可选建议白名单：{json.dumps(list(允许建议), ensure_ascii=False)}\n"
-        "请严格依据均星、均摧毁与0星场数诊断问题，并从白名单选一项调优方向。\n"
-        "只输出严格JSON：{\"diagnosis\":\"35字内诊断\",\"suggestion\":\"白名单中一项\"}"
-    )
-    结果 = 调用聊天补全(
-        配置,
-        [
-            {"role": "system", "content": 系统词},
-            {"role": "user", "content": 提示},
-        ],
-        最大token=200,
-    )
-    数据 = 结果.get("JSON") if isinstance(结果, dict) else None
-    if not isinstance(数据, dict):
-        return None
-    建议 = str(数据.get("suggestion") or "保持当前").strip()
-    if 建议 not in 允许建议:
-        建议 = "保持当前"
-    诊断 = str(数据.get("diagnosis") or "").strip()[:100]
-    if not 诊断:
-        return None
-    from 模块 import AI经验库
-    AI经验库.记录AI经验(
-        "战后复盘", 建议,
-        输入摘要=f"均星={战报摘要.get('均星')}/胜率={战报摘要.get('胜率%')}%",
-        理由=诊断, 反馈="已记录", 模型=str(结果.get("模型") or ""),
-        原始问答={"system": 系统词, "user": 提示, "assistant": str(结果.get("内容") or "")},
-    )
-    return {"诊断": 诊断, "建议": 建议, "模型": 结果.get("模型", "")}
-
-
 _竞赛禁接硬词 = (
     "城墙", "城牆", "块墙", "段墙", "拆墙",
     "夜世界", "建筑大师", "建築大師", "战争机器", "战争直升机",
@@ -844,39 +725,6 @@ def 评估竞赛任务卡片(
             原始问答={"system": 系统词, "user": 用户词, "assistant": str(结果.get("内容") or "")},
         )
         return {"原始序号": 原始序号, "卡片": 卡, "理由": 理由}
-    return None
-
-
-def 生成故障人话诊断(
-    设置: Any,
-    任务名: str,
-    最近日志行: list[str],
-    *,
-    最小间隔秒: float = 600.0,
-) -> str | None:
-    """支线连续故障触发局部熔断时，由本地AI生成一句简明中文根因诊断记入巡检摘要。"""
-    global _最近故障诊断时间
-    配置 = 从设置读取配置(设置)
-    if not 配置.get("启用") or not 配置.get("托管参谋") or not 最近日志行:
-        return None
-    现在 = time.monotonic()
-    with _锁:
-        if (现在 - _最近故障诊断时间) < max(60.0, float(最小间隔秒)):
-            return None
-        _最近故障诊断时间 = 现在
-    日志文 = "\n".join(str(x)[:120] for x in 最近日志行[-8:])
-    认知 = _拼装场景认知与经验("故障诊断", 最多条数=1)
-    结果 = 调用聊天补全(
-        配置,
-        [
-            {"role": "system", "content": "你是自动化挂机故障诊断助手。用一句不超过40字的通俗中文概括失败原因，只输出严格JSON：{\"summary\":\"...\"}"},
-            {"role": "user", "content": f"{认知}任务「{任务名}」连续失败被局部熔断，最近日志：\n{日志文}"},
-        ],
-        最大token=160,
-    )
-    数据 = 结果.get("JSON") if isinstance(结果, dict) else None
-    if isinstance(数据, dict) and str(数据.get("summary") or "").strip():
-        return str(数据["summary"]).strip()[:90]
     return None
 
 
@@ -1184,7 +1032,7 @@ def 与本地AI对话(
         实时背景 = 构建当前账号对话上下文(数据库)
         系统词 = (
             "你是COCauto(部落冲突挂机工具)本地AI参谋，用3~5句简洁口语中文直接回答，别啰嗦。\n"
-            "能力:宏观托管参谋、建筑/战宠/装备选升、药水锤子时机、战后复盘、竞赛挑单、视觉救场。严禁花宝石/充钱，主夜世界独立。\n"
+            "能力:看哪一步反复没结果并换做法、建筑/战宠/装备选升、药水锤子时机、竞赛挑单、视觉救场。严禁花宝石/充钱，主夜世界独立。\n"
             f"【本号实时状态】\n{实时背景}"
         )
     消息们: list[dict[str, Any]] = [{"role": "system", "content": 系统词}]

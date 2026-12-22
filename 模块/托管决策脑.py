@@ -708,10 +708,23 @@ def 记录支线故障与熔断(
         项["连续失败"] = 次数
         项["原因"] = str(原因 or "")[:80]
         if 已熔断:
+            项["熔断起"] = 时间戳
             项["熔断截止"] = 时间戳 + max(60.0, float(熔断秒))
             项["连续失败"] = 0
         _支线熔断记录[键] = 项
     return 已熔断, 次数
+
+
+def 闲着就提前再试(隔离多久秒: float = 900.0, *, 现在: float | None = None) -> list[str]:
+    """这轮什么都没得做：隔离满一刻钟的支线放出来再试，不干等满一小时。返回放出来的键。"""
+    时间戳 = time.monotonic() if 现在 is None else float(现在)
+    放 = []
+    with _锁:
+        for 键, 项 in _支线熔断记录.items():
+            if float(项.get("熔断截止", 0.0) or 0.0) > 时间戳 >= float(项.get("熔断起", 时间戳)) + 隔离多久秒:
+                项["熔断截止"] = 0.0
+                放.append(键)
+    return 放
 
 
 def 重置支线故障(任务键: str) -> None:
@@ -759,10 +772,9 @@ def 动态排序托管作业(
     主世界工人: dict[str, Any] | None = None,
     夜世界资源: dict[str, Any] | None = None,
     夜世界工人: dict[str, Any] | None = None,
-    参谋建议: dict[str, Any] | None = None,
     现在: float | None = None,
 ) -> tuple[list[str], str, list[str]]:
-    """按实时资源、工人空闲/完工时间、托管策略模式与可选本地AI参谋对托管作业动态打分排序。
+    """按实时资源、工人空闲/完工时间、托管策略模式对托管作业动态打分排序。
 
     返回 ``(排序后的可执行作业列表, 人类可读评分摘要, 被局部熔断跳过的任务说明列表)``。
     """
@@ -788,7 +800,6 @@ def 动态排序托管作业(
         except (TypeError, ValueError):
             夜空闲 = None
 
-    参谋优先 = str((参谋建议 or {}).get("优先动作") or "").strip()
     评分项: list[tuple[int, int, str, str]] = []
     熔断跳过: list[str] = []
 
@@ -863,10 +874,6 @@ def 动态排序托管作业(
                     理由们.append("主满转夜世界")
                 elif 模式 == "纯刷墙刷资源":
                     分 -= 14
-
-        if 参谋优先 and 键 == 参谋优先:
-            分 += 12
-            理由们.append("本地AI参谋加权")
 
         理由 = "、".join(理由们[:2]) if 理由们 else "常规调度"
         评分项.append((分, -序号, 键, 理由))

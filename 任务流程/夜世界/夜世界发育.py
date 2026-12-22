@@ -539,6 +539,7 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
 
         项列表 = []
         全文片段 = []
+        窗里字 = self._窗里字 = []      # 没见过的窗：把上面写的话带进日志，参谋才读得出原因
         顶部有升至 = False
         for 项 in OCR结果:
             if not isinstance(项, (list, tuple)) or len(项) < 2 or not 项[0]:
@@ -555,6 +556,8 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
             x1, y1, x2, y2 = min(xs), min(ys), max(xs), max(ys)
             cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
             项列表.append((x1, y1, x2, y2, cx, cy, 文))
+            if 45 <= cy <= 430 and 100 <= cx <= 700 and len(re.findall(r"[\u4e00-\u9fff]", 文)) >= 4:
+                窗里字.append(文)
             if y2 <= 105 and 150 <= cx <= 680 and (
                 "升至" in 文 or "upgradeto" in 文.lower() or "研究" in 文
             ):
@@ -677,6 +680,10 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
         except Exception:
             记录当前异常()
 
+    def _窗里写着(self) -> str:
+        字 = "，".join(getattr(self, "_窗里字", None) or [])[:50]
+        return f"；窗里写着「{字}」" if 字 else ""
+
     def _尝试提交目标升级(
         self,
         目标名: str,
@@ -694,7 +701,7 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
         if 是直接窗:
             if 绿点 is None:
                 self._收尾关闭残留面板(f"{前缀}资源不足收尾")
-                return False, f"{目标名} 资源不足或无绿色确认按钮（{说明}）"
+                return False, f"{目标名} 资源不足或无绿色确认按钮（{说明}{self._窗里写着() if '不符' in 说明 else ''}）"
             self.上下文.置脚本状态(f"{前缀}：检测到【{目标名}】确认弹窗（{说明}），点击绿色确认 {绿点[0]},{绿点[1]}")
             if self.上下文.点击已确认安全按钮(int(绿点[0]), int(绿点[1]), 延时=1100) is False:
                 self._收尾关闭残留面板(f"{前缀}点击被拒收尾")
@@ -721,7 +728,7 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
         )
         if 安全升 is None:
             self._收尾关闭残留面板(f"{前缀}无入口按钮收尾")
-            return False, f"{目标名} 资源不足或无安全升级按钮"
+            return False, f"{目标名} 资源不足或无安全升级按钮{self._窗里写着()}"
 
         if self.上下文.点击已确认安全按钮(int(安全升[0]), int(安全升[1]), 延时=1000) is False:
             self._收尾关闭残留面板(f"{前缀}点击被拒")
@@ -980,7 +987,9 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
 
         方案 = 规划夜世界发育(账号档案.读取最新())
         研究队列 = list(方案.get("研究队列") or 第六工人研究优先序)
-        已尝试集合: set[str] = set()
+        from 模块 import 灵活参谋
+
+        已尝试集合: set[str] = 灵活参谋.跳过名单(self.数据库, 研究任务键)
         跳过明细: list[str] = []
 
         finally_close = True
@@ -1117,7 +1126,9 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
         最大提交数 = max(1, min(2, 初始大师[0])) if 初始大师 is not None else 2
         已升级列表: list[str] = []
         已摆列表: list[str] = []
-        已尝试集合: set[str] = set()
+        from 模块 import 灵活参谋
+
+        已尝试集合: set[str] = 灵活参谋.跳过名单(self.数据库, 升级任务键) - {夜大本营}
         跳过明细: list[str] = []
         self._见过新卡 = {}
         锁本 = 摆放新建筑.读锁本(self.数据库)

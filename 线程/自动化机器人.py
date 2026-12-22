@@ -2190,7 +2190,11 @@ class 自动化机器人:
             未找到城墙 = False
             满墙记忆生效 = False
 
-            刷墙冷却剩余 = float(getattr(上下文, "_夜世界刷墙安全中止冷却至", 0.0) or 0.0) - time.perf_counter()
+            from 模块 import 灵活参谋
+
+            刷墙冷却剩余 = max(
+                float(getattr(上下文, "_夜世界刷墙安全中止冷却至", 0.0) or 0.0) - time.perf_counter(),
+                灵活参谋.歇着(上下文.数据库, "night_wall"))
             if 刷墙冷却剩余 > 0 and 夜世界刷墙开启 and (满仓状态.get("任一满仓", False) or 是否资源打满):
                 # rc182：刷墙命中安全护栏后冷却一段时间，避免每轮都重开建造菜单、
                 # 撞同一个护栏而永远打不到夜世界（护栏本身仍然生效）。
@@ -3266,9 +3270,10 @@ class 自动化机器人:
            部落竞赛 → 主世界星级 → 主世界刷资源 → 夜世界星星 → 夜世界刷资源（含第6工人发育），
            确保只开「账号托管」一项也不会空转。
         """
-        from 模块 import 停摆检查
+        from 模块 import 停摆检查, 灵活参谋
 
         停摆检查.查一遍(上下文)
+        灵活参谋.每轮(上下文)
         前置结果 = self._执行托管前置内政(上下文, 检测登录, 轮次)
         停止事件 = getattr(self, "停止事件", None)
         已停止 = lambda: bool(停止事件 is not None and 停止事件.is_set())
@@ -3381,11 +3386,11 @@ class 自动化机器人:
         if not 托管全包顺序:
             return True
 
-        # rc318：动态局势评分调度（按当前资源/工人完工倒计时/托管策略模式/可选本地AI参谋实时排序，不再机械固定队列）
+        # rc318：动态局势评分调度（按当前资源/工人完工倒计时/托管策略模式实时排序，不再机械固定队列）
         策略模式 = str(getattr(设置, "托管策略模式", "均衡发育") or "均衡发育")
         if getattr(设置, "托管动态优先级调度", True) is not False:
             try:
-                from 模块 import 托管决策脑, 本地模型助手
+                from 模块 import 托管决策脑
 
                 最新全态 = self.数据库.获取最新完整状态() if getattr(self, "数据库", None) is not None else None
                 全态数据 = (getattr(最新全态, "状态数据", None) or {}) if 最新全态 is not None else {}
@@ -3395,54 +3400,6 @@ class 自动化机器人:
                 当前夜工 = 全态数据.get("夜世界工人状态") if isinstance(全态数据, dict) else None
                 本轮决策 = locals().get("决策") if isinstance(locals().get("决策"), dict) else {}
 
-                参谋建议 = None
-                if getattr(设置, "是否启用本地模型辅助", False) and getattr(设置, "本地模型托管参谋", True):
-                    # rc323：先剔除冷却中、局部熔断、以及已被夜世界门禁跳过的无效任务再送给 AI 参谋，
-                    # 避免 AI 推荐了一个下一毫秒就会被门禁跳过的任务，且严格隔离主/夜世界资源焦点。
-                    冷却表 = getattr(上下文, "_外层任务下次检查时间", None) or {}
-                    现在单调 = time.monotonic()
-                    跳过夜门禁 = bool(本轮决策.get("跳过夜世界", False))
-                    from 任务流程.日常 import 日常公共, 夜世界星星
-
-                    拿星 = 日常公共.读取任务记录(self.数据库, 夜世界星星.任务键)
-                    今日拿星已领满 = bool(拿星.get("已领满")) and 拿星.get("日期") == 夜世界星星.奖励日(
-                        重置小时=int(夜世界星星.读取参数().get("每日重置本地小时", 0) or 0))
-                    可执行参谋候选 = []
-                    for 键 in 托管全包顺序:
-                        if 跳过夜门禁 and 键 in {"night_star_bonus", "night_resource"}:
-                            continue
-                        if 键 == "night_star_bonus" and 今日拿星已领满:
-                            continue        # rc334：做完了还天天推荐它（12/22 一晚 15 次里大多是它）
-                        if 键 in {"main_resource", "night_resource"} and float(冷却表.get(键, 0.0) or 0.0) > 现在单调:
-                            continue
-                        if 托管决策脑.任务是否熔断中(键)[0]:
-                            continue
-                        可执行参谋候选.append(键)
-                    if 可执行参谋候选:
-                        局势摘要 = {
-                            "策略模式": 策略模式,
-                            "主世界资源": 当前主资 or {},
-                            "主世界满仓": bool(本轮决策.get("资源满仓", False)),
-                            "主世界工人": 当前主工 or {},
-                            "夜世界资源": 当前夜资 or {},
-                            "夜世界双满仓": bool(本轮决策.get("夜世界双满仓", False)),
-                            "夜世界跳过门禁": 跳过夜门禁,
-                            "夜世界工人": 当前夜工 or {},
-                            "进行中项目数": len(本轮决策.get("进行中项目") or []),
-                        }
-                        参谋建议 = 本地模型助手.宏观托管参谋(设置, 局势摘要, 可执行参谋候选)
-                    if 参谋建议:
-                        上下文.置脚本状态(
-                            f"本地AI托管参谋[{参谋建议.get('模型','')}]：优先「{参谋建议['优先动作']}」"
-                            f"（主世界资源焦点：{参谋建议['资源焦点']}，理由：{参谋建议['理由']}）"
-                        )
-                        焦点映射 = {"金币": "金币", "圣水": "圣水", "黑油": "黑水"}
-                        建议焦 = 焦点映射.get(str(参谋建议.get("资源焦点") or ""))
-                        if 建议焦:
-                            上下文._AI建议战利品优先级 = (建议焦, time.monotonic() + 1800.0)
-                        else:
-                            上下文._AI建议战利品优先级 = None
-
                 动态顺序, 评分摘要, 熔断跳过 = 托管决策脑.动态排序托管作业(
                     托管全包顺序,
                     决策=本轮决策,
@@ -3451,7 +3408,6 @@ class 自动化机器人:
                     主世界工人=当前主工,
                     夜世界资源=当前夜资,
                     夜世界工人=当前夜工,
-                    参谋建议=参谋建议,
                 )
                 if 熔断跳过:
                     上下文.置脚本状态("账号托管局部熔断跳过：" + "；".join(熔断跳过))
@@ -3483,6 +3439,8 @@ class 自动化机器人:
             for 子键 in 托管全包顺序:
                 if 已停止() or getattr(上下文, "页面恢复失败", False):
                     break
+                if 子键 == "event" and 灵活参谋.歇着(getattr(self, "数据库", None), "event") > 0:
+                    continue
                 if 子键 in {"night_star_bonus", "night_resource"}:
                     # 出海去夜世界前先检查：若夜世界资源已满（双满仓，或任一满仓且0空闲大师）且主世界未满仓，直接跳过夜世界！
                     try:
@@ -3608,18 +3566,6 @@ class 自动化机器人:
                             上下文.置脚本状态(
                                 f"托管支线[{任务名}]连续失败 {失败次} 次，已局部熔断隔离 60 分钟，继续执行其余托管作业"
                             )
-                            try:
-                                from 模块 import 本地模型助手
-
-                                if getattr(设置, "是否启用本地模型辅助", False):
-                                    近日志 = list(getattr(上下文, "_近期状态历史", []) or [])[-8:]
-                                    if not 近日志:
-                                        近日志 = [f"{任务名} 本轮执行未完成，已连续失败 {失败次} 次"]
-                                    人话 = 本地模型助手.生成故障人话诊断(设置, 任务名, 近日志)
-                                    if 人话:
-                                        上下文.置脚本状态(f"本地AI故障诊断[{任务名}]：{人话}")
-                            except Exception:
-                                记录当前异常()
                 except Exception:
                     记录当前异常()
                 if not 成功 and getattr(上下文, "页面恢复失败", False):
@@ -3664,7 +3610,15 @@ class 自动化机器人:
                             finally:
                                 self._满仓动作覆盖 = None
                     if not 学习打了 and 任务开关已打开(设置, "main_resource"):
-                        self._空档打仗攒符石(上下文, 检测登录)
+                        学习打了 = self._空档打仗攒符石(上下文, 检测登录)
+                    if not 学习打了:
+                        from 模块 import 托管决策脑
+
+                        放 = 托管决策脑.闲着就提前再试()
+                        if 放:
+                            上下文.置脚本状态(
+                                "账号托管：这轮没别的事可做，提前再试 "
+                                + "、".join(str(getattr(任务计划定义映射.get(键), "名称", 键)) for 键 in 放))
                 except Exception as 异常:
                     上下文.置脚本状态(f"账号托管自主学习检查跳过：{异常}")
         finally:
@@ -6705,6 +6659,8 @@ class 自动化机器人:
                     if 托管模式本轮 and 等待秒 > 60.0:
                         # 托管模式防“太得空”：若还有未满仓冷却的战斗/资源项，或实验室临近完工，
                         # 绝不干等 30~60 分钟，缩短轮次间隔尽快循环复查。
+                        from 模块 import 托管决策脑
+
                         try:
                             from 模块 import 托管巡检日志
 
@@ -6721,6 +6677,7 @@ class 自动化机器人:
                         仍有活跃打鱼 = any(
                             (键 in 任务顺序 or "account_hosting" in 任务顺序)
                             and float(上下文._外层任务下次检查时间.get(键, 0.0) or 0.0) <= time.monotonic()
+                            and not 托管决策脑.任务是否熔断中(键)[0]      # 隔离着的打不了，别每 15 秒空转一轮
                             for 键 in ("main_resource", "night_resource")
                         )
                         if not 仍有活跃打鱼 and "account_hosting" in 任务顺序:
