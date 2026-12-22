@@ -2196,7 +2196,7 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
             能比 = 是否夜世界 or getattr(上下文, "_本场为排位赛", False) is not True
             if 能比 and 星数 is not None and 摧毁率 is not None:
                 try:
-                    from 模块.学习 import 技能学习
+                    from 模块.学习 import 技能学习, 拉平
 
                     当前技能策略 = str(
                         getattr(上下文, "_夜世界技能学习策略", "")
@@ -2210,12 +2210,13 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
                             当前技能策略,
                             星数=int(星数),
                             摧毁率=float(摧毁率),
+                            强敌=None if 是否夜世界 else 拉平.是强敌(getattr(上下文, "_本场高级防空数", None)),
                         )
                 except Exception:
                     记录当前异常()
             if 能比 and getattr(getattr(上下文, "设置", None), "是否自适应调整配兵", False) and 星数 is not None and 摧毁率 is not None:
                 try:
-                    from 模块.学习 import 配兵探索
+                    from 模块.学习 import 拉平, 配兵探索
 
                     当前阵容名 = (
                         getattr(上下文, "_夜世界当前配兵阵容", "")
@@ -2231,6 +2232,7 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
                             None if 是否夜世界 else str(getattr(上下文, "本场阵容签名", "") or ""),
                             星数=int(星数),
                             摧毁率=float(摧毁率),
+                            强敌=None if 是否夜世界 else 拉平.是强敌(getattr(上下文, "_本场高级防空数", None)),
                         )
                         if 说明:
                             上下文.置脚本状态(说明)

@@ -13,20 +13,20 @@ from __future__ import annotations
 
 import random
 
-from 模块.学习 import 对照, 评估
+from 模块.学习 import 对照, 拉平, 评估
 
 王先下, 王殿后, 龙先球后 = "王先下", "王殿后", "龙先球后"
 
 
 def 成绩(记录们) -> dict[str, list[float]]:
-    分: dict[str, list[float]] = {王先下: [], 王殿后: [], 龙先球后: []}
+    分: dict[str, list] = {王先下: [], 王殿后: [], 龙先球后: []}
     for 项 in 记录们:
         try:
             if 项.get("下兵顺序") in 分 and not 评估.是排位(项) and 项.get("摧毁率") is not None:
-                分[项["下兵顺序"]].append(float(项["摧毁率"]))
+                分[项["下兵顺序"]].append((float(项["摧毁率"]), 拉平.是强敌(项.get("高级防空数"))))
         except (TypeError, ValueError):
             continue
-    return {名: 值们[-对照.只看最近:] for 名, 值们 in 分.items()}
+    return 拉平.拉平摧毁率({名: 场们[-对照.只看最近:] for 名, 场们 in 分.items()})
 
 
 def 选(记录们, 排位: bool = False, 随机=random, 有气球: bool = False) -> tuple[str, str]:

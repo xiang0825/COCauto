@@ -176,7 +176,8 @@ class 自动化机器人:
     # 同一秒。保留一个很短的宽限，避免在“下一条心跳正在提交”的竞态
     # 窗口内误判无心跳并反复重启机器人。
     心跳超时宽限秒数 = 5
-    还在截图最多宽限秒 = 180.0
+    还在截图最多宽限秒 = 300.0
+    没动几次就启动 = 4          # 复核每 2 分钟一次，连着 4 次跟上次一样＝8 分钟没人碰
     # 安全待命只读等待的总时长上限。战斗永不结束、页面一直未知或回营
     # 尝试耗尽时，不能无限等待：到上限后最多尝试一次上下文提供的
     # “安全重启游戏应用”（仅在确认不在前台时走 ADB am start 安全拉回前台，
@@ -7086,10 +7087,15 @@ class 自动化机器人:
                 elif 页面 == "战斗结算" and 可信度 >= 0.90:
                     # rc285：已经打完、停在结算页；启动流程会双帧确认后安全点「回营」，不用空等 10 分钟
                     类别 = "战斗结算"
+                elif 页面 == "主世界战斗模式选择" and 世界 == "主世界" and 可信度 >= 0.90:
+                    类别 = 页面      # rc349：启动流程能从这页接着跑；它自己不会关，不认就永远等下去（12/22 20:12）
                 elif 页面 not in ("战斗中", "搜索对手中", "战斗结算", "系统维护") and 找关窗钮.找红叉(图像):
                     # rc347：停在军队页这类有红叉的窗口，启动流程会自己关掉
                     类别 = "有红叉的窗口"
                     说明 += "；开着一个有红叉的窗口"
+                elif self._画面没人动(图像, 页面):
+                    self._复核旧图 = None
+                    return True, f"{说明}；画面 {self.没动几次就启动 * 2} 分钟没动过，没人在用"
                 else:
                     return False, 说明
                 if 首帧类别 and 类别 != 首帧类别:
@@ -7112,6 +7118,17 @@ class 自动化机器人:
             except Exception:
                 记录当前异常()
 
+    def _画面没人动(self, 图像, 页面: str) -> bool:
+        """停机后卡在认不出的页面：隔 2 分钟看一次，连着几次一模一样就不是有人在玩，也不是在打仗。"""
+        import cv2
+        import numpy as np
+
+        小 = cv2.resize(图像, (40, 30), interpolation=cv2.INTER_AREA).astype(np.int16)
+        旧, 次 = getattr(self, "_复核旧图", None) or (None, 0)
+        没动 = 页面 not in ("战斗中", "搜索对手中", "系统维护") and 旧 is not None and float(np.abs(小 - 旧).mean()) < 2.0
+        self._复核旧图 = (小, 次 + 1 if 没动 else 0)
+        return self._复核旧图[1] >= self.没动几次就启动
+
     人工停止原因 = frozenset({"控制台关闭", "手动终止", "界面停止按钮", "未启动"})
 
     # 心跳超时由监控中心在停止前留证；人工停止和任务自然完成不留证。
@@ -7126,14 +7143,31 @@ class 自动化机器人:
         except Exception:
             记录当前异常()
 
-    def _刚截过图(self) -> bool:
-        """rc347：60 秒没写日志不等于卡死。12/17、12/22 都是电脑慢，任务还在跑就被停掉。"""
+    def _还在动(self) -> bool:
+        """60 秒没写日志不等于卡死：40 秒内截过图，或者任务线程的步子还在走，就是电脑慢。
+
+        rc347 只看截图；12/22 20:10 负载 35，认一张图 50 秒，差 9 秒认完被停掉。
+        """
         时刻 = getattr(getattr(self, "op", None), "_原始截图缓存时间", 0.0)
-        return isinstance(时刻, (int, float)) and 0 < 时刻 and time.monotonic() - 时刻 <= 40.0
+        现在 = time.monotonic()
+        截过 = isinstance(时刻, (int, float)) and 0 < 时刻 and 现在 - 时刻 <= 40.0
+        return 截过 or 现在 - getattr(self, "_步子", ((), float("-inf")))[1] <= 40.0
+
+    def _看步子(self) -> None:
+        """每秒记一次任务线程正跑到哪一行；跟上次不一样就是还在走。"""
+        帧 = sys._current_frames().get(getattr(getattr(self, "主线程", None), "ident", None))
+        走到 = []
+        while 帧 is not None:
+            走到.append((id(帧.f_code), 帧.f_lasti))
+            帧 = 帧.f_back
+        旧 = getattr(self, "_步子", None)
+        if 旧 is None or 旧[0] != 走到:
+            self._步子 = (走到, time.monotonic() if 旧 is not None and 走到 else float("-inf"))
 
     def 检查超时(self) -> tuple[bool, str]:
         """检查是否超时，返回 (是否超时, 原因)。未超时返回 (False, '')"""
 
+        self._看步子()
         最后日志 = self.数据库.读取最后日志()
         # 无历史日志的情况
         if not 最后日志:
@@ -7162,8 +7196,8 @@ class 自动化机器人:
             except (TypeError, ValueError):
                 pass
         宽限截止时间 = 有效截止时间 + self.心跳超时宽限秒数
-        if 宽限截止时间 < 当前时间 <= 最后活动时间 + self.还在截图最多宽限秒 and self._刚截过图():
-            return (False, "没写日志但还在截图，电脑慢，再等等")
+        if 宽限截止时间 < 当前时间 <= 最后活动时间 + self.还在截图最多宽限秒 and self._还在动():
+            return (False, "没写日志但还在动，电脑慢，再等等")
         if 当前时间 > 宽限截止时间:
             实际间隔 = round(当前时间 - 最后活动时间)
             超时阈值 = round(有效截止时间 - 最后活动时间)

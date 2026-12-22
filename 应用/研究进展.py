@@ -60,7 +60,7 @@ _技能叫法 = {
 
 def _阵容成绩(战斗: list[dict], 正在试: str, 现在: float) -> dict[str, list[float]]:
     """打够场次的和正在试的那套；只看最近几天，账号每天在变强，太早的不能一起比。"""
-    from 模块.学习 import 评估, 配兵探索
+    from 模块.学习 import 拉平, 评估, 配兵探索
 
     认过, 分 = {}, {}
     for 项 in 战斗:
@@ -70,7 +70,8 @@ def _阵容成绩(战斗: list[dict], 正在试: str, 现在: float) -> dict[str
         if 签 not in 认过:
             认过[签] = 配兵探索.按实际兵种认阵容(签)
         if 认过[签]:
-            分.setdefault(认过[签], []).append(float(项["摧毁率"]))
+            分.setdefault(认过[签], []).append((float(项["摧毁率"]), 拉平.是强敌(项.get("高级防空数"))))
+    分 = 拉平.拉平摧毁率(分)
     前几 = sorted((名 for 名, 值们 in 分.items() if 名 != 正在试 and len(值们) >= 配兵探索.默认试打场次),
                 key=lambda 名: -sum(分[名]) / len(分[名]))[:最多几套]
     结果 = {名: 分[名] for 名 in 前几}

@@ -36,7 +36,8 @@ def _机(静默秒, 截图几秒前):
     (50, None, False),
     (67, 5, False),         # 12/22 18:42：67 秒没写日志，但还在截图
     (170, 20, False),
-    (190, 5, True),         # 一直截图却 3 分钟没进展，也是卡住了
+    (290, 20, False),
+    (310, 5, True),         # 一直截图却 5 分钟没进展，也是卡住了
     (67, 60, True),         # 截图也停了，真卡死
     (67, None, True),
 ])
@@ -91,18 +92,77 @@ def test_一次登录最多关三个窗():
         assert [任务._启动阶段关红叉窗() for _ in range(5)] == [True] * 3 + [False] * 2
 
 
-@pytest.mark.parametrize("页面,确认", [("未知", True), ("战斗中", False), ("搜索对手中", False)])
-def test_停机后停在军队页_可以自动重启(页面, 确认):
+def _复核机():
     机 = 自动化机器人.__new__(自动化机器人)
     机.停止事件 = threading.Event()
     机.停止事件.set()
     机.记录日志 = Mock()
     机.数据库 = NS(获取设置=lambda: NS(ADB已确认模拟器=True, ADB设备序列号="emu-1", ADB路径="adb"))
+    return 机
+
+
+def _复核(机, 图, 页面, 世界="", 可信度=0.0):
     with patch("线程.自动化机器人.ADB设备操作类"), \
-            patch("线程.自动化机器人.ADB屏幕", return_value=NS(获取屏幕图像cv=lambda *_a, **_k: 军队页)), \
-            patch("模块.检测.页面识别器.页面识别器", return_value=NS(识别=lambda *_a, **_k: NS(页面=页面, 世界="", 可信度=0.0, 依据=()))), \
+            patch("线程.自动化机器人.ADB屏幕", return_value=NS(获取屏幕图像cv=lambda *_a, **_k: 图)), \
+            patch("模块.检测.页面识别器.页面识别器", return_value=NS(识别=lambda *_a, **_k: NS(页面=页面, 世界=世界, 可信度=可信度, 依据=()))), \
             patch("模块.检测.模板匹配器.模板匹配引擎"), patch("线程.自动化机器人.time.sleep"):
-        assert 机.只读确认主世界主页()[0] is 确认
+        return 机.只读确认主世界主页()[0]
+
+
+@pytest.mark.parametrize("页面,确认", [("未知", True), ("战斗中", False), ("搜索对手中", False)])
+def test_停机后停在军队页_可以自动重启(页面, 确认):
+    assert _复核(_复核机(), 军队页, 页面) is 确认
+
+
+def test_停机后停在战斗模式选择页_可以自动重启():
+    """rc349：12/22 20:12 停在这页，复核一直说「还不能重启」；这页自己不会关，会永远等下去。"""
+    assert _复核(_复核机(), 主页, "主世界战斗模式选择", "主世界", 0.96)
+    assert not _复核(_复核机(), 主页, "主世界战斗模式选择", "主世界", 0.80)
+
+
+def test_认不出的页面_八分钟一动不动就启动_有人在动就不碰():
+    机 = _复核机()
+    assert [_复核(机, 主页, "未知") for _ in range(5)] == [False] * 4 + [True]
+    assert not _复核(机, 主页, "未知")                      # 启动过一次就重新数
+    机, 亮 = _复核机(), np.full_like(主页, 200)
+    assert not any(_复核(机, 图, "未知") for 图 in [主页, 主页, 亮, 主页, 主页, 主页, 主页])
+    机 = _复核机()
+    assert not any(_复核(机, 主页, "战斗中") for _ in range(8))
+
+
+def test_认一张图很久_步子还在走就不算卡死():
+    """rc349：12/22 20:10 认一张图 50 秒，差 9 秒认完被停掉。"""
+    停 = threading.Event()
+
+    def 干活():
+        数 = 0
+        while not 停.is_set():
+            数 += 1
+
+    机 = _机(124, 60)
+    机.主线程 = threading.Thread(target=干活, daemon=True)
+    机.主线程.start()
+    try:
+        assert 机.检查超时()[0] is True                    # 第一次看，还不知道动没动
+        for _ in range(50):
+            if 机.检查超时()[0] is False:
+                break
+            time.sleep(0.01)
+        assert 机.检查超时()[0] is False
+    finally:
+        停.set()
+    机.主线程.join(5)
+    assert 机.检查超时()[0] is True                        # 线程没了就不再宽限
+
+    挂 = threading.Event()
+    机 = _机(124, 60)
+    机.主线程 = threading.Thread(target=挂.wait, daemon=True)
+    机.主线程.start()
+    time.sleep(0.05)
+    try:
+        assert all(机.检查超时()[0] for _ in range(5))      # 真卡死：一直停在同一行
+    finally:
+        挂.set()
 
 
 def test_模式选择页关掉以后_记号跟着清(monkeypatch):

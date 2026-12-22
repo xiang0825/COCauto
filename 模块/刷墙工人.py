@@ -153,6 +153,23 @@ def 刷墙阈值(上下文, 平时: int = 90) -> int:
         return 平时
 
 
+def 出门前该刷(状态数据: dict) -> bool:
+    """去做短活的一个半小时里没人能刷墙：手上够刷两块就先刷了再去。
+
+    12/22 19:12 金币圣水各 800 多万（37%），没到过半那条线，直接派去升加农炮；50 分钟后圣水就满了。
+    """
+    try:
+        资源, 价 = 状态数据.get("家乡资源") or {}, 状态数据.get("城墙最低价格") or {}
+        上限 = 资源.get("储罐参考上限") or {}
+        return any(
+            int(价.get(种) or 0) > 0
+            and int(资源.get(种) or 0) - 短活时留底比例 * int(上限.get(种) or 0) >= 2 * int(价[种])
+            for 种 in ("金币", "圣水")
+        )
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
 def 短活名单() -> list[str]:
     from 模块.名称识别 import 名录
 

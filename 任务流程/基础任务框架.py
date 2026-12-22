@@ -649,7 +649,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         选中 = 奖励.选择奖励卡片(
             卡片列表,
             要兵=战中 and (bool(getattr(self, "_拿星模式", False)) or self._打强对手吃力()),
-            满的=[名 for 名 in ("金币", "圣水") if float(战前资源.get(f"{名}进度条占比") or 0) >= 0.99],
+            满的=[名 for 名 in ("金币", "圣水") if float(战前资源.get(f"{名}进度条占比") or 0) >= 0.96],
         )
         if 选中 is None:
             # 标题已确认但卡片文字没读出来：三张卡都是奖励，点中间那张

@@ -23,7 +23,7 @@ import time
 from typing import Any
 
 from 模块 import 知识库, 账号档案
-from 模块.学习 import 对照
+from 模块.学习 import 对照, 拉平
 
 状态键 = "技能学习"
 默认试打场次 = 对照.先打
@@ -228,8 +228,16 @@ def 近期成绩(世态: dict[str, Any], 世界: str) -> dict[str, list[float]]:
     结果 = {}
     for 名 in 夜世界技能策略表 if 世界 == "夜世界" else 主世界技能策略表:
         项 = 统计表.get(名) if isinstance(统计表.get(名), dict) else {}
-        结果[名] = [float(值) for 值 in 项.get("近期摧毁") or () if isinstance(值, (int, float))]
-    return 结果
+        值们 = list(项.get("近期摧毁") or ())
+        强们 = _近期强敌(项)
+        结果[名] = [(float(值), 强) for 值, 强 in zip(值们, 强们) if isinstance(值, (int, float))]
+    return 拉平.拉平摧毁率(结果)
+
+
+def _近期强敌(项: dict) -> list:
+    """跟「近期摧毁」一一对应的对手强弱；rc349 以前没记的是 None。"""
+    数, 强们 = len(项.get("近期摧毁") or ()), list(项.get("近期强敌") or ())
+    return ([None] * 数 + 强们)[len(强们):]
 
 
 def 原来的策略(世态: dict[str, Any], 世界: str) -> str:
@@ -273,6 +281,7 @@ def 记录技能战果(
     *,
     星数: int,
     摧毁率: float,
+    强敌: int | None = None,
 ) -> dict[str, Any]:
     """战后把真实星数与摧毁率写回技能学习统计，驱动持续优化。"""
     策略表 = 夜世界技能策略表 if 世界 == "夜世界" else 主世界技能策略表
@@ -290,6 +299,7 @@ def 记录技能战果(
         "总星": round(总星, 2),
         "总摧毁": round(总摧, 2),
         "近期摧毁": [*list(旧.get("近期摧毁") or [])[-(记几场 - 1):], round(max(0.0, float(摧毁率)), 1)],
+        "近期强敌": [*_近期强敌(旧)[-(记几场 - 1):], 强敌],
         "更新时间": int(time.time()),
     }
     保存学习状态(数据库, 全态)
