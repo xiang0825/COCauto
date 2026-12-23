@@ -272,7 +272,7 @@ def test_侦察画面不再认成战斗结算_不锁输入():
 
 
 @pytest.mark.parametrize("几本,有,没有", [(16, "red_purple", "gold_purple"), (None, "blue", "gold_purple"), (19, "blue", "green"),
-                                       (20, "blue", "green"), (13, "gold_red", None)])
+                                       (20, "blue", "green"), (13, "ball", "gold_red")])
 def test_高级防空跟自己的本数比(几本, 有, 没有):
     from 模块.检测.防空识别 import 高级外观
 
