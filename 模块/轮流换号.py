@@ -11,6 +11,7 @@ from typing import Any
 手上有事多待秒 = 3600.0
 # 有主副号之分时：主号没活可派才去副号，去了最多待这么久；主号一有活，副号待够最短的就回去
 副号最短秒, 副号最长秒, 副号有事多待秒 = 1200.0, 3600.0, 1800.0
+主号闲着最短秒 = 900.0          # 主号仓库全满、工人实验室全忙：抢了也装不下，不用硬待满「最短停留」
 
 
 def _数(值) -> float:
@@ -49,6 +50,24 @@ def 手上有事(状态: dict[str, Any], 现在: float) -> str:
     return ""
 
 
+def 最短停留(目标: dict[str, Any], 当前: dict[str, Any], 设置, 状态: dict[str, Any], 现在: float) -> float:
+    秒 = 60 * _数(getattr(设置, "换号最短停留分钟", 60))
+    if 目标.get("主号") is True:
+        return min(秒, 副号最短秒)
+    if 当前.get("主号") is True and 仓库满了(状态) and 都忙着(状态, 设置, 现在):
+        return min(秒, 主号闲着最短秒)
+    return 秒
+
+
+def 还要待几分钟(槽们: list[dict[str, Any]], 设置, 状态: dict[str, Any], 现在: float) -> int:
+    """想换但还没待够：再过几分钟才换。日志里写清楚，免得看着像说了不做（12/23 20:09）。"""
+    目标, 当前 = 轮到谁(槽们, 现在), next((项 for 项 in 槽们 if 项.get("当前")), None)
+    if 目标 is None or 当前 is None:
+        return 0
+    差 = 最短停留(目标, 当前, 设置, 状态, 现在) - (现在 - _数(当前.get("到达时间")))
+    return max(0, int(-(-差 // 60)))
+
+
 def 该换到(槽们: list[dict[str, Any]], 设置, 状态: dict[str, Any], *, 有事: str = "", 别处在用: bool = False,
         歇到: float = 0.0, 建议: dict[str, Any] | None = None, 主号有活: str = "",
         副号更值得打: bool = False, 现在: float | None = None) -> tuple[dict[str, Any], str] | None:
@@ -67,10 +86,10 @@ def 该换到(槽们: list[dict[str, Any]], 设置, 状态: dict[str, Any], *, �
     if 别处在用:
         return 目标, "这个号像是正在别的设备上玩，让开 2 小时"
     待了 = 现在 - _数(当前.get("到达时间"))
-    最短, 最长 = (60 * _数(getattr(设置, 名, 默认)) for 名, 默认 in (("换号最短停留分钟", 60), ("换号最长停留分钟", 240)))
+    最短, 最长 = 最短停留(目标, 当前, 设置, 状态, 现在), 60 * _数(getattr(设置, "换号最长停留分钟", 240))
     在副号 = 目标.get("主号") is True
     if 在副号:
-        最短, 最长 = min(最短, 副号最短秒), 最长 if 副号更值得打 else min(最长, 副号最长秒)
+        最长 = 最长 if 副号更值得打 else min(最长, 副号最长秒)
     elif 当前.get("主号") is True and not 都忙着(状态, 设置, 现在):
         最长 *= 2                                # 主号还有活没派，多待一阵再去看副号
     if 待了 < 最短:
@@ -116,4 +135,4 @@ def 该看名单(索引: dict[str, Any], 现在: float) -> bool:
     return 现在 - _数(名单.get("时间")) >= 名单多久看一次
 
 
-__all__ = ["该换到", "轮到谁", "都忙着", "仓库满了", "手上有事", "点了要换的", "该看名单"]
+__all__ = ["该换到", "还要待几分钟", "轮到谁", "都忙着", "仓库满了", "手上有事", "点了要换的", "该看名单"]

@@ -11,6 +11,8 @@ class 等待进入战斗(夜世界基础任务):
     # 与 基础任务框架.检查宝石商店危险页面 的结算视觉跨帧保护秒数一致。
     结算视觉保护秒数 = 2.5
     轮询间隔毫秒 = 800
+    多久没匹配到就重连 = 130.0        # 160 场里最慢 106 秒；再久就是连接悄悄断了
+    重连后再等秒 = 90.0
 
     def __init__(self,上下文: 任务上下文):
         super().__init__(上下文)
@@ -37,6 +39,41 @@ class 等待进入战斗(夜世界基础任务):
             except Exception:
                 记录当前异常()
 
+    # ------------------------------------------------------------ 匹配不到：重新连上，不算失败
+    def _没匹配到(self, 怎么回来的: str) -> bool:
+        self.上下文._夜世界没匹配到 = True
+        self.上下文.置脚本状态(f"夜世界这一场没匹配到对手，{怎么回来的}；不算一场")
+        return False
+
+    def _停在断连云层(self) -> bool:
+        from 模块.检测.断连云层 import 是断连云层
+
+        try:
+            return 是断连云层(self.上下文.op.获取屏幕图像cv(0, 0, 800, 600))
+        except Exception:
+            记录当前异常()
+            return False
+
+    def _切出去重连(self) -> bool:
+        切换 = getattr(self.上下文, "切出去再切回来", None)
+        if not callable(切换):
+            return False
+        self.上下文.置脚本状态(f"搜了 {self.多久没匹配到就重连:.0f} 秒还没匹配到对手，像是连接悄悄断了；切出去再切回来，让游戏重新连上")
+        try:
+            return 切换() is not False
+        except Exception:
+            记录当前异常()
+            return False
+
+    def _等回主页(self, 最多秒: float) -> bool:
+        起, 帧 = time.time(), 0
+        while time.time() - 起 < 最多秒:
+            帧 = 帧 + 1 if str(getattr(self._读取页面状态()[0], "页面", "") or "") in ("夜世界主页", "主世界主页") else 0
+            if 帧 >= 2:
+                return True
+            self.上下文.脚本延时(self.轮询间隔毫秒)
+        return False
+
     def 执行(self) -> bool:
         """执行进入夜世界的主逻辑"""
         self._切换节流场景("战斗等待")
@@ -46,6 +83,7 @@ class 等待进入战斗(夜世界基础任务):
             首兵槽被拒次数 = 0
             self.上下文._夜世界首兵槽未选中 = False
             上次处理帧标识 = None
+            重连过, 主页帧 = False, 0
 
             while time.time() - 开始时间 < 超时时间:
                 保活 = getattr(self.上下文, "保活心跳", None)
@@ -82,6 +120,17 @@ class 等待进入战斗(夜世界基础任务):
                     上次处理帧标识 = None
                     self.上下文.脚本延时(350)
                     continue
+
+                主页帧 = 主页帧 + 1 if 重连过 and 页面 in ("夜世界主页", "主世界主页") else 0
+                if 主页帧 >= 2:
+                    return self._没匹配到("已经重新连上，回到主页")
+                if (not 重连过 and 页面 in ("搜索对手中", "未知", "") and time.time() - 开始时间 >= self.多久没匹配到就重连
+                        and (页面 == "搜索对手中" or self._停在断连云层())):
+                    重连过 = True
+                    if self._切出去重连():
+                        开始时间 = time.time() - 超时时间 + self.重连后再等秒
+                        上次处理帧标识 = None
+                        continue
 
                 # “正在搜寻对手…”是游戏端匹配等待页，实机常持续 70~80
                 # 秒；只记录一次状态并继续观察，不发送任何输入（输入护栏
@@ -160,7 +209,7 @@ class 等待进入战斗(夜世界基础任务):
             # 实机 12:09：夜世界匹配偶发真卡白云超 200 秒；若超时瞬间仍确认停在“搜索对手中”
             # 且底部正中 OCR 确认红色“取消”按钮（无宝石/商店词），主动点击取消安全退回夜世界主页。
             try:
-                超时页 = self._读取页面状态()
+                超时页, _ = self._读取页面状态()          # rc375：以前把这一对当成一个结果，「取消」从来没点过
                 if getattr(超时页, "页面", "") == "搜索对手中":
                     op = getattr(self.上下文, "op", None)
                     取图 = getattr(op, "获取屏幕图像cv", None)
@@ -188,7 +237,8 @@ class 等待进入战斗(夜世界基础任务):
                                         self.上下文.置脚本状态(
                                             f"夜世界搜索对手超时 {超时时间} 秒仍卡匹配页，点击 OCR 确认的“取消”({cx},{cy}) 退回夜世界"
                                         )
-                                        安全点(cx, cy, 延时=1200)
+                                        if 安全点(cx, cy, 延时=1200) is not False and self._等回主页(12.0):
+                                            return self._没匹配到("点「取消」回到主页")
                                         break
             except Exception:
                 记录当前异常()
