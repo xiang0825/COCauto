@@ -330,10 +330,18 @@ def _拼回被切开的时间(条目们: list[tuple[float, float, float, str]]) 
     return sorted(别的 + [(段[0][0], "".join(条[3] for 条 in 段)) for 段 in 段们])
 
 
-def 解析建造菜单顶部升级中项目(ocr结果) -> list[tuple[str, int]]:
+class 升级中名单(list):
+    """[(名称, 剩余秒)]；``没读全`` 是看见了名字、剩余时间没读到或漏了字的那几个。"""
+
+    def __init__(self, 项们=(), 没读全=()):
+        super().__init__(项们)
+        self.没读全: list[str] = list(没读全)
+
+
+def 解析建造菜单顶部升级中项目(ocr结果) -> 升级中名单:
     """从主/夜世界建造菜单 OCR 中提取「建议升级/其他升级」上方正在升级/研究的 (名称, 剩余秒) 列表。"""
     if not ocr结果:
-        return []
+        return 升级中名单()
     忽略标题 = (
         "建筑和英雄", "建築和英雄", "建造和英雄", "建明和英", "建纳和英",
         "军队升级", "軍隊升級", "部队升级", "部隊升級",
@@ -360,7 +368,7 @@ def 解析建造菜单顶部升级中项目(ocr结果) -> list[tuple[str, int]]:
         if 42 <= cy <= 520:
             条目们.append((cy, 左, 右, 文本))
     if 分界y is None:
-        return []
+        return 升级中名单()
 
     顶部 = _拼回被切开的时间(sorted((t for t in 条目们 if t[0] < 分界y - 4), key=lambda t: (t[0], t[1])))
     名称们: list[tuple[float, str]] = []
@@ -373,10 +381,12 @@ def 解析建造菜单顶部升级中项目(ocr结果) -> list[tuple[str, int]]:
             # 「47分钟18秒」常被认成两截；后半截「18秒」不是名字（12/22 记进账本，成了一座叫「18秒」的建筑）。
             if 秒 >= 60:
                 时长们.append((cy, int(秒) // 60 * 60))
+        elif 托管巡检日志.时长没读全(文):
+            continue
         elif any("\u4e00" <= c <= "\u9fff" for c in 文) and len(文) >= 2:
             名称们.append((cy, 文))
 
-    结果: list[tuple[str, int]] = []
+    结果 = 升级中名单()
     已用时长索引: set[int] = set()
     for ny, 名 in 名称们:
         最佳 = None
@@ -389,7 +399,31 @@ def 解析建造菜单顶部升级中项目(ocr结果) -> list[tuple[str, int]]:
         if 最佳 is not None:
             已用时长索引.add(最佳[1])
             结果.append((名, 最佳[2]))
+        else:
+            结果.没读全.append(名)
     return 结果
+
+
+def _先不信(旧: Any, 完工戳: float, 现在: float) -> bool:
+    """同一项的剩余时间突然少了一大截（12/23 飞龙还有 13 小时多，读成 1 小时）：先留着原来记的，记下这次读到的。
+
+    真被药水、学徒加快了，隔 20 分钟以上再看还是同一个完工时间，就改过来；刚好差 10 小时、整天的
+    多半是漏了最前面的数字，要看到四次才信。
+    """
+    if not isinstance(旧, dict):
+        return False
+    旧完工 = float(旧.get("预计完成时间戳") or 0.0)
+    差, 旧剩 = 旧完工 - 完工戳, 旧完工 - 现在
+    if 差 <= 7200 or 完工戳 - 现在 >= 旧剩 * 0.5:
+        return False
+    疑 = 旧.get("疑似") if isinstance(旧.get("疑似"), dict) else {}
+    if abs(float(疑.get("完工") or 0.0) - 完工戳) > 600:
+        疑 = {"完工": 完工戳, "上次": 现在, "次": 1}
+    elif 现在 - float(疑.get("上次") or 0.0) >= 1200:
+        疑 = {"完工": 完工戳, "上次": 现在, "次": int(疑.get("次") or 1) + 1}
+    旧["疑似"] = 疑
+    漏头 = any(min(差 % 整, 整 - 差 % 整) <= 600 for 整 in (36000, 86400))
+    return 疑["次"] < (4 if 漏头 else 2)
 
 
 def 批量同步建造菜单升级中项目(
@@ -416,6 +450,10 @@ def 批量同步建造菜单升级中项目(
             键 = _不重的键(f"{前缀}{净名}", 新键集)
             新键集.add(键)
             完工戳 = 时间戳 + int(剩余秒)
+            只有一个 = not any(别.startswith(f"{前缀}{净名}#") for 别 in (*表, *新键集))      # 同名的两座会换位置，不比
+            if 只有一个 and _先不信(表.get(键), 完工戳, 时间戳):
+                结果.append(dict(表[键]))
+                continue
             条目 = {
                 "键": 键,
                 "世界": 世界,
@@ -430,6 +468,12 @@ def 批量同步建造菜单升级中项目(
             }
             表[键] = 条目
             结果.append(dict(条目))
+        # 名字还在顶部、只是剩余时间没读全的：还没完工，留着原来记的完工时间（rc377）
+        for 名 in getattr(项目列表, "没读全", ()):
+            净名 = _规范名(名)
+            旧的 = 净名 and next((键 for 键 in 表 if 键 not in 新键集 and (键 == f"{前缀}{净名}" or 键.startswith(f"{前缀}{净名}#"))), None)
+            if 旧的:
+                新键集.add(旧的)
         # 本次亲眼看到该类别的建造菜单顶部列表时，把已不在顶部（已经完工）的旧记录标记清除
         if 新键集 or 看全了:
             档案["同步时间"][f"{世界}:{类别}"] = 时间戳

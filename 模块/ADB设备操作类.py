@@ -4546,6 +4546,36 @@ class ADB设备操作类:
             return None
         return len(行们) > 1
 
+    退出原因说法 = {1: "游戏自己退出", 2: "被手机系统结束", 3: "模拟器内存不够，被系统关掉", 4: "游戏崩溃", 5: "游戏崩溃",
+              6: "游戏没有响应，被关掉", 10: "有人或别的程序把它关了", 11: "有人或别的程序把它关了", 13: "被手机系统结束"}
+
+    def 最近一次退出(self, 包名: str | None = None, 几秒内: float = 900.0) -> str:
+        """问安卓（11 起）游戏上一次为什么退出，只读；不是刚退出的、查不到的都返回空字。
+
+        rc377：12/23 凌晨几次「闪退」猜了一天，查这个才知道是测试时用命令关掉的，不是游戏不稳。
+        """
+        目标包名 = str(包名 or self._目标包名 or "").strip()
+        if not 目标包名:
+            return ""
+        try:
+            出 = self.执行(["shell", f"date '+now=%Y-%m-%d %H:%M:%S'; dumpsys activity exit-info {目标包名}"], timeout=8)
+            文 = 出.decode("utf-8", errors="replace") if isinstance(出, bytes) else str(出 or "")
+            现在 = re.search(r"now=(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)", 文)
+            if 现在 is None:
+                return ""
+            转 = lambda 字: time.mktime(time.strptime(字, "%Y-%m-%d %H:%M:%S"))  # noqa: E731
+            最近 = None
+            for 段 in 文.split("ApplicationExitInfo #")[1:]:
+                时, 因 = re.search(r"timestamp=(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)", 段), re.search(r"process=(\S+) reason=(\d+)", 段)
+                if 时 and 因 and 因.group(1) == 目标包名 and (最近 is None or 时.group(1) > 最近[0]):      # 内嵌网页也有自己的一条，不算
+                    最近 = (时.group(1), int(因.group(2)))
+            if 最近 is None or not -5.0 <= 转(现在.group(1)) - 转(最近[0]) <= 几秒内:
+                return ""
+            return f"{最近[0][11:]} {self.退出原因说法.get(最近[1], f'原因代号 {最近[1]}')}"
+        except Exception:
+            记录当前异常()
+            return ""
+
     def 安全拉起游戏应用(self, 包名: str | None = None) -> tuple[bool, str]:
         """仅在确认目标游戏不在前台时，通过 ``am start`` 拉回前台；严禁 force-stop/kill。
 
@@ -4564,8 +4594,9 @@ class ADB设备操作类:
             return False, "前台包名查询为空，无法确认游戏不在前台，跳过 am start"
         if 当前前台 == 目标包名:
             return False, f"游戏（{目标包名}）已在前台，无需重新拉起"
+        退出 = self.最近一次退出(目标包名)
         self.打开应用(目标包名)
-        return True, f"已通过 am start 将 {目标包名} 拉回前台（原前台：{当前前台}）"
+        return True, f"已通过 am start 将 {目标包名} 拉回前台（原前台：{当前前台}）" + (f"；安卓记录：{退出}" if 退出 else "")
 
     def 关闭模拟器中的应用(self, 包名: str) -> None:
         raise ADB错误(

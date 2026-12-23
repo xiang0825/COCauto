@@ -1012,6 +1012,15 @@ class 夜世界发育任务(钟楼加速Mixin, 建造菜单公共Mixin, 基础�
             if finally_close:
                 self._收尾关闭残留面板("夜世界研究结束确认回主页")
 
+    def _记大师(self, 大师) -> None:
+        """把（空闲, 总数）写进数据库，给首页、大脑和调度用。没读到就不写。"""
+        if 大师 is None or self.数据库 is None or not hasattr(self.数据库, "更新状态"):
+            return
+        try:
+            self.数据库.更新状态("夜世界工人状态", {"空闲": int(大师[0]), "总数": int(大师[1]), "更新时间": time.time()})
+        except Exception:
+            记录当前异常()
+
     def 执行夜世界升级(self, *, 强制: bool = False) -> bool:
         """在托管模式下，若有空闲建筑大师，按第 6 工人路线连续安排安全升级直到无空闲大师。"""
         def _记结果(状态: str, 原因: str, **详情) -> None:
@@ -1029,14 +1038,7 @@ class 夜世界发育任务(钟楼加速Mixin, 建造菜单公共Mixin, 基础�
             return False
 
         初始大师 = self._查询建筑大师状态()
-        if 初始大师 is not None and self.数据库 is not None and hasattr(self.数据库, "更新状态"):
-            try:
-                self.数据库.更新状态(
-                    "夜世界工人状态",
-                    {"空闲": int(初始大师[0]), "总数": int(初始大师[1]), "更新时间": time.time()},
-                )
-            except Exception:
-                记录当前异常()
+        self._记大师(初始大师)
         if 初始大师 is not None and 初始大师[0] <= 0:
             日常公共.写入任务记录(self.数据库, 升级任务键, {"下次检查时间": time.time() + 建筑大师忙碌间隔秒})
             msg = f"夜世界发育：建筑大师全部忙碌（{初始大师[0]}/{初始大师[1]}），20 分钟后再查"
@@ -1047,6 +1049,7 @@ class 夜世界发育任务(钟楼加速Mixin, 建造菜单公共Mixin, 基础�
         方案 = 规划夜世界发育(账号档案.读取最新())
         优先队列 = list(方案.get("建筑队列") or 第六工人建筑优先序)
         最大提交数 = max(1, min(2, 初始大师[0])) if 初始大师 is not None else 2
+        现有大师 = 初始大师
         已升级列表: list[str] = []
         已摆列表: list[str] = []
         from 模块 import 灵活参谋
@@ -1074,6 +1077,7 @@ class 夜世界发育任务(钟楼加速Mixin, 建造菜单公共Mixin, 基础�
                     break
                 if 已升级列表 or 已摆列表:
                     当前大师 = self._查询建筑大师状态()
+                    现有大师 = 当前大师 or 现有大师
                     if 当前大师 is not None and 当前大师[0] <= 0:
                         break
                 try:
@@ -1195,6 +1199,7 @@ class 夜世界发育任务(钟楼加速Mixin, 建造菜单公共Mixin, 基础�
                     )
                     if 成功:
                         已升级列表.append(目标名)
+                        现有大师 = (max(0, 现有大师[0] - 1), 现有大师[1]) if 现有大师 else None
                         self._记开工(目标名, 工期)
                         if 目标名 == 扩仓 == "储金罐" and 已升级列表.count("储金罐") < 2:
                             已尝试集合.discard("储金罐")          # 还有一位大师闲着就把另一个也升了
@@ -1216,6 +1221,8 @@ class 夜世界发育任务(钟楼加速Mixin, 建造菜单公共Mixin, 基础�
                         return False
                     break
         finally:
+            if 现有大师 != 初始大师:
+                self._记大师(现有大师)      # rc377：派完没减，大脑以为还有两位闲着，白跑一趟夜世界（12/23 22:08）
             self._收尾关闭残留面板("夜世界发育结束确认回主页")
 
         已升级列表 = [f"新建{名}" for 名 in 已摆列表] + 已升级列表

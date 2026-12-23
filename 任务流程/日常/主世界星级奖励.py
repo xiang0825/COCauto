@@ -158,6 +158,9 @@ class 主世界星级奖励任务(基础任务):
             + ("，已敲开胜利之星宝箱" if 记录["宝箱"] else "")
         )
         if not 成功:
+            # rc377：宝箱已经敲开、领到了，只是这一场没打成（12/23 16:41），今天的就算拿满，不必整轮重来。
+            if 宝箱后 > 宝箱前 and getattr(self.上下文, "页面恢复失败", False) is not True and self.今日已完成():
+                return "完成"
             return "失败"
         if getattr(self.上下文, "_军队未满待机", False):
             return "等待"

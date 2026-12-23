@@ -207,12 +207,15 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         def 置脚本状态(文本, *参数, **关键字):
             try:
                 文本串 = str(文本)
+                上一条 = str(getattr(上下文, "_最近脚本状态文本", "") or "")
                 上下文._最近脚本状态文本 = 文本串
                 if getattr(上下文, "_页面恢复失败待补原因", False):
                     上下文._页面恢复失败待补原因 = False
                     记录 = getattr(上下文, "_页面恢复失败记录", None)
                     if isinstance(记录, dict) and getattr(上下文, "_页面恢复失败标志", False):
-                        记录["原因"] = 文本串[:160]
+                        # rc377：先写原因、后立标志的地方，紧跟着的常是性能统计，那不是原因
+                        不是原因 = 文本串.startswith(("[性能", "[系统观测", "[警告] 任务未完成"))
+                        记录["原因"] = (上一条 if 不是原因 and 上一条 else 文本串)[:160]
                         if any(词 in 文本串 for 词 in 上下文._致命页面恢复失败关键词):
                             记录["致命"] = True
             except Exception:

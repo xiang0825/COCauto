@@ -817,6 +817,8 @@ class 建造菜单公共Mixin:
         except Exception as 异常:
             上下文.置脚本状态(f"{失败日志前缀}：{异常}")
             return []
+        from 模块.检测 import 进度条倒计时
+        结果 = 进度条倒计时.补开头数字(结果, 识别图像, 引擎)
         恢复 = []
         for 项 in 结果 or []:
             try:
@@ -842,17 +844,8 @@ class 建造菜单公共Mixin:
         """最上面正在升级、研究的那几行，绿条快走满时倒计时会读花：放大再读（只有高清截图才读得准）。"""
         from 模块.检测 import 进度条倒计时
 
-        if 缩放x >= 1:
-            return 项们
         try:
-            分界 = min((min(float(点[1]) for 点 in 项[0]) for 项 in 项们
-                      if any(标 in str(项[1]).replace(" ", "") for 标 in ("建议升级", "建議升級", "建设升级", "其他升级", "其他升級"))),
-                     default=0.0)
-            高 = int(分界 / 缩放y - 上)
-            if 高 < 20:
-                return 项们
-            读到 = 进度条倒计时.重读(图[:高], 引擎, 800 / 缩放x, 600 / 缩放y, 左, 上)
-            return 进度条倒计时.换掉读花的(项们, [(行 * 缩放y, 秒) for 行, 秒 in 读到])
+            return 进度条倒计时.重读顶部(项们, 图, 引擎, 左, 上, 缩放x, 缩放y)
         except Exception:
             记录当前异常()
             return 项们

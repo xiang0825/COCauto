@@ -411,6 +411,8 @@ class 寻找建筑(夜世界基础任务):
             结果, _ = 引擎(裁剪)
             if not 结果:
                 return []
+            from 模块.检测 import 进度条倒计时
+            结果 = 进度条倒计时.补开头数字(结果, 裁剪, 引擎)
             缩放回x = (右 - 左) / float(rx2 - rx1)
             缩放回y = (下 - 上) / float(ry2 - ry1)
             映射结果 = []
@@ -419,7 +421,11 @@ class 寻找建筑(夜世界基础任务):
                     continue
                 新框 = [[float(点[0]) * 缩放回x, float(点[1]) * 缩放回y] for 点 in 项[0]]
                 映射结果.append((新框, 项[1], *(项[2:])))
-            return 映射结果
+            整张 = [[[[x + 左, y + 上] for x, y in 框], *余] for 框, *余 in 映射结果]
+            重读后 = 进度条倒计时.重读顶部(整张, 裁剪, 引擎, rx1, ry1, 1 / 比例x, 1 / 比例y)
+            if 重读后 is 整张:
+                return 映射结果
+            return [([[x - 左, y - 上] for x, y in 框], *余) for 框, *余 in 重读后]
         except Exception:
             记录当前异常()
             return self.执行OCR识别(区域)

@@ -10,6 +10,8 @@ import re
 import cv2
 import numpy as np
 
+from 模块.托管巡检日志 import 时长读花
+
 # 都按整张画面的几分之几算（1280×720 实机量的）
 条左, 条右 = 0.7385, 0.7430           # 绿条最左边、名字前面那一窄条
 字左, 字右, 字半高 = 0.888, 0.978, 0.021
@@ -20,6 +22,7 @@ _整句 = (
     (re.compile(r"(\d{1,2})小[时時](\d{1,2})分"), 3600, 60, 60),
     (re.compile(r"(\d{1,2})分[钟鐘]?(\d{1,2})秒"), 60, 1, 60),
 )
+_补全 = re.compile(r"(?<!\d)(\d{1,2})(天|小[时時])(\d{1,2})(小[时時]|分)")
 
 
 def 找行(图, 整宽: float, 整高: float, 左: float = 0, 上: float = 0) -> list[float]:
@@ -79,10 +82,7 @@ def 重读(图, 引擎, 整宽: float, 整高: float, 左: float = 0, 上: float
         秒, 整句 = None, _识(引擎, 大)
         秒 = 读时间(整句)
         if 秒 is None:
-            暗 = 大.min(axis=2)                                       # 数字是纯白的，绿条、头像、时钟都不是
-            白底 = cv2.copyMakeBorder(255 - np.where(暗 > 150, 暗, 0).astype(np.uint8), 20, 20, 20, 20,
-                                    cv2.BORDER_CONSTANT, value=255)
-            秒 = 读时间(整句, _识(引擎, cv2.cvtColor(白底, cv2.COLOR_GRAY2BGR)))
+            秒 = 读时间(整句, _识(引擎, _白底(块, 放大, 20)))            # 数字是纯白的，绿条、头像、时钟都不是
         果.append((行, 秒))
     return 果
 
@@ -105,9 +105,73 @@ def 换掉读花的(项们: list, 读到: list[tuple[float, int | None]]) -> lis
     return 果
 
 
+def 重读顶部(项们: list, 图, 引擎, 左: float, 上: float, 缩放x: float, 缩放y: float) -> list:
+    """菜单识字结果（800×600 坐标）里，「建议升级」上面正在升级的那几行按绿条重读一遍；只有高清截图才读得准。"""
+    if 缩放x >= 1:
+        return 项们
+    分界 = min((min(float(点[1]) for 点 in 项[0]) for 项 in 项们
+              if any(标 in str(项[1]).replace(" ", "") for 标 in ("建议升级", "建議升級", "建设升级", "其他升级", "其他升級"))),
+             default=0.0)
+    高 = int(分界 / 缩放y - 上)
+    if 高 < 20:
+        return 项们
+    return 换掉读花的(项们, [(行 * 缩放y, 秒) for 行, 秒 in 重读(图[:高], 引擎, 800 / 缩放x, 600 / 缩放y, 左, 上)])
+
+
+def _白底(图, 倍: int, 边: int):
+    """只留纯白的字，翻成白底黑字：描边、绿条、头像都不见了，细的「1」才认得出来。"""
+    暗 = cv2.resize(图, None, fx=倍, fy=倍, interpolation=cv2.INTER_CUBIC).min(axis=2)
+    底 = cv2.copyMakeBorder(255 - np.where(暗 > 150, 暗, 0).astype(np.uint8), 边, 边, 20, 20, cv2.BORDER_CONSTANT, value=255)
+    return cv2.cvtColor(底, cv2.COLOR_GRAY2BGR)
+
+
+def 补开头数字(项们: list, 图, 引擎) -> list:
+    """「天12小时」「1妖12小时」：细细的「1」没读到、「天」读花了，往左多截一点再认，补成「1天12小时」。
+
+    ``项们`` 的坐标就是 ``图`` 里的像素。几行拼成一张，一共只多认两次；两次读出来一样、后半截也和原来一样才换，
+    不然原样留着（后面会当成没读到）。
+    """
+    坏们 = []
+    for 序, 项 in enumerate(项们 or []):
+        try:
+            if 花 := 时长读花.fullmatch("".join(str(项[1]).split())):
+                xs, ys = [float(点[0]) for 点 in 项[0]], [float(点[1]) for 点 in 项[0]]
+                if max(ys) + (max(ys) - min(ys)) * 0.5 >= 图.shape[0]:      # 被菜单下边切掉一半的，认几次都没用
+                    continue
+                坏们.append((序, 花[1], min(xs), min(ys), max(xs), max(ys)))
+        except (TypeError, ValueError, IndexError):
+            continue
+    果 = list(项们 or [])
+    if not 坏们:
+        return 果
+    读们 = [_拼着认(图, 引擎, [坏[2:] for 坏 in 坏们], 往左, 倍) for 往左, 倍 in ((0.9, 2), (1.5, 3))]
+    for (序, 尾, 左, 上, 右, 下), 甲, 乙 in zip(坏们, *读们):
+        if 甲 and 甲 == 乙 and int(甲[0]) and (尾 is None or 甲[2] == 尾):
+            左 = max(0.0, 左 - (下 - 上) * 0.6)
+            果[序] = [[[左, 上], [右, 上], [右, 下], [左, 下]], "".join(甲) + ("钟" if 甲[3] == "分" else ""), *果[序][2:]]
+    return 果
+
+
+def _拼着认(图, 引擎, 框们, 往左: float, 倍: int) -> list:
+    """每个框往左多截一点，只留白字，上下拼成一张认一次；返回每个框读到的（数, 大单位, 数, 小单位），没读到是 None。"""
+    块们, 果 = [], [None] * len(框们)
+    for 左, 上, 右, 下 in 框们:
+        高 = 下 - 上
+        块们.append(_白底(图[max(0, round(上 - 高 * 0.1)):max(1, round(下 + 高 * 0.1)), max(0, round(左 - 高 * 往左)):max(1, round(右 + 2))], 倍, 14))
+    宽 = max(块.shape[1] for 块 in 块们)
+    返回 = 引擎(np.vstack([cv2.copyMakeBorder(块, 0, 0, 0, 宽 - 块.shape[1], cv2.BORDER_CONSTANT, value=(255, 255, 255)) for 块 in 块们]))
+    字们, 顶 = (返回[0] if isinstance(返回, tuple) else 返回) or [], 0
+    for 序, 块 in enumerate(块们):
+        底 = 顶 + 块.shape[0]
+        这行 = sorted((min(float(点[0]) for 点 in 字[0]), str(字[1])) for 字 in 字们 if 顶 <= _中心(字)[1] < 底)
+        中 = _补全.search("".join("".join(文 for _, 文 in 这行).split()).replace("時", "时"))
+        果[序], 顶 = 中.groups() if 中 else None, 底
+    return 果
+
+
 def _中心(项) -> tuple[float, float]:
     xs, ys = [float(点[0]) for 点 in 项[0]], [float(点[1]) for 点 in 项[0]]
     return (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
 
 
-__all__ = ["找行", "读时间", "重读", "换掉读花的"]
+__all__ = ["找行", "读时间", "重读", "换掉读花的", "重读顶部", "补开头数字"]

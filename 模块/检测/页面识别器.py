@@ -1259,7 +1259,7 @@ class 页面识别器:
     def _战斗倒计时分数(self, 图像: np.ndarray) -> float:
         """识别战斗页顶部的白色倒计时数字。"""
         return self._取帧缓存(图像, "_战斗倒计时", lambda: (
-            0.0 if (分数 := self._计算战斗倒计时分数(图像)) and self._是部落战结算(图像) else 分数))
+            0.0 if (分数 := self._计算战斗倒计时分数(图像)) and (self._是部落战结算(图像) or self._有绿色回营按钮(图像)) else 分数))
 
     def _是部落战结算(self, 图像: np.ndarray) -> bool:
         """部落战结算页下面的绿色「战争地图」按钮，战斗中没有它。
@@ -1270,6 +1270,22 @@ class 页面识别器:
         if not isinstance(图像, np.ndarray) or 图像.shape != (600, 800, 3):
             return False
         return self._最佳分数(图像[495:565, 340:460], "回营_战争地图.bmp") >= 0.90
+
+    回营按钮最低分, 回营按钮最少绿 = 0.82, 0.45
+
+    def _有绿色回营按钮(self, 图像: np.ndarray) -> bool:
+        """普通结算页正下方的绿色「回营」按钮，战斗中没有它。
+
+        rc377：12/23 22:15 副号打完，对手村庄顶上的白色装饰被当成倒计时，在结算页停了 5 分钟，切出去再回来也没用。
+        按钮字 0.857 分；带倒计时的 2393 张真实画面里，别的最高 0.78。再要求按钮是绿的。
+        """
+        if not isinstance(图像, np.ndarray) or 图像.shape != (600, 800, 3):
+            return False
+        色 = cv2.cvtColor(图像[492:544, 352:448], cv2.COLOR_BGR2HSV)
+        绿 = float(((色[:, :, 0] >= 32) & (色[:, :, 0] <= 62) & (色[:, :, 1] >= 110) & (色[:, :, 2] >= 120)).mean())
+        return 绿 >= self.回营按钮最少绿 and self._最佳分数(图像[480:560, 320:480], self.回营按钮模板) >= self.回营按钮最低分
+
+    回营按钮模板 = "回营.bmp|回营3.bmp|回营1.bmp|回营2.bmp"
 
     @staticmethod
     def _计算战斗倒计时分数(图像: np.ndarray) -> float:
