@@ -32,6 +32,58 @@ def 价表() -> dict[tuple[str, int], tuple[int, str]]:
     return 出
 
 
+@lru_cache(maxsize=1)
+def _工期表() -> dict[tuple[str, int], int]:
+    """(名字, 升到几级) → 要多少秒；同一份离线资料。"""
+    from 模块 import 本级进度
+
+    出 = {(名, int(级)): int(价.get("秒数") or 0) for 名, 详 in 本级进度._建筑资料().items() for 级, 价 in 详["等级"].items()}
+    出.update({(名, int(级)): int(价[0] or 0) for 名, 详 in 本级进度._研究英雄资料().items() for 级, 价 in 详.items()})
+    return 出
+
+
+仓库们, 产量们 = {"储金罐", "圣水瓶", "暗黑重油罐"}, {"金矿", "圣水收集器", "暗黑重油钻井"}
+
+
+def _用处(名: str, 类: str, 王们: set[str], 在用: set[str]) -> str:
+    from 模块 import 账号接管, 知识库
+
+    if 类 == "实验室":
+        return "正在用" if 知识库.程序名(名) in 在用 else "常用" if 名 in 账号接管._空军衔接研究顺序 else "少用"
+    return ("英雄" if 名 in 王们 else "进攻核心" if 名 in 账号接管._通用核心进攻建筑 else "仓库" if 名 in 仓库们
+            else "产量" if 名 in 产量们 else "防御")
+
+
+def 候选(类: str, 队列: list[str], 档, 在升: set[str], 现在: float, 状态: dict[str, Any], 看过: dict[str, int],
+       几个: int = 4) -> list[dict[str, Any]]:
+    """下一个升谁、研究什么，值得考虑的几个：钱够的按排的先后取前四个；一个都不够，就看先攒哪个（前三个）。
+
+    只从程序排好的队列里拿，大本营、不能升的王不在里面；价钱不知道的不列，免得挑了又升不起。
+    """
+    from 模块 import 知识库, 账号档案
+
+    资 = 状态.get("家乡资源") if isinstance(状态.get("家乡资源"), dict) else {}
+    限 = 资.get("储罐参考上限") or {}
+    在用 = {知识库.程序名(名) for 名 in ((状态.get("自动配兵") or {}).get("配置") or {})}
+    王们 = {项.名称 for 项 in 档.某类("英雄")} if 档 is not None else set()
+    出 = []
+    for 名 in dict.fromkeys(队列 or []):
+        项 = None if 名 == "大本营" else _下一项([名], 档, 在升, 现在)
+        if 项 is None:
+            continue
+        表价, 表币 = 价表().get((名, 项.等级 + 1), (0, ""))
+        价, 币 = int(看过.get(名) or 表价), str((账号档案.编号表().get(项.编号) or {}).get("资源") or 表币)
+        有 = 资.get(币)
+        if not 价 or 有 is None:
+            continue
+        满 = int(有) / int(限[币]) if 限.get(币) else None
+        出.append({"名": 名, "级": 项.等级 + 1, "价": 价, "币": 币, "秒": _工期表().get((名, 项.等级 + 1), 0),
+                  "用": _用处(名, 类, 王们, 在用), "差": max(0, 价 - int(有)), "快满": 满 is not None and 满 >= 0.85})
+    出.sort(key=lambda 项: not 项["快满"])                    # 快满的那种钱先花，别的照排的先后
+    够 = [项 for 项 in 出 if not 项["差"]]
+    return 够[:几个] if 够 else [项 for 项 in 出 if not 限.get(项["币"]) or 项["价"] <= int(限[项["币"]])][:3]
+
+
 def _下一项(队列: list[str], 档, 在升: set[str], 现在: float):
     """照你排的先后，下一个能升的是哪一条；同名的有几个等级就取最低的那级（便宜，也是菜单先给的）。"""
     for 名 in 队列 or [] if 档 is not None else []:
@@ -150,8 +202,8 @@ def 大意(事们: list[dict[str, Any]]) -> str:
     return "；".join(事["话"] for 事 in 事们[:3])
 
 
-def _下两项(设置, 状态: dict[str, Any], 项们: list[dict[str, Any]], 现在: float) -> dict[str, Any]:
-    """下一个升谁、下一个研究什么、看过的价钱；``接下来`` 的那三个参数。"""
+def _排好的(设置, 状态: dict[str, Any], 项们: list[dict[str, Any]], 现在: float, 队列: dict[str, list[str]] | None = None):
+    """（{类: 先后}、档案、正在升的名字、菜单上看过的价钱）；不能升的王已经拿掉。"""
     from 模块 import 账号档案, 账号模式
 
     在升 = {str(项.get("名称") or "") for 项 in 项们 if 项.get("世界") == "主世界"
@@ -160,11 +212,31 @@ def _下两项(设置, 状态: dict[str, Any], 项们: list[dict[str, Any]], 现
     王们 = {项.名称 for 项 in 档.某类("英雄")} if 档 is not None else set()
     # 大号的王由你自己升；已经有三个王在升，剩下的要留着上场：这两种情况下一个都不会是王
     不升王 = 账号模式.当前模式(设置) != 账号模式.新手号 or len(王们 & 在升) >= 3
-    建筑们 = [名 for 名 in getattr(设置, "不闲建筑优先级", None) or [] if not (不升王 and 名 in 王们)]
+    队列 = 队列 or {类: list(getattr(设置, 键, None) or []) for 类, 键 in (("建筑", "不闲建筑优先级"), ("实验室", "不闲研究优先级"))}
     预算 = 状态.get("升级预算档案") if isinstance(状态.get("升级预算档案"), dict) else {}
-    建, 研 = 下一个(建筑们, 档, 在升, 现在), 下一个(list(getattr(设置, "不闲研究优先级", None) or []), 档, 在升, 现在)
     看过 = {名: 价 for 键 in ("费用", "建筑费用") if isinstance(预算.get(键), dict)
           for 名, 价 in 预算[键].items() if isinstance(价, int) and 价 > 0}
+    return {类: [名 for 名 in 队 if not (不升王 and 名 in 王们)] for 类, 队 in 队列.items()}, 档, 在升, 看过
+
+
+def 几个候选(设置, 状态: dict[str, Any], 根目录=None, 现在: float | None = None,
+         队列: dict[str, list[str]] | None = None) -> dict[str, list[dict[str, Any]]]:
+    """``{"建筑": [...], "实验室": [...]}``：给大脑挑，也给没开 AI 时挑「买得起里排最前的」。
+
+    ``队列``：这一刻真要用的先后（冷却的、刚确认买不起的已经拿掉），不给就用设置里的。
+    """
+    现在 = time.time() if 现在 is None else 现在
+    队列, 档, 在升, 看过 = _排好的(设置, 状态, _在做的(根目录), 现在, 队列)
+    return {类: 候选(类, 队, 档, 在升, 现在, 状态, 看过) for 类, 队 in 队列.items()}
+
+
+def _下两项(设置, 状态: dict[str, Any], 项们: list[dict[str, Any]], 现在: float) -> dict[str, Any]:
+    """下一个升谁、下一个研究什么、看过的价钱；``接下来`` 的那三个参数。大脑挑过的听大脑的。"""
+    from 模块 import 大脑
+
+    队列, 档, 在升, 看过 = _排好的(设置, 状态, 项们, 现在)
+    建, 研 = (下一个([挑, *队] if (挑 := 大脑.取挑(设置, 类, 队, 现在)) else 队, 档, 在升, 现在)
+            for 类, 队 in ((类, 队列[类]) for 类 in ("建筑", "实验室")))
     return {"下个建筑": 建[:2], "下个研究": 研[:2], "价钱": {**{名: 价 for 名, _, 价 in (建, 研) if 价}, **看过}}
 
 

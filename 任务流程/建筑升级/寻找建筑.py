@@ -1217,22 +1217,21 @@ class 寻找建筑(夜世界基础任务):
                      lambda 名, 文: self._建筑候选命中(规范[名], 名, self._规范候选名称(文)))
         except Exception:
             记录当前异常()
+        命中们 = []
         for 识别项 in ocr结果:
             if not isinstance(识别项, (list, tuple)) or len(识别项) < 2:
                 continue
-            文本内容 = str(识别项[1] or "")
-            OCR名称 = self._规范候选名称(文本内容)
+            OCR名称 = self._规范候选名称(str(识别项[1] or ""))
             # 用配置里的规范名称作为本轮 ID，避免“简/繁体”或 x5 数量
             # 后缀导致升级成功后无法从固定目标列表移除。
-            命中目标 = next(
-                (
-                    名称 for 名称, 规范名称 in 规范目标
-                    if self._建筑候选命中(规范名称, 名称, OCR名称)
-                ),
-                None,
-            )
-            if 命中目标 is None:
-                continue
+            序 = next((序 for 序, (名称, 规范名称) in enumerate(规范目标) if self._建筑候选命中(规范名称, 名称, OCR名称)), None)
+            if 序 is not None:
+                命中们.append((序, 识别项, OCR名称))
+        if not getattr(self, "工期上限分钟", None):
+            # rc378：几样都买得起时先升优先级高的，不是谁排在菜单上面升谁；接短活的照旧从上往下
+            命中们.sort(key=lambda 项: 项[0])
+        for 序, 识别项, OCR名称 in 命中们:
+            命中目标, 文本内容 = 规范目标[序][0], str(识别项[1] or "")
             if self._规范候选名称(命中目标) in 规范排除 or OCR名称 in 规范排除:
                 self.上下文.置脚本状态(
                     "这一本还没全满，先不升大本营" if OCR名称 == "大本营"
