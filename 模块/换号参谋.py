@@ -200,7 +200,7 @@ def _主副原因(势们: list[dict[str, Any]], 去: int) -> str:
     势 = 势们[去]
     return "主号没活可派，副号" + (
         "还没进去看过" if 势["没看过"] else f"有 {势['闲工人']} 个工人闲着" if 势["闲工人"] else "实验室空着" if 势["研究空"]
-        else "很久没看了" if 势["多久没看"] >= 很久没看秒 else "仓库还空着，主号的满了")
+        else "很久没看了" if 势["多久没看"] >= 很久没看秒 else "仓库还装得下，主号的满了")
 
 
 def 规则挑(势们: list[dict[str, Any]]) -> dict[str, Any]:

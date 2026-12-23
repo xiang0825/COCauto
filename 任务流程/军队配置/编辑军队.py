@@ -241,6 +241,8 @@ def 抹掉红色感叹号(图像, 区域):
     """没配满时容量右边有个红色「！」，会和数字粘在一起。
 
     12/18 13:36：法术「10/11！」读成「10/10」，每场少带 1 个法术。返回涂掉感叹号的整图（不改原图）。
+    12/23 08:39：攻城「0/3！」读成「0/30」，计划带 30 台，整套换军队作废。攻城只有一位数，感叹号更靠左；
+    点兵列表弹出来时上半屏会变暗，红色也跟着暗。
     """
     if not isinstance(图像, np.ndarray) or 图像.ndim != 3:
         return 图像
@@ -250,21 +252,23 @@ def 抹掉红色感叹号(图像, 区域):
     if 块.size == 0:
         return 图像
     hsv = cv2.cvtColor(np.ascontiguousarray(块), cv2.COLOR_BGR2HSV)
-    红 = ((hsv[..., 0] <= 8) | (hsv[..., 0] >= 172)) & (hsv[..., 1] > 150) & (hsv[..., 2] > 140)
-    列 = np.flatnonzero(红.sum(axis=0) >= 3)
-    列 = 列[列 > 块.shape[1] * 0.5]
+    红 = ((hsv[..., 0] <= 8) | (hsv[..., 0] >= 172)) & (hsv[..., 1] > 130) & (hsv[..., 2] > 85)
+    列 = np.flatnonzero(红.sum(axis=0) >= 6)
+    列 = 列[列 > 块.shape[1] * 0.3]
     if not 列.size:
         return 图像
     新图 = 图像.copy()
-    新图[y1:y2, x1 + max(0, int(列.min()) - 2):右] = np.median(块[:4].reshape(-1, 3), axis=0).astype(np.uint8)
+    新图[y1:y2, x1 + max(0, int(列.min()) - 3):右] = np.median(块[:4].reshape(-1, 3), axis=0).astype(np.uint8)
     return 新图
 
 
-def 解析人口(文本: str) -> tuple[int, int] | None:
+def 解析人口(文本: str, 区: str = "") -> tuple[int, int] | None:
     匹配 = re.search(r"(\d{1,3})\s*[/／]\s*(\d{1,3})", str(文本 or "").replace(" ", ""))
     if not 匹配:
         return None
     当前, 上限 = int(匹配.group(1)), int(匹配.group(2))
+    if 区 == "攻城" and 上限 >= 10:
+        上限 = int(str(上限)[0])          # 攻城机器只有几台，两位数是把后面的「！」读进来了
     return (当前, 上限) if 0 <= 当前 <= 上限 <= 999 and 上限 > 0 else None
 
 
@@ -1424,7 +1428,7 @@ class 编辑军队任务(基础任务):
     def _读取人口(self, 区: str = "兵种") -> tuple[int, int] | None:
         for _ in range(3):
             区域 = 分区表[区].人口OCR区域
-            人口 = 解析人口(self._OCR文本(抹掉红色感叹号(self._截图(), 区域), 区域))
+            人口 = 解析人口(self._OCR文本(抹掉红色感叹号(self._截图(), 区域), 区域), 区)
             if 人口:
                 return 人口
             self.上下文.脚本延时(300)
@@ -1737,7 +1741,7 @@ class 编辑军队任务(基础任务):
         """法术/攻城列表打开时面板上移约 100px，容量文字随之上移。"""
         x1, y1, x2, y2 = 分区表[区].人口OCR区域
         区域 = (x1, y1 - 102, x2, y2 - 102)
-        return 解析人口(self._OCR文本(抹掉红色感叹号(self._截图(), 区域), 区域))
+        return 解析人口(self._OCR文本(抹掉红色感叹号(self._截图(), 区域), 区域), 区)
 
     @staticmethod
     def _补满计划(空位: int, 计划: dict[str, int], 人口表: dict[str, int]) -> dict[str, int]:

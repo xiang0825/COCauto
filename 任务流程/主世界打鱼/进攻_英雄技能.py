@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from 工具包.异常记录 import 记录当前异常
+from 任务流程.主世界打鱼 import 再放技能
 from 任务流程.基础任务框架 import 任务上下文
 import time
 
@@ -131,6 +132,7 @@ class 英雄技能Mixin:
                 for 记录 in 待放.values():
                     记录["低血次数"] = 0
                 return True
+        再放技能.再放(上下文, 图像, self._英雄技能点击点列表)      # 先放过的那几个，卡又亮了就再放
         for 槽位, 记录 in list(待放.items()):
             已落地秒 = time.monotonic() - 记录["落地"]
             最短秒 = float(记录.get("最短秒", self.延后技能最短秒))
