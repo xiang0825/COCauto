@@ -98,7 +98,7 @@ class 安全待命超时调用方测试(unittest.TestCase):
     def test_非云层页不切后台(self):
         机器人 = self._机器人()
         上下文 = self._待命上下文()
-        self.assertFalse(机器人._安全待命超时重启游戏(上下文, 900, "战斗结算"))
+        self.assertFalse(机器人._安全待命超时重启游戏(上下文, 900, "未知"))
         上下文.受控重置游戏触控状态.assert_not_called()
 
 

@@ -644,7 +644,8 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         except Exception:
             记录当前异常()
         # rc289：拿星时要兵；金币、圣水已经满仓的不选（排位没有活动兵，照旧）。
-        战中 = 奖励.在战斗中弹出(OCR结果, (左, 上)) and not getattr(self, "_本场为排位赛", False)
+        战中 = 奖励.在战斗中弹出(OCR结果, (左, 上)) and not any(
+            getattr(self, 名, False) is True for 名 in ("_本场为排位赛", "_本场为部落战"))
         战前资源 = getattr(self, "本场战前资源", None)
         战前资源 = 战前资源 if 战中 and isinstance(战前资源, dict) else {}
         选中 = 奖励.选择奖励卡片(
@@ -820,6 +821,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         ):
             setattr(self, 属性, False)
         self._最近结算视觉时间 = 0.0
+        self._点过回营时间 = time.monotonic()
         self._重置结算后战斗复核状态()
         self._最近点击页面结果 = None
         self._点击识别截图 = None

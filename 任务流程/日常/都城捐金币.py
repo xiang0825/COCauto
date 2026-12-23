@@ -160,11 +160,23 @@ class 都城导航(日常公共.日常面板任务基类):
             return "跳过"
         if not self.点击(x, y, "进入都城"):
             return "跳过"
-        if not self.都城页在(self.截图()):
+        if self._等到(self.都城页在) is None:
             self.日志("点了都城入口但未确认都城页，停止并保留画面")
             return "失败"
         self.已进入都城 = True
         return "已进入"
+
+    def _等到(self, 是, 次数: int = 6):
+        """飞进都城、城区有几秒云层过场（12/23 13:12 只看一眼就判失败，挂机停了手）；等到了返回那张图。"""
+        for 次 in range(次数):
+            if 次:
+                if self.已停止():
+                    break
+                self.上下文.脚本延时(1000)
+            图 = self.截图()
+            if 是(图):
+                return 图
+        return None
 
     def 都城页在(self, 图) -> bool:
         return (
@@ -257,6 +269,19 @@ class 都城捐金币任务(都城导航):
             # 停止后不再发任何点击，也不记完成，保留画面。
             return True
         if not 结果:
+            # rc367：没捐成不是大事，自己回得到主页就过一小时再试，不让整个挂机停手。
+            try:
+                到家 = self.已进入都城 and 都城回家(self.上下文)
+            except Exception as 异常:
+                到家 = False
+                self.日志(f"回主页时出错：{异常}")
+            if 到家:
+                self.日志("这次没捐成，已回到主页，一小时后再试")
+                记录 = 日常公共.今日记录(self.数据库, 任务键)
+                记录["下次检查时间"] = time.time() + 3600
+                日常公共.写入任务记录(self.数据库, 任务键, 记录)
+                self._等待(3600, "都城捐献没成，过一会儿再试")
+                return True
             self.上下文.页面恢复失败 = True
             return False
         self.记录完成()
@@ -335,8 +360,9 @@ class 都城捐金币任务(都城导航):
                 return True
             if not self.点击(*地点[0], "进入指定城区"):
                 return False
-            图 = self.截图()
-            if not any(文 == 城区 for 文, _ in self.OCR或空(图, (200, 0, 600, 80))):
+            图 = self._等到(lambda 图: any(文 == 城区 for 文, _ in self.OCR或空(图, (200, 0, 600, 80))))
+            if 图 is None:
+                self.日志(f"点了「{城区}」，等了几秒还没进去")
                 return False
         列表入口 = self.参数.get("升级列表入口")
         if 有效都城坐标(列表入口):

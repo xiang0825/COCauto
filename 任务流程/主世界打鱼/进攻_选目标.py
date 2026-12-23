@@ -184,7 +184,7 @@ class 选目标Mixin:
             getattr(设置, "是否开启账号托管", False) is True
             and not getattr(设置, "_关闭托管分阵容策略", False)
         )
-        排位自动启用 = bool(getattr(上下文, "_本场为排位赛", False) is True)
+        排位自动启用 = any(getattr(上下文, 名, False) is True for 名 in ("_本场为排位赛", "_本场为部落战"))
         总开关 = bool(
             getattr(上下文, "启用分阵容精细下兵策略", False)
             or getattr(设置, "启用分阵容精细下兵策略", False)
@@ -418,11 +418,12 @@ class 选目标Mixin:
 
             if len({做法(打法) for 打法 in 打法们.values()}) < 2:
                 return 默认结果
-            名, 概率, 说明 = 选择器.选打法(
+            部落战 = getattr(上下文, "_本场为部落战", False) is True
+            名, 概率, 说明 = (选择器.最稳打法 if 部落战 else 选择器.选打法)(
                 打法们, 战斗档案.读取(), str(getattr(上下文, "本场阵容签名", "") or ""),
                 基准名=打法库.当前基准(打法们))
             上下文.本场打法, 上下文.本场打法概率 = 名, 概率
-            上下文.本场参加比较, 上下文.本场原本方向 = True, 原本
+            上下文.本场参加比较, 上下文.本场原本方向 = not 部落战, 原本
             上下文.置脚本状态(f"自主学习：这场用【{名}】；{说明}")
             选中 = 打法们[名]
             结果 = 目标们(选中)
