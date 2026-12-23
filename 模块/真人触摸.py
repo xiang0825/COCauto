@@ -21,8 +21,10 @@ from 工具包.异常记录 import 记录当前异常
 _设备头 = re.compile(r"^add device \d+: (\S+)", re.M)
 
 
-def 找触摸屏(列表: str) -> str | None:
+def 找触摸屏(列表: str | bytes) -> str | None:
     """``getevent -p`` 的输出里，哪个设备是触摸屏（报多点触控 X 坐标 0035 的取值范围）。"""
+    if isinstance(列表, bytes):                              # 设备返回的就是字节（rc373 当文字认，监听一次都没起来）
+        列表 = 列表.decode("utf-8", errors="replace")
     段们 = _设备头.split(列表 or "")[1:]
     for 路径, 段 in zip(段们[::2], 段们[1::2]):
         if re.fullmatch(r"/dev/input/event\d+", 路径) and re.search(r"\b0035\s*: value \d+, min \d+, max [1-9]\d*", 段):
@@ -88,7 +90,7 @@ class 真人触摸监听:
         失败 = 0
         while not self._停.is_set() and 失败 < 最多连着失败:
             try:
-                路径 = 找触摸屏(str(self.设备.执行(["shell", "getevent -p"], timeout=8)))
+                路径 = 找触摸屏(self.设备.执行(["shell", "getevent -p"], timeout=8))
                 if 路径 is None:
                     return                                   # 认不出触摸屏就不管，照旧跑
                 命令 = self.设备.构造设备命令(self.设备.adb路径, self.设备.设备序列号, ["exec-out", f"cat {路径}"])

@@ -25,7 +25,7 @@ add device 3: /dev/input/event0
 
 
 def test_认得出哪个是触摸屏():
-    assert 触.找触摸屏(真机列表) == "/dev/input/event2"
+    assert 触.找触摸屏(真机列表) == 触.找触摸屏(真机列表.encode()) == "/dev/input/event2"
     assert 触.找触摸屏(真机列表.split("add device 2")[1]) is None and 触.找触摸屏("") is None
 
 
@@ -86,7 +86,8 @@ def test_战斗中不打断_打完还在点才让(听):
 def test_一直读不到就收手_不拖累挂机(monkeypatch):
     monkeypatch.setattr(触, "断开后隔多久再连", 0.0)
     开过 = []
-    设备 = NS(执行=lambda 参数, timeout=0: 真机列表, 构造设备命令=lambda 路, 号, 参: ["adb", "-s", 号, *参], adb路径="adb",
+    设备 = NS(执行=lambda 参数, timeout=0: 真机列表.encode(),       # 真机返回字节
+            构造设备命令=lambda 路, 号, 参: ["adb", "-s", 号, *参], adb路径="adb",
             设备序列号="x", _ADB子进程环境=lambda: {}, 自己动作起止=(0.0, 0.0))
     件 = 触.真人触摸监听(设备, None, None, None, 开进程=lambda 令, **k: 开过.append(令) or NS(stdout=io.BufferedReader(io.BytesIO(b""))))
     件._听()
