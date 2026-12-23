@@ -94,6 +94,21 @@ class 战斗结束Mixin:
             上下文._战斗奖励弹窗已确认 = False
             上下文.置脚本状态("奖励页特征已复核为真实战斗，清除过渡标记并继续下兵")
 
+    @staticmethod
+    def _游戏不在前台(上下文) -> bool:
+        """设备明确说前台是别的应用才算；查不出来照旧核对画面。"""
+        设备 = getattr(getattr(上下文, "op", None), "设备", None)
+        取前台 = getattr(设备, "获取当前前台包名", None)
+        目标 = getattr(设备, "_目标包名", "")
+        if not callable(取前台) or not isinstance(目标, str) or not 目标:
+            return False
+        try:
+            前台 = 取前台(强制刷新=True)
+        except Exception:
+            记录当前异常()
+            return False
+        return isinstance(前台, str) and bool(前台.strip()) and 前台.strip() != 目标
+
     def 战斗是否仍在进行(self, 上下文: 任务上下文) -> bool:
         """战斗结束后禁止继续点击兵栏/法术栏。
 
@@ -164,6 +179,12 @@ class 战斗结束Mixin:
                         else:
                             time.sleep(0.35)
                         if self._已停止(上下文):
+                            return False
+                        # rc376：游戏闪退回桌面时，桌面也会被当成「战斗过渡」，以前要看满 18 秒（12/23 05:20）。
+                        if len(页面记录) % 6 == 0 and self._游戏不在前台(上下文):
+                            上下文.页面恢复失败 = True
+                            上下文.置脚本状态("打到一半游戏不在前台了（闪退或退回桌面），不再核对战斗画面，交给待命重新打开")
+                            上下文.停止事件.set()
                             return False
                         新截图 = 上下文.op.获取屏幕图像cv(0, 0, 800, 600)
                         if self._画面有强战斗证据(识别器, 新截图):

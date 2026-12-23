@@ -335,6 +335,45 @@ def 列出留证目录(根目录: Optional[Path] = None) -> list[Path]:
         return []
 
 
+只数近几天 = 3
+待命开头每天最多 = 30
+待命开头目录: Optional[Path] = None      # 测试里指到临时目录
+
+
+def 是近几天的(项: Path, 天: float = 只数近几天) -> bool:
+    """张数上限只数最近几天的图：以前数全部，满了 50 张后九天没再留过图（12/14 起）。总容量上限照旧，旧图一张不删。"""
+    try:
+        return time.time() - 项.stat().st_mtime < 天 * 86400.0
+    except OSError:
+        return False
+
+
+def 留待命开头(图, 原因: str, 目录: Optional[Path] = None) -> Optional[Path]:
+    """一进待命就留一张图。很多次十几秒就自己恢复，等不到 3 分钟的留证，事后只有日志没有画面（12/23）。"""
+    try:
+        import cv2
+
+        from 工具包.运行路径 import 解析数据子路径
+
+        if 图 is None or not hasattr(图, "shape"):
+            return None
+        根 = Path(目录 or 待命开头目录 or 解析数据子路径("数据集", "待命开头"))
+        根.mkdir(parents=True, exist_ok=True)
+        今天 = time.strftime("%Y%m%d")
+        if sum(1 for 项 in 根.iterdir() if 项.name.startswith(今天)) >= 待命开头每天最多 or 检查目录容量是否超限(根, 默认容量上限MB)[0]:
+            return None
+        成, 数据 = cv2.imencode(".jpg", 图, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+        if not 成:
+            return None
+        路径 = 根 / f"{今天}_{time.strftime('%H%M%S')}_{_非法文件名字符.sub('', str(原因))[:24] or '待命'}.jpg"
+        路径.write_bytes(数据.tobytes())
+        累加目录字节缓存(根, len(数据))
+        return 路径
+    except Exception:
+        记录当前异常()
+        return None
+
+
 def 轮转留证目录(保留份数: int, 根目录: Optional[Path] = None) -> list[Path]:
     """只在 ``异常现场/`` 内删除最旧的留证子目录，返回被删除的目录。"""
     保留 = max(0, int(保留份数))

@@ -2062,7 +2062,13 @@ class 弹窗清理Mixin:
         self._点击识别截图 = None
         self._点击识别截图时间 = 0.0
         截止时间 = time.monotonic() + 2.5
-        while time.monotonic() < 截止时间:
+        # rc376：电脑慢时认一张图要四五秒，光看时间的话一张都没看完就判「没关成」（12/23 17:09）。
+        看过几张 = 0
+        while time.monotonic() < 截止时间 or 看过几张 < 3:
+            停止 = getattr(self, "停止事件", None)
+            if 停止 is not None and 停止.is_set() is True:
+                break
+            看过几张 += 1
             try:
                 try:
                     新画面 = self.op.获取屏幕图像cv(
@@ -2116,6 +2122,7 @@ class 弹窗清理Mixin:
                         self.点击已确认安全按钮(786, 18, 延时=350)
                     self._点击识别截图 = None
                     self._点击识别截图时间 = 0.0
+                    看过几张 = 0
                     # 收起建造菜单后截图与页面识别本身可能耗时 2~3 秒，必须留足窗口完成双帧复核。
                     截止时间 = max(截止时间, time.monotonic() + 5.0)
                     self.脚本延时(250)

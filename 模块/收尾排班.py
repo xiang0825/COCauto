@@ -45,6 +45,19 @@ def 竞赛最后一轮看过(记录: dict, 截止: float) -> bool:
     return abs(float(记录.get("最后一轮") or 0) - 截止) < 3600
 
 
+def 竞赛现在有得做(记录, 现在: float | None = None) -> bool:
+    """满分了、或者手上没单又还没到再看的时候，就是没得做。没看过、记录是上个月的，当有得做。
+
+    12/23 21:28 副号刚满分，21:45 大脑还把竞赛任务排第一。
+    """
+    记录, 现在 = 记录 if isinstance(记录, dict) else {}, time.time() if 现在 is None else 现在
+    if 现在 - float(记录.get("时间") or 0) > 7 * 86400:
+        return True
+    if _竞赛满了(记录):
+        return False
+    return 记录.get("结果") != "无可接任务" or float(记录.get("下次检查时间") or 0) <= 现在
+
+
 def _竞赛满了(记录: dict) -> bool:
     分 = 记录.get("个人积分")
     return 记录.get("结果") == "已满分" or bool(isinstance(分, (list, tuple)) and len(分) == 2 and 分[1] and 分[0] >= 分[1])

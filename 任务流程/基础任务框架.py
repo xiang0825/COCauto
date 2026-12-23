@@ -3568,7 +3568,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
 
         if 屏幕图像 is not None and hasattr(屏幕图像, "shape"):
             try:
-                from 应用.异常留证 import 检查目录容量是否超限, 累加目录字节缓存, 默认容量上限MB
+                from 应用.异常留证 import 是近几天的, 检查目录容量是否超限, 累加目录字节缓存, 默认容量上限MB
                 from 工具包.运行路径 import 解析数据子路径
 
                 目标目录 = Path(截图目录) if 截图目录 else 解析数据子路径("数据集", "待命现场")
@@ -3586,6 +3586,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                     if 项.is_file()
                     and 项.name.startswith("standby_")
                     and 项.suffix.lower() in {".png", ".jpg", ".jpeg"}
+                    and 是近几天的(项)
                 )
                 已提示集合 = getattr(self, "_已提示待命容量上限目录", None)
                 if not isinstance(已提示集合, set):

@@ -55,3 +55,12 @@ def _隔离并行测试的用户目录(tmp_path_factory):
     with pytest.MonkeyPatch.context() as 环境:
         环境.setenv("HOME", str(tmp_path_factory.mktemp("worker-home")))
         yield
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _待命留图写到临时目录(tmp_path_factory):
+    from 应用 import 异常留证
+
+    原, 异常留证.待命开头目录 = 异常留证.待命开头目录, tmp_path_factory.mktemp("standby-first")
+    yield
+    异常留证.待命开头目录 = 原

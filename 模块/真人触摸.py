@@ -52,6 +52,13 @@ class 真人触摸监听:
             return
         self.最后真人 = 此
 
+    def 多久没人碰(self) -> float | None:
+        """离上次真人碰屏幕过了几秒；从没碰过是无穷大。没在听（认不出触摸屏、断开了）返回 None，不能当成没人。"""
+        进程 = self._进程
+        if 进程 is None or 进程.poll() is not None:
+            return None
+        return self.时钟() - self.最后真人 if self.最后真人 else float("inf")
+
     def 看一眼(self) -> None:
         此 = self.时钟()
         if not self.最后真人:
