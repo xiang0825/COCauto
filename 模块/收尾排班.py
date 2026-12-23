@@ -91,6 +91,13 @@ def 事们(状态: dict[str, Any], 现在: float, *, 打部落战: bool, 做竞�
     return 果
 
 
+def 没参战(状态: dict[str, Any], 现在: float) -> bool:
+    """部落在打，这个号没进名单（观战）。"""
+    日 = 状态.get("日常任务记录") if isinstance(状态.get("日常任务记录"), dict) else {}
+    战 = 日.get(战状态键) if isinstance(日.get(战状态键), dict) else {}
+    return 战.get("状态") == "观战" and float(战.get("截止") or 0) > 现在
+
+
 def 约好的(槽们: list[dict[str, Any]], 读事们, 现在: float | None = None) -> tuple[dict[str, Any], str] | None:
     """别的号到点要回去看一轮：返回（那个号, 为什么）。正在别处玩的、不参加轮流的不去。先结束的先去，部落战优先。"""
     现在 = time.time() if 现在 is None else 现在
@@ -106,4 +113,4 @@ def 约好的(槽们: list[dict[str, Any]], 读事们, 现在: float | None = No
     return 槽, f"{件.名}还有 {(件.截止 - 现在) / 60:.0f} 分钟结束，那边{件.还能做}，回去看一轮"
 
 
-__all__ = ["事", "事们", "竞赛截止", "竞赛最后一轮看过", "约好的"]
+__all__ = ["事", "事们", "竞赛截止", "竞赛最后一轮看过", "没参战", "约好的"]

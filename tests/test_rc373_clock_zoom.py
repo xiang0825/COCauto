@@ -37,3 +37,20 @@ def test_镜头近认不出_拉远再找(任务):
 def test_已经看得到就不再拉(任务, 画面, 气泡):
     任务.画面 = 画面
     assert 任务._选中时光钟楼({}, 气泡) and 任务.拉过 == []
+
+
+# rc379：镜头停在第二块地（奥仔前哨），钟楼不在画面里：先切回第一块地
+@pytest.mark.parametrize("结果, 找到", [("成功", True), ("中止", False), ("", False)])
+def test_停在第二块地_先切回来再找(任务, monkeypatch, 结果, 找到):
+    from 任务流程.世界跳转.到主世界任务 import 到主世界任务 as 导航
+
+    山洞 = np.full((600, 800, 3), (120, 90, 70), np.uint8)
+    任务.画面, 任务.上下文.游戏内拉远视距 = 山洞, lambda 次数=5: None
+    monkeypatch.setattr(导航, "__init__", lambda 自, 上下文: None)
+    monkeypatch.setattr(导航, "_是否处于夜世界二阶段", lambda 自, 图: 图 is 山洞 and 结果 != "")
+    monkeypatch.setattr(导航, "_尝试从夜世界二阶段切回一阶段",
+                        lambda 自, 上下文, 图: (结果 == "成功" and setattr(任务, "画面", 远)) or 结果)
+    开菜单 = []
+    任务._公共_打开建造菜单并切换标签 = lambda *a, **k: 开菜单.append(1) or (False, [])
+    assert 任务._选中时光钟楼({}) is 找到
+    assert len(开菜单) == (1 if 结果 == "" else 0)

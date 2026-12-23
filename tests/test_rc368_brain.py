@@ -188,6 +188,11 @@ def test_托管照大脑排_打几场和专抢都听它的(monkeypatch):
     assert 上下文._托管本轮主世界单批上限 == 5 and 上下文._AI建议战利品优先级[0] == "圣水"
     人._照大脑排(上下文, 规则)
     assert len(话) == 1 and len(记下) == 1                              # 同一份安排只写一次
+    # rc379：竞赛满分了，没拿去问它；照样接在后面，但日志不写成是它安排的
+    大脑._想好["槽"] = {"时间": time.time() - 1, "顺序": ["main_resource", "night_star_bonus"], "先放着": [], "专抢": "", "打几场": 0,
+                    "理由": "没有特别急的事", "现状": {"时间": 2.0}}
+    assert 人._照大脑排(上下文, [*规则, "night_star_bonus"]) == ["main_resource", "night_star_bonus", "event"]
+    assert 话[1] == "大脑（AI）安排这一轮：打资源 → 夜世界拿星——没有特别急的事"
 
 
 def test_早报写大脑排了几次(monkeypatch):

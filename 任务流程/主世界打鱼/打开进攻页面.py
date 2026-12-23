@@ -1087,6 +1087,27 @@ class 打开进攻页面任务(基础任务):
             上下文.脚本延时(350)
         return False
 
+    @staticmethod
+    def 关掉选援军面板(上下文, 屏幕图像) -> bool:
+        """误开了「选援军」就按一次返回，回到军队页；不是它就什么都不做。"""
+        if not 页面识别器.是选援军面板(屏幕图像):
+            return False
+        返回 = getattr(上下文, "安全返回键", None)
+        上下文.置脚本状态("误开了选援军的面板，按返回关掉")
+        if not callable(返回) or not 返回("关掉选援军面板", 已确认可关闭面板=True):
+            return False
+        上下文.脚本延时(900)
+        return True
+
+    def _攻击点稳了(self, 点: tuple[int, int]) -> bool:
+        """「进攻」一直在 (707,535)。不在老位置多半是军队页还在弹出来，等下一帧也在同一处才点。
+
+        12/23 23:47:02 点了 (565,474)，打开了选援军的面板（1229 次里就这一次）。
+        """
+        上次, self._上次攻击点 = getattr(self, "_上次攻击点", None), 点
+        return max(abs(点[0] - 707), abs(点[1] - 535)) <= 20 or (
+            上次 is not None and max(abs(点[0] - 上次[0]), abs(点[1] - 上次[1])) <= 5)
+
     def _检测攻击按钮(self, 屏幕图像: np.ndarray) -> tuple[int, int] | None:
         """在确认军队配置面板后找右下角绿色攻击按钮中心。"""
         return 页面识别器.定位军队配置页攻击按钮(屏幕图像)
@@ -1206,6 +1227,7 @@ class 打开进攻页面任务(基础任务):
         匹配等待上限 = time.monotonic() + self.匹配等待最长秒
         匹配等待已记录 = False
         已点击 = False
+        关面板次数 = 0
         进度 = getattr(上下文, "_本场主世界进度", None)
         # 新版模式选择页的“普通对战”CTA 与旧版“寻找目标”处在相同
         # 的入口阶段；一旦发送过该输入，等待期间不得把同一页面当成
@@ -1398,6 +1420,12 @@ class 打开进攻页面任务(基础任务):
                 if 敲宝箱结果 is True:
                     截止时间 = max(截止时间, time.monotonic() + 30.0)
                     continue
+
+            if 既有页面 is None and 关面板次数 < 2 and self.关掉选援军面板(上下文, 屏幕图像):
+                关面板次数 += 1
+                已点击 = False
+                截止时间 = max(截止时间, time.monotonic() + 30.0)
+                continue
 
             if 既有页面 is None and 已点击:
                 if (
@@ -1613,6 +1641,9 @@ class 打开进攻页面任务(基础任务):
 
             if not 已点击:
                 攻击点 = self._检测攻击按钮(屏幕图像)
+                if 攻击点 is not None and not self._攻击点稳了(攻击点):
+                    上下文.脚本延时(300)
+                    continue
                 if 攻击点 is not None:
                     if self._已收到停止请求(上下文):
                         上下文.置脚本状态(

@@ -424,6 +424,7 @@ def _去哪原因(势们: list[dict[str, Any]], 去: int) -> str:
 # ------------------------------------------------------------------ 下一个升谁、研究什么
 
 挑一次管多久 = 4 * 时
+当场最多等 = 25.0          # 真要派工人了才问的那一次；模型睡着了要先醒，平常十来秒
 _挑过: dict[tuple[str, str], dict[str, Any]] = {}          # (槽键, 类) → {"名", "从", "时间", "交代"}
 
 
@@ -477,6 +478,42 @@ def 取挑(设置, 类: str, 队列: list[str], 现在: float | None = None) -> 
     return 挑["名"] if 挑 and 挑["名"] in 队列 and 0 <= 现在 - 挑["时间"] < 挑一次管多久 else ""
 
 
+def _当场挑(设置, 类: str, 候选们: list[dict[str, Any]], 队列: list[str], 根目录, 现在: float) -> str:
+    """提前挑好的买不起了（12/23 23:43：打完先刷掉 2500 万的墙），拿现在买得起的几个再问一次。
+
+    等不到就照规则走；它晚一点答上来的留着，下次还能用。
+    """
+    global _线
+    from 模块 import 多账号隔离, 本地模型助手
+
+    槽键 = str(多账号隔离.读取索引().get("当前槽键") or "default")
+    if (_在想.is_set() or _在挑.is_set()) and _线 is not None:
+        _线.join(当场最多等)
+        挑 = 取挑(设置, 类, 队列, 现在)
+        if _在想.is_set() or _在挑.is_set() or 挑 in [项["名"] for 项 in 候选们]:
+            return 挑                          # 后台那次还没想完就不再排队
+    if 0 <= 现在 - max(_没成.get(槽键, 0.0), _当场没成.get((槽键, 类), 0.0)) < 多久想一次:
+        return ""                              # 刚刚才没答上来，别再让工人干等
+    局 = {"候选": {类: 候选们}, "交代": 玩家交代(根目录), "时间": 现在}
+    _在挑.set()
+
+    def 跑():
+        try:
+            挑下一个({**本地模型助手.从设置读取配置(设置), "超时秒": 90}, 局, 槽键)
+        except Exception:
+            记录当前异常()
+        finally:
+            _在挑.clear()
+
+    _线 = threading.Thread(target=跑, name="大脑当场挑", daemon=True)
+    _线.start()
+    _线.join(当场最多等)
+    挑 = 取挑(设置, 类, 队列, 现在)
+    if 挑 not in [项["名"] for 项 in 候选们]:
+        _当场没成[(槽键, 类)] = 现在
+    return 挑
+
+
 def 先找哪个(设置, 状态: dict[str, Any], 类: str, 队列: list[str], 根目录=None, 现在: float | None = None) -> tuple[str, str]:
     """（先找哪个，给日志看的一句）。菜单是从上往下看的，不先指定就变成「谁排在菜单上面升谁」。
 
@@ -484,10 +521,14 @@ def 先找哪个(设置, 状态: dict[str, Any], 类: str, 队列: list[str], �
     """
     from 模块 import 预告
 
-    够 = [项["名"] for 项 in 预告.几个候选(设置, 状态, 根目录, 现在, {类: 队列}).get(类) or [] if not 项["差"]]
+    现在 = time.time() if 现在 is None else 现在
+    够们 = [项 for 项 in 预告.几个候选(设置, 状态, 根目录, 现在, {类: 队列}).get(类) or [] if not 项["差"]]
+    够 = [项["名"] for 项 in 够们]
     if len(够) < 2:
         return "", ""
     挑, 升 = 取挑(设置, 类, 队列, 现在), "研究" if 类 == "实验室" else "升"
+    if 挑 not in 够 and 开着(设置):
+        挑 = _当场挑(设置, 类, 够们, 队列, 根目录, 现在)
     if 挑 in 够:
         return 挑, f"大脑（AI）挑的：先{升}{挑}（钱够的有 {'、'.join(够)}" + (f"；照规则会先{升}{够[0]}）" if 挑 != 够[0] else "）")
     return 够[0], f"钱够的有 {'、'.join(够)}，先{升}排最前的{够[0]}"
@@ -497,6 +538,7 @@ def 先找哪个(设置, 状态: dict[str, Any], 类: str, 队列: list[str], �
 
 _想好: dict[str, dict[str, Any]] = {}          # 槽键 → 安排
 _没成: dict[str, float] = {}                   # 槽键 → 上次没答上来是什么时候
+_当场没成: dict[tuple[str, str], float] = {}
 _线: threading.Thread | None = None
 
 
@@ -609,6 +651,7 @@ def 重置() -> None:
         _想好.clear()
         _没成.clear()
         _挑过.clear()
+        _当场没成.clear()
     _在想.clear()
     _在挑.clear()
     _线 = None

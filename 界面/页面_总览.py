@@ -540,8 +540,6 @@ class 总览页(QWidget):
         self.接下来列表.显示(项们, 填)
 
     def _写倒计时(self, 现在: float):
-        from 应用.倒计时 import 图标
-
         项们 = [项 for 项 in self._倒计时 if 项.截止 > 现在]
         while len(self.倒计时们) < len(项们):
             块 = 倒计时块()
@@ -552,7 +550,7 @@ class 总览页(QWidget):
             if 序 >= len(项们):
                 continue
             项 = 项们[序]
-            块.名.setText(f"{图标.get(项.名, '⏳')} {项.名}")
+            块.名.setText(项.标题())
             块.剩.setText(项.剩余(现在))
             块.说.setText(项.说)
             急 = 项.急(现在)

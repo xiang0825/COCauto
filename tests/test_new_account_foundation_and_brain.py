@@ -389,7 +389,7 @@ def test_保持不闲任务在托管模式自动跟随账号方案_大号模式�
     任务.研究面板任务类 = lambda _c: SimpleNamespace(执行=lambda: True)
     任务.目标任务类 = lambda _c, 目标: SimpleNamespace(执行=lambda: (研究记录.append(目标), True)[1], 失败原因=None)
     任务.确认任务类 = lambda _c: SimpleNamespace(执行=lambda: True)
-    任务.建筑任务类 = lambda _c, 指定建筑覆盖=None, 启用建议覆盖=None: SimpleNamespace(
+    任务.建筑任务类 = lambda _c, 指定建筑覆盖=None, 启用建议覆盖=None, 先找="": SimpleNamespace(
         执行=lambda: (建筑记录.append(list(指定建筑覆盖 or [])), True)[1]
     )
     assert 任务.执行研究段() is True and 研究记录 == ["飞龙"]
@@ -402,7 +402,7 @@ def test_保持不闲任务在托管模式自动跟随账号方案_大号模式�
     大号设置.不闲建筑使用建议兜底 = False
     大号任务 = 保持不闲任务(大号上下文)
     大号建筑 = []
-    大号任务.建筑任务类 = lambda _c, 指定建筑覆盖=None, 启用建议覆盖=None: SimpleNamespace(
+    大号任务.建筑任务类 = lambda _c, 指定建筑覆盖=None, 启用建议覆盖=None, 先找="": SimpleNamespace(
         执行=lambda: (大号建筑.append(list(指定建筑覆盖 or [])), True)[1]
     )
     assert 大号任务.执行工人段() is True and 大号建筑 == []
