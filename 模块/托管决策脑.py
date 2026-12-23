@@ -311,6 +311,25 @@ def 多记了几个(忙的人: int, *, 根目录: str | Path | None = None, 现�
     return max(0, 在升 - max(0, int(忙的人)))
 
 
+_像时间 = re.compile(r"[\d天日小时時分钟鐘秒]+")
+同一行差, 切开的缝 = 9.0, 30.0
+
+
+def _拼回被切开的时间(条目们: list[tuple[float, float, float, str]]) -> list[tuple[float, str]]:
+    """「19小时26分」常被认成「19小时」「26分」两截：同一行挨着的先从左到右拼回去，再读多久。
+
+    12/23 17 点起飞龙还要 19 小时，只拿到后半截「26分」，半小时后就当研究完了，来回白跑验收，
+    还为「快空出来的研究所」专抢圣水。
+    """
+    时间 = sorted((条 for 条 in 条目们 if _像时间.fullmatch(条[3])), key=lambda 条: 条[1])
+    别的 = [(条[0], 条[3]) for 条 in 条目们 if not _像时间.fullmatch(条[3])]
+    段们: list[list[tuple[float, float, float, str]]] = []
+    for 条 in 时间:
+        接 = next((段 for 段 in 段们 if abs(段[-1][0] - 条[0]) <= 同一行差 and -8 <= 条[1] - 段[-1][2] <= 切开的缝), None)
+        (接.append(条) if 接 is not None else 段们.append([条]))
+    return sorted(别的 + [(段[0][0], "".join(条[3] for 条 in 段)) for 段 in 段们])
+
+
 def 解析建造菜单顶部升级中项目(ocr结果) -> list[tuple[str, int]]:
     """从主/夜世界建造菜单 OCR 中提取「建议升级/其他升级」上方正在升级/研究的 (名称, 剩余秒) 列表。"""
     if not ocr结果:
@@ -321,7 +340,7 @@ def 解析建造菜单顶部升级中项目(ocr结果) -> list[tuple[str, int]]:
         "建议升级", "建議升級", "建设升级", "其他升级", "其他升級",
     )
     分界y: float | None = None
-    条目们: list[tuple[float, float, str]] = []
+    条目们: list[tuple[float, float, float, str]] = []      # (y, 左, 右, 字)
     for 项 in ocr结果:
         if not isinstance(项, (list, tuple)) or len(项) < 2 or not 项[0]:
             continue
@@ -331,7 +350,7 @@ def 解析建造菜单顶部升级中项目(ocr结果) -> list[tuple[str, int]]:
         try:
             xs = [float(p[0]) for p in 项[0]]
             ys = [float(p[1]) for p in 项[0]]
-            cx, cy = (min(xs) + max(xs)) / 2.0, (min(ys) + max(ys)) / 2.0
+            左, 右, cy = min(xs), max(xs), (min(ys) + max(ys)) / 2.0
         except (TypeError, ValueError, IndexError):
             continue
         if any(标 in 文本 for 标 in ("建议升级", "建議升級", "建设升级", "其他升级", "其他升級")):
@@ -339,21 +358,21 @@ def 解析建造菜单顶部升级中项目(ocr结果) -> list[tuple[str, int]]:
                 分界y = cy
             continue
         if 42 <= cy <= 520:
-            条目们.append((cy, cx, 文本))
+            条目们.append((cy, 左, 右, 文本))
     if 分界y is None:
         return []
 
-    顶部 = sorted((t for t in 条目们 if t[0] < 分界y - 4), key=lambda t: (t[0], t[1]))
+    顶部 = _拼回被切开的时间(sorted((t for t in 条目们 if t[0] < 分界y - 4), key=lambda t: (t[0], t[1])))
     名称们: list[tuple[float, str]] = []
     时长们: list[tuple[float, int]] = []
-    for cy, _cx, 文 in 顶部:
+    for cy, 文 in 顶部:
         if any(标 in 文 for 标 in 忽略标题):
             continue
         秒 = 托管巡检日志.解析剩余时长秒(文)
         if 秒 is not None:
             # 「47分钟18秒」常被认成两截；后半截「18秒」不是名字（12/22 记进账本，成了一座叫「18秒」的建筑）。
             if 秒 >= 60:
-                时长们.append((cy, int(秒)))
+                时长们.append((cy, int(秒) // 60 * 60))
         elif any("\u4e00" <= c <= "\u9fff" for c in 文) and len(文) >= 2:
             名称们.append((cy, 文))
 

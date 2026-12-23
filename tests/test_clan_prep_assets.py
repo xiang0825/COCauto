@@ -15,10 +15,15 @@ def _读JSON(相对路径: str) -> dict:
     return json.loads((根 / 相对路径).read_text(encoding="utf-8"))
 
 
-def test_部落战骨架保持未校准且安全红线关闭():
+def test_部落战校准过了_要不要打仍由用户自己开_别的红线全关():
+    """12/23 用真图校准好、用户点头后打开第二道锁；第一道锁（用户设置）默认必须是关。"""
+    from 数据库.任务数据库 import 玩家设置
+    from 任务流程.日常 import 部落战进攻
+
     数据 = _读JSON("资源/日常/部落战.json")
-    assert 数据["calibrated"] is False
-    assert 数据["启用自动进攻"] is False
+    assert 数据["calibrated"] is True and 数据["启用自动进攻"] is True
+    assert 部落战进攻.还缺什么(数据) == []
+    assert 玩家设置().是否自动打部落战 is False
     assert 数据["启用联赛自动进攻"] is False
     安全 = 数据["安全规则"]
     for 键 in ("允许修改参战状态", "允许报名或退出联赛", "允许部落聊天发言", "允许请求部落战援军", "允许花宝石或真钱"):

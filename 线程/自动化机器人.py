@@ -2602,6 +2602,8 @@ class 自动化机器人:
                         except Exception:
                             记录当前异常()
                             实验室到期原因 = ""
+                        if not 实验室到期原因 and self._有人点了换号():
+                            实验室到期原因 = "要换号了，这一场打完就走"
                     if 单边僵持 or 达到场次上限 or 达到时长上限 or 实验室到期原因:
                         上下文._资源计划已打满 = False
                         if 实验室到期原因:
@@ -4916,10 +4918,44 @@ class 自动化机器人:
             pass
         return 上下文
 
+    def _收尾的事(self, 状态: dict, 现在: float) -> list:
+        """部落战、部落竞赛快结束前要回来看一轮的（``模块/收尾排班``）。"""
+        from 任务流程.日常 import 部落战进攻
+        from 模块 import 收尾排班
+
+        return 收尾排班.事们(状态, 现在, 打部落战=部落战进攻.用户开了(self),
+                       做竞赛=getattr(self.设置, "是否部落竞赛接任务", False) is True)
+
+    def _别的号到点(self) -> tuple[dict, str] | None:
+        """别的号的部落战、部落竞赛只剩最后半小时，还有机会没用：返回（那个号, 为什么）。一分钟看一次记录，不碰画面。"""
+        from 模块 import 多账号隔离, 收尾排班, 轮流换号
+
+        if getattr(getattr(self, "设置", None), "轮流托管多个账号", False) is not True:
+            return None
+        上次 = getattr(self, "_收尾上次看", None)
+        if 上次 and time.monotonic() - 上次[0] < 60:
+            return 上次[1]
+        现在 = time.time()
+        # 刚换过没换成的（「切换ID」里找不到那个号），隔五分钟再试，别每打一场就去开一次
+        没换成 = float(多账号隔离.读取索引().get("换号歇到") or 0.0) - 轮流换号.换不成歇秒
+        到点 = None if 现在 < 没换成 + 300 else 收尾排班.约好的(
+            多账号隔离.列出全部账号槽(),
+            lambda 槽键: self._收尾的事((多账号隔离.读快照(槽键) or {}).get("状态") or {}, 现在), 现在)
+        self._收尾上次看 = (time.monotonic(), 到点)
+        return 到点
+
+    def _这个号要收尾(self) -> bool:
+        """现在这个号自己的部落战、部落竞赛到了最后半小时，还没看完、打完：先别换走。"""
+        状态 = getattr(self.数据库.获取最新完整状态(), "状态数据", None) or {}
+        return any(件.该在场 for 件 in self._收尾的事(状态, time.time()))
+
     def _有人点了换号(self) -> bool:
+        """你点了换号，或者别的号的部落战、部落竞赛快结束了：手上的做完一件就停，马上去换。"""
         try:
             from 模块 import 多账号隔离, 轮流换号
 
+            if self._别的号到点() and not self._这个号要收尾():
+                return True
             return 轮流换号.点了要换的(多账号隔离.列出全部账号槽(), 多账号隔离.想换到(), time.time()) is not None
         except Exception:
             记录当前异常()
@@ -4937,13 +4973,18 @@ class 自动化机器人:
                 return 点的, "你在界面上点了换号"
             if getattr(设置, "轮流托管多个账号", False) is not True:
                 return None
+            if not (别处 := 多账号隔离.像在别处用着(现在)):
+                if self._这个号要收尾():
+                    return None
+                if 到点 := self._别的号到点():
+                    return 到点
             # 登录了还没进去过的号也要轮到，不然开了轮流托管却永远不去
             全部 = 槽们 + [{**号, "槽键": "", "当前": False} for 号 in 多账号隔离.没进去过的()]
             状态 = getattr(self.数据库.获取最新完整状态(), "状态数据", None) or {}
             主号有活, 副号更值得打 = self._看主号(槽们, 设置, 状态, 现在)
             return 轮流换号.该换到(
                 全部, 设置, 状态, 主号有活=主号有活, 副号更值得打=副号更值得打,
-                有事=self._换号前手上的事(设置), 别处在用=多账号隔离.像在别处用着(现在),
+                有事=self._换号前手上的事(设置), 别处在用=别处,
                 歇到=float(索引.get("换号歇到") or 0.0),
                 建议=换号参谋.有效建议(索引.get("换号建议"), str(索引.get("当前槽键") or "default"), 现在), 现在=现在)
         except Exception:

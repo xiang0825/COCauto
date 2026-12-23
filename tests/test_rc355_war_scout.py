@@ -213,7 +213,8 @@ def test_一个个看完回到地图(走, 库, monkeypatch):
     assert [项["号"] for 项 in 果["对手"]] == [1, 2, 3, 4] and 戏.页 == "敌方" and 果["我号"] == 1
     assert 戏.点过.count(侦.右箭头) == 3
     说 = [调.args[0] for 调 in 上.置脚本状态.call_args_list]
-    assert "看了 4/4 个对手，对 16 本来说防空强的 1～2 号" in 说[0] and "先打 3 号" in 说[1]
+    assert "看了 4/4 个对手，对 16 本来说防空强的 1～2 号" in 说[0]
+    assert "对号 1 号" in 说[1] and "最后半小时" in 说[1]                 # 自己排第一：先看对号，没把握就留着（rc372）
     assert not any("某某" in 句 for 句 in 说) and "某某" not in str(日常公共.读取任务记录(库, 侦.记录键))
     assert 侦.侦察并记下(上, {"状态": "准备日", "剩余秒": 39000, "观战": False}, None, 现在 + 1000) is None
 

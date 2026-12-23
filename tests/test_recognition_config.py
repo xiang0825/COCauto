@@ -40,7 +40,7 @@ class JSON与代码默认值一致测试(unittest.TestCase):
         self.assertIsInstance(搜索目标敌人任务.敌方单场金币上限, int)
         self.assertEqual(页面识别器.结算区域, (0, 350, 800, 600))
         self.assertEqual(等待战斗结束并回营任务.回营模板,
-                         "回营1.bmp|回营.bmp|回营2.bmp|回营3.bmp|领取奖励.bmp|回营_领取奖励.bmp")
+                         "回营1.bmp|回营.bmp|回营2.bmp|回营3.bmp|领取奖励.bmp|回营_领取奖励.bmp|回营_战争地图.bmp")
         for 类 in (搜索目标敌人任务, 等待战斗结束并回营任务, 页面识别器):
             默认 = 类._识别参数默认值
             for 键, 值 in 默认.items():

@@ -25,6 +25,7 @@ from 界面.组件 import 卡片, 标签, 横排, 省略标签
     True: {"金币": "#FBBF24", "圣水": "#D58CFF", "黑油": "#8F86E8"},
     False: {"金币": "#C98A04", "圣水": "#A335C9", "黑油": "#4B3FA8"},
 }
+倒计时隔多久读秒 = 10  # 别的号的记录存在文件里；数字每次刷新都在跳，不用跟着读
 重读间隔秒 = 2          # 工人、资源、在升什么：读一次约 10 毫秒
 慢的隔多久秒 = 30       # 阵容榜要把几百场重算一遍，约 0.1 秒；打完一场会马上重算，平时半分钟一次
 最多升级行 = 6
@@ -188,6 +189,23 @@ class 行列表(QWidget):
         self.空.setVisible(not 项们)
 
 
+class 倒计时块(QFrame):
+    """一件快结束的事：左边是什么、右边跳秒，下面一行小字写还剩什么机会、几点回来看。"""
+
+    def __init__(self, 父=None):
+        super().__init__(父)
+        self.setObjectName("倒计时")
+        布局 = QVBoxLayout(self)
+        布局.setContentsMargins(12, 8, 12, 8)
+        布局.setSpacing(2)
+        self.名 = 标签("", "倒计时名")
+        self.剩 = QLabel("")
+        self.剩.setObjectName("倒计时数")
+        self.说 = 标签("", "弱", 换行=True)
+        布局.addLayout(横排(self.名, None, self.剩, 间距=6))
+        布局.addWidget(self.说)
+
+
 def 带链接的卡片(标题: str, 链接文字: str, 点击) -> tuple[卡片, QLabel]:
     卡 = 卡片(边距=16)
     卡.布局.setContentsMargins(16, 13, 16, 14)
@@ -296,6 +314,12 @@ class 总览页(QWidget):
         self.排位暂停按钮.hide()
         self.排位暂停按钮.clicked.connect(解除排位暂停)
         self.接下来卡.布局.addWidget(self.排位暂停按钮)
+        self.倒计时们: list[倒计时块] = []
+        self._倒计时: list = []
+        self._倒计时下次读 = 0.0
+        self.倒计时区 = QVBoxLayout()
+        self.倒计时区.setSpacing(8)
+        self.接下来卡.布局.addLayout(self.倒计时区)
         self.接下来列表 = 行列表("暂时没有排好时间的事。", 有条=False, 间距=9)
         self.接下来卡.布局.addWidget(self.接下来列表)
         self.竞赛文字 = 标签("部落竞赛", "次要")
@@ -385,6 +409,7 @@ class 总览页(QWidget):
             except Exception:
                 记录当前异常()
         self._写升级(现在)
+        self._写倒计时(现在)
         self._写刚刚()
 
     def _重读(self, 现在: float):
@@ -415,7 +440,14 @@ class 总览页(QWidget):
         今日 = self.上下文.控制器.今日概况().今日
         self._写战况(总览数据.整理战况(战斗, 今日, 现在))
         进行中, 快开始 = self._取活动()
-        战 = 部落战侦察.预告们(部落战侦察.读记录(库, 现在), 现在)
+        if time.monotonic() >= self._倒计时下次读:
+            from 应用 import 倒计时
+
+            self._倒计时下次读 = time.monotonic() + 倒计时隔多久读秒
+            self._倒计时 = 倒计时.列(状态, 库.获取设置(), 现在)
+        有了 = {项.名 for 项 in self._倒计时}                 # 上面已经在倒数的，下面不再写一遍
+        进行中 = [项 for 项 in 进行中 if 项.名称 not in 有了]
+        战 = [] if any(名.startswith("部落战") for 名 in 有了) else 部落战侦察.预告们(部落战侦察.读记录(库, 现在), 现在)
         接着 = 预告.接着做什么(库.获取设置(), 状态, 现在=现在, 数据库=库)
         self._写接下来(总览数据.接下来(self._升级, 进行中, 快开始, 现在, 部落战=战, 接着=接着), 现在)
         if 战斗 is self._上次战斗 and time.monotonic() < self._下次慢读:
@@ -506,6 +538,29 @@ class 总览页(QWidget):
             行.右.setText(总览数据.时刻文字(项.时间, 现在))
 
         self.接下来列表.显示(项们, 填)
+
+    def _写倒计时(self, 现在: float):
+        from 应用.倒计时 import 图标
+
+        项们 = [项 for 项 in self._倒计时 if 项.截止 > 现在]
+        while len(self.倒计时们) < len(项们):
+            块 = 倒计时块()
+            self.倒计时们.append(块)
+            self.倒计时区.addWidget(块)
+        for 序, 块 in enumerate(self.倒计时们):
+            块.setVisible(序 < len(项们))
+            if 序 >= len(项们):
+                continue
+            项 = 项们[序]
+            块.名.setText(f"{图标.get(项.名, '⏳')} {项.名}")
+            块.剩.setText(项.剩余(现在))
+            块.说.setText(项.说)
+            急 = 项.急(现在)
+            if 块.property("urgent") != 急:
+                for 件 in (块, 块.剩):
+                    件.setProperty("urgent", 急)   # 样式表只认英文属性名
+                    件.style().unpolish(件)
+                    件.style().polish(件)
 
     def _写刚刚(self):
         条目 = self.上下文.聚合器.渲染("重点").条目[-7:][::-1]

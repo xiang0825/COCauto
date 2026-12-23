@@ -337,6 +337,11 @@ QLabel#满标签 {{
     background: {色.强调}; color: #ffffff; border-radius: 6px;
     padding: 1px 6px; font-size: 11px; font-weight: 600;
 }}
+QFrame#倒计时 {{ background: {色.强调浅}; border: 1px solid {色.卡片描边}; border-radius: 9px; }}
+QFrame#倒计时[urgent="true"] {{ border: 1px solid {色.错误}; }}
+QLabel#倒计时名 {{ font-weight: 600; }}
+QLabel#倒计时数 {{ color: {色.强调文字}; font-size: 17px; font-weight: 700; }}
+QLabel#倒计时数[urgent="true"] {{ color: {色.错误}; }}
 QLabel#高光 {{ color: {色.强调文字}; font-weight: 600; }}
 QLabel#分组标题 {{ color: {色.次要文字}; font-size: 12px; font-weight: 600; }}
 QPushButton#折叠组 {{
