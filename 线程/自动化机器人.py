@@ -486,6 +486,41 @@ class 自动化机器人:
         self.继续事件.clear()
         self._暂停代数 = getattr(self, "_暂停代数", 0) + 1
 
+    # ---------------------------------------------------------- 有人在模拟器上动手
+    def _听真人触摸(self, 上下文) -> None:
+        """有人在模拟器上动手就先停下，停手 2 分钟自己接着跑（用户 12/23 19:46 正在玩，程序同时在点）。"""
+        旧, self._真人监听 = getattr(self, "_真人监听", None), None
+        if 旧 is not None:
+            旧.停止()
+        self._自动让开, self._听着的上下文 = False, 上下文
+        设备 = getattr(self, "设备", None)
+        if 设备 is None or getattr(getattr(上下文, "设置", None), "有人在用时让开", False) is not True:
+            return
+        try:
+            from 模块.真人触摸 import 真人触摸监听
+
+            self._真人监听 = 真人触摸监听(
+                设备, self._有人动手先让开, self._没人用了接着跑,
+                lambda: getattr(self._听着的上下文, "_战斗中", False) is True, 停止事件=self.停止事件)
+            self._真人监听.开始()
+        except Exception:
+            记录当前异常()                                   # 听不了就照旧跑，不能带倒挂机
+
+    def _有人动手先让开(self) -> bool:
+        if self.停止事件.is_set() or not self.继续事件.is_set():
+            return False
+        self._自动让开 = True
+        self.继续事件.clear()
+        self._暂停代数 = getattr(self, "_暂停代数", 0) + 1       # 没做完的那一步作废，回来重新认画面
+        self.记录日志("你在用模拟器，程序先停下让开；停手 2 分钟后自己接着跑", 300)
+        return True
+
+    def _没人用了接着跑(self) -> None:
+        自动, self._自动让开 = getattr(self, "_自动让开", False), False
+        if 自动 and not getattr(self, "_人工暂停请求", False) and not self.停止事件.is_set() and not self.继续事件.is_set():
+            self.继续()
+            self.记录日志("2 分钟没人碰模拟器，接着跑", 120)
+
     def 继续(self):
         """清除暂停状态"""
         _安全控制台打印("已继续")
@@ -7901,6 +7936,7 @@ class 自动化机器人:
 
         try:
             继续事件 = 生命周期.绑定会话(self, 上下文)
+            self._听真人触摸(上下文)
             while not self.停止事件.is_set():
                 try:
                     if 继续事件 is not None and not 继续事件.is_set():
@@ -7913,7 +7949,7 @@ class 自动化机器人:
                     上下文.置脚本状态("已丢弃暂停前的操作，继续后将重新识别页面")
                     生命周期.丢弃旧帧(上下文)
                 except 换号后重新开始 as 换:
-                    上下文 = self._换上新账号的上下文(上下文, 换)
+                    上下文 = self._听着的上下文 = self._换上新账号的上下文(上下文, 换)
                     继续事件 = 生命周期.绑定会话(self, 上下文)
         except 图像获取失败 as e:
             已请求停止 = self.停止事件.is_set() and bool(self.停止原因)

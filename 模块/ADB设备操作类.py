@@ -849,6 +849,8 @@ class ADB设备操作类:
         是输入 = 参数[:1] == ["shell"] and any(
             "input " in str(x) or x == "input" or "sendevent " in str(x) for x in 参数[1:]
         )
+        # 快捏合是用 dd 整包写触摸设备的，命令里没有 input/sendevent，也算自己的动作
+        自己在动 = 是输入 or any("of=/dev/input/event" in str(x) for x in 参数)
         self._拒绝危险结束命令(参数)
         self._拒绝实体设备系统设置命令(参数)
         self._ADB调用总次数 = int(getattr(self, "_ADB调用总次数", 0)) + 1
@@ -876,13 +878,19 @@ class ADB设备操作类:
                 try:
                     if 是输入:
                         self._检查输入许可()
-                    结果 = self._运行ADB命令(
-                        命令,
-                        timeout,
-                        binary=binary,
-                        startupinfo=startupinfo,
-                        creationflags=creationflags,
-                    )
+                    if 自己在动:
+                        self.自己动作起止 = (time.monotonic(), 0.0)      # 真人触摸监听拿它分辨是谁点的
+                    try:
+                        结果 = self._运行ADB命令(
+                            命令,
+                            timeout,
+                            binary=binary,
+                            startupinfo=startupinfo,
+                            creationflags=creationflags,
+                        )
+                    finally:
+                        if 自己在动:
+                            self.自己动作起止 = (self.自己动作起止[0], time.monotonic())
                 except FileNotFoundError as 异常:
                     raise ADB错误(f"无法启动 ADB：{self.adb路径}") from 异常
                 except subprocess.TimeoutExpired as 异常:

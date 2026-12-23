@@ -153,11 +153,14 @@ def 台(tmp_path, monkeypatch):
 # ---------------------------------------------------------------- 默认关
 def test_默认关_全开也不替用户打开():
     assert 玩家设置().是否自动打部落战 is False
-    assert next(项 for 项 in fields(玩家设置) if 项.name == "是否自动打部落战").metadata["UI类型"] == "hidden"
+    assert next(项 for 项 in fields(玩家设置) if 项.name == "是否自动打部落战").metadata["UI类型"] == "bool"      # 用户自己能开能关
     提到 = {文件.relative_to(仓).as_posix() for 夹 in ("任务流程", "模块", "线程", "应用", "界面", "数据库", "核心", "工具包", "scripts")
           for 文件 in (仓 / 夹).rglob("*.py") if "是否自动打部落战" in 文件.read_text(encoding="utf-8")}
     提到 |= {名 for 名 in ("主入口.py",) if "是否自动打部落战" in (仓 / 名).read_text(encoding="utf-8")}
-    只看不改 = {"应用/倒计时.py"}                    # 首页倒计时要写清楚「程序会去打」还是「要自己打」
+    只看不改 = {"应用/倒计时.py", "应用/任务计划.py"}      # 首页倒计时；设置页里让用户自己开关的那一格
+    from 应用 import 任务计划
+    assert (仓 / "应用/任务计划.py").read_text(encoding="utf-8").count("是否自动打部落战") == 2       # 一格开关＋它归哪一类
+    assert any(字.字段 == "是否自动打部落战" for 字 in 任务计划.查找参数页("daily_extras").字段)
     assert 提到 == {"数据库/任务数据库.py", "任务流程/日常/部落战进攻.py", "scripts/部落战第一场.py"} | 只看不改
     assert all("保存设置" not in (仓 / 名).read_text(encoding="utf-8") for 名 in 只看不改)
 

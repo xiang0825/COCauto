@@ -255,8 +255,16 @@ class 钟楼加速Mixin:
 
     def _选中时光钟楼(self, 记录: dict, 气泡=None) -> bool:
         """点开钟楼，底部出现它的名字才算；气泡、上次的位置、建造菜单依次试。"""
+        看到 = 找钟楼(_截图(self.上下文))
+        if 气泡 is None and 看到 is None:
+            # 12/23 19:26：进夜世界直接去打竞赛的，镜头还没拉远，钟楼比模板大、也可能在画面外，白等 3 小时
+            拉远 = getattr(self.上下文, "游戏内拉远视距", None)
+            if callable(拉远):
+                拉远(次数=5)
+                图 = _截图(self.上下文)
+                气泡, 看到 = 找气泡(图, "时钟"), 找钟楼(图)
         点们 = [(气泡[0], min(435, 气泡[1] + 40))] if 气泡 else []
-        if (看到 := 找钟楼(_截图(self.上下文))) is not None:
+        if 看到 is not None:
             点们.append(看到)
         上次 = 记录.get("上次坐标")
         if isinstance(上次, (list, tuple)) and len(上次) == 2 and 130 <= int(上次[0]) <= 665 and 80 <= int(上次[1]) <= 440:
