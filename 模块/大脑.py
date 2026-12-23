@@ -84,10 +84,13 @@ def 列事(键们: list[str], 料: dict[str, Any]) -> list[dict[str, Any]]:
             段.append("金币圣水都满了" + ("，但手上的竞赛单要在主世界打" if 贴 == "竞赛要用" else "，抢来的装不下") if 满 else "，".join(f"{名} {_几成(仓[名])}" for 名 in ("金币", "圣水", "黑油") if 仓.get(名) is not None) or "仓库还没读到")
         elif 键 in ("night_star_bonus", "night_resource"):
             闲, 满 = 料.get("闲大师"), 满了(夜仓)
-            贴 = ("大师闲着" if 闲 else "每天一次" if 键 == "night_star_bonus" else "白打" if 满 else "平常")
+            等 = "" if 满 else str(料.get("夜世界等圣水") or "")
+            贴 = ("大师闲着" if 闲 else "马上要用钱" if 等 else "每天一次" if 键 == "night_star_bonus" else "白打" if 满 else "平常")
             if 键 == "night_star_bonus":
                 段.append("今天夜世界的星星奖励还没领完")
             段.append("夜世界金币圣水都满了，抢来的装不下" if 满 else f"夜世界金币 {_几成(夜仓.get('金币'))}，圣水 {_几成(夜仓.get('圣水'))}")
+            if 等:
+                段.append(f"摆新建筑{等}还差圣水，夜世界升大本营等着它")
             夜近 = next((事 for 事 in 料.get("接下来") or [] if 事["世界"] == "夜世界" and 事["多久"] <= 0.5 * 时), None)
             段.append(f"{闲} 个建筑大师闲着" if 闲 else f"{_多久(夜近['多久'])}后有大师或实验室空出来" if 夜近 else "建筑大师都在忙")
         出.append({"名": 名, "键": 键, "急": 急, "贴": 贴, "话": "，".join(段)})
@@ -203,8 +206,6 @@ def 说法(安排: dict[str, Any], 规则顺序: list[str] | None = None, 短: b
     句 = f"大脑（AI）安排这一轮{'（上一轮还在打时就想好的）' if 安排.get('提前') else ''}：{' → '.join(名们)}——{安排.get('理由') or '没写理由'}"
     if 规则顺序 and 规则顺序[0] != 安排["顺序"][0]:
         句 += f"（照规则会先做{键名.get(规则顺序[0], 规则顺序[0])}）"
-    if 安排.get("接下来"):
-        句 += f"。接下来：{安排['接下来']}"
     return 句
 
 
@@ -276,6 +277,9 @@ def 收集(数据库, 设置, 键们: list[str], 现在: float, 接下来: list[
     料: dict[str, Any] = {"仓": 仓, "夜仓": 占比("夜世界资源"), "闲大师": (状态.get("夜世界工人状态") or {}).get("空闲"),
                          "竞赛积分": 竞.get("个人积分")}
     料["闲工人"] = max(0, int((状态.get("工人状态") or {}).get("空闲工人") or 0) - (1 if getattr(设置, "留一个工人刷墙", False) is True else 0))
+    from 任务流程.夜世界.摆放新建筑 import 还要攒圣水
+
+    料["夜世界等圣水"] = 还要攒圣水(数据库, 状态.get("夜世界资源"))
     料["接下来"] = 接下来 or []
     资 = 状态.get("家乡资源") if isinstance(状态.get("家乡资源"), dict) else {}
     料["要备"] = 预告.要备的钱(料["接下来"], 仓, {名: int(资[名]) for 名 in ("金币", "圣水") if 资.get(名) is not None})[1]
@@ -390,7 +394,7 @@ def 开着(设置) -> bool:
 
 def 想(设置, 局: dict[str, Any], 卡们: list | None = None, 势们: list[dict[str, Any]] | None = None, 待了: float = 0.0) -> dict[str, Any] | None:
     """问三道选择题：先做哪件、资源怎么打、照看哪个号。先后没答上来就当没有安排，照规则走。"""
-    from 模块 import 本地模型助手, 预告
+    from 模块 import 本地模型助手
 
     配置 = 本地模型助手.从设置读取配置(设置)
     if not 配置.get("启用") or not 配置.get("托管参谋") or not 局["事"]:
@@ -400,8 +404,7 @@ def 想(设置, 局: dict[str, Any], 卡们: list | None = None, 势们: list[di
     if 安排 is None:
         return None
     安排.update(定怎么打(问(配置, *题_怎么打(局)), 局) if "main_resource" in 安排["顺序"] else {"专抢": "", "打几场": 0})
-    安排.update(时间=局["时间"], 理由=理由(安排, 局), 现状=局.get("现状") or {}, 贴=贴们(局), 提前=bool(局.get("提前")),
-              接下来=预告.说法((局.get("料") or {}).get("接下来") or [], 2))
+    安排.update(时间=局["时间"], 理由=理由(安排, 局), 现状=局.get("现状") or {}, 贴=贴们(局), 提前=bool(局.get("提前")))
     if 卡们 and 势们 and len(势们) > 1:
         去们 = sorted(能去(势们))
         把握 = 问(配置, *题_去哪(势们, 待了, 去们)) if len(去们) > 1 else [1.0]

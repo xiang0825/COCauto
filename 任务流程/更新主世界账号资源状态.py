@@ -4,6 +4,7 @@ import re
 import unicodedata
 
 import cv2
+import numpy as np
 
 from 任务流程.世界跳转.新版界面坐标 import 主世界资源栏OCR区域, 锚定
 from 任务流程.基础任务框架 import 基础任务
@@ -536,6 +537,38 @@ class 更新家乡资源状态任务(基础任务):
         _, _, 确认资源 = max(多数结果, key=lambda 项: (项[0], 项[1]))
         return 确认资源
 
+    @staticmethod
+    def _等资源数字停住(上下文) -> None:
+        """等右上角的资源数字不再跳再读。刚打完回来的那次，比较两张图的白色数字，一样才读。
+
+        以前不看画面、固定等 0.5~1 秒。真图核对：数字没变时两张只差 0.5%，变一位数就差 2% 以上。
+        """
+        刚回营 = getattr(上下文, "_刚回营读资源", False) is True
+        上下文._刚回营读资源 = False
+        if not 刚回营:
+            上下文.脚本延时(random.randint(500, 1000))
+            return
+        上一张 = None
+        for _ in range(6):
+            左, 上, 右, 下 = 锚定(主世界资源栏OCR区域)
+            try:
+                图 = 上下文.op.获取屏幕图像cv(左, 上, 右, 下, 强制刷新=True)
+            except TypeError:
+                图 = None
+            if not isinstance(图, np.ndarray) or 图.ndim != 3:
+                break
+            白字 = 图.min(axis=2) >= 200
+            if 上一张 is not None and 上一张.shape == 白字.shape:
+                总数 = int((上一张 | 白字).sum())
+                if 总数 >= 200 and int((上一张 ^ 白字).sum()) <= 总数 * 0.015:
+                    return
+            上一张 = 白字
+            上下文.脚本延时(300)
+        else:
+            上下文.置脚本状态("回营后资源数字一直在变，按最后看到的读")
+            return
+        上下文.脚本延时(random.randint(500, 1000))
+
     def 执行(self) -> bool:
         上下文 = self.上下文
         # 主世界上可能自动弹出“正在升级/立即完成”详情面板。先只点
@@ -549,7 +582,7 @@ class 更新家乡资源状态任务(基础任务):
                     "资源识别前未确认主世界主页，保留上一份资源状态"
                 )
                 return False
-        上下文.脚本延时(random.randint(500, 1000))#等待资源界面数字固定再执行识别
+        self._等资源数字停住(上下文)
         try:
             from 任务流程.日常.切换账号 import 读名片
             from 模块 import 多账号隔离

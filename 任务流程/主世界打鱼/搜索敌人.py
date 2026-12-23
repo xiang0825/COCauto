@@ -329,7 +329,7 @@ class 搜索目标敌人任务(基础任务):
 
                 if self.执行单次搜索(上下文, 搜索次数, 最小资源):
                     self._记录搜索历史(上下文, 搜索次数, time.perf_counter() - 自适应计时起, True)
-                    上下文.脚本延时(500)
+                    上下文.脚本延时(self._开打前还要等毫秒())
                     return True
 
                 if getattr(self, "_搜索熔断原因", ""):
@@ -389,9 +389,21 @@ class 搜索目标敌人任务(基础任务):
             self.异常处理(e)
             return False
 
+    # 云层刚散开的画面还在动，认到搜索页满 1 秒再开打；读资源、看防御通常已经用掉这 1 秒。
+    认到搜索页后至少秒 = 1.0
+
+    def _开打前还要等毫秒(self) -> int:
+        """以前固定再等 500 毫秒；现在算上刚才读资源用掉的时间，够 1 秒就不用再等。"""
+        确认时间 = getattr(self, "_搜索页确认时间", None)
+        if 确认时间 is None:
+            return 500
+        还差 = self.认到搜索页后至少秒 - (time.monotonic() - float(确认时间))
+        return max(0, min(500, int(还差 * 1000)))
+
     def 执行单次搜索(self, 上下文: 任务上下文, 搜索次数: int, 最小资源: int) -> bool:
         """执行单次搜索流程，返回是否找到合适目标"""
         self._本次重连回营 = False
+        self._搜索页确认时间 = None
         if not self.等待下一个按钮出现(上下文):
             if self._本次重连回营:
                 return True
