@@ -1203,6 +1203,14 @@ class 寻找建筑(夜世界基础任务):
             for 名称 in self.排除建筑名称
             if self._规范候选名称(名称)
         }
+        try:
+            from 模块.资源分配 import 记录建筑价格
+
+            规范 = dict(规范目标)
+            记录建筑价格(self.上下文, list(规范), ocr结果,
+                     lambda 名, 文: self._建筑候选命中(规范[名], 名, self._规范候选名称(文)))
+        except Exception:
+            记录当前异常()
         for 识别项 in ocr结果:
             if not isinstance(识别项, (list, tuple)) or len(识别项) < 2:
                 continue

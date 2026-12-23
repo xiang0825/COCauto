@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 from concurrent.futures import ThreadPoolExecutor
 import json
+import math
 import re
 import socket
 import subprocess
@@ -261,6 +262,7 @@ def 调用聊天补全(
     最大token: int = 320,
     记录离线退避: bool = True,
     格式: dict[str, Any] | None = None,
+    要把握: bool = False,
 ) -> dict[str, Any] | None:
     """调用本地 OpenAI 兼容 /chat/completions；失败返回 None 且按需写入离线退避。
 
@@ -288,6 +290,8 @@ def 调用聊天补全(
         # 若旧版 Ollama/兼容端不认该字段返回 HTTP 400，则自动去掉该字段回退重试一次。
         "reasoning_effort": "none",
     }
+    if 要把握:
+        payload.update(logprobs=True, top_logprobs=20)
     if 格式:
         payload["response_format"] = {"type": "json_schema", "json_schema": {"name": "answer", "strict": True, "schema": 格式}}
     try:
@@ -296,7 +300,7 @@ def 调用聊天补全(
             响应 = _请求JSON(f"{网址}/chat/completions", payload=payload, 密钥=密钥, 超时秒=超时秒)
         except urllib.error.HTTPError as 异常:
             if 异常.code == 400:
-                精简载荷 = {k: v for k, v in payload.items() if k not in ("reasoning_effort", "response_format")}
+                精简载荷 = {k: v for k, v in payload.items() if k not in ("reasoning_effort", "response_format", "logprobs", "top_logprobs")}
                 响应 = _请求JSON(f"{网址}/chat/completions", payload=精简载荷, 密钥=密钥, 超时秒=超时秒)
             else:
                 raise
@@ -306,7 +310,11 @@ def 调用聊天补全(
         if not 内容 and 消息.get("reasoning_content"):
             # 某些推理模型不支持关思考且 max_tokens 偏紧时只写了 reasoning_content
             内容 = str(消息.get("reasoning_content") or "").strip()
-        return {"模型": 模型名, "内容": 内容, "JSON": 提取JSON对象(内容)}
+        回 = {"模型": 模型名, "内容": 内容, "JSON": 提取JSON对象(内容)}
+        if 要把握:
+            首 = ((选.get("logprobs") or {}).get("content") or [{}])[0]
+            回["把握"] = [(项.get("token"), 项.get("logprob")) for 项 in 首.get("top_logprobs") or [] if 项.get("logprob") is not None]
+        return 回
     except (urllib.error.URLError, TimeoutError, OSError):
         if 记录离线退避:
             _标记离线退避(地址, 300.0)
@@ -314,6 +322,28 @@ def 调用聊天补全(
     except Exception:
         记录当前异常()
         return None
+
+
+def 答选择题(配置: dict[str, Any], 系统词: str, 题: str, 字母们: str) -> dict[str, float] | None:
+    """只让模型答一个字母，拿它对每个字母的把握（加起来是 1）；没答上来返回 None。
+
+    内存紧的电脑上，模型每写一个字都要把 2.7 GB 从硬盘重读一遍（12/23 实测 0.6 秒一个字）；
+    只答一个字母，时间几乎全花在读题上，再挤也就十几秒，还顺带得出每个选项的先后。
+    服务不给把握（有的旧版不支持）时，答的那个算全部。
+    """
+    结果 = 调用聊天补全(配置, [{"role": "system", "content": 系统词}, {"role": "user", "content": 题}], 最大token=1, 要把握=True)
+    if not 结果:
+        return None
+    分: dict[str, float] = {}
+    for 字, 对数 in 结果.get("把握") or []:
+        母 = str(字).strip().upper()
+        if len(母) == 1 and 母 in 字母们:
+            分[母] = 分.get(母, 0.0) + math.exp(min(0.0, float(对数)))
+    if not 分:
+        母 = str(结果.get("内容") or "").strip().upper()[:1]
+        return {母: 1.0} if 母 and 母 in 字母们 else None
+    总 = sum(分.values())
+    return {母: 值 / 总 for 母, 值 in 分.items()} if 总 > 0 else None
 
 
 _待命禁点提交词 = (

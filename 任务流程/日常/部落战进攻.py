@@ -150,18 +150,34 @@ def _认(图, 配置: dict, 名: str, 区域) -> tuple[int, int] | None:
 
 
 def 还剩几次(上下文, 图, 配置: dict) -> int | None:
-    """战争地图上「1/2」这样的字；读不清返回 None（不打）。"""
+    """战争地图正中「剩余进攻次数」下面那个数字（12/23 实机只写一个「2」）；也认「1/2」。读不清返回 None（不打）。"""
     区域 = _区域(配置, "战斗日剩余次数区域")
     if 区域 is None:
         return None
-    读 = {(int(中[1]), int(中[2])) for 文, _ in _读文字(上下文, 图, 区域)
-         if (中 := re.fullmatch(r"([0-2])/([12])", "".join(str(文).split()).replace("／", "/")))}
+    字们 = ["".join(str(文).split()).replace("／", "/").replace("餘", "余").replace("進", "进") for 文, _ in _读文字(上下文, 图, 区域)]
+    if any(re.search(r"剩余进.次", 文) for 文 in 字们):
+        数们 = [int(中[1]) for 文 in 字们 if (中 := re.fullmatch(r"(?:剩余进.次.?)?([0-2])", 文))]
+        return 数们[0] if len(数们) == 1 else None
+    读 = {(int(中[1]), int(中[2])) for 文 in 字们
+         if (中 := re.fullmatch(r"([0-2])/([12])", 文))}
     if len(读) != 1:
         return None
     数, 共 = 读.pop()
     if 数 > 共:
         return None
     return 数 if (配置["W3_W4_未校准参数"]).get("战斗日剩余次数含义") == "剩余" else 共 - 数
+
+
+def 亮着(图, 点) -> bool:
+    """「进攻！」能点的时候是橙色（小窗）或绿色（军队页），不能打时是灰的，字一样。"""
+    x, y = 点
+    块 = 图[max(0, y - 14):y + 15, max(0, x - 45):x + 46]
+    return float(np.median(cv2.cvtColor(块, cv2.COLOR_BGR2HSV)[:, :, 1])) >= 90
+
+
+def _认进攻(图, 配置: dict, 名: str, 区域) -> tuple[int, int] | None:
+    点 = _认(图, 配置, 名, 区域)
+    return 点 if 点 and 亮着(图, 点) else None
 
 
 def 已三星(图, 点, 配置: dict) -> bool:
@@ -191,7 +207,7 @@ def _点进攻(上下文, 模板名: str, 区域名: str, 读到: dict, 正打: 
         return False
     配置, 图 = 读校准(), _截图(上下文)
     区域 = _区域(配置, 区域名)
-    点 = _认(图, 配置, 模板名, 区域)
+    点 = _认进攻(图, 配置, 模板名, 区域)
     if 点 is None:
         return False
     全 = "".join(文 for 文, _ in _读文字(上下文, 图, 区域))
@@ -255,7 +271,11 @@ def _换军队(上下文, 格: int) -> bool:
         上下文._军队编辑中 = True
         if 军队格._等(任务, 军队格.在我的军队页, 5) is None:
             return False
-        if not 军队格._换页签(任务, 已保存=True) or not 军队格._使用(任务, 格) or not 军队格.核对(任务, 计划):
+        if not 军队格._换页签(任务, 已保存=True):
+            return False
+        # rc368：12/23 看到部落战和平时打鱼用的是同一套军队，换了格子，打鱼那边也跟着换了。
+        任务.忘掉已配()
+        if not 军队格._使用(任务, 格) or not 军队格.核对(任务, 计划):
             return False
         人数 = 军队格._英雄人数(任务)
         if not 人数 or 人数[0] < 最少几个英雄:
@@ -348,7 +368,7 @@ def 打一次(上下文, 读到: dict, 现在: float | None = None, 试走: bool
             continue
         上下文.点击已确认安全按钮(*点)
         小窗区 = _区域(配置, "基地弹窗进攻按钮区域")
-        if 侦察._等(上下文, lambda 图: _认(图, 配置, "进攻按钮_战斗日.png", 小窗区), 次=4)[0] is None:
+        if 侦察._等(上下文, lambda 图: _认进攻(图, 配置, "进攻按钮_战斗日.png", 小窗区), 次=4)[0] is None:
             _留图(上下文, "小窗没认出")
             说(f"{号} 号的小窗里没认出「进攻」，看下一个")
             continue
@@ -360,7 +380,7 @@ def 打一次(上下文, 读到: dict, 现在: float | None = None, 试走: bool
         if not _点进攻(上下文, "进攻按钮_战斗日.png", "基地弹窗进攻按钮区域", 读到):
             return 别处
         军队区 = _区域(配置, "军队页进攻按钮区域")
-        if 侦察._等(上下文, lambda 图: _认(图, 配置, "军队页进攻.png", 军队区), 次=10)[0] is None:
+        if 侦察._等(上下文, lambda 图: _认进攻(图, 配置, "军队页进攻.png", 军队区), 次=10)[0] is None:
             _留图(上下文, "军队页没认出")
             说("没看到军队页的「进攻！」，不打了")
             return 别处

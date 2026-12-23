@@ -1724,6 +1724,8 @@ class 自动化机器人:
                     上下文._内层让出外层调度 = True
                     上下文.置脚本状态(f"托管节律让出：{让出原因}")
                     return True
+            if self._是否托管模式(上下文):
+                self._提前准备(上下文, max(0, int(getattr(上下文, "_托管本轮主世界单批上限", None) or self.托管主世界单批最大场次) - 主世界进攻次数))
             上下文.置脚本状态("进攻完毕,到循环头")
             self._检查并执行自动休息(上下文, 来源="主世界战局间隙")
             if self.停止事件.is_set():
@@ -3592,8 +3594,11 @@ class 自动化机器人:
         else:
             上下文._托管本轮主世界单批上限 = self.托管主世界单批最大场次
 
+        规则排的 = 托管全包顺序
+        托管全包顺序 = self._照大脑排(上下文, 规则排的)
+        self._提前准备(上下文)
         先做, 上下文._参谋先做 = str(getattr(上下文, "_参谋先做", "") or ""), ""
-        if 先做:
+        if 先做 and 托管全包顺序 is 规则排的:
             from 模块 import 换号参谋
 
             排过 = 换号参谋.排到前面(托管全包顺序, 先做)
@@ -4949,6 +4954,8 @@ class 自动化机器人:
             上下文.置脚本状态(换号参谋.说法(建议, 多账号隔离.称呼(建议)) + (f"（{先做完}，先不换）" if 先做完 else ""))
             上下文._参谋先做 = "" if 建议.get("换") else str(建议.get("先做") or "")
         轮流 = getattr(设置, "轮流托管多个账号", False) is True
+        if self._叫大脑想(上下文, 设置, 当前槽, 轮流, 现在):
+            return
         if 换号参谋.该想了(建议, 当前槽, 轮流, 现在):
             状态 = getattr(self.数据库.获取最新完整状态(), "状态数据", None) or {}
             有事 = self._换号前手上的事(设置)
@@ -4958,12 +4965,135 @@ class 自动化机器人:
             换号参谋.后台想(设置, 卡们, max(0.0, 现在 - 到), 有事 or 轮流换号.手上有事(状态, 现在),
                        [名 for 名, (键, _) in 换号参谋.先做选项.items() if 任务开关已打开(设置, 键) and self._现在有得做(键, 状态, 设置)])
 
+    def _叫大脑想(self, 上下文, 设置, 当前槽: str, 轮流: bool, 现在: float, 还要打几场: int | None = None) -> bool:
+        """让内置 AI 在后台排好先做哪件、资源怎么打、换不换号。返回 True＝这些归它管，不用再问换号参谋。
+
+        ``还要打几场``：手上这一批还在打时先想下一轮用；平时在一轮开头叫，情况跟提前想的一样就不再想。
+        没想好、没答上来，这一轮照规则走，不等它。
+        """
+        from 应用 import 多账号概览
+        from 数据库.任务数据库 import 任务开关已打开
+        from 模块 import 多账号隔离, 大脑, 换号参谋
+
+        if not 大脑.开着(设置) or getattr(设置, "是否开启账号托管", False) is not True:
+            return False
+        try:
+            状态 = getattr(self.数据库.获取最新完整状态(), "状态数据", None) or {}
+            键们 = [键 for 键 in 大脑.键名 if 任务开关已打开(设置, 键) and self._现在有得做(键, 状态, 设置)]
+            局 = 大脑.收集(self.数据库, 设置, 键们, 现在, self._接下来(上下文, 状态, 现在), 还要打几场 or 0)
+            局["提前"] = 还要打几场 is not None
+            if not 大脑.该想了(当前槽, 局):
+                return 大脑.在想() or 大脑.取安排(当前槽, 现在) is not None
+            局["上次"], 新话 = 大脑.结上次的账(self.数据库, 局["现状"])
+            if 新话:
+                上下文.置脚本状态(新话)
+            局["交代"] = 大脑.玩家交代(getattr(上下文, "_托管巡检根目录", None))
+            卡们 = [卡 for 卡 in 多账号概览.全部账号(状态, getattr(设置, "账号模式", "大号"), 现在)
+                  if 卡.当前 or (卡.轮流 and 卡.让开到 <= 现在)] if 轮流 else []
+            留 = getattr(设置, "留一个工人刷墙", False) is True
+            势们 = [换号参谋.局势(卡, 现在, 留) for 卡 in 卡们[:len(换号参谋.号名)]]
+            到 = 多账号隔离.当前账号信息().get("到达时间") or 现在
+            if not 局["事"]:
+                return False
+            大脑.后台想(设置, 局, 当前槽, 卡们, 势们, max(0.0, 现在 - 到))
+            return True
+        except Exception:
+            记录当前异常()
+            return False
+
+    def _接下来(self, 上下文, 状态: dict, 现在: float) -> list[dict]:
+        """三小时内会发生什么（这个号的工人、研究、星星，另一个号的工人）。没开 AI 也用得上。"""
+        from 模块 import 换号参谋, 预告
+
+        设置, 别的 = getattr(self, "设置", None), []
+        if getattr(设置, "轮流托管多个账号", False) is True:
+            from 应用 import 多账号概览
+
+            for 卡 in 多账号概览.全部账号(状态, getattr(设置, "账号模式", "大号"), 现在):
+                if not 卡.当前 and 卡.轮流 and not 卡.没进去过:
+                    秒 = 换号参谋.局势(卡, 现在)["下个工人"]
+                    if 秒:
+                        别的.append((f"{'主号' if 卡.主号 else '副号'}（{卡.大本营} 本）", float(秒)))
+        return 预告.收集(self.数据库, 设置, 状态, getattr(上下文, "_托管巡检根目录", None), 别的, 现在)
+
+    def _提前准备(self, 上下文, 还要打几场: int | None = None) -> None:
+        """手上这件还在做，就先备好下一件（用户 12/23：「虽然现在在做 1 但是已经在准备 2 了」）。
+
+        1. 两小时内工人或实验室要空出来、下一项要用的钱又不多：现在起专抢那种。没开 AI 也做；
+           大脑已经定了专抢哪种的，听大脑的；你自己指定了优先抢哪种的，听你的。
+        2. 开了 AI：这一批还在打，就让它先把下一轮想好，做完直接接上。
+        """
+        try:
+            from 模块 import 多账号隔离, 大脑, 预告
+
+            设置, 现在 = getattr(self, "设置", None), time.time()
+            if getattr(设置, "是否开启账号托管", False) is not True or getattr(设置, "托管动态优先级调度", True) is False:
+                return
+            状态 = getattr(self.数据库.获取最新完整状态(), "状态数据", None) or {}
+            事们 = self._接下来(上下文, 状态, 现在)
+            话 = 预告.说法(事们)
+            资 = 状态.get("家乡资源") if isinstance(状态.get("家乡资源"), dict) else {}
+            限 = 资.get("储罐参考上限") or {}
+            仓 = {名: int(资[名]) / int(限[名]) for 名 in ("金币", "圣水") if 资.get(名) is not None and 限.get(名)}
+            有 = {名: int(资[名]) for 名 in ("金币", "圣水") if 资.get(名) is not None}
+            币, 事 = 预告.要备的钱(事们, 仓, 有)
+            焦点 = getattr(上下文, "_AI建议战利品优先级", None)
+            有定的 = isinstance(焦点, tuple) and len(焦点) == 2 and time.monotonic() < float(焦点[1] or 0.0)
+            if 币 and not 有定的 and str(getattr(设置, "战利品优先级", "均衡") or "均衡") == "均衡":
+                上下文._AI建议战利品优先级 = (币, time.monotonic() + max(600.0, 事["多久"]))
+                上下文._专抢来源 = "提前准备"
+                上下文.置脚本状态(f"提前准备：{预告.说法([事])}，"
+                             + (f"还差 {事['差'] / 10000:.0f} 万" if 事["差"] else f"现在才 {仓[币]:.0%}") + f"，从这一场起专抢{币}")
+            elif 有定的 and not 币 and getattr(上下文, "_专抢来源", "") == "提前准备":
+                上下文._AI建议战利品优先级 = None          # 攒够了，或者那件事已经过去
+            if 话 and 预告.大意(事们) != getattr(self, "_说过的接下来", None):
+                self._说过的接下来 = 预告.大意(事们)
+                上下文.置脚本状态(f"接下来：{话}")
+            if 还要打几场 is not None and 大脑.开着(设置):
+                self._叫大脑想(上下文, 设置, str(多账号隔离.读取索引().get("当前槽键") or "default"),
+                            getattr(设置, "轮流托管多个账号", False) is True, 现在, 还要打几场)
+        except Exception:
+            记录当前异常()
+
+    def _照大脑排(self, 上下文, 规则顺序: list[str]) -> list[str]:
+        """托管排先后时用大脑想好的安排；没有就原样返回。"""
+        from 模块 import 多账号隔离, 大脑
+
+        try:
+            if not 大脑.开着(getattr(self, "设置", None)):
+                return 规则顺序
+            安排 = 大脑.取安排(str(多账号隔离.读取索引().get("当前槽键") or "default"), 等=大脑.最多等)
+            排过 = 大脑.照着排(规则顺序, 安排) if 安排 else []
+            if not 排过:
+                return 规则顺序
+            安排["顺序"] = [键 for 键 in 排过 if 键 not in (安排.get("先放着") or [])] or 排过
+            if 安排.get("打几场"):
+                上下文._托管本轮主世界单批上限 = int(安排["打几场"])
+            焦点 = getattr(上下文, "_AI建议战利品优先级", None)
+            if 安排.get("专抢") and not (isinstance(焦点, tuple) and len(焦点) == 2 and time.monotonic() < float(焦点[1] or 0.0)
+                                       and 焦点[0] == "黑水"):         # 灵活参谋让专抢黑油的，先听它的
+                上下文._AI建议战利品优先级 = (安排["专抢"], time.monotonic() + 大脑.安排管多久)
+                上下文._专抢来源 = "AI"
+            if 安排["时间"] != getattr(self, "_说过的安排", None):
+                self._说过的安排 = 安排["时间"]
+                上下文.置脚本状态(大脑.说法(安排, 规则顺序))
+                大脑.记账(self.数据库, 安排, 规则顺序, 安排["现状"])
+            return 排过
+        except Exception:
+            记录当前异常()
+            return 规则顺序
+
     def _现在有得做(self, 键: str, 状态: dict, 设置) -> bool:
         """给参谋挑「先做什么」以前，先把明摆着没得做的拿掉；看不准的留着。
 
         12/23 夜里主号夜世界满着、大师全忙，参谋还是六次叫先去夜世界，每次白跑一分半。
         """
         try:
+            if 键 == "night_star_bonus":
+                from 任务流程.日常 import 日常公共
+
+                记 = 日常公共.读取任务记录(self.数据库, "night_star_bonus")
+                return not (记.get("已领满") and 记.get("日期") == time.strftime("%Y-%m-%d")) and self._现在有得做("night_resource", 状态, 设置)
             if 键 == "night_resource":
                 满 = 夜世界资源满仓状态(状态.get("夜世界资源") or {})
                 大师 = 状态.get("夜世界工人状态") or {}

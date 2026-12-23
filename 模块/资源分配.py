@@ -96,7 +96,7 @@ def 读取预算档案(上下文) -> dict:
         if isinstance(存的, dict):      # 价格、等级坏了一项就当没读到，下次打开菜单会重读
             档 = {键: 值 for 键, 值 in 存的.items() if not 键.endswith("优先队列") or (
                 isinstance(值, list) and all(isinstance(名, str) for 名 in 值))}
-            for 键 in ("费用", "英雄等级"):
+            for 键 in ("费用", "英雄等级", "建筑费用"):
                 if 键 in 档:
                     档[键] = 洗(档[键], 档[键] if isinstance(档[键], dict) else ())
     except Exception:
@@ -132,7 +132,23 @@ def 记录菜单价格(上下文, 类, 队列, 结果, 匹配):
     _存预算档案(上下文, 档)
 
 
-def 清除已提交价格(上下文, 名):
+def 记录建筑价格(上下文, 队列, 结果, 匹配) -> None:
+    """翻建造菜单时顺手记下要升的建筑各要多少钱，提前准备时好算还差多少（rc368）。
+
+    跟英雄、研究的「费用」分开放：那一份会让刷墙给它们留钱，建筑的留底另有一套（``工人留底比例``）。
+    """
     档 = 读取预算档案(上下文)
-    if 档.get("费用", {}).pop(名, None) is not None:
+    表 = 档.get("建筑费用") if isinstance(档.get("建筑费用"), dict) else {}
+    新 = {名: 价 for 名 in 队列 if (价 := 菜单价格(结果, lambda 文, 名=名: 匹配(名, 文)))}
+    if any(表.get(名) != 价 for 名, 价 in 新.items()):
+        档["建筑费用"] = {**表, **新}
+        _存预算档案(上下文, 档)
+
+
+def 清除已提交价格(上下文, 名):
+    档, 有 = 读取预算档案(上下文), False
+    for 键 in ("费用", "建筑费用"):
+        if isinstance(档.get(键), dict) and 档[键].pop(名, None) is not None:
+            有 = True
+    if 有:
         _存预算档案(上下文, 档)

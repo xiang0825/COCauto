@@ -59,10 +59,10 @@ class 内置AI卡(QFrame):
         elif not 装好:
             剩 = sum(件.大小 for 件 in 内置AI.还要下()) / 1e9
             self.主钮.setText(f"下载并启用（{剩:.1f} GB）")
-            self.说明.setText(f"不用另外开 LM Studio。模型第一次要下载约 {吉:.1f} GB，断了可以接着下；要用时才占内存（约 3.5 GB），闲 3 分钟自己让出来。")
+            self.说明.setText(f"不用另外开 LM Studio。模型第一次要下载约 {吉:.1f} GB，断了可以接着下；要用时才占内存（约 3.5 GB），闲 1 分钟自己让出来。")
         elif 在用:
             self.主钮.setText("停用")
-            self.说明.setText("正在用内置 AI（Qwen3.5-4B，能看图）。要用时才占内存，闲 3 分钟自己让出来；LM Studio 可以关掉了。")
+            self.说明.setText("正在用内置 AI（Qwen3.5-4B，能看图）。要用时才占内存，闲 1 分钟自己让出来；LM Studio 可以关掉了。")
         else:
             self.主钮.setText("改用内置 AI")
             self.说明.setText("模型已经下载好，点一下就能用。")

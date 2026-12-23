@@ -199,6 +199,10 @@ class 钟楼加速Mixin:
                 return False
             if not self._选中时光钟楼(记录, 气泡):
                 self._记钟楼(下次检查时间=现在 + 失败间隔秒)
+                self.上下文.置脚本状态("夜世界时光钟楼：没选中它，3 小时后再试")
+                留 = getattr(self.上下文, "保存待命现场截图", None)
+                if callable(留):
+                    留("夜世界时光钟楼没选中")
                 return False
             return self._开免费加速(现在)
         except Exception as 异常:

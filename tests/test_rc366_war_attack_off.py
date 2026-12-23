@@ -32,6 +32,8 @@ def _块(种):
 
 def _贴(图, 种, 点):
     x, y = 点
+    if 种 != 3:
+        图[y - 16:y + 17, x - 48:x + 48] = (40, 200, 60)      # 能点的按钮是有颜色的，灰的不算（rc368）
     图[y - 10:y + 10, x - 22:x + 22] = _块(种)
 
 
@@ -275,13 +277,17 @@ def test_英雄不够两个就不打(monkeypatch, tmp_path, 英雄, 行):
 
     库 = 任务数据库(文件路径=str(tmp_path / "h.db"))
     军队格._记一格(库, 3, {"签名": "x", "阵容": "甲", "计划": {"兵": 1}})
-    monkeypatch.setattr(编辑军队任务, "__init__", lambda self, c: None)
+    monkeypatch.setattr(编辑军队任务, "__init__", lambda self, c: setattr(self, "上下文", c))
     monkeypatch.setattr(编辑军队任务, "_结束编辑状态", 收 := Mock(), raising=False)
     for 名, 值 in (("_等", object()), ("_换页签", True), ("_使用", True), ("核对", True), ("_英雄人数", 英雄), ("_点", True)):
         monkeypatch.setattr(军队格, 名, Mock(return_value=值))
     monkeypatch.setattr(侦, "_等", lambda *a, **k: (object(), None))
     ctx = NS(数据库=库, 点击已确认安全按钮=Mock(), 置脚本状态=Mock())
+    ctx._本次运行已配兵签名 = "打鱼那套"
+    库.更新状态("自动配兵", {"签名": "打鱼那套"})
     assert bool(攻._换军队(ctx, 3)) is 行 and 收.called
+    # 部落战和打鱼共用一套军队：换过格子，打鱼前要重新配（rc368）
+    assert ctx._本次运行已配兵签名 is None and not (库.获取最新完整状态().状态数据.get("自动配兵") or {}).get("签名")
     assert 攻._换军队(ctx, 7) is False and ctx.点击已确认安全按钮.call_count == 1      # 空格子不开军队页
 
 

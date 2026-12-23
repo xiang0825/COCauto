@@ -1,0 +1,535 @@
+"""大脑：每一轮做什么由 AI 来分配——先后、哪样先放着、打几场、专抢哪种、要不要换号。
+
+用户 2026-12-23：「确保内置 AI 担任的是大脑的角色，很多都是由它进行分配」。以前先后全按写死的分数排，
+换号参谋也多半被规则筛到只剩一个选项，两天里 AI 真正拿主意只有一次。
+
+分工：
+- 程序把两个号的现状、每件事现在做有什么好处、上几次安排的结果写成几句话；
+- AI 排出这一轮的安排，说明为什么；
+- 程序只守红线：没开的、现在做不了的不列给它；快过期的不许放着；主号有活没派一定先主号；
+  花宝石、发起部落战进攻、升大本营这些根本不在选项里。
+- AI 没开、没答上来，照原来的规则走，挂机不受影响。
+
+在后台线程里问：手上这一批还在打，就先把下一轮想好（按每场平均收入推算打完后的仓库），做完直接接上；
+情况变了才重想。答案按账号存，换了号就作废。接下来要发生什么由 ``模块/预告.py`` 算，没开 AI 也有。
+"""
+from __future__ import annotations
+
+import threading
+import time
+from typing import Any
+
+from 工具包.异常记录 import 记录当前异常
+
+时 = 3600.0
+记录键 = "ai_brain"
+多久想一次, 提前想秒, 安排管多久, 最多等 = 1200.0, 600.0, 2400.0, 10.0
+做的事 = {
+    "竞赛任务": "event", "打排位": "ranked_battle", "每日星星": "main_star_bonus", "打资源": "main_resource",
+    "夜世界拿星": "night_star_bonus", "夜世界打资源": "night_resource",
+}
+键名 = {键: 名 for 名, 键 in 做的事.items()}
+
+_锁 = threading.Lock()
+_在想 = threading.Event()
+
+
+# ------------------------------------------------------------------ 把现状写成话
+
+def _几成(比: float | None) -> str:
+    return "没读到" if 比 is None else "满了" if 比 >= 0.95 else f"{比:.0%}"
+
+
+def _多久(秒: float) -> str:
+    return f"{max(1, 秒 / 60):.0f} 分钟" if 秒 < 时 else f"{秒 / 时:.0f} 小时" if 秒 < 48 * 时 else f"{秒 / 时 / 24:.0f} 天"
+
+
+def 列事(键们: list[str], 料: dict[str, Any]) -> list[dict[str, Any]]:
+    """每件能做的事写一句。小模型从数字里看不准，所以「快过期、做到一半、白打、有人闲着」先算好贴在最前面。"""
+    出 = []
+    仓, 夜仓 = 料.get("仓") or {}, 料.get("夜仓") or {}
+
+    def 满了(哪: dict) -> bool:
+        两 = [哪.get(名) for 名 in ("金币", "圣水")]
+        return None not in 两 and min(两) >= 0.95
+
+    for 键 in 键们:
+        名, 急, 贴, 段 = 键名.get(键), False, "", []
+        if 名 is None:
+            continue
+        if 键 == "event":
+            单, 分, 剩 = 料.get("竞赛手上"), 料.get("竞赛积分") or [], 料.get("竞赛还剩")
+            急 = bool(剩 and 剩 < 24 * 时)
+            贴 = "快过期" if 急 else "做到一半" if 单 else "平常"
+            度 = (单 or {}).get("进度") or []
+            段.append(("手上这单做到 %s/%s，" % tuple(度) if len(度) == 2 else "手上有一单没做完，")
+                      + ("要去夜世界打" if 单.get("夜世界") else "打主世界就涨进度") if 单 else "手上没有单，要去接一单")
+            if len(分) == 2:
+                段.append(f"本期积分 {分[0]}/{分[1]}")
+            if 剩:
+                段.append(f"还有 {_多久(剩)}结束")
+        elif 键 == "ranked_battle":
+            剩 = 料.get("排位还剩")
+            急 = bool(剩 and 剩 < 36 * 时)
+            贴 = "快过期" if 急 else "平常"
+            段.append("本周的排位还没打完" + (f"，还有 {_多久(剩)}截止" if 剩 else ""))
+        elif 键 == "main_star_bonus":
+            贴 = "每天一次"
+            段.append("今天的星星奖励还没领，打主世界攒五颗星就能领")
+        elif 键 == "main_resource":
+            单 = 料.get("竞赛手上")
+            满 = 满了(仓)
+            贴 = (("竞赛要用" if 单 and not 单.get("夜世界") else "白打") if 满 else "工人等着钱" if 料.get("闲工人") else
+                  "马上要用钱" if 料.get("要备") or (料.get("下个工人") or 时 * 99) < 1.5 * 时 else "平常")
+            段.append("金币圣水都满了" + ("，但手上的竞赛单要在主世界打" if 贴 == "竞赛要用" else "，抢来的装不下") if 满 else "，".join(f"{名} {_几成(仓[名])}" for 名 in ("金币", "圣水", "黑油") if 仓.get(名) is not None) or "仓库还没读到")
+        elif 键 in ("night_star_bonus", "night_resource"):
+            闲, 满 = 料.get("闲大师"), 满了(夜仓)
+            贴 = ("大师闲着" if 闲 else "每天一次" if 键 == "night_star_bonus" else "白打" if 满 else "平常")
+            if 键 == "night_star_bonus":
+                段.append("今天夜世界的星星奖励还没领完")
+            段.append("夜世界金币圣水都满了，抢来的装不下" if 满 else f"夜世界金币 {_几成(夜仓.get('金币'))}，圣水 {_几成(夜仓.get('圣水'))}")
+            夜近 = next((事 for 事 in 料.get("接下来") or [] if 事["世界"] == "夜世界" and 事["多久"] <= 0.5 * 时), None)
+            段.append(f"{闲} 个建筑大师闲着" if 闲 else f"{_多久(夜近['多久'])}后有大师或实验室空出来" if 夜近 else "建筑大师都在忙")
+        出.append({"名": 名, "键": 键, "急": 急, "贴": 贴, "话": "，".join(段)})
+    return 出
+
+
+字母 = "ABCDEFGH"
+
+
+def 问(配置: dict[str, Any], 系统词: str, 头: str, 选项们: list[str], 尾: str) -> list[float] | None:
+    """选择题正着、倒着各问一次，取平均：小模型偏爱排在前面的选项。返回每个选项的把握，没答上来是 None。"""
+    from 模块 import 本地模型助手
+
+    总, 几次 = [0.0] * len(选项们), 0
+    for 序们 in (range(len(选项们)), range(len(选项们) - 1, -1, -1)):
+        序们 = list(序们)
+        题 = "\n".join([话 for 话 in (头, *(f"{字母[位]}. {选项们[序]}" for 位, 序 in enumerate(序们)), 尾) if 话])
+        答 = 本地模型助手.答选择题(配置, 系统词 + "只回答一个字母。", 题, 字母[:len(序们)])
+        if not 答:
+            continue
+        几次 += 1
+        for 位, 序 in enumerate(序们):
+            总[序] += 答.get(字母[位], 0.0)
+    return [值 / 几次 for 值 in 总] if 几次 else None
+
+
+def 题_先做(局: dict[str, Any]) -> tuple[str, str, list[str], str]:
+    """这一轮先做哪件；先后照它对每个选项的把握排。"""
+    系统词 = (
+        "你是部落冲突挂机程序的大脑，分配这半小时最先做哪件事。【】是程序算好的情况，轻重是："
+        "快过期＞做到一半、竞赛要用＞工人等着钱、大师闲着＞马上要用钱＞每天一次＞平常。\n"
+        "玩家交代过的先听玩家的；上几次没效果的，这次别再选它。"
+    )
+    尾 = []
+    if 局.get("上次"):
+        尾.append("上几次：" + "；".join(局["上次"][-3:]))
+    if 局.get("交代"):
+        尾.append("玩家交代：" + "；".join(局["交代"][:3]))
+    return 系统词, "", [f"{事['名']}【{事['贴']}】{事['话']}" for 事 in 局["事"]], "\n".join([*尾, "最先做："])
+
+
+怎么打们 = (("金币", 5), ("圣水", 5), ("", 3), ("", 2))      # 五场是以前「冲缺口」的上限，再多工人空出来要等太久
+
+
+def _多空(比: float | None) -> str:
+    return "没读到" if 比 is None else "很空" if 比 < 0.35 else "半空" if 比 < 0.7 else "有点满" if 比 < 0.88 else "快满了"
+
+
+def _打法们(局: dict[str, Any]) -> list[tuple[str, int]]:
+    """快满的那种不列「专抢」；两种都快满就只剩少打。"""
+    仓 = 局.get("仓") or {}
+    出 = [(名, 场) for 名, 场 in 怎么打们 if not 名 or 仓.get(名) is None or 仓[名] < 0.88]
+    return 出 if any(名 for 名, _ in 出) else [("", 2)]
+
+
+def 题_怎么打(局: dict[str, Any]) -> tuple[str, str, list[str], str]:
+    """空不空、接下来要用哪种，都写在选项里：12/23 考它「金币 15%、圣水 90%」，光给数字它会反过来专抢圣水。"""
+    仓, 备 = 局.get("仓") or {}, (局.get("料") or {}).get("要备") or {}
+    系统词 = (
+        "你是部落冲突挂机程序的大脑，决定接下来打资源怎么打。接下来要用的那种先攒；"
+        "都不急就专抢更空的那种；两种一样空，就哪种多抢哪种；两种都有点满了才少打。"
+    )
+
+    def 一行(名: str, 场: int) -> str:
+        if not 名:
+            return "哪种多抢哪种：两种一样空" if 场 > 2 else "只打两场就去花掉：两种都有点满了"
+        话 = f"专抢{名}：{名}仓库{_多空(仓.get(名))}（{_几成(仓.get(名))}）"
+        return 话 + (f"，{_多久(备['多久'])}后就要用{名}" + (f"，还差 {备['差'] / 10000:.0f} 万" if 备.get("差") else "") if 备.get("要") == 名 else "")
+
+    return 系统词, "", [一行(*项) for 项 in _打法们(局)], "选："
+
+
+# ------------------------------------------------------------------ 作答和守红线
+
+def 排先后(把握: list[float] | None, 局: dict[str, Any]) -> dict[str, Any] | None:
+    """照 AI 的把握从大到小排。红线在这里守：快过期的最晚排第二；白打的不列给它选，先放着。"""
+    事们 = 局["事"]
+    if not 把握 or len(把握) != len(事们):
+        return None
+    顺 = sorted(range(len(事们)), key=lambda 序: (-把握[序], 序))
+    全 = [顺[0], *(序 for 序 in 顺[1:] if 事们[序]["急"]), *(序 for 序 in 顺[1:] if not 事们[序]["急"])]
+    return {"顺序": [事们[序]["键"] for 序 in 全], "先放着": list(局.get("白打") or []), "把握": round(把握[顺[0]], 2)}
+
+
+def 定怎么打(把握: list[float] | None, 局: dict[str, Any]) -> dict[str, Any]:
+    if not 把握:
+        return {"专抢": "", "打几场": 0}
+    抢, 场 = _打法们(局)[max(range(len(把握)), key=把握.__getitem__)]
+    return {"专抢": _专抢(抢, 局), "打几场": 场}
+
+
+def _专抢(名: str, 局: dict[str, Any]) -> str:
+    """它说抢金币，可金币已经满了，就不听。"""
+    仓 = 局.get("仓") or {}
+    return 名 if 名 in ("金币", "圣水") and (仓.get(名) is None or 仓[名] < 0.95) else ""
+
+
+def 理由(安排: dict[str, Any], 局: dict[str, Any]) -> str:
+    """照事实写，不用模型写的：小模型选得对，理由却常常是编的，还多花半分钟。"""
+    头 = next((事 for 事 in 局["事"] if 事["键"] == (安排["顺序"] or [""])[0]), None)
+    段 = [] if 头 is None else ["没有特别急的事" if 头["贴"] == "平常" else f"{'' if 头['名'] == '打资源' else 头['名']}{头['贴']}"]
+    段 += [f"{键名.get(键, 键)}装不下" for 键 in 安排.get("先放着") or []]
+    return "，".join(段)
+
+
+def 说法(安排: dict[str, Any], 规则顺序: list[str] | None = None, 短: bool = False) -> str:
+    """给日志和界面用的一句话。"""
+    补 = "、".join(话 for 话 in (f"专抢{安排['专抢']}" if 安排.get("专抢") else "",
+                             f"一口气 {安排['打几场']} 场" if 安排.get("打几场") else "") if 话)
+    名们 = [键名.get(键, 键) + (f"（{补}）" if 键 == "main_resource" and 补 else "") for 键 in 安排["顺序"]]
+    if 短:
+        return " → ".join(名们[:3])
+    句 = f"大脑（AI）安排这一轮{'（上一轮还在打时就想好的）' if 安排.get('提前') else ''}：{' → '.join(名们)}——{安排.get('理由') or '没写理由'}"
+    if 规则顺序 and 规则顺序[0] != 安排["顺序"][0]:
+        句 += f"（照规则会先做{键名.get(规则顺序[0], 规则顺序[0])}）"
+    if 安排.get("接下来"):
+        句 += f"。接下来：{安排['接下来']}"
+    return 句
+
+
+# ------------------------------------------------------------------ 上次的安排有没有用
+
+def 记下现状(状态: dict[str, Any], 现在: float) -> dict[str, Any]:
+    资, 夜, 竞 = (状态.get(名) if isinstance(状态.get(名), dict) else {} for 名 in ("家乡资源", "夜世界资源", "部落竞赛检查记录"))
+    return {"时间": 现在, "金币": 资.get("金币"), "圣水": 资.get("圣水"), "夜金币": 夜.get("金币"), "夜圣水": 夜.get("圣水"),
+            "竞赛": 竞.get("当前任务进度") if 竞.get("结果") in ("已接任务", "已有任务") else None, "竞赛单": 竞.get("当前任务时间"),
+            "积分": (竞.get("个人积分") or [None])[0]}
+
+
+def 看结果(前: dict[str, Any], 后: dict[str, Any]) -> str:
+    """两次之间多了什么。花掉的钱也算在里面，所以少了不说「亏」，只说「花掉了」。"""
+    段 = []
+    for 名, 键 in (("金币", "金币"), ("圣水", "圣水"), ("夜世界金币", "夜金币"), ("夜世界圣水", "夜圣水")):
+        甲, 乙 = 前.get(键), 后.get(键)
+        if 甲 is None or 乙 is None:
+            continue
+        差 = int(乙) - int(甲)
+        if 差 > max(100_000, 0.02 * int(甲)):
+            段.append(f"{名}多了 {差 / 10000:.0f} 万")
+        elif 差 < -200_000:
+            段.append(f"{名}花掉 {-差 / 10000:.0f} 万")
+    if (后.get("积分") or 0) > (前.get("积分") or 0):
+        段.append(f"竞赛多了 {后['积分'] - (前.get('积分') or 0)} 分")
+    elif 前.get("竞赛") and 后.get("竞赛") and 前.get("竞赛单") == 后.get("竞赛单") and 后["竞赛"][0] > 前["竞赛"][0]:
+        段.append(f"竞赛做到 {后['竞赛'][0]}/{后['竞赛'][1]}")
+    return "、".join(段) or "几乎没变化"
+
+
+def 上次话(条: dict[str, Any], 现在: float) -> str:
+    头 = 键名.get((条.get("顺序") or [""])[0], "")
+    return f"{max(1, (现在 - float(条.get('时间') or 现在)) / 60):.0f} 分钟前先{头 if 头.startswith('打') else '做' + 头}，{条.get('结果') or '还没看出来'}"
+
+
+# ------------------------------------------------------------------ 收集现状
+
+def 每场抢多少(状态: dict[str, Any], 现在: float) -> dict[str, float]:
+    """今天平均一场抢回多少；今天还没打几场就不算。"""
+    表 = ((状态.get("今日统计") or {}).get("按日") or {}).get(time.strftime("%Y-%m-%d", time.localtime(现在))) or {}
+    场 = int(表.get("收益场次") or 0)
+    return {名: float(表.get(名) or 0) / 场 for 名 in ("金币", "圣水")} if 场 >= 3 else {}
+
+
+def 收集(数据库, 设置, 键们: list[str], 现在: float, 接下来: list[dict[str, Any]] | None = None, 还要打几场: int = 0) -> dict[str, Any]:
+    """从已经读到的记录里凑这一局，不碰画面。
+
+    ``还要打几场``：提前想下一轮时，把手上这一批打完能抢回的先算进仓库，想的就是「做完这件以后」的情况。
+    """
+    from 模块 import 预告
+    from 任务流程.主世界打鱼 import 排位状态
+    from 任务流程.活动.活动日历 import 当前活动状态
+
+    状态 = getattr(数据库.获取最新完整状态(), "状态数据", None) or {}
+
+    def 占比(名: str) -> dict[str, float]:
+        资 = 状态.get(名) if isinstance(状态.get(名), dict) else {}
+        限 = 资.get("储罐参考上限") or {}
+        return {仓: int(资[仓]) / int(限[仓]) for 仓 in ("金币", "圣水", "黑油") if 资.get(仓) is not None and 限.get(仓)}
+
+    仓 = 占比("家乡资源")
+    if 还要打几场 > 0:
+        限 = (状态.get("家乡资源") or {}).get("储罐参考上限") or {}
+        for 名, 平均 in 每场抢多少(状态, 现在).items():
+            if 名 in 仓 and 限.get(名):
+                仓[名] = min(1.0, 仓[名] + 平均 * 还要打几场 / float(限[名]))
+    竞 = 状态.get("部落竞赛检查记录") if isinstance(状态.get("部落竞赛检查记录"), dict) else {}
+    料: dict[str, Any] = {"仓": 仓, "夜仓": 占比("夜世界资源"), "闲大师": (状态.get("夜世界工人状态") or {}).get("空闲"),
+                         "竞赛积分": 竞.get("个人积分")}
+    料["闲工人"] = max(0, int((状态.get("工人状态") or {}).get("空闲工人") or 0) - (1 if getattr(设置, "留一个工人刷墙", False) is True else 0))
+    料["接下来"] = 接下来 or []
+    资 = 状态.get("家乡资源") if isinstance(状态.get("家乡资源"), dict) else {}
+    料["要备"] = 预告.要备的钱(料["接下来"], 仓, {名: int(资[名]) for 名 in ("金币", "圣水") if 资.get(名) is not None})[1]
+    if 竞.get("结果") in ("已接任务", "已有任务"):
+        料["竞赛手上"] = {"进度": 竞.get("当前任务进度"), "夜世界": 竞.get("当前任务类型") == _夜世界竞赛类型()}
+    料["竞赛还剩"] = getattr(当前活动状态("部落竞赛", 现在), "距结束秒", None)
+    截止 = float(排位状态._读取排位记录(数据库).get("截止") or 0.0)
+    料["排位还剩"] = 截止 - 现在 if 截止 > 现在 else None
+    事们 = 列事(键们, 料)
+    有用 = [事 for 事 in 事们 if 事["贴"] != "白打" or 事["急"]]
+    return {"时间": 现在, "事": 有用 or 事们, "白打": [事["键"] for 事 in 事们 if 有用 and 事 not in 有用], "仓": 仓, "料": 料, "现状": 记下现状(状态, 现在)}
+
+
+def 玩家交代(根目录=None) -> list[str]:
+    """用户在「AI 经验」里交代过的话，最近的在前。"""
+    from 模块 import AI经验库
+
+    return [str(条.get("理由") or "") for 条 in AI经验库.读取AI经验(最多条数=60, 根目录=根目录)
+            if str(条.get("反馈")) == "用户指定生效" and 条.get("理由")][:3]
+
+
+def _夜世界竞赛类型() -> str:
+    from 任务流程.活动.部落竞赛 import 夜世界任务类型
+
+    return 夜世界任务类型
+
+
+# ------------------------------------------------------------------ 换不换号
+
+号贴轻重 = {"有活没派": 4, "还没看过": 4, "马上有活": 3, "很久没看": 2, "很缺钱": 2, "能打资源": 1, "没事做": 0}
+
+
+def 能去(势们: list[dict[str, Any]]) -> set[int]:
+    """哪些号可以让 AI 选。主号有活没派一定先主号；人在主号时，副号的事要比主号更急才列出来；没事可做的不去。"""
+    from 模块 import 换号参谋
+
+    主 = next((序 for 序, 势 in enumerate(势们) if 势.get("主号")), None)
+    if 主 is not None and 换号参谋._有活没派(势们[主]):
+        return {主}
+    重 = [号贴轻重[_号贴(势)] for 势 in 势们]
+    # 12/23 考题：两边都平常，它也有六成想换去副号；换一次三分钟，主号优先，这条由程序守
+    return {0} | {序 for 序 in range(1, len(势们)) if 重[序] > (重[0] if 主 == 0 else 0)}
+
+
+def _号贴(势: dict[str, Any]) -> str:
+    from 模块 import 换号参谋
+
+    if 势["没看过"]:
+        return "还没看过"
+    if 换号参谋._有活没派(势):
+        return "有活没派"
+    if 势["下个工人"] is not None and 势["下个工人"] <= 0.5 * 时:
+        return "马上有活"
+    if 换号参谋._仓满(势):
+        return "没事做"
+    仓 = [势["仓"][名] for 名 in ("金币", "圣水") if 名 in 势["仓"]]
+    return "很久没看" if 势["多久没看"] >= 换号参谋.很久没看秒 else "很缺钱" if 仓 and min(仓) < 0.35 else "能打资源"
+
+
+def _号话(势: dict[str, Any]) -> str:
+    from 模块 import 换号参谋
+
+    if 势["没看过"]:
+        return "还没进去看过"
+    段 = [f"{势['闲工人']} 个工人闲着" if 势["闲工人"] else
+         f"{_多久(势['下个工人'])}后有工人空出来" if (势["下个工人"] or 99 * 时) <= 1.5 * 时 else "工人都在忙"]
+    if 势["研究空"]:
+        段.append("实验室空着")
+    段.append("仓库满了，再打装不下" if 换号参谋._仓满(势) else
+             "、".join(f"{名} {_几成(势['仓'].get(名))}" for 名 in ("金币", "圣水") if 势["仓"].get(名) is not None))
+    if 势["多久没看"]:
+        段.append(f"{_多久(势['多久没看'])}没去看了")
+    return "，".join(话 for 话 in 段 if 话)
+
+
+def 题_去哪(势们: list[dict[str, Any]], 待了: float, 去们: list[int]) -> tuple[str, str, list[str], str]:
+    分主副 = any(势.get("主号") for 势 in 势们)
+    系统词 = (
+        "你是部落冲突挂机程序的大脑，决定接下来照看哪个号。一次只能跑一个号。【】是程序算好的情况，轻重是："
+        "有活没派、还没看过＞马上有活＞很久没看、很缺钱＞能打资源＞没事做。"
+        + ("一样重就选主号。" if 分主副 else "一样重就留下，别来回跑。")
+    )
+
+    def 一行(序: int) -> str:
+        势 = 势们[序]
+        身份 = ("主号" if 势.get("主号") else "副号") if 分主副 else "这个号" if 序 == 0 else "另一个号"
+        return f"{'留在' if 序 == 0 else '换到'}{身份}【{_号贴(势)}】{_号话(势)}"
+
+    return 系统词, f"在现在这个号待了 {_多久(max(60.0, 待了))}。", [一行(序) for 序 in 去们], "选："
+
+
+def _去哪原因(势们: list[dict[str, Any]], 去: int) -> str:
+    势 = 势们[去]
+    身份 = ("主号" if 势.get("主号") else "副号") if any(项.get("主号") for 项 in 势们) else f"{势['本']} 本的号"
+    return f"{身份}{_号话(势)}"
+
+
+# ------------------------------------------------------------------ 后台想
+
+_想好: dict[str, dict[str, Any]] = {}          # 槽键 → 安排
+_没成: dict[str, float] = {}                   # 槽键 → 上次没答上来是什么时候
+_线: threading.Thread | None = None
+
+
+def 在想() -> bool:
+    return _在想.is_set()
+
+
+def 开着(设置) -> bool:
+    return bool(getattr(设置, "是否启用本地模型辅助", False)) and bool(getattr(设置, "本地模型托管参谋", True))
+
+
+def 想(设置, 局: dict[str, Any], 卡们: list | None = None, 势们: list[dict[str, Any]] | None = None, 待了: float = 0.0) -> dict[str, Any] | None:
+    """问三道选择题：先做哪件、资源怎么打、照看哪个号。先后没答上来就当没有安排，照规则走。"""
+    from 模块 import 本地模型助手, 预告
+
+    配置 = 本地模型助手.从设置读取配置(设置)
+    if not 配置.get("启用") or not 配置.get("托管参谋") or not 局["事"]:
+        return None
+    配置 = {**配置, "超时秒": max(90, int(配置.get("超时秒") or 0))}      # 没人等它，慢一点没关系
+    安排 = 排先后(问(配置, *题_先做(局)) if len(局["事"]) > 1 else [1.0], 局)
+    if 安排 is None:
+        return None
+    安排.update(定怎么打(问(配置, *题_怎么打(局)), 局) if "main_resource" in 安排["顺序"] else {"专抢": "", "打几场": 0})
+    安排.update(时间=局["时间"], 理由=理由(安排, 局), 现状=局.get("现状") or {}, 贴=贴们(局), 提前=bool(局.get("提前")),
+              接下来=预告.说法((局.get("料") or {}).get("接下来") or [], 2))
+    if 卡们 and 势们 and len(势们) > 1:
+        去们 = sorted(能去(势们))
+        把握 = 问(配置, *题_去哪(势们, 待了, 去们)) if len(去们) > 1 else [1.0]
+        if 把握:
+            去 = 去们[max(range(len(去们)), key=把握.__getitem__)]
+            卡 = 卡们[去]
+            安排["换号建议"] = {
+                "时间": 局["时间"], "从": 卡们[0].槽键, "换": 去 != 0, "槽键": 卡.槽键, "名": 卡.名称, "标签": 卡.标签,
+                "大本营": 卡.大本营, "原因": _去哪原因(势们, 去), "先做": "", "来源": "AI" if len(去们) > 1 else "主号优先"}
+    return 安排
+
+
+def 后台想(设置, 局: dict[str, Any], 槽键: str, 卡们: list | None = None, 势们: list | None = None, 待了: float = 0.0) -> bool:
+    """不占游戏时间：开个线程去问，想好了放着，托管排先后时来拿。"""
+    global _线
+    if _在想.is_set():
+        return False
+    _在想.set()
+
+    def 跑():
+        try:
+            安排 = 想(设置, 局, 卡们, 势们, 待了)
+            with _锁:
+                if 安排 is None:
+                    _没成[槽键] = 局["时间"]
+                    return
+                _想好[槽键] = 安排
+            from 模块 import 多账号隔离
+
+            建议 = 安排.get("换号建议")
+            if 建议 and str(多账号隔离.读取索引().get("当前槽键") or "default") == 槽键:
+                多账号隔离.记换号建议({**建议, "安排": 说法(安排, 短=True)})
+        except Exception:
+            记录当前异常()
+        finally:
+            _在想.clear()
+
+    _线 = threading.Thread(target=跑, name="大脑", daemon=True)
+    _线.start()
+    return True
+
+
+def 贴们(局: dict[str, Any]) -> dict[str, str]:
+    return {事["键"]: 事["贴"] for 事 in 局.get("事") or []}
+
+
+def 该想了(槽键: str, 局: dict[str, Any]) -> bool:
+    """``局["提前"]``：手上这批还在打，先想下一轮（十分钟内刚想过就不用）；到了一轮开头，情况没变就用提前想好的。"""
+    with _锁:
+        旧, 没成 = _想好.get(槽键), _没成.get(槽键, 0.0)
+    if _在想.is_set() or 0 <= 局["时间"] - 没成 < 多久想一次:
+        return False                           # 正在想；或者刚才没答上来，先照规则走，过一刻钟再叫它
+    if 旧 is None or not 0 <= 局["时间"] - 旧["时间"] < (提前想秒 if 局.get("提前") else 多久想一次):
+        return True
+    if (旧.get("现状") or {}).get("竞赛单") != (局.get("现状") or {}).get("竞赛单"):      # 竞赛做完一单、接了新的，重新排
+        return True
+    return not 局.get("提前") and "贴" in 旧 and 旧["贴"] != 贴们(局)
+
+
+def 取安排(槽键: str, 现在: float | None = None, 等: float = 0.0) -> dict[str, Any] | None:
+    if 等 > 0 and _在想.is_set() and _线 is not None:
+        _线.join(等)
+    现在 = time.time() if 现在 is None else 现在
+    with _锁:
+        安排 = _想好.get(槽键)
+    return dict(安排) if 安排 and 0 <= 现在 - 安排["时间"] < 安排管多久 else None
+
+
+def 照着排(规则顺序: list[str], 安排: dict[str, Any]) -> list[str]:
+    """只在规则说现在能做的里面重排；它没提到的接在后面，先放着的排最后（装得下了才会真的去做）。"""
+    放着 = [键 for 键 in 规则顺序 if 键 in (安排.get("先放着") or [])]
+    前 = [键 for 键 in 安排["顺序"] if 键 in 规则顺序 and 键 not in 放着]
+    return [*前, *(键 for 键 in 规则顺序 if 键 not in 前 and 键 not in 放着), *放着]
+
+
+def 重置() -> None:
+    """测试用。"""
+    global _线
+    with _锁:
+        _想好.clear()
+        _没成.clear()
+    _在想.clear()
+    _线 = None
+
+
+# ------------------------------------------------------------------ 记账：上几次怎么排、后来怎样
+
+def 读账(数据库) -> list[dict[str, Any]]:
+    from 任务流程.日常 import 日常公共
+
+    条们 = 日常公共.读取任务记录(数据库, 记录键).get("安排")
+    return [条 for 条 in 条们 if isinstance(条, dict)] if isinstance(条们, list) else []
+
+
+def 结上次的账(数据库, 现状: dict[str, Any]) -> tuple[list[str], str]:
+    """给上一次安排补上结果。返回（最近几次的话，新结出来的一句）。"""
+    from 任务流程.日常 import 日常公共
+
+    条们, 新 = 读账(数据库), ""
+    现在 = float(现状["时间"])
+    for 条 in 条们[-1:]:
+        if not 条.get("结果") and 现在 - float(条.get("时间") or 0) >= 300:
+            条["结果"] = 看结果(条.get("现状") or {}, 现状)
+            新 = f"大脑核对：{上次话(条, 现在)}"
+            日常公共.写入任务记录(数据库, 记录键, {"安排": 条们[-30:]})
+    近 = [条 for 条 in 条们 if 条.get("结果") and 0 <= 现在 - float(条.get("时间") or 0) < 3 * 时]
+    return [上次话(条, 现在) for 条 in 近[-3:]], 新
+
+
+def 记账(数据库, 安排: dict[str, Any], 规则顺序: list[str], 现状: dict[str, Any]) -> None:
+    from 任务流程.日常 import 日常公共
+
+    条们 = 读账(数据库)
+    条们.append({"时间": 现状["时间"], "顺序": 安排["顺序"], "先放着": 安排.get("先放着") or [], "专抢": 安排.get("专抢") or "",
+               "打几场": 安排.get("打几场") or 0, "理由": 安排.get("理由") or "", "规则": 规则顺序[:1], "现状": 现状})
+    日常公共.写入任务记录(数据库, 记录键, {"安排": 条们[-30:]})
+
+
+def 读库摘要(数据库, 起: float, 止: float) -> str:
+    """早报用：这段时间大脑排了几次、有几次跟规则不一样。"""
+    from 模块 import 停摆检查
+
+    记 = (停摆检查.读库日常记录(数据库) or {}).get(记录键)
+    条们 = 记.get("安排") if isinstance(记, dict) else None
+    条们 = [条 for 条 in (条们 if isinstance(条们, list) else []) if isinstance(条, dict) and 起 <= float(条.get("时间") or 0) <= 止]
+    if not 条们:
+        return ""
+    不同 = sum(1 for 条 in 条们 if (条.get("规则") or [""])[0] != (条.get("顺序") or [""])[0])
+    末 = 条们[-1]
+    return (f"大脑（AI）：排了 {len(条们)} 次，{不同} 次跟规则不一样；最近一次先{键名.get((末.get('顺序') or [''])[0], '')}"
+            + (f"，{末['结果']}" if 末.get("结果") else ""))

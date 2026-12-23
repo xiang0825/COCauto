@@ -662,7 +662,7 @@ class 搜索目标敌人任务(基础任务):
             设置 = 上下文.数据库.获取设置()
             ai焦点 = getattr(上下文, "_AI建议战利品优先级", None)
             显示优先级 = (
-                f"{ai焦点[0]}(AI)"
+                f"{ai焦点[0]}({getattr(上下文, '_专抢来源', '') or 'AI'})"
                 if isinstance(ai焦点, tuple) and len(ai焦点) == 2 and time.monotonic() < float(ai焦点[1] or 0.0) and ai焦点[0]
                 else str(getattr(设置, "战利品优先级", "均衡") or "均衡")
             )
