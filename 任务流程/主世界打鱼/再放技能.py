@@ -14,6 +14,7 @@ import numpy as np
 隔几秒 = 3.0            # 点完有闪光动画，马上看会把旧画面当成又亮了
 一个英雄最多 = 5
 没反应几次就停 = 2
+落地就放秒 = 2.0         # 能放好几次的，落地两秒就放第一次，后面几次才来得及
 
 
 def 卡亮着(图像, 区域) -> bool:
@@ -23,6 +24,26 @@ def 卡亮着(图像, 区域) -> bool:
     if 卡.shape[:2] != (40, 40):
         return False
     return float((cv2.cvtColor(卡, cv2.COLOR_BGR2HSV)[:, :, 1] > 90).mean()) >= 亮线
+
+
+def 次数格(图像, 区域) -> int:
+    """装备图标底下那排绿色小格有几格（一场能放几次就几格，放一次少一格）；没有这排就是 0。"""
+    if not isinstance(图像, np.ndarray) or 图像.shape[:2] != (600, 800):
+        return 0
+    左, 右 = max(0, int(区域[0])), int(区域[2])
+    色 = cv2.cvtColor(图像[462:474, 左:右], cv2.COLOR_BGR2HSV)
+    绿 = ((色[:, :, 0] > 65) & (色[:, :, 0] < 90) & (色[:, :, 1] > 70) & (色[:, :, 2] > 150)).astype(np.uint8)
+    # 装备图标底下固定一条（y465~469），草地上的零碎绿点高矮宽窄都对不上。
+    块 = [格 for 格 in cv2.connectedComponentsWithStats(绿, connectivity=4)[2][1:]
+         if 5 <= 格[2] <= 9 and 4 <= 格[3] <= 6 and 2 <= 格[1] <= 4]
+    return len(块)
+
+
+def 点过几下(上下文) -> int:
+    """这场一共点了几下英雄卡放技能。点英雄卡会取消手上选着的法术，下法术的要拿它前后对比。"""
+    账 = getattr(上下文, "_本场再放技能", None)
+    return (len(getattr(上下文, "_本场已释放英雄技能", None) or ())
+            + sum(int(记["次"]) for 记 in (账 if isinstance(账, dict) else {}).values()))
 
 
 def 再放(上下文, 图像, 点在哪, *, 没放过的也放: bool = False) -> int:
@@ -67,4 +88,4 @@ def 再放(上下文, 图像, 点在哪, *, 没放过的也放: bool = False) ->
     return 点了
 
 
-__all__ = ["卡亮着", "再放"]
+__all__ = ["卡亮着", "次数格", "点过几下", "再放"]

@@ -29,6 +29,7 @@ from 任务流程.建筑升级.升级安全识别 import 定位安全升级按�
 from 任务流程.建筑升级.更新工人状态 import 更新工人状态任务
 from 任务流程.建造菜单公共 import 建造菜单公共Mixin
 from 任务流程.夜世界 import 摆放新建筑
+from 任务流程.夜世界.钟楼加速 import 查找时光钟楼免费加速按钮, 钟楼任务键, 钟楼加速Mixin  # noqa: F401  # 旧导入路径
 from 任务流程.日常 import 日常公共
 from 任务流程.日常.战斗糕点 import _截图, _读文字
 from 任务流程.日常.每日领取 import 关到主页, 找按钮
@@ -37,12 +38,9 @@ from 模块 import 账号档案, 账号模式
 
 升级任务键 = "night_develop_upgrade"
 研究任务键 = "night_lab_research"
-钟楼任务键 = "night_clock_tower"
 升级检查间隔秒 = 15 * 60
 建筑大师忙碌间隔秒 = 20 * 60
 研究检查间隔秒 = 20 * 60
-钟楼成功间隔秒 = 20 * 3600
-钟楼失败间隔秒 = 3 * 3600
 
 # 冲第 6 工人（夜本 9 + 小博木屋）核心建筑优先级
 第六工人建筑优先序 = (
@@ -93,7 +91,6 @@ from 模块 import 账号档案, 账号模式
 
 夜大本营 = "建筑大师大本营"
 _夜世界城墙词 = ("城墙", "城牆", "围墙", "围牆", "wall")
-_钟楼禁点词 = ("宝石", "寶石", "gem", "购买", "購買", "buy", "商店", "shop", "升级", "升級")
 _菜单标题与杂词 = (
     "建筑和英雄", "建築和英雄", "建造和英雄", "建明和英", "建纳和英",
     "军队升级", "軍隊升級", "部队升级", "部隊升級",
@@ -397,82 +394,7 @@ def _按钮含宝石绿(图像, 点: tuple[int, int]) -> bool:
     return int(绿.sum()) >= 45
 
 
-def 查找时光钟楼免费加速按钮(图像, 文字们) -> tuple[int, int] | None:
-    """确认当前选中了时光钟楼且存在不含宝石/数字的「免费加速」按钮。"""
-    if not 文字们:
-        return None
-    if not any("时光钟楼" in 文 or "時光鐘樓" in 文 or "clock tower" in 文.lower() for 文, _ in 文字们):
-        return None
-    操作区 = (160, 440, 660, 565)
-    按钮 = 找按钮(文字们, "免费加速", 操作区) or 找按钮(文字们, "免費加速", 操作区)
-    if 按钮 is None:
-        按钮 = next(
-            (
-                (int(点[0]), int(点[1])) for 文, 点 in 文字们
-                if 操作区[0] <= 点[0] <= 操作区[2]
-                and 操作区[1] <= 点[1] <= 操作区[3]
-                and ("免费加速" in 文 or "free boost" in 文.lower())
-            ),
-            None,
-        )
-    if 按钮 is None:
-        return None
-    bx, by = 按钮
-    for 文, (ox, oy) in 文字们:
-        if abs(ox - bx) <= 70 and abs(oy - by) <= 40:
-            低 = str(文 or "").strip().lower()
-            if re.search(r"\d", 文) or 匹配真钱价格(文) or any(危 in 低 for 危 in _钟楼禁点词):
-                return None
-    if _按钮含宝石绿(图像, 按钮):
-        return None
-    return 按钮
-
-
-def 查找时光钟楼气泡候选点(图像, *, 最多数量: int = 4) -> list[tuple[int, int]]:
-    """在夜世界主页检测时光钟楼就绪时的圆形白底时钟气泡下方建筑点击点。
-
-    实机特征（800×600）：时光钟楼冷却结束可免费加速时，楼顶浮起一枚亮白/米白圆形表盘气泡
-    （高亮度 V>=205、低饱和度 S<=50，直径约 20~42px，内含深色时针/边框像素）。
-    点击气泡下方约 26px 即可选中满级时光钟楼（即使它已不在建造菜单里），随后仍须经
-    ``查找时光钟楼免费加速按钮`` 严格 OCR 确认「时光钟楼」+「免费加速」且零宝石才点。
-    """
-    if 图像 is None or not hasattr(图像, "shape") or 图像.ndim != 3:
-        return []
-    图 = cv2.resize(图像, (800, 600), interpolation=cv2.INTER_AREA) if 图像.shape[:2] != (600, 800) else 图像
-    hsv = cv2.cvtColor(图, cv2.COLOR_BGR2HSV)
-    白 = ((hsv[:, :, 1] <= 55) & (hsv[:, :, 2] >= 200)).astype(np.uint8)
-    深 = (hsv[:, :, 2] <= 115).astype(np.uint8)
-    白 = cv2.morphologyEx(白, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
-    候选: list[tuple[float, int, int]] = []
-    for 轮廓 in cv2.findContours(白, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
-        x, y, w, h = cv2.boundingRect(轮廓)
-        if not (18 <= w <= 46 and 18 <= h <= 46):
-            continue
-        比例 = w / float(h)
-        if not (0.72 <= 比例 <= 1.38):
-            continue
-        cx, cy = x + w // 2, y + h // 2
-        # 避开夜世界四周 HUD（左上杯段/头像、左聊天、右上资源栏、右侧商店/建造按钮、底部栏）
-        if not (150 <= cx <= 640 and 95 <= cy <= 415):
-            continue
-        块白 = float(白[y:y + h, x:x + w].mean())
-        块深 = float(深[y + 3:max(y + 4, y + h - 3), x + 3:max(x + 4, x + w - 3)].mean())
-        if 块白 < 0.42 or 块深 < 0.04 or 块深 > 0.45:
-            continue
-        # 点击气泡下方约 26px 的时光钟楼本体
-        候选.append((块白 * (1.0 + 块深), cx, min(435, cy + 26)))
-    候选.sort(reverse=True)
-    结果: list[tuple[int, int]] = []
-    for _, cx, cy in 候选:
-        if any((cx - ox) ** 2 + (cy - oy) ** 2 < 36 ** 2 for ox, oy in 结果):
-            continue
-        结果.append((int(cx), int(cy)))
-        if len(结果) >= max(1, int(最多数量)):
-            break
-    return 结果
-
-
-class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
+class 夜世界发育任务(钟楼加速Mixin, 建造菜单公共Mixin, 基础任务):
     """在已确认夜世界主页时，安排时光钟楼免费加速、空闲星空实验室研究与空闲建筑大师升级。"""
 
     建造按钮 = 主世界建造菜单
@@ -906,87 +828,6 @@ class 夜世界发育任务(建造菜单公共Mixin, 基础任务):
                 self._命中菜单页 = ocr
                 return 当前兜底
         return None
-
-    def _尝试在选中状态触发钟楼加速(self) -> bool:
-        """检查当前选中面板是否为时光钟楼且有安全「免费加速」按钮；确认后点击并返回 True。"""
-        图 = _截图(self.上下文)
-        字 = _读文字(self.上下文, 图, (140, 360, 680, 570))
-        按钮 = 查找时光钟楼免费加速按钮(图, 字)
-        if 按钮 is None:
-            return False
-        self.上下文.置脚本状态(f"夜世界时光钟楼：触发免费 10 倍速加速（{按钮[0]},{按钮[1]}）")
-        self.上下文.点击已确认安全按钮(*按钮)
-        self.上下文.脚本延时(1100)
-        self._收尾关闭残留面板("夜世界时光钟楼加速后收尾")
-        记录 = 日常公共.读取任务记录(self.数据库, 钟楼任务键)
-        记录["下次检查时间"] = time.time() + 钟楼成功间隔秒
-        日常公共.写入任务记录(self.数据库, 钟楼任务键, 记录)
-        return True
-
-    def 尝试免费钟楼加速(self) -> bool:
-        """尝试触发每日免费时光钟楼 10 倍速加速；同时支持未满级（建造菜单）与满级（气泡/记忆坐标）。"""
-        记录 = 日常公共.读取任务记录(self.数据库, 钟楼任务键)
-        if 日常公共.冷却剩余秒(记录) > 0:
-            return False
-        try:
-            # 路径 1：优先检测夜世界地图上的就绪时钟气泡或历史记住的时光钟楼坐标（满级时光钟楼不在建造菜单里！）
-            主页图 = _截图(self.上下文)
-            探测点们: list[tuple[int, int]] = []
-            上次坐标 = 记录.get("上次坐标")
-            if isinstance(上次坐标, (list, tuple)) and len(上次坐标) == 2:
-                try:
-                    ux, uy = int(上次坐标[0]), int(上次坐标[1])
-                    if 130 <= ux <= 665 and 80 <= uy <= 440:
-                        探测点们.append((ux, uy))
-                except (TypeError, ValueError):
-                    pass
-            for pt in 查找时光钟楼气泡候选点(主页图, 最多数量=3):
-                if not any((pt[0] - ox) ** 2 + (pt[1] - oy) ** 2 < 32 ** 2 for ox, oy in 探测点们):
-                    探测点们.append(pt)
-
-            for px, py in 探测点们[:4]:
-                self.上下文.点击已确认安全按钮(px, py)
-                self.上下文.脚本延时(750)
-                if self._尝试在选中状态触发钟楼加速():
-                    新记录 = 日常公共.读取任务记录(self.数据库, 钟楼任务键)
-                    新记录["上次坐标"] = [int(px), int(py)]
-                    日常公共.写入任务记录(self.数据库, 钟楼任务键, 新记录)
-                    return True
-                self._收尾关闭残留面板("夜世界时光钟楼候选点未命中收尾")
-
-            # 路径 2：建造菜单快速定位未满级时光钟楼
-            打开成功, ocr = self._公共_打开建造菜单并切换标签(
-                self.上下文,
-                "建筑和英雄",
-                夜世界=True,
-            )
-            if not 打开成功:
-                return False
-            命中 = self._在当前菜单标签查找目标(
-                ["时光钟楼", "時光鐘樓"],
-                初始ocr=ocr,
-                排除集合=set(),
-                允许兜底=False,
-                跳过城墙=True,
-                最大滑动次数=2,
-                保活说明="夜世界钟楼菜单扫描",
-            )
-            if 命中 is None:
-                self._公共_关闭建造菜单(self.上下文, 关闭延时=500, ESC说明="关闭夜世界建造菜单")
-                记录["下次检查时间"] = time.time() + 钟楼失败间隔秒
-                日常公共.写入任务记录(self.数据库, 钟楼任务键, 记录)
-                return False
-            _, 点 = 命中
-            self._公共_点击建造菜单安全点(self.上下文, 点[0], 点[1], 延时=900)
-            if self._尝试在选中状态触发钟楼加速():
-                return True
-            self._收尾关闭残留面板("关闭夜世界时光钟楼面板")
-            记录["下次检查时间"] = time.time() + 钟楼失败间隔秒
-            日常公共.写入任务记录(self.数据库, 钟楼任务键, 记录)
-            return False
-        except Exception as 异常:
-            self.上下文.置脚本状态(f"夜世界时光钟楼加速检查出错，跳过：{异常}")
-            return False
 
     def 执行夜世界研究(self, *, 强制: bool = False) -> bool:
         """在托管模式下，通过夜世界建造菜单「军队升级」标签检查星空实验室并启动兵种研究。"""

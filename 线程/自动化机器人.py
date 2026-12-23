@@ -3668,6 +3668,8 @@ class 自动化机器人:
                 if 子键 in {"main_resource", "night_resource"}:
                     下次检查 = float(getattr(上下文, "_外层任务下次检查时间", {}).get(子键, 0.0) or 0.0)
                     剩余 = 下次检查 - time.monotonic()
+                    if 剩余 > 0.0 and 子键 == "main_resource" and self._主世界又有空位(上下文):
+                        剩余 = 0.0
                     if 剩余 > 0.0:
                         有待打排位 = False
                         排位说明 = ""
@@ -3688,12 +3690,14 @@ class 自动化机器人:
                             self._满仓动作覆盖 = "继续打鱼"
                         elif 子键 == "main_resource" and getattr(上下文, "_托管带着竞赛", False) and self._竞赛要在主世界打():
                             上下文.置脚本状态("账号托管：仓库满着，但手上的部落竞赛任务还没做完，接着打")
-                            self._满仓动作覆盖 = 只为竞赛
                         else:
                             上下文.置脚本状态(
                                 f"账号托管跳过满仓冷却中的作业[{子键}]（剩余约{max(1, int(round(剩余 / 60.0)))}分钟）"
                             )
                             continue
+                if (子键 == "main_resource" and not getattr(self, "_满仓动作覆盖", None)
+                        and getattr(上下文, "_托管带着竞赛", False) and self._竞赛要在主世界打()):
+                    self._满仓动作覆盖 = 只为竞赛        # 打着打着才满的也一样，不先停半小时
                 任务名 = getattr(任务计划定义映射.get(子键), "名称", 子键)
                 上下文.置脚本状态(f"账号托管自动执行：{任务名}")
                 上下文._本项请求等待秒 = 0.0
@@ -4453,6 +4457,32 @@ class 自动化机器人:
             self._空档打仗歇到 = time.monotonic() + self.空档歇多久秒
             上下文.置脚本状态(f"空档打仗：连着 {没拿到} 场没拿到符石，歇 {self.空档歇多久秒 // 3600} 小时再打")
         return 成功
+
+    def _主世界又有空位(self, 上下文) -> bool:
+        """满仓后定下「半小时后再看」，可中间工人空出来刷墙、升级，把钱花掉了：不用等满，马上接着打。
+
+        12/23 09:37 刷了 10 块墙，金币从 2250 万降到 415 万，冷却还剩半小时。跟打鱼那一步用同一套满仓判断。
+        """
+        try:
+            from 模块.运行节流与复盘 import 主世界黑油上限
+
+            设置 = self.设置
+            家乡资源 = self._取已确认家乡资源(self.数据库.获取最新完整状态())
+            if 家乡资源 is None or 是否目标资源打满(
+                家乡资源, getattr(设置, "战利品优先级", "均衡"), self.数据库.获取近期家乡资源峰值(),
+                主世界黑油上限(self.数据库, getattr(设置, "黑油储存上限", 500_000)),
+            ):
+                return False
+        except Exception:
+            记录当前异常()
+            return False
+        冷却表 = getattr(上下文, "_外层任务下次检查时间", None)
+        if isinstance(冷却表, dict):
+            冷却表.pop("main_resource", None)
+        上下文.置脚本状态(
+            f"主世界仓库又有空位了（金币 {家乡资源['金币']:,}、圣水 {家乡资源['圣水']:,}），不等满仓冷却，接着打"
+        )
+        return True
 
     def _满仓动作(self) -> str:
         """rc262：托管满仓学习试打时临时改成「继续打鱼」。
@@ -7197,6 +7227,8 @@ class 自动化机器人:
                         if self._满仓继续下一项() and 任务键 in {"main_resource", "night_resource"}:
                             下次检查 = float(上下文._外层任务下次检查时间.get(任务键, 0.0) or 0.0)
                             剩余秒 = 下次检查 - time.monotonic()
+                            if 剩余秒 > 0.0 and 任务键 == "main_resource" and self._主世界又有空位(上下文):
+                                剩余秒 = 0.0
                             if 剩余秒 > 0.0:
                                 最短满仓剩余秒 = (
                                     剩余秒
