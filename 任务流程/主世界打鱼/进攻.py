@@ -1955,9 +1955,9 @@ class 进攻任务(英雄技能Mixin, 法术Mixin, 兵栏配兵Mixin, 战斗结�
 
         def _空军优先级(项) -> tuple[int, int]:
             名 = str(项.get("名称") or "")
-            if "气球" in 名:
-                return (0, 0)
             类别 = 项.get("类别")
+            if "气球" in 名 and 类别 != "攻城器械":      # 攻城气球不是气球兵，跟别的攻城机器一起下
+                return (0, 0)
             if 类别 == "兵种" and self._是大型飞行兵(项):
                 return (0, 1)
             if 类别 == "攻城器械":

@@ -18,6 +18,7 @@ _奖励候选单调时间 = time.monotonic
 
 from 任务流程.世界跳转.世界识别器 import 世界识别器
 from 模块 import 性能计数器 as _性能
+from 模块.检测.公共图像判断 import 不是游戏画面说明, 像系统画面
 from 模块.检测.关闭X import 像关闭X
 from 模块.检测.都城识别 import 线 as 都城线, 都城分数
 
@@ -2341,8 +2342,26 @@ class 页面识别器:
             return 0.0
         return 0.0
 
+    # 返回这张图原来的 (宽, 高)；由任务上下文接上设备，没接就只看图。
+    取画面尺寸 = None
+
+    def 不是游戏画面(self, 屏幕图像) -> bool:
+        """游戏永远是横屏：截到竖屏，或者是手机系统自己的页面，就不是游戏。
+
+        rc358 只在点击护栏里挡，等结算那几步直接拿识别器看图，绕过去了：12/23 05:05 打到一半
+        游戏闪退，竖屏的应用中心被认成战斗结算，去点「回营」，整条线程停掉重来。
+        """
+        取 = self.取画面尺寸
+        try:
+            尺寸 = 取() if callable(取) else None
+        except Exception:
+            尺寸 = None
+        return bool(isinstance(尺寸, tuple) and len(尺寸) == 2 and 尺寸[1] > 尺寸[0]) or 像系统画面(屏幕图像)
+
     def 识别(self, 屏幕图像: np.ndarray, 战斗中: bool = False) -> 页面识别结果:
         """识别当前页面；奖励选择需由两张间隔足够的新帧确认。"""
+        if self.不是游戏画面(屏幕图像):
+            return 页面识别结果(页面="未知", 世界=None, 可信度=0.0, 依据=(不是游戏画面说明,))
         结果 = self._识别单帧缓存(屏幕图像, 战斗中=战斗中)
         上次候选帧 = getattr(self, "_奖励选择候选帧", None)
         上次时间 = getattr(self, "_奖励选择候选时间", None)

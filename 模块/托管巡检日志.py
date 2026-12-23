@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 from 工具包.异常记录 import 记录当前异常
+from 工具包.洗记录 import 洗, 洗表
 from datetime import datetime
 import json
 from pathlib import Path
@@ -193,8 +194,10 @@ def 读取账本(根目录: str | Path | None = None) -> dict[str, Any]:
         else:
             for 键, 值 in 默认["实验室追踪"].items():
                 数据["实验室追踪"].setdefault(键, 值)
-        if not isinstance(数据.get("资源不足记录"), dict):
-            数据["资源不足记录"] = {}
+        数据["资源不足记录"] = 洗表(数据.get("资源不足记录"))
+        for 条目 in 数据["资源不足记录"].values():
+            条目["当时资源"] = 洗(条目.get("当时资源"), ("金币", "圣水", "黑油"))
+        数据["实验室追踪"] = 洗(数据["实验室追踪"], ("预计完成时间戳",))
         if not isinstance(数据.get("已提交升级"), list):
             数据["已提交升级"] = []
         return 数据

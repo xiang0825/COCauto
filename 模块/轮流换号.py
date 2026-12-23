@@ -58,7 +58,7 @@ def 该换到(槽们: list[dict[str, Any]], 设置, 状态: dict[str, Any], *, �
     ``副号更值得打``：主号没活、仓库也满了，副号还装得下，不赶着一小时就回去（rc360）。
     """
     现在 = time.time() if 现在 is None else 现在
-    if getattr(设置, "轮流托管多个账号", False) is not True or 现在 < 歇到:
+    if getattr(设置, "轮流托管多个账号", False) is not True or 现在 < 歇到 <= 现在 + 换不成歇秒 + 60:
         return None
     目标 = 轮到谁(槽们, 现在)
     当前 = next((项 for 项 in 槽们 if 项.get("当前")), None)

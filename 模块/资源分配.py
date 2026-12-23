@@ -4,6 +4,7 @@ import re
 from 模块 import 账号模式
 
 from 模块.账号档案 import 编号表, 研究类别
+from 工具包.洗记录 import 洗
 
 升级币种 = {
     项["名"]: 项["资源"] for 项 in 编号表().values()
@@ -15,12 +16,15 @@ from 模块.账号档案 import 编号表, 研究类别
 工人留底比例 = 0.3      # rc296：有空闲工人等着升建筑时，刷墙给他留三成仓库
 
 
-def 分配资源(档案, 当前, 上限, 模式, 给工人留底=False):
+def 分配资源(档案, 当前, 上限, 模式, 给工人留底=False, 王先不留: str = ""):
     预留 = dict(金币=0, 圣水=0, 黑油=0)
     说明 = []
     费用 = 档案.get("费用", {})
     for 类 in ("英雄", "研究"):
         if 类 == "英雄" and not 账号模式.可以升王(模式):
+            continue
+        if 类 == "英雄" and 王先不留:
+            说明.append(王先不留)
             continue
         队列 = 档案.get(类 + "优先队列", [])
         名 = next((名 for 名 in 队列 if 费用.get(名, 0) > 0), None)
@@ -89,8 +93,12 @@ def 读取预算档案(上下文) -> dict:
     try:
         状态 = 上下文.数据库.获取最新完整状态()
         存的 = (getattr(状态, "状态数据", None) or {}).get(预算状态类型)
-        if isinstance(存的, dict):
-            档 = dict(存的)
+        if isinstance(存的, dict):      # 价格、等级坏了一项就当没读到，下次打开菜单会重读
+            档 = {键: 值 for 键, 值 in 存的.items() if not 键.endswith("优先队列") or (
+                isinstance(值, list) and all(isinstance(名, str) for 名 in 值))}
+            for 键 in ("费用", "英雄等级"):
+                if 键 in 档:
+                    档[键] = 洗(档[键], 档[键] if isinstance(档[键], dict) else ())
     except Exception:
         pass
     try:

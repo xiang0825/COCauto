@@ -2890,6 +2890,12 @@ class ADB设备操作类:
             )
         return 原始数据
 
+    @staticmethod
+    def _只收到一部分就报错(原始数据: bytes) -> None:
+        """传到一半断了的图和「这台设备不支持这种截图」要分开：前者只是偶尔一次，不能因此把最快的通道停掉。"""
+        if len(原始数据) > 4096:
+            raise ADB错误(f"ADB 截图只收到一部分（{len(原始数据)} 字节），换个通道重取。")
+
     def _解码ADB后端字节(self, 后端: str, 原始数据: bytes, *, 测速模式: bool = False):
         if 后端 in (BACKEND_ADB_PNG, BACKEND_ADB_SHELL_PNG):
             图像 = 解码PNG截图(原始数据)
@@ -2903,6 +2909,7 @@ class ADB设备操作类:
             else:
                 图像 = self._解析原始截图(原始数据)
             if 图像 is None:
+                self._只收到一部分就报错(原始数据)
                 if not 测速模式:
                     self._截图使用PNG = True
                 raise ADB错误("ADB 原始截图无法解析，已改用 PNG 截图并准备重试。")
@@ -2910,6 +2917,7 @@ class ADB设备操作类:
         if 后端 == BACKEND_ADB_RAW_GZIP:
             图像 = 解码Gzip原始截图(原始数据)
             if 图像 is None:
+                self._只收到一部分就报错(原始数据)
                 raise ADB错误("ADB 压缩原始截图无法解析。")
             return 图像
         raise ADB错误(f"未知的截图后端：{后端}")
@@ -3415,7 +3423,7 @@ class ADB设备操作类:
                         else:
                             self._截图后端冷却截止[后端] = time.monotonic() + float(self._截图后端冷却秒数)
                     elif 后端 in (BACKEND_ADB_RAW, BACKEND_ADB_RAW_GZIP) and (
-                        "无法解析" in 错误文本
+                        "无法解析" in 错误文本 or ("只收到一部分" in 错误文本 and 失败次数 >= 3)
                     ):
                         self._永久禁用截图后端.add(后端)
                         if 后端 == BACKEND_ADB_RAW:

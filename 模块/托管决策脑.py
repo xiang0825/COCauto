@@ -17,9 +17,11 @@
 from __future__ import annotations
 
 from 工具包.异常记录 import 记录当前异常
+from 工具包.洗记录 import 洗表
 from datetime import datetime
 import json
 from pathlib import Path
+import re
 import threading
 import time
 from typing import Any
@@ -135,6 +137,10 @@ def 读取档案(根目录: str | Path | None = None) -> dict[str, Any]:
         for 键, 缺省 in 默认.items():
             if 键 not in 数据 or not isinstance(数据[键], type(缺省)):
                 数据[键] = 缺省
+        数据["事项账本"] = 洗表(数据["事项账本"], ("上次执行时间戳", "下次计划时间戳", "连续失败次数"))
+        数据["进行中项目"] = {
+            键: 项 for 键, 项 in 洗表(数据["进行中项目"], ("预计完成时间戳", "记录时间戳")).items()
+            if all(isinstance(项.get(名, ""), str) for 名 in ("世界", "类别", "名称"))}
         return 数据
     except Exception:
         记录当前异常()
@@ -431,13 +437,31 @@ def 清除进行中项目(世界: str, 类别: str, 名称: str = "", *, 根目�
             保存档案(档案, 根目录)
 
 
+def _到期后看过还全忙(工人状态: Any, 完工戳: float) -> bool:
+    """倒计时到了以后又看过工人，还是一个都不闲：那一项早就验收过、换成别的了，或者当初时间读错。"""
+    if not isinstance(工人状态, dict):
+        return False
+    try:
+        if 工人状态.get("工人总数") == 0:      # 没读到，不是全忙
+            return False
+        空闲 = int(next(工人状态[键] for 键 in ("空闲工人", "空闲", "空闲建筑大师") if 工人状态.get(键) is not None))
+        return 空闲 == 0 and float(工人状态.get("更新时间") or 0.0) >= 完工戳 + 120.0
+    except (StopIteration, TypeError, ValueError):
+        return False
+
+
 def 扫描到期项目(
     档案: dict[str, Any],
     *,
     现在: float | None = None,
     提前验收秒: float = 到期提前验收秒,
+    工人状态: Any = None,
+    夜世界工人状态: Any = None,
 ) -> dict[str, Any]:
-    """核对所有记录在案的升级/研究倒计时：哪些时间已到、哪些仍在跑、最早还要多久。"""
+    """核对所有记录在案的升级/研究倒计时：哪些时间已到、哪些仍在跑、最早还要多久。
+
+    给了工人状态，就把「到期后看过、工人还是全忙」的那几项去掉（12/23 箭塔到期后每轮都喊验收，喊了一小时）。
+    """
     时间戳 = time.time() if 现在 is None else float(现在)
     已到期: list[dict[str, Any]] = []
     进行中: list[dict[str, Any]] = []
@@ -460,6 +484,9 @@ def 扫描到期项目(
         if 剩余 < -到期过久不再提醒秒:
             # rc263：英雄殿堂 01:22 就完工了，账本里一直留着，之后每轮都喊「已到期 → 优先验收续升」。
             # 到期一小时还没被新的升级覆盖，说明已经验收过或换成别的了，不再当成到期项。
+            continue
+        if 剩余 < 0 and 项.get("类别") == "建筑" and _到期后看过还全忙(
+                夜世界工人状态 if 项.get("世界") == "夜世界" else 工人状态, 完工戳):
             continue
         信息 = {
             "世界": 项.get("世界", ""),
@@ -526,6 +553,8 @@ def 评估事项间隔(
 
     上次戳 = float(条目.get("上次执行时间戳", 0.0) or 0.0)
     计划戳 = float(条目.get("下次计划时间戳", 0.0) or 0.0)
+    if 上次戳 > 时间戳 + 300:      # 电脑时间往回调过，照原来的计划要多等几小时
+        计划戳 = 0.0
     已过秒 = max(0.0, 时间戳 - 上次戳)
     上次时分 = str(条目.get("上次执行时刻") or "")[-8:-3] or "上次"
     上次结果 = str(条目.get("上次结果") or "")
@@ -566,6 +595,7 @@ def 夜世界该去看的理由(夜工: dict | None, 档案: dict | None, 上次
         return ""
     try:
         看过 = float((夜工 or {}).get("更新时间") or 0.0)
+        看过 = 看过 if 看过 <= 现在 + 300 else 0.0
     except (TypeError, ValueError):
         看过 = 0.0
     for 项 in ((档案 or {}).get("进行中项目") or {}).values():
@@ -596,7 +626,7 @@ def 生成本轮托管决策(
     """综合实时画面状态（主/夜世界分开的资源满不满、工人闲不闲）+ 持久化账本（上次几点做过、升级时间到没到），生成本轮托管决策。"""
     时间戳 = time.time() if 现在 is None else float(现在)
     档案 = 读取档案(根目录)
-    到期 = 扫描到期项目(档案, 现在=时间戳)
+    到期 = 扫描到期项目(档案, 现在=时间戳, 工人状态=工人状态, 夜世界工人状态=夜世界工人状态)
     到期键集 = set(到期["到期触发任务键"])
 
     # 1) 主世界实景资源满仓与刷墙优先判断
@@ -672,7 +702,7 @@ def 生成本轮托管决策(
         键: 评估事项间隔(档案, 键, 现在=时间戳, 强制到期集合=到期键集)
         for 键 in 需检查键
     }
-    跳过不重复 = [项["原因"] for 项 in 事项评估.values() if not 项["应执行"]]
+    跳过不重复 = [项 for 项 in 事项评估.values() if not 项["应执行"]]
     到点应做 = [项["名称"] for 项 in 事项评估.values() if 项["应执行"]]
 
     # 3) 汇总一句清晰的人类可读中文决策日志
@@ -685,7 +715,10 @@ def 生成本轮托管决策(
     elif 到期["最早完工摘要"]:
         要点.append(f"进行中{len(到期['进行中'])}项(最早完工:{到期['最早完工摘要']})")
     if 跳过不重复:
-        要点.append(f"未到点不重复({len(跳过不重复)}项)：" + "；".join(跳过不重复[:3]))
+        # 以前每条都写「距上次(…)仅过…，还差…，不重复」，一轮两遍，一天几百行，要看的反而找不到
+        快的 = sorted(跳过不重复, key=lambda 项: 项.get("剩余秒") or 0)[:3]
+        要点.append(f"未到点 {len(跳过不重复)} 项，最近的：" + "、".join(
+            f"{项['名称']}（{格式化已过时长(项.get('剩余秒'))}后）" for 项 in 快的))
     if 到点应做:
         要点.append("本轮到点执行：" + "、".join(到点应做[:6]))
     决策摘要 = "｜".join(要点) if 要点 else "按托管计划执行"
@@ -747,6 +780,12 @@ def 生成本轮托管决策(
 )
 
 _支线熔断记录: dict[str, dict[str, Any]] = {}
+
+
+def 要紧的(摘要: str) -> str:
+    """决策摘要去掉「未到点」那一段和数字，用来比这一次和上一次要做的事有没有不同。"""
+    return "｜".join(
+        re.sub(r"[\d,]+", "", 段) for 段 in str(摘要 or "").split("｜") if not 段.startswith("未到点"))
 
 
 def 重置支线熔断状态() -> None:

@@ -29,8 +29,10 @@ from 工具包.异常记录 import 记录当前异常
 选择窗标题区域 = (150, 95, 740, 140)
 标题参考x = 322
 每格宽 = 81.3
-# 亮着的英雄彩色占 0.7 以上，灰的（开着选择窗时）最高 0.28；飞龙公爵一身白只有 0.38（12/19 实机）。
-亮着最低彩色 = 0.33
+# 按「多少是彩色」分不清一身白的飞龙公爵（0.22～0.41）和被小窗挡住一半的灰卡（最高 0.28）。改看「多少是一点颜色都没有」：
+# 亮着的英雄最多 0.10，升级中的整张 1.0、被挡住一部分也有 0.25 以上（12/18～12/23 实机 25 张图）。
+灰卡最低纯灰 = 0.18
+空格最低棕底 = 0.7           # 一个英雄都没放的格子是棕色底：0.92 以上；放了英雄的最多 0.35
 最小间隔秒 = 30 * 60
 没得换间隔秒 = 2 * 3600
 
@@ -40,6 +42,18 @@ def _彩色占比(图像, x1, y1, x2, y2) -> float:
     if 块.size == 0:
         return 0.0
     return float((cv2.cvtColor(块, cv2.COLOR_BGR2HSV)[:, :, 1] > 80).mean())
+
+
+def _亮着(图像, x: int) -> bool:
+    """这一格放着英雄，而且不是升级中（灰）的。"""
+    上, 下 = 英雄卡y
+    块 = 图像[上:下, max(0, x - 25):x + 25]
+    if 块.size == 0:
+        return False
+    色, 饱, _ = cv2.split(cv2.cvtColor(块, cv2.COLOR_BGR2HSV))
+    if float((饱 <= 6).mean()) >= 灰卡最低纯灰:
+        return False
+    return float(((色 >= 5) & (色 <= 16) & (饱 >= 95) & (饱 <= 145)).mean()) < 空格最低棕底
 
 
 def 灰英雄格(图像) -> list[int]:
@@ -53,8 +67,7 @@ def 灰英雄格(图像) -> list[int]:
 def 亮英雄格数(图像) -> int:
     if not isinstance(图像, np.ndarray) or 图像.ndim != 3:
         return 0
-    上, 下 = 英雄卡y
-    return sum(1 for x in 英雄卡x if _彩色占比(图像, x - 25, 上, x + 25, 下) >= 亮着最低彩色)
+    return sum(1 for x in 英雄卡x if _亮着(图像, x))
 
 
 战宠标签 = (290, 173)               # 选择窗上排第二格
@@ -75,10 +88,9 @@ def 空战宠格(图像) -> list[int]:
     if 模板 is None:
         return []
     灰 = cv2.cvtColor(图像, cv2.COLOR_BGR2GRAY)
-    上, 下 = 英雄卡y
     return [
         序 for 序, x in enumerate(英雄卡x)
-        if _彩色占比(图像, x - 25, 上, x + 25, 下) >= 亮着最低彩色
+        if _亮着(图像, x)
         and cv2.minMaxLoc(cv2.matchTemplate(灰[449:502, x - 26:x + 28], 模板, cv2.TM_CCOEFF_NORMED))[1] >= 0.85
     ]
 

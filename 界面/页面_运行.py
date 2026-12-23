@@ -91,7 +91,7 @@ def 格式化托管账本摘要(档案: dict | None = None) -> tuple[str, str]:
             段.append(f"在升 {len(到期['进行中'])} 项 · 最早完工：{夜}{先['名称']}，{先['状态说明']}")
         # 倒计时和“还没到点”的清单放悬浮提示里；这一行只留这一轮要做什么。
         最近 = [句 for 句 in str(决策.get("摘要") or "").strip().split("｜")
-              if 句 and not 句.startswith(("进行中", "未到点不重复", "已到期"))]
+              if 句 and not 句.startswith(("进行中", "未到点", "已到期"))]
         if 最近:
             文 = "，".join(最近).replace("本轮到点执行：", "这一轮：")
             段.append(文[:60] + ("…" if len(文) > 60 else ""))

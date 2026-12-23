@@ -39,6 +39,7 @@ import numpy as np
 
 from 工具包 import 运行路径
 from 工具包.异常记录 import 记录当前异常
+from 工具包.洗记录 import 是数, 洗
 
 _锁 = threading.RLock()
 
@@ -203,6 +204,13 @@ def _读一份索引(路径: Path) -> dict[str, Any] | None:
     槽表 = 数据.setdefault("槽位表", {})
     if not isinstance(槽表, dict) or not all(isinstance(项, dict) for 项 in 槽表.values()):
         return None         # 里面的东西不对：当坏文件，用副本
+    数据["槽位表"] = {键: {名: 值 for 名, 值 in 洗(项, ("大本营", "更新时间", "到达时间", "让开到")).items()
+                       if 名 != "规范名们" or isinstance(值, list)} for 键, 项 in 槽表.items()}
+    if isinstance(数据.get("时段"), list):
+        数据["时段"] = [段 for 段 in 数据["时段"] if isinstance(段, list) and len(段) == 2 and 是数(段[0]) and isinstance(段[1], str)]
+    名单 = 数据.get("切换名单")
+    if not (isinstance(名单, dict) and isinstance(名单.get("账号", []), list)):
+        数据.pop("切换名单", None)
     return 数据
 
 
@@ -352,6 +360,7 @@ def 列出全部账号槽(基础根: str | Path | None = None) -> list[dict[str,
     索引 = 读取索引(基础根)
     当前 = str(索引.get("当前槽键") or "default")
     槽表, 主 = 索引.get("槽位表") or {}, _主号槽键(索引)
+    最晚 = time.time() + 让开秒 + 60
     结果: list[dict[str, Any]] = []
     for 键, 项 in 槽表.items():
         if not isinstance(项, dict):
@@ -367,7 +376,7 @@ def 列出全部账号槽(基础根: str | Path | None = None) -> list[dict[str,
             "角色": str(项.get("角色") or ""),
             "轮流": 项.get("轮流") is not False,
             "到达时间": float(项.get("到达时间") or 0.0),
-            "让开到": float(项.get("让开到") or 0.0),
+            "让开到": 到 if (到 := float(项.get("让开到") or 0.0)) <= 最晚 else 0.0,      # 更晚的是时间往回调过
         })
     结果.sort(key=lambda x: (not x["当前"], -x["更新时间"]))
     return 结果
@@ -475,7 +484,7 @@ def 想换到(目标: dict[str, Any] | None = None, *, 取消: bool = False, 现
 def 补到达时间(现在: float | None = None, 基础根: str | Path | None = None) -> None:
     """头一次用轮流换号的号没有「什么时候切过来的」，从这次开始挂机算起。"""
     现在 = time.time() if 现在 is None else float(现在)
-    if not 当前账号信息(基础根).get("到达时间"):
+    if not 0 < float(当前账号信息(基础根).get("到达时间") or 0) <= 现在 + 60:
         _改槽(None, lambda 项: 项.update({"到达时间": 现在}), 基础根)
 
 

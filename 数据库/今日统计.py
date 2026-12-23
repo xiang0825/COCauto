@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 from 工具包.异常记录 import 记录当前异常
+from 工具包.洗记录 import 洗, 洗表
 import json
 import time
 from dataclasses import dataclass
@@ -83,11 +84,23 @@ def _空日() -> dict:
             "收益场次": 0, "金币": 0, "圣水": 0, "黑油": 0}
 
 
+def _洗(按日) -> dict:
+    """坏掉的数当成 0；以前一个数坏了，那天剩下的战绩全都记不进去。"""
+    按日 = 洗表(按日, tuple(_空日()))
+    for 当天 in 按日.values():
+        if "夜世界" in 当天:
+            夜 = 当天["夜世界"] = 洗(当天["夜世界"], [键 for 键, 值 in _空夜世界日().items() if isinstance(值, (int, float))])
+            for 键 in ("星数分布", "摧毁率分布"):
+                if 键 in 夜:
+                    夜[键] = 洗(夜[键], tuple(夜[键]) if isinstance(夜[键], dict) else ())
+    return 按日
+
+
 def 读取全部(数据库) -> dict:
     快照 = getattr(数据库, "快照状态", None)          # 看另一个号时，用它离开时存下来的那一份
     if isinstance(快照, dict):
         按日 = (快照.get(状态类型) or {}).get("按日")
-        return {"按日": dict(按日) if isinstance(按日, dict) else {}}
+        return {"按日": _洗(按日)}
     try:
         with 数据库._获取连接() as conn:
             行 = conn.execute(
@@ -101,7 +114,7 @@ def 读取全部(数据库) -> dict:
         记录当前异常()
         数据 = {}
     按日 = 数据.get("按日") if isinstance(数据, dict) else None
-    return {"按日": dict(按日) if isinstance(按日, dict) else {}}
+    return {"按日": _洗(按日)}
 
 
 def _修改今天(数据库, 现在: float | None, 修改) -> bool:

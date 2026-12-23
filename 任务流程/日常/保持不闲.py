@@ -827,26 +827,33 @@ class 保持不闲任务(基础任务):
             self.上下文.置脚本状态("工人不闲：留一个工人刷墙；三小时内刚翻过菜单，没有短活")
             return True
         self._出门前先刷墙(库)
-        if self._页面不可信() or self._已停止():
-            return not self._页面不可信()
-        self.上下文.置脚本状态(f"工人不闲：留着刷墙的工人找一个 {刷墙工人.短活最长分钟} 分钟以内的活")
-        self.上下文._建筑英雄升级本轮已执行 = False
-        结果 = 建筑类(
-            self.上下文, 指定建筑覆盖=刷墙工人.短活名单(), 启用建议覆盖=False, 只做短活=True
-        ).执行()
-        短摘要 = getattr(self.上下文, "_最近建筑升级结果", None)
-        短摘要 = 短摘要 if isinstance(短摘要, dict) else {}
-        短 = list(短摘要.get("已升级") or [])
+        结果, 短摘要, 短 = True, {}, []
+        for 上限 in 刷墙工人.找几分钟的(库, self._库里状态(库)):
+            if self._页面不可信() or self._已停止():
+                return not self._页面不可信()
+            self.上下文.置脚本状态(f"工人不闲：留着刷墙的工人找一个 {上限} 分钟以内的活")
+            self.上下文._建筑英雄升级本轮已执行 = False
+            结果 = 建筑类(
+                self.上下文, 指定建筑覆盖=刷墙工人.短活名单(), 启用建议覆盖=False, 只做短活=上限
+            ).执行()
+            短摘要 = getattr(self.上下文, "_最近建筑升级结果", None)
+            短摘要 = 短摘要 if isinstance(短摘要, dict) else {}
+            短 = list(短摘要.get("已升级") or [])
+            if 短 or not 结果 or getattr(self.上下文, "_短活翻完没有", False) is not True:
+                break
+            刷墙工人.没短活(库, 上限=上限)      # 这么短的没有，再放宽到一个半小时
         # 短活买不起不记「资源不足」：那张表是给长活留钱、定点重查用的。
         主摘要 = dict(主摘要, 工人状态=短摘要.get("工人状态") or 主摘要.get("工人状态") or {})
         if 短:
             主摘要["已升级"] = list(主摘要.get("已升级") or []) + 短
             主摘要["状态"] = "成功"
             主摘要["原因"] = f"{主摘要.get('原因') or ''}；短活：{'、'.join(短)}".lstrip("；")
-        elif 结果 and getattr(self.上下文, "_短活翻完没有", False) is True:
-            刷墙工人.没短活(库)
         self.上下文._最近建筑升级结果 = 主摘要
         return bool(结果)
+
+    @staticmethod
+    def _库里状态(库) -> dict:
+        return getattr(库.获取最新完整状态(), "状态数据", None) or {}
 
     def _出门前先刷墙(self, 库) -> None:
         from 模块 import 刷墙工人
@@ -854,7 +861,7 @@ class 保持不闲任务(基础任务):
 
         try:
             def 数据():
-                return getattr(库.获取最新完整状态(), "状态数据", None) or {}
+                return self._库里状态(库)
 
             if not 刷墙工人.出门前该刷(数据()):
                 return
@@ -864,8 +871,9 @@ class 保持不闲任务(基础任务):
             if not 更新家乡资源状态任务(self.上下文).执行() or not 刷墙工人.出门前该刷(数据()):
                 return
             新 = 数据()
-            尝试满仓顺手刷墙(self.上下文, self.上下文, 新["家乡资源"], 新.get("家乡资源历史峰值") or {},
-                         不看阈值="最后一个工人要去做短活，先把手上的刷掉")
+            if 尝试满仓顺手刷墙(self.上下文, self.上下文, 新["家乡资源"], 新.get("家乡资源历史峰值") or {},
+                          不看阈值="最后一个工人要去做短活，先把手上的刷掉"):
+                更新家乡资源状态任务(self.上下文).执行()      # 花掉以后剩多少，决定短活挑多长
         except Exception:
             记录当前异常()
 

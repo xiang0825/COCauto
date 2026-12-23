@@ -106,6 +106,8 @@ class 进入世界任务基类(基础任务):
                         setattr(上下文, "_夜世界入口暂不可用", True)
                     return False
             if self.是否在目标世界():
+                if not self._关掉盖着主页的窗口(上下文):
+                    return False
                 上下文.置脚本状态(f"已经在{self.状态文本}")
                 return True
             if self._页面级确认目标世界(上下文):
@@ -579,6 +581,22 @@ class 进入世界任务基类(基础任务):
 
     def _尝试从夜世界二阶段切回一阶段(self, 上下文, 屏幕图像) -> str:
         return "失败"
+
+    def _关掉盖着主页的窗口(self, 上下文) -> bool:
+        """资源栏、战斗按钮在设置窗四周照样看得见，世界认得对，可主页点不到。只点红 X，关不掉才算没到。
+
+        12/23 实机：设置窗开着也说「已经在主世界」，后面的点击全落在窗上。
+        """
+        识别 = getattr(上下文, "识别点击画面", None)
+        关闭误开 = getattr(上下文, "关闭误开的窗口", None)
+        if self.状态文本 != "主世界" or not callable(识别) or not callable(关闭误开):
+            return True
+        try:
+            if getattr(识别(), "页面", "") == "升级详情弹窗":
+                关闭误开("回主世界")
+        except Exception:
+            记录当前异常()
+        return getattr(上下文, "页面恢复失败", False) is not True
 
     def _页面级确认目标世界(self, 上下文) -> bool:
         """用点击护栏的页级结果补充世界资源识别的转场过渡帧。

@@ -19,6 +19,8 @@ import time
 from datetime import datetime, timedelta
 from typing import Iterable
 
+from 工具包.洗记录 import 是数
+
 状态类型 = "日志统计归档"
 保留天数 = 2
 每日上限行数 = 50_000
@@ -81,7 +83,8 @@ def 合并归档(已有: dict, 新行: Iterable[tuple[float, str]], 现在: floa
     结果: dict[str, list] = {}
     for 日期, 行列表 in (已有 or {}).items():
         if 日期 in 保留 and isinstance(行列表, list):
-            结果[日期] = [list(项) for 项 in 行列表 if isinstance(项, (list, tuple)) and len(项) == 2]
+            结果[日期] = [
+                list(项) for 项 in 行列表 if isinstance(项, (list, tuple)) and len(项) == 2 and 是数(项[0])]
     for 时间戳, 内容 in 新行:
         日期 = _日期(时间戳)
         if 日期 in 保留:
@@ -136,7 +139,7 @@ def 读取归档行(连接: sqlite3.Connection, 起始时间: float, 截止时�
         for 项 in 行列表 if isinstance(行列表, list) else []:
             try:
                 时间戳, 内容 = float(项[0]), str(项[1])
-            except (TypeError, ValueError, IndexError):
+            except (TypeError, ValueError, LookupError):
                 continue
             if 起始时间 <= 时间戳 < 截止时间:
                 结果.append((时间戳, 内容))

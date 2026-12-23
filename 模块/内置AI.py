@@ -312,11 +312,14 @@ def 确保启动(最多等: float = 60.0) -> tuple[str, str] | None:
                 _进程 = subprocess.Popen(
                     命令, stdin=subprocess.DEVNULL, stdout=日志, stderr=subprocess.STDOUT, cwd=目录(),
                     env={**os.environ, "LLAMA_API_KEY": _密钥}, creationflags=0x08000000 if sys.platform == "win32" else 0)
-            _记录().write_text(json.dumps({"PID": _进程.pid}), encoding="utf-8")
         except OSError:
             记录当前异常()
             _进程 = None
             return None
+        try:
+            _记录().write_text(json.dumps({"PID": _进程.pid}), encoding="utf-8")
+        except OSError:      # 磁盘满了记不下来：进程已经开了，不能丢下它不管（白占 3 GB 没人关）
+            记录当前异常()
         _地址 = f"http://127.0.0.1:{端口}/v1"
         止 = time.monotonic() + 最多等
         while time.monotonic() < 止 and 在跑() and not _要停.is_set():

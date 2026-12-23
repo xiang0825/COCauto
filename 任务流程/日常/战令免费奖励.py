@@ -176,7 +176,7 @@ def 领取战令免费奖励(上下文, 现有: dict | None = None, 上限: dict
         return False
     旧 = 日常公共.读取任务记录(库, 任务键) if 库 is not None else {}
     等着 = 还装不下(上下文, 任务键, 现有 or {}, 上限 or {})
-    if 等着 and time.time() - float(旧.get("上次检查") or 0) < 检查间隔秒:
+    if 等着 and 0 <= time.time() - float(旧.get("上次检查") or 0) < 检查间隔秒:
         日常公共.写入任务记录(库, 任务键, {**旧, "下次检查时间": time.time() + 等空位间隔秒})
         上下文.置脚本状态(f"战令免费奖励：有 {等着} 可以领，仓库还装不下，等空出来再领")
         return True

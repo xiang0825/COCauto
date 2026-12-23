@@ -140,9 +140,20 @@ def 今日记录(数据库,  任务键: str, 现在: float | None = None) -> dic
     return 记录
 
 
+def 时间往回调过(写下的时间, 现在: float | None = None) -> bool:
+    """记录是「以后」写的：电脑时间快了又调回来（双系统、主板电池没电）。照它等会多等几小时甚至几年。"""
+    现在 = time.time() if 现在 is None else 现在
+    try:
+        return float(写下的时间 or 0) > 现在 + 300
+    except (TypeError, ValueError):
+        return False
+
+
 def 冷却剩余秒(记录: dict, 现在: float | None = None) -> float:
     现在 = time.time() if 现在 is None else 现在
     try:
+        if 时间往回调过(记录.get("写入时间"), 现在):
+            return 0.0
         return max(0.0, float(记录.get("下次检查时间", 0) or 0) - 现在)
     except (TypeError, ValueError):
         return 0.0
@@ -198,7 +209,7 @@ def 刷新会话冷却(数据库, 任务键列表=None, 刚做过的不刷新秒
             continue
         记录 = dict(原记录)
         有改动 = False
-        刚做过 = 键 != "keep_busy" and time.time() - float(记录.get("写入时间", 0) or 0) < 刚做过的不刷新秒
+        刚做过 = 键 != "keep_busy" and -300 <= time.time() - float(记录.get("写入时间", 0) or 0) < 刚做过的不刷新秒
         if float(记录.get("下次检查时间", 0) or 0) > 0 and not 刚做过:
             记录["下次检查时间"] = 0
             有改动 = True

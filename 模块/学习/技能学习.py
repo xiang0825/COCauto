@@ -24,6 +24,7 @@ from typing import Any
 
 from 模块 import 知识库, 账号档案
 from 模块.学习 import 对照, 拉平
+from 工具包.洗记录 import 洗表
 
 状态键 = "技能学习"
 默认试打场次 = 对照.先打
@@ -205,7 +206,7 @@ def 读取学习状态(数据库: Any) -> dict[str, Any]:
         for 世 in ("主世界", "夜世界"):
             项 = 原.get(世) if isinstance(原.get(世), dict) else {}
             结果[世] = {
-                "统计": dict(项.get("统计") or {}) if isinstance(项.get("统计"), dict) else {},
+                "统计": 洗表(项.get("统计"), ("场次", "总星", "总摧毁", "更新时间"), ("近期摧毁",), ("近期强敌",)),
                 "锁定": str(项.get("锁定") or ""),
             }
         return 结果

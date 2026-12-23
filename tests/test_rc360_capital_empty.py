@@ -18,7 +18,7 @@ def test_只剩图标才算空(字, 图标, 算空):
         任务.日志 = 说.append
         with patch.object(日常公共, "匹配模板", lambda 图, 模, 区, *_, **__: (1, 1, 0.9) if 图标 and 区[0] == 680 else None):
             assert 任务.执行(), 说
-        assert any("都城金币 0 未达到" in 句 for 句 in 说) is 算空
+        assert any("没有都城金币" in 句 for 句 in 说) is 算空
         assert any("读不出来" in 句 for 句 in 说) is not 算空
         assert (400, 300) not in 架._点(ctx)          # 没有就不进捐献
     finally:

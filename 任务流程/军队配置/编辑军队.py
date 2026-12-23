@@ -70,7 +70,12 @@ from 任务流程.军队配置 import 阵容预设 as 预设
 # 攻城人口都是 1，合计复核核不了种类，因此不放宽。认不准时须先找到可恢复来源。
 阵容识别最小差距 = {"兵种": 0.08, "法术": 0.08, "攻城": 0.08}
 空卡片灰度标准差 = 20.0
+# 编辑页实机原尺寸卡面（只留中间画面，避开数量、等级、减号）。实机 47 张：认对的最低 0.90，
+# 认成别的最高 0.66。缩小列表卡面那套，狂暴/毒药、疗伤/毒药、攻城气球/部队发射器常只差 0.01。
+原尺寸最低分 = 0.85
+原尺寸最小差距 = 0.15
 
+_原尺寸模板缓存: dict[str, np.ndarray | None] = {}
 _主页卡片模板缓存: dict[tuple[str, int], list[np.ndarray]] = {}
 
 
@@ -90,6 +95,31 @@ def _主页卡片模板(名称: str, 宽: int) -> list[np.ndarray]:
             模板.append(cv2.resize(图, None, fx=比例, fy=比例, interpolation=cv2.INTER_AREA))
         _主页卡片模板缓存[键] = 模板
     return _主页卡片模板缓存[键]
+
+
+def _原尺寸模板(名称: str) -> np.ndarray | None:
+    if 名称 not in _原尺寸模板缓存:
+        根 = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        路径 = os.path.join(根, "img", "军队卡片", "编辑页", f"{名称}.png")
+        _原尺寸模板缓存[名称] = (
+            cv2.imdecode(np.fromfile(路径, dtype=np.uint8), cv2.IMREAD_COLOR) if os.path.isfile(路径) else None)
+    return _原尺寸模板缓存[名称]
+
+
+def _按原尺寸认卡片(卡: np.ndarray, 名单) -> tuple[str, str] | None:
+    """编辑页原尺寸卡面直接比；够像又明显领先才认，否则返回 None 走缩小列表卡面那套。"""
+    排名 = sorted(
+        ((float(cv2.matchTemplate(卡, 模板, cv2.TM_CCOEFF_NORMED).max()), 名) for 名 in 名单
+         if (模板 := _原尺寸模板(名)) is not None
+         and 模板.shape[0] <= 卡.shape[0] and 模板.shape[1] <= 卡.shape[1]),
+        reverse=True,
+    )
+    if not 排名:
+        return None
+    次分, 次名 = 排名[1] if len(排名) > 1 else (0.0, "无")
+    if 排名[0][0] < 原尺寸最低分 or 排名[0][0] - 次分 < 原尺寸最小差距:
+        return None
+    return 排名[0][1], f"{排名[0][1]}={排名[0][0]:.3f}/{次名}={次分:.3f}/原尺寸"
 
 
 def 阵容卡片区域(区: str, 序号: int) -> tuple[int, int, int, int]:
@@ -127,6 +157,8 @@ def _按像素识别卡片(像素, 形状, 类型, _区, 序号, 名单, 宽度�
     标准差 = float(cv2.cvtColor(卡, cv2.COLOR_BGR2GRAY).std())
     if 标准差 < 空槽阈值:
         return "", f"第{序号 + 1}格疑似空(std={标准差:.1f})"
+    if 原尺寸 := _按原尺寸认卡片(卡, 名单):
+        return 原尺寸
     分数表: dict[str, float] = {}
     for 名 in 名单:
         for 宽 in 宽度表:

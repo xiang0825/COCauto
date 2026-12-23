@@ -84,13 +84,12 @@ def test_打三场回来看_做完就不再去(monkeypatch):
     assert 场.上下文._待命恢复世界 == "主世界" and "双管加农炮" in 场.话[0]
 
 
-def test_没做完一轮最多去两趟_打满十二场就不再为它跑(monkeypatch):
+def test_没做完就接着去_打满十二场就不再为它跑(monkeypatch):
     场 = 场景(monkeypatch, 几场做完=99)
-    assert 场.跑() and (场.打了, 场.看了) == (6, 2)
-    assert 场.跑() and 场.打了 == 12
+    assert 场.跑() and (场.打了, 场.看了) == (12, 4)
     assert 场.跑() and 场.打了 == 12
     场.记录["当前任务时间"] = 300.0      # 换了一单，重新数
-    assert 场.跑() and 场.打了 == 18
+    assert 场.跑() and 场.打了 == 24
 
 
 def test_别的任务_点了换号都不去(monkeypatch):

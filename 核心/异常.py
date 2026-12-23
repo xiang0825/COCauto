@@ -112,3 +112,8 @@ class 换号后重新开始(BaseException):
 
 class 暂停后重新识别(BaseException):
     """退出已计算坐标的任务栈，防止局部 except Exception 继续使用旧帧。"""
+
+
+def 是游戏不在前台(异常: BaseException) -> bool:
+    """点击被拒绝是因为游戏不见了（闪退、退到桌面、被别的应用盖住），不是程序出错。"""
+    return "CoC不在前台" in str(异常)

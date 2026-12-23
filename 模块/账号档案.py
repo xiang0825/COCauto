@@ -101,7 +101,16 @@ def _上限(资料: dict, 本: int, 等级: int) -> int | None:
 
 
 def 解析(文本: str) -> 档案:
-    """导出文本 → 档案；不是村庄导出就抛 导出格式错误。"""
+    """导出文本 → 档案；不是村庄导出，或者里面有读不懂的内容，就抛 导出格式错误。"""
+    try:
+        return _解析(文本)
+    except 导出格式错误:
+        raise
+    except (TypeError, ValueError, AttributeError, KeyError, OverflowError) as 异常:
+        raise 导出格式错误("村庄数据里有读不懂的内容") from 异常
+
+
+def _解析(文本: str) -> 档案:
     try:
         数据 = json.loads(文本)
     except (TypeError, ValueError) as 异常:

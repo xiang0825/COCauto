@@ -5,12 +5,14 @@
 仓库就一直满着：23.5 小时里有 12.2 小时至少一种满仓，打来的全溢出。
 
 留下的这个平时只接一个半小时以内的短活，做完回来先刷墙再接下一个。
+短活挑多长，看仓库还要多久装满（rc366）：装满了人还没回来，那段时间打来的全溢出。
 （rc340 从一小时放宽：12/22 起菜单里最便宜的加农炮、金矿、箭塔都要 1 小时 30 分，留下的工人没活接。）
 """
 from __future__ import annotations
 
 import re
 import time
+from statistics import median
 
 from 工具包.异常记录 import 记录当前异常
 
@@ -19,7 +21,12 @@ from 工具包.异常记录 import 记录当前异常
 没墙有效秒 = 24 * 3600     # 菜单里翻不到能升的城墙，一天内不再为它留人
 没墙要隔秒 = 1800          # 隔这么久再翻一次还是没有，才算真没墙
 短活最长分钟 = 90
+短活档位 = (15, 30, 60, 90)      # 菜单里的短活就这几种长短
+看最近几场 = 12          # 按最近几场抢到的，算仓库还要多久装满
+最少几场 = 4
+晚回来不超过 = 1.25      # 比装满晚这么多以内都算赶得上
 没短活隔秒 = 3 * 3600    # 整个菜单都没有短活：菜单只会越来越久，三小时内不再翻
+快空出来秒 = 3600        # 别的工人这么快就空：王要的圣水先留着
 富余时刷墙阈值 = 50        # 工人一空出来，仓库过半就先刷一批
 短活时留底比例 = 0.1       # 短活便宜，留一成就够
 不当短活 = frozenset({"城墙", "大本营"})
@@ -78,27 +85,110 @@ def 没翻到墙(数据库, 现在: float | None = None) -> None:
         记录当前异常()
 
 
-def 没短活(数据库, 现在: float | None = None) -> None:
-    """整个菜单翻完都没有短活。"""
+def 没短活(数据库, 现在: float | None = None, 上限: int = 短活最长分钟) -> None:
+    """整个菜单翻完都没有 ``上限`` 分钟以内的活。"""
     try:
         from 任务流程.日常 import 日常公共
 
+        现在 = time.time() if 现在 is None else 现在
         记录 = 日常公共.读取任务记录(数据库, 记录键)
-        记录["没短活"] = time.time() if 现在 is None else 现在
+        if 上限 >= 短活最长分钟:
+            记录["没短活"] = 现在
+        else:
+            记录["没更短"] = [现在, int(上限)]
         日常公共.写入任务记录(数据库, 记录键, 记录)
     except Exception:
         记录当前异常()
 
 
-def 刚翻过没短活(数据库, 现在: float | None = None) -> bool:
+def 刚翻过没短活(数据库, 现在: float | None = None, 上限: int = 短活最长分钟) -> bool:
     try:
         from 任务流程.日常 import 日常公共
 
         现在 = time.time() if 现在 is None else 现在
-        return 0 <= 现在 - float(日常公共.读取任务记录(数据库, 记录键).get("没短活") or 0.0) < 没短活隔秒
+        记录 = 日常公共.读取任务记录(数据库, 记录键)
+        if 0 <= 现在 - float(记录.get("没短活") or 0.0) < 没短活隔秒:
+            return True
+        时, 分 = 记录.get("没更短") or (0.0, 0)
+        return 上限 <= int(分) and 0 <= 现在 - float(时) < 没短活隔秒
     except Exception:
         记录当前异常()
         return False
+
+
+def 多久装满分钟(资源: dict, 收益: list[dict], 现在: float | None = None) -> float | None:
+    """照最近几场抢到的，金币、圣水先满的那种还要几分钟；场次不够、不知道仓库多大就返回 None。"""
+    try:
+        现在 = time.time() if 现在 is None else 现在
+        场 = [行 for 行 in 收益 if 0 <= 现在 - float(行["时间"]) < 6 * 3600][-看最近几场:]
+        if len(场) < 最少几场:
+            return None
+        隔 = [后["时间"] - 前["时间"] for 前, 后 in zip(场, 场[1:])]
+        隔 = [秒 for 秒 in 隔 if 60 < 秒 <= 600]      # 中间换号、停过的不算
+        每场分 = (median(隔) if 隔 else 240.0) / 60
+        还要 = []
+        for 种 in ("金币", "圣水"):
+            上限 = int((资源.get("储罐参考上限") or {}).get(种) or 0)
+            得 = [int(行["抢到"].get(种) or 0) for 行 in 场]
+            得 = [数 for 数 in 得 if 数 > 0]      # 满仓那几场一点没进，不算
+            if 上限 > 0 and 得:
+                还要.append(max(0, 上限 - int(资源.get(种) or 0)) / (sum(得) / len(得)) * 每场分)
+        return min(还要) if 还要 else None
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
+
+def 短活上限(状态数据: dict, 收益: list[dict] | None = None, 现在: float | None = None) -> int:
+    """短活最好在仓库装满前后做完，工人回来正好刷墙；算不出来照旧一个半小时。
+
+    12/23 09:38 刚刷完墙就派了 1 小时 30 分的隐形弹簧：圣水 10:16 就满了，后面近一小时打来的
+    圣水全溢出，菜单里其实有 30 分钟、1 小时的。
+    """
+    try:
+        if 收益 is None:
+            from 任务流程.主世界打鱼 import 挑对手
+
+            收益 = 挑对手.读收益()
+        分 = 多久装满分钟(状态数据.get("家乡资源") or {}, 收益, 现在)
+    except Exception:
+        记录当前异常()
+        return 短活最长分钟
+    if 分 is None:
+        return 短活最长分钟
+    return max((档 for 档 in 短活档位 if 档 <= 分 * 晚回来不超过), default=短活档位[0])
+
+
+def 找几分钟的(数据库, 状态数据: dict) -> list[int]:
+    """先找赶得上装满前做完的，没有再退到一个半小时以内；三小时内翻过没有的不再翻。"""
+    return [上限 for 上限 in dict.fromkeys((短活上限(状态数据), 短活最长分钟)) if not 刚翻过没短活(数据库, 上限=上限)]
+
+
+def 王先不留(上下文, 现在: float | None = None) -> str:
+    """只剩刷墙的工人闲着、别的工人一小时内都不空：升王的圣水不用现在就扣着，二十分钟就打得回来。
+
+    返回要写进日志的原因；不知道别的工人什么时候空就返回空字，照旧留。
+    """
+    try:
+        if not 该留(上下文, 现在):
+            return ""
+        from 模块 import 托管决策脑
+
+        现在 = time.time() if 现在 is None else 现在
+        工人 = 上下文.数据库.获取最新完整状态().状态数据["工人状态"]
+        忙 = int(工人["工人总数"]) - int(工人["空闲工人"])
+        根 = getattr(上下文, "_托管巡检根目录", None)
+        还要 = sorted(
+            float(项.get("预计完成时间戳") or 0) - 现在
+            for 项 in (托管决策脑.读取档案(根).get("进行中项目") or {}).values()
+            if isinstance(项, dict) and 项.get("世界") == "主世界" and 项.get("类别") == "建筑"
+            and float(项.get("预计完成时间戳") or 0) > 现在
+        )
+        if len(还要) < 忙 or not 还要 or 还要[0] < 快空出来秒:
+            return ""
+        return f"别的工人最早 {还要[0] / 3600:.1f} 小时后才空，升王的先不留"
+    except Exception:
+        记录当前异常()
+        return ""
 
 
 def 翻到墙(数据库) -> None:

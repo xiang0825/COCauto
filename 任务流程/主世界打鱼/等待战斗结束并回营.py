@@ -711,6 +711,19 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
 
     悄悄断线秒 = 270.0
 
+    游戏不见几秒就不等 = 8.0
+
+    def _游戏不见了多久(self, 上下文, 屏幕图像) -> float | None:
+        """画面连着不是游戏已经几秒；是游戏画面返回 None。"""
+        获取识别器 = getattr(上下文, "_获取点击页面识别器", None)
+        判断 = getattr(获取识别器(), "不是游戏画面", None) if callable(获取识别器) else None
+        if not callable(判断) or 判断(屏幕图像) is not True:
+            self._游戏不见了从 = None
+            return None
+        if getattr(self, "_游戏不见了从", None) is None:
+            self._游戏不见了从 = time.monotonic()
+        return time.monotonic() - self._游戏不见了从
+
     def 等待回营地按钮出现(self, 上下文) -> bool:
         """使用模板匹配检测下一个按钮"""
 
@@ -739,6 +752,7 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
         结果已记录 = False
         屏幕图像 = None
         上次处理帧标识 = None
+        self._游戏不见了从 = None
         节流设置 = getattr(上下文, "设置运行节流场景", None)
         原节流场景 = getattr(上下文, "_运行节流场景", "活跃")
         if callable(节流设置):
@@ -820,6 +834,14 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
                 )
                 continue
             上次处理帧标识 = 新帧标识
+            不见几秒 = self._游戏不见了多久(上下文, 屏幕图像)
+            if 不见几秒 is not None:
+                if 不见几秒 >= self.游戏不见几秒就不等:
+                    上下文.置脚本状态("等结算时游戏不见了（闪退、退到桌面，或被别的画面盖住），不再等；转入待命把游戏重新打开")
+                    上下文.页面恢复失败 = True
+                    return False
+                上下文.脚本延时(1000)
+                continue
             # 战斗选项活动：摧毁率到里程碑时战场上弹出“选择一项奖励！”，
             # 不选的话剩余战斗时间全浪费、奖励也拿不到。低频复核页面，
             # 只在框架 OCR 确认标题后才点卡片。
