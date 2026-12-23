@@ -215,13 +215,44 @@ def 记下现状(状态: dict[str, Any], 现在: float) -> dict[str, Any]:
     资, 夜, 竞 = (状态.get(名) if isinstance(状态.get(名), dict) else {} for 名 in ("家乡资源", "夜世界资源", "部落竞赛检查记录"))
     return {"时间": 现在, "金币": 资.get("金币"), "圣水": 资.get("圣水"), "夜金币": 夜.get("金币"), "夜圣水": 夜.get("圣水"),
             "竞赛": 竞.get("当前任务进度") if 竞.get("结果") in ("已接任务", "已有任务") else None, "竞赛单": 竞.get("当前任务时间"),
-            "积分": (竞.get("个人积分") or [None])[0]}
+            "积分": (竞.get("个人积分") or [None])[0], "账": _战绩(状态)}
+
+
+def _战绩(状态: dict[str, Any]) -> dict[str, list[int]]:
+    """最近两天每天打了几场、夜世界几场、抢回多少（``今日统计`` 是只加不减的）。"""
+    按日 = (状态.get("今日统计") if isinstance(状态.get("今日统计"), dict) else {}).get("按日")
+    出 = {}
+    for 日 in sorted(按日 if isinstance(按日, dict) else {})[-2:]:
+        天 = 按日[日] if isinstance(按日[日], dict) else {}
+        夜 = 天.get("夜世界") if isinstance(天.get("夜世界"), dict) else {}
+        出[日] = [int(值 or 0) for 值 in (天.get("场次"), 夜.get("场次"), 天.get("金币"), 天.get("圣水"))]
+    return 出
+
+
+def _打出来的(前: dict[str, Any], 后: dict[str, Any]) -> list[str] | None:
+    """这段时间真打了几场、抢回多少；以前的记录没有战绩就返回 None。"""
+    甲, 乙 = 前.get("账"), 后.get("账")
+    if not isinstance(甲, dict) or not isinstance(乙, dict) or not 乙:
+        return None
+    起 = max(甲, default="")
+    场, 夜场, 金, 水 = (sum(列[i] for 日, 列 in 乙.items() if 日 >= 起) - (甲[起][i] if 甲 else 0) for i in range(4))
+    段 = []
+    if 场 > 0:
+        段.append(f"打了 {场} 场，抢到金币 {max(0, 金) / 10000:.0f} 万、圣水 {max(0, 水) / 10000:.0f} 万")
+    if 夜场 > 0:
+        段.append(f"夜世界打了 {夜场} 场")
+    return 段 or ["一场没打成"]
 
 
 def 看结果(前: dict[str, Any], 后: dict[str, Any]) -> str:
-    """两次之间多了什么。花掉的钱也算在里面，所以少了不说「亏」，只说「花掉了」。"""
-    段 = []
-    for 名, 键 in (("金币", "金币"), ("圣水", "圣水"), ("夜世界金币", "夜金币"), ("夜世界圣水", "夜圣水")):
+    """两次之间做成了什么。
+
+    rc370：照战绩算。以前拿仓库的数相减，刚开程序时存着的是旧数，12/23 17:57 一场没打成却写「金币多了 168 万」，
+    大脑下一次就照着假的结果排。没有战绩的旧记录还照仓库算：花掉的也算在里面，所以少了只说「花掉了」。
+    """
+    打的 = _打出来的(前, 后)
+    段 = list(打的 or [])
+    for 名, 键 in () if 打的 is not None else (("金币", "金币"), ("圣水", "圣水"), ("夜世界金币", "夜金币"), ("夜世界圣水", "夜圣水")):
         甲, 乙 = 前.get(键), 后.get(键)
         if 甲 is None or 乙 is None:
             continue

@@ -304,6 +304,7 @@ class 搜索目标敌人任务(基础任务):
             回落时次数 = 0
             # 自适应计时用 perf_counter，不额外消耗被单测打桩的 monotonic。
             自适应计时起 = time.perf_counter()
+            self._翻计时起 = 自适应计时起
 
             while True:
                 停止事件 = getattr(上下文, "停止事件", None)
@@ -722,16 +723,27 @@ class 搜索目标敌人任务(基础任务):
             from 任务流程.主世界打鱼 import 挑对手
 
             优先级 = self._取战利品优先级(上下文)
-            历史 = [项 for 项 in (getattr(上下文, "_搜敌自适应历史", None) or []) if isinstance(项, dict)]
-            每翻 = [float(项.get("单次秒") or 0) for 项 in 历史 if 项.get("单次秒")]
             return 挑对手.开始挑(
                 self._对手们(上下文),
                 lambda 金, 水, 油: self.计算战利品评分(金, 水, 油, 优先级),
-                sum(每翻) / len(每翻) if 每翻 else 挑对手.默认每翻秒,
+                self._上次每翻秒(上下文),
             )
         except Exception:
             记录当前异常()
             return None
+
+    def _上次每翻秒(self, 上下文) -> float:
+        """最近一次搜索里换一个对手要几秒；跟见过的对手一起存，重开程序也接着用。太久以前的不算。"""
+        from 任务流程.主世界打鱼 import 挑对手
+
+        记 = getattr(上下文, "_每翻秒记录", None)
+        if not isinstance(记, (list, tuple)):
+            记 = ((上下文.数据库.获取最新完整状态().状态数据 or {}).get("搜敌战利品分布") or {}).get("每翻秒")
+        try:
+            秒, 时 = float(记[0]), float(记[1])
+        except (TypeError, ValueError, IndexError):
+            return 挑对手.默认每翻秒
+        return 秒 if 秒 > 0 and 0 <= time.time() - 时 < 挑对手.每翻秒管多久 else 挑对手.默认每翻秒
 
     def _对手们(self, 上下文) -> list:
         """最近见过的对手 [战利品评分, 高级防空数, 易窃取, 难度]，跟战利品分布一起存。"""
@@ -762,6 +774,11 @@ class 搜索目标敌人任务(基础任务):
         from 任务流程.主世界打鱼 import 挑对手
 
         评分 = float(资源数据.get("战利品评分") or 0)
+        起 = getattr(self, "_翻计时起", None)
+        if 起 is not None:
+            挑 = 挑.照实测(搜索次数 - 1, time.perf_counter() - 起)
+            if 搜索次数 > 1:
+                上下文._每翻秒记录 = [round(挑.每翻秒, 1), time.time()]
         线 = 挑.这时的线(搜索次数)
         底线 = float(getattr(self, "_用户门槛", 0) or 0) * 挑对手.每翻放宽 ** max(0, 搜索次数 - 挑对手.放宽前几个)
         情况 = 对手难度.对手情况()
@@ -2152,7 +2169,8 @@ class 搜索目标敌人任务(基础任务):
             try:
                 上下文.数据库.更新状态(
                     "搜敌战利品分布",
-                    {"评分": list(分布), "对手": list(self._对手们(上下文)), "时间": time.time()},
+                    {"评分": list(分布), "对手": list(self._对手们(上下文)), "时间": time.time(),
+                     "每翻秒": getattr(上下文, "_每翻秒记录", None)},
                 )
                 上下文._搜敌战利品分布未落盘 = 0
             except Exception:

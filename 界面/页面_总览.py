@@ -389,7 +389,7 @@ class 总览页(QWidget):
 
     def _重读(self, 现在: float):
         from 任务流程.日常 import 部落战侦察
-        from 模块 import 托管决策脑, 账号档案
+        from 模块 import 托管决策脑, 账号档案, 预告
         from 模块.学习 import 配兵探索
 
         库 = self.上下文.控制器.数据库
@@ -416,7 +416,8 @@ class 总览页(QWidget):
         self._写战况(总览数据.整理战况(战斗, 今日, 现在))
         进行中, 快开始 = self._取活动()
         战 = 部落战侦察.预告们(部落战侦察.读记录(库, 现在), 现在)
-        self._写接下来(总览数据.接下来(self._升级, 进行中, 快开始, 现在, 部落战=战), 现在)
+        接着 = 预告.接着做什么(库.获取设置(), 状态, 现在=现在)
+        self._写接下来(总览数据.接下来(self._升级, 进行中, 快开始, 现在, 部落战=战, 接着=接着), 现在)
         if 战斗 is self._上次战斗 and time.monotonic() < self._下次慢读:
             return
         self._上次战斗, self._下次慢读 = 战斗, time.monotonic() + 慢的隔多久秒

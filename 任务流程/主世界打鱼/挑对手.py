@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from statistics import median
 
@@ -29,12 +29,14 @@ from 任务流程.主世界打鱼 import 对手难度, 战斗档案
 减半天数 = 5.0            # 阵容、兵种等级一直在变，五天前的只算一半
 每场固定秒 = 200.0         # 开打到打完、回营、再进搜索；不含翻对手的时间
 默认每翻秒 = 7.0
+每翻秒管多久 = 2 * 3600.0      # 上次量到的速度，两小时内重开程序接着用
 最多记对手 = 60
 最少对手 = 15             # 见过的对手不够，不知道后面还有没有更肥的，先用老办法
 最少合格 = 1 / 12          # 及格线再高，也要平均翻 12 个以内能碰到一家
 放宽前几个 = 10
 每翻放宽 = 0.93
 平常易窃取 = 7.3
+每翻最快, 每翻最慢 = 4.0, 45.0    # 游戏匹配忽快忽慢：12/23 早上 4 秒一个，傍晚 25～30 秒一个
 
 # 经验值（除以对手中位数以后）：[底数, 每一倍总量多抢几成, 每难 1 分再少抢几成, 易窃取每高 1 分多抢几成]
 _经验 = np.array([0.36, 0.79, -0.25, 0.01])
@@ -152,11 +154,28 @@ def 算及格线(各家能抢: list[float], 每翻秒: float = 默认每翻秒) 
     return min(线, 最高)
 
 
+def _夹秒(秒: float) -> float:
+    return min(每翻最慢, max(每翻最快, float(秒)))
+
+
 @dataclass(frozen=True)
 class 挑法:
     表: 估价表
     及格线: float
     折算: object = None      # 金币、圣水、黑油合成一个数的办法
+    各家: tuple = ()          # 最近见过的对手各能抢多少；匹配变慢时拿来重算及格线
+    每翻秒: float = 默认每翻秒
+
+    def 照实测(self, 翻了几个: int, 用了秒: float) -> 挑法:
+        """这一次搜索里翻一个要几秒，边翻边看；慢了就别太挑（rc370）。
+
+        12/23 17:45 刚开程序，还按 7 秒一个算出 169 万的线，实际 25 秒一个，连翻七个没打。
+        拿见过的 60 个对手推演：25 秒一个时改用 130 万的线，每小时多抢约 11%。
+        """
+        if 翻了几个 <= 0 or not self.各家:
+            return self
+        秒 = _夹秒((self.每翻秒 + max(0.0, 用了秒)) / (翻了几个 + 1))
+        return replace(self, 及格线=算及格线(list(self.各家), 秒), 每翻秒=秒)
 
     def 这时的线(self, 第几个: int) -> float:
         """一直碰不到就慢慢放宽，不会一直翻下去。"""
@@ -174,4 +193,5 @@ def 开始挑(对手们: list, 折算, 每翻秒: float = 默认每翻秒, 目�
         return None
     规模 = float(median(项[0] for 项 in 好的))
     表 = 配估价表(读收益(目录), 规模, 折算, 现在)
-    return 挑法(表, 算及格线([表.估(*项) for 项 in 好的], min(20.0, max(4.0, 每翻秒))), 折算)
+    各家, 秒 = tuple(表.估(*项) for 项 in 好的), _夹秒(每翻秒)
+    return 挑法(表, 算及格线(list(各家), 秒), 折算, 各家, 秒)
