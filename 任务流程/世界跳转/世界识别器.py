@@ -17,6 +17,7 @@ from typing import Optional
 import numpy as np
 import cv2
 
+from 模块.检测.红叉 import 找红叉
 from 模块.检测.都城识别 import 在都城
 
 
@@ -625,6 +626,16 @@ class 世界识别器:
         # 部落都城左上角也是红徽章，不是夜世界（12/23 实机）。
         if 夜徽章证据 and 夜资源分数 < self.资源图标阈值 and 在都城(屏幕图像):
             夜徽章证据 = False
+
+        # 活动令牌页左上角也是块蓝盾牌（12/23 实机：开着这页被当成已经回到主页）。只凭徽章、
+        # 资源栏和战斗入口一样都没有、右上角却有红叉的，是盖满全屏的窗口。
+        if (
+            主徽章证据
+            and 主资源分数 < self.资源图标阈值
+            and 主入口分数 < self.主世界入口阈值
+            and 找红叉(屏幕图像) is not None
+        ):
+            主徽章证据 = False
 
         主资源证据 = self._支持度(主资源分数, self.资源图标阈值)
         夜资源证据 = self._支持度(夜资源分数, self.资源图标阈值)

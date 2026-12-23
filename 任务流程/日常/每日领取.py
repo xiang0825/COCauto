@@ -20,6 +20,7 @@ from 任务流程.日常 import 日常公共
 from 任务流程.日常.战斗糕点 import _截图, _是主世界主页, _读文字
 from 工具包.商店安全词 import 免费按钮有价格风险
 from 模块 import 镜头
+from 模块.检测.红叉 import 找红叉
 
 图片库 = Path(__file__).resolve().parents[2] / "img"
 全屏 = (0, 0, 800, 600)
@@ -195,24 +196,6 @@ def _收下活动宝箱(上下文, 最多空读: int = 6) -> bool:
     except Exception:
         记录当前异常()
         return False
-
-
-def 找红叉(图像) -> tuple[int, int] | None:
-    """右上方的红底白叉方块；多层窗口时取最靠左下的一层（最上面那层）。"""
-    hsv = cv2.cvtColor(图像[15:130, 560:800], cv2.COLOR_BGR2HSV)
-    红 = cv2.inRange(hsv, np.array([0, 115, 120], np.uint8), np.array([10, 255, 255], np.uint8)) | cv2.inRange(
-        hsv, np.array([168, 115, 120], np.uint8), np.array([180, 255, 255], np.uint8))
-    红 = cv2.morphologyEx(红, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
-    候选 = []
-    for 轮廓 in cv2.findContours(红, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
-        x, y, 宽, 高 = cv2.boundingRect(轮廓)
-        if not (20 <= 宽 <= 44 and 24 <= 高 <= 52):
-            continue
-        块 = 图像[15 + y:15 + y + 高, 560 + x:560 + x + 宽]
-        白 = float(np.mean(块.min(axis=2) > 200))
-        if 0.08 <= 白 <= 0.42:      # 实机 0.11~0.16（护盾商店红叉实测 0.15）
-            候选.append((x, 560 + x + 宽 // 2, 15 + y + 高 // 2))
-    return min(候选)[1:] if 候选 else None
 
 
 def _冷却中(上下文, 键: str) -> bool:
@@ -1036,10 +1019,10 @@ def _奖章换药水(上下文) -> bool:
     return 奖章换药水.换药水(上下文)
 
 
-def _领战令免费奖励(上下文) -> bool:
+def _领战令免费奖励(上下文, 现有: dict, 上限: dict) -> bool:
     from 任务流程.日常 import 战令免费奖励
 
-    return 战令免费奖励.领取战令免费奖励(上下文)
+    return 战令免费奖励.领取战令免费奖励(上下文, 现有, _合并储罐上限(上下文, 上限))
 
 
 def _领商店免费(上下文) -> bool:
@@ -1067,7 +1050,7 @@ def 顺手做一遍(
     项目 = (
         ("是否自动清理障碍物", "clear_obstacles", "清理障碍物", lambda: _清普通障碍物(上下文)),
         ("是否自动收宝库", "treasury", "宝库", lambda: 收宝库(上下文, 现有资源 or {}, 上限)),
-        ("是否自动领战令免费奖励", "season_pass_free", "战令免费奖励", lambda: _领战令免费奖励(上下文)),
+        ("是否自动领战令免费奖励", "season_pass_free", "战令免费奖励", lambda: _领战令免费奖励(上下文, 现有资源 or {}, 上限)),
         ("是否自动领成就宝石", "achievements_claim", "成就领宝石", lambda: _领成就宝石(上下文)),
         # 跟成就一样是「达到条件就白拿」，共用一个开关；放在装备升级前面，领到的矿石马上能用。
         ("是否自动领成就宝石", "hero_journey", "英雄征程", lambda: _领英雄征程(上下文, 现有资源 or {}, 上限)),
