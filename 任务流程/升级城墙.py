@@ -1322,7 +1322,12 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                 self._预算日志 = 预算["说明"]
                 上下文.置脚本状态(预算["说明"])
             self._升级缺资源 = 预算["需要攒资源"]
-            可用 = 预算["刷墙可用"]
+            可用 = dict(预算["刷墙可用"])
+            from 模块 import 吩咐
+
+            for 币, 留 in 吩咐.要留的(资源).items():       # 你点名要先升的，钱先给它留着
+                if 币 in 可用 and 可用[币] is not None:
+                    可用[币] = max(0, min(int(可用[币]), int(资源.get(币) or 0) - 留))
             return 可用["金币"], 可用["圣水"]
         except (AttributeError, KeyError, TypeError, ValueError):
             return None, None

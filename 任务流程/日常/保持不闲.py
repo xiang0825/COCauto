@@ -371,6 +371,8 @@ class 保持不闲任务(基础任务):
             self.上下文.置脚本状态("实验室不闲：未配置研究优先级，跳过研究")
             return True
         启用自救 = self._托管自救启用()
+        if 启用自救:
+            目标列表 = self._照吩咐排("实验室", 目标列表)
         根目录 = getattr(self.上下文, "_托管巡检根目录", None)
         当前资源 = self._当前资源快照() if 启用自救 else {}
         try:
@@ -664,6 +666,28 @@ class 保持不闲任务(基础任务):
             记录当前异常()
             return 优先级
 
+    def _照吩咐排(self, 类: str, 队列: list[str]) -> list[str]:
+        """你在聊天里点名要先升的排第一；它还买不起，就先不把它要的钱花在别的上面。"""
+        try:
+            from 模块 import 吩咐, 账号档案, 预告
+
+            料 = 吩咐.点名(类)
+            if not 料:
+                return 队列
+            档, 现在 = 账号档案.读取最新(), time.time()
+            状态 = getattr(self.数据库.获取最新完整状态(), "状态数据", None) or {}
+            是王 = 档 is not None and any(项.名称 == 料["名"] for 项 in 档.某类("英雄"))
+            if 是王 and self._现在不能再升王():
+                self.上下文.置脚本状态(f"你吩咐过先升{料['名']}，但现在要留王上场，等打完再升它")
+                return [名 for 名 in 队列 if 名 != 料["名"]]
+            新, 话 = 吩咐.先花别的(类, 队列, lambda 名: 预告.要花多少(名, 档, 状态, 现在), self._当前资源快照())
+            if 话:
+                self.上下文.置脚本状态(f"{'实验室' if 类 == '实验室' else '工人'}不闲：{话}")
+            return 新
+        except Exception:
+            记录当前异常()
+            return 队列
+
     def _先找哪个(self, 类: str, 队列: list[str]) -> str:
         """大脑挑的下一个（没开 AI 就是买得起里排最前的）；买得起的不到两样就不专门找。"""
         try:
@@ -769,7 +793,7 @@ class 保持不闲任务(基础任务):
             except Exception:
                 记录当前异常()
         if self._托管自救启用():
-            优先级 = self._先花快满的(优先级)
+            优先级 = self._照吩咐排("建筑", self._先花快满的(优先级))
         建筑类 = self.建筑任务类
         if 建筑类 is None:
             from 任务流程.建筑升级 import 建筑升级任务 as 建筑类

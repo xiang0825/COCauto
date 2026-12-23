@@ -105,11 +105,19 @@ def 下一个(队列: list[str], 档, 在升: set[str], 现在: float) -> tuple[
     return 项.名称, str((账号档案.编号表().get(项.编号) or {}).get("资源") or 币), 价
 
 
+def 要花多少(名: str, 档, 状态: dict[str, Any], 现在: float) -> tuple[str, int]:
+    """升它下一级要（哪种钱, 多少）；菜单上看过的价钱优先（活动打折时才准）。不知道是 ("", 0)。"""
+    _, 币, 价 = 下一个([名], 档, set(), 现在)
+    预算 = 状态.get("升级预算档案") if isinstance(状态.get("升级预算档案"), dict) else {}
+    看过 = next((int(表[名]) for 键 in ("建筑费用", "费用") if isinstance(表 := 预算.get(键), dict) and isinstance(表.get(名), int) and 表[名] > 0), 0)
+    return 币, 看过 or 价
+
+
 def 接着(类: str, 下名: str, 币: str = "", 价: int = 0) -> str:
     """「接着升兵营（要 525 万圣水）」；不知道下一个是谁就只说空出来。"""
     if not 下名:
         return "实验室空出来" if 类 == "实验室" else "工人空出来"
-    钱 = f"（要{f' {价 / 10000:.0f} 万' if 价 else ''}{币}）" if 币 else ""
+    钱 = f"（要{f' {价 / 10000:.{int(价 < 100_000)}f} 万' if 价 else ''}{币}）" if 币 else ""
     return f"接着{'研究' if 类 == '实验室' else '升'}{下名}{钱}"
 
 

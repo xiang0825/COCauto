@@ -161,7 +161,12 @@ def test_默认关_全开也不替用户打开():
     from 应用 import 任务计划
     assert (仓 / "应用/任务计划.py").read_text(encoding="utf-8").count("是否自动打部落战") == 2       # 一格开关＋它归哪一类
     assert any(字.字段 == "是否自动打部落战" for 字 in 任务计划.查找参数页("daily_extras").字段)
-    assert 提到 == {"数据库/任务数据库.py", "任务流程/日常/部落战进攻.py", "scripts/部落战第一场.py"} | 只看不改
+    聊天开关 = {"应用/AI管家.py", "模块/吩咐.py"}      # rc380：聊天里用户明说「打开部落战」才开（test_rc380_ai_butler.py）
+    assert 提到 == {"数据库/任务数据库.py", "任务流程/日常/部落战进攻.py", "scripts/部落战第一场.py"} | 只看不改 | 聊天开关
+    assert all((仓 / 名).read_text(encoding="utf-8").count("是否自动打部落战") == 1 for 名 in 聊天开关)     # 一处看开没开，一处是开关表
+    会改的 = {文件.relative_to(仓).as_posix() for 夹 in ("任务流程", "模块", "线程", "应用", "界面", "scripts")
+           for 文件 in (仓 / 夹).rglob("*.py") if "改开关(" in 文件.read_text(encoding="utf-8")}
+    assert 会改的 == 聊天开关                                    # 任务和大脑都不能自己动开关
     assert all("保存设置" not in (仓 / 名).read_text(encoding="utf-8") for 名 in 只看不改)
 
 

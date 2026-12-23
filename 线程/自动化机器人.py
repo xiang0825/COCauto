@@ -5195,8 +5195,10 @@ class 自动化机器人:
         2. 开了 AI：这一批还在打，就让它先把下一轮想好，做完直接接上。
         """
         try:
-            from 模块 import 多账号隔离, 大脑, 预告
+            from 模块 import 吩咐, 多账号隔离, 大脑, 预告
 
+            for 话 in 吩咐.核对(self.数据库, getattr(上下文, "_托管巡检根目录", None)):
+                上下文.置脚本状态(f"你吩咐的：{话}")
             设置, 现在 = getattr(self, "设置", None), time.time()
             if getattr(设置, "是否开启账号托管", False) is not True or getattr(设置, "托管动态优先级调度", True) is False:
                 return

@@ -468,7 +468,11 @@ def 挑下一个(配置: dict[str, Any], 局: dict[str, Any], 槽键: str) -> No
 
 
 def 取挑(设置, 类: str, 队列: list[str], 现在: float | None = None) -> str:
-    """大脑挑的下一个；没开 AI、还没挑、挑的已经不在队列里，都是空的，照规则走。"""
+    """你在聊天里点名的最先；其次大脑挑的。没开 AI、还没挑、挑的已经不在队列里，都是空的，照规则走。"""
+    from 模块 import 吩咐
+
+    if (点 := (吩咐.点名(类) or {}).get("名")) in 队列:
+        return 点
     if not 开着(设置) or not _挑过:
         return ""
     from 模块 import 多账号隔离
@@ -519,8 +523,10 @@ def 先找哪个(设置, 状态: dict[str, Any], 类: str, 队列: list[str], �
 
     大脑挑的先；没开 AI 就是买得起里排最前的。买不起两样以上就不用专门找，照原来的整张看。
     """
-    from 模块 import 预告
+    from 模块 import 吩咐, 预告
 
+    if (点 := (吩咐.点名(类) or {}).get("名")) in 队列:
+        return 点, ""                          # 排队的时候已经说过了（吩咐.先花别的）
     现在 = time.time() if 现在 is None else 现在
     够们 = [项 for 项 in 预告.几个候选(设置, 状态, 根目录, 现在, {类: 队列}).get(类) or [] if not 项["差"]]
     够 = [项["名"] for 项 in 够们]

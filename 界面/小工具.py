@@ -613,34 +613,26 @@ class 学习页(QWidget):
             )
 
 
-class _本地AI对话线程(QThread):
-    增量文本 = Signal(str)
-    收到回复 = Signal(dict)
+class _AI管家线程(QThread):
+    """听懂一句话要问一下内置 AI（半秒到几秒），放到后台，窗口不会卡。"""
+    收到回复 = Signal(object)
 
-    def __init__(self, 设置, 问题: str, 历史: list[dict[str, str]], 数据库, 固定系统词: str | None = None, 父=None):
+    def __init__(self, 话: str, 控制器, 父=None):
         super().__init__(父)
-        self._设置 = 设置
-        self._问题 = 问题
-        self._历史 = list(历史)
-        self._数据库 = 数据库
-        self._固定系统词 = 固定系统词
+        self._话, self._控制器 = 话, 控制器
 
     def run(self):
+        from 应用 import AI管家
         from 模块 import 本地模型助手
 
         try:
-            结果 = 本地模型助手.与本地AI对话(
-                self._设置,
-                self._问题,
-                对话历史=self._历史,
-                数据库=self._数据库,
-                固定系统词=self._固定系统词,
-                流式回调=self.增量文本.emit,
-            )
+            库 = self._控制器.数据库
+            配置 = 本地模型助手.从设置读取配置(库.获取设置())
+            果 = AI管家.回(self._话, 库, self._控制器, 配置=配置 if 配置.get("启用") else None)
         except Exception as 异常:
             记录当前异常()
-            结果 = {"成功": False, "回复": "", "模型": "", "耗时秒": 0.0, "错误": str(异常)}
-        self.收到回复.emit(结果)
+            果 = AI管家.回复(f"这句出错了，没办成：{异常}", 成=False)
+        self.收到回复.emit(果)
 
 
 class AI决策页(QWidget):
@@ -650,13 +642,8 @@ class AI决策页(QWidget):
         super().__init__()
         self._控制器 = 控制器
         self._紧凑 = bool(紧凑)
-        self._对话历史: list[dict[str, str]] = []
-        self._会话系统词: str | None = None
-        self._对话线程: _本地AI对话线程 | None = None
+        self._对话线程: _AI管家线程 | None = None
         self._思考气泡: QWidget | None = None
-        self._流式头标签: QLabel | None = None
-        self._流式正文标签: QLabel | None = None
-        self._流式已收文本: str = ""
 
         外层 = QVBoxLayout(self)
         外层.setContentsMargins(0, 4, 0, 0) if self._紧凑 else 外层.setContentsMargins(20, 14, 20, 14)
@@ -698,7 +685,7 @@ class AI决策页(QWidget):
 
         self.清空对话按钮 = QPushButton("清空")
         self.清空对话按钮.setCursor(Qt.PointingHandCursor)
-        self.清空对话按钮.setToolTip("清空当前聊天气泡（账号经验库完整保留）")
+        self.清空对话按钮.setToolTip("只清空聊天气泡；吩咐过的、学到的都还在")
         self.清空对话按钮.setStyleSheet(
             "QPushButton { background: transparent; color: #6B7280; border: none; "
             "padding: 3px 6px; font-size: 12px; }"
@@ -739,10 +726,12 @@ class AI决策页(QWidget):
         快捷行.setContentsMargins(0, 0, 0, 0)
         快捷行.setSpacing(6)
         快捷项 = (
-            ("刚才做了啥", "刚才 AI 做了哪些决策？为什么这么选？"),
-            ("优先升什么", "结合我现在的资源和工人情况，下一步该优先升什么？"),
-            ("资源和工人", "简短总结我主世界和夜世界现在的资源、储罐上限和工人状态。"),
-            ("怎么提星", "根据我最近的战斗记录，怎么提高二星和三星率？"),
+            ("在做什么", "你现在在做什么"),
+            ("工人几点空", "工人什么时候有空"),
+            ("先升什么好", "下一步先升什么比较好"),
+            ("刚才那场", "刚才那场打得怎样，下次怎么改"),
+            ("学到了什么", "你学到了什么"),
+            ("部落战", "部落战什么时候打"),
         )
         for 短标, 完整问 in 快捷项:
             胶囊 = QPushButton(短标)
@@ -773,7 +762,7 @@ class AI决策页(QWidget):
         输入行.setSpacing(6)
 
         self.输入框 = QLineEdit()
-        self.输入框.setPlaceholderText("问本地 AI 任何关于本号的问题，或输入偏好点右侧「+ 记规则」…")
+        self.输入框.setPlaceholderText("问我，或者直接叫我做：先升女皇、去看副号、今晚别打夜世界…")
         self.输入框.setStyleSheet(
             "QLineEdit { background: transparent; border: none; color: #F3F4F6; "
             "font-size: 13px; padding: 5px 2px; }"
@@ -783,7 +772,7 @@ class AI决策页(QWidget):
 
         self.记住按钮 = QPushButton("+ 记规则")
         self.记住按钮.setCursor(Qt.PointingHandCursor)
-        self.记住按钮.setToolTip("把输入框里的要求记住为当前账号专属规则，下次挂机决策立刻优先遵守")
+        self.记住按钮.setToolTip("把输入框里的话记成规矩（不说哪个号就两个号都算），排先做什么、挑下一个升谁时先看它")
         self.记住按钮.setStyleSheet(
             "QPushButton { background: rgba(255,255,255,0.05); color: #CBD5E1; "
             "border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; "
@@ -833,6 +822,14 @@ class AI决策页(QWidget):
         工具栏.addWidget(self.导出按钮)
         库布局.addLayout(工具栏)
 
+        self.学到标签 = QLabel("")
+        self.学到标签.setWordWrap(True)
+        self.学到标签.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.学到标签.setStyleSheet(
+            "QLabel { background: #141820; color: #E5E7EB; border: 1px solid rgba(245,158,11,0.28); "
+            "border-radius: 10px; padding: 10px 12px; font-size: 12.5px; }")
+        库布局.addWidget(self.学到标签)
+
         self.表 = QTableWidget(0, 5)
         self.表.setHorizontalHeaderLabels(["时间", "场景", "决策内容", "理由", "反馈"])
         self.表.verticalHeader().setVisible(False)
@@ -857,7 +854,7 @@ class AI决策页(QWidget):
         库布局.addWidget(self.表, 1)
 
         self.提示 = 标签(
-            "已接入在线经验自进化（实战优先于内置范例）+ 零延迟按钮规则沉淀 + 标准 LoRA 样本导出。",
+            "上面是打出来的经验，每打完一场就重新算；下面是 AI 做过的决定。AI 模型本身不会变，变的是这些经验。",
             "弱", 换行=True,
         )
         库布局.addWidget(self.提示)
@@ -874,18 +871,35 @@ class AI决策页(QWidget):
 
         self._追加气泡(
             "system",
-            "✦ 已连接当前隔离账号的实时资源、储罐上限、工人/研究账本与近期决策。\n"
-            "点下方快捷胶囊或直接发问；输入偏好后点「+ 记规则」即可让挂机立即记住。",
+            "问我：在做什么、工人几点空、先升谁好、刚才那场怎么输的。\n"
+            "叫我做：先升女皇、去看副号、今晚别打夜世界、专抢黑油、停一下。真的会去做，做完在这里告诉你。",
         )
+        self._报信 = QTimer(self)
+        self._报信.setInterval(4000)
+        self._报信.timeout.connect(self._看新消息)
 
     def showEvent(self, 事件):
         super().showEvent(事件)
         self.刷新()
+        self._看新消息()
+        self._报信.start()
+
+    def hideEvent(self, 事件):
+        super().hideEvent(事件)
+        self._报信.stop()                      # 没人看就先不取，留到下次打开再说
+
+    def _看新消息(self):
+        """吩咐过的事做成了，自己冒出来说一声。"""
+        from 应用 import AI管家
+
+        库 = getattr(self._控制器, "数据库", None)
+        for 话 in AI管家.有什么新消息(库) if 库 is not None else []:
+            self._追加气泡("assistant", f"📣 {话}")
 
     def _滚到最底(self):
-        QTimer.singleShot(20, lambda: self.聊天滚动.verticalScrollBar().setValue(
-            self.聊天滚动.verticalScrollBar().maximum()
-        ))
+        条 = self.聊天滚动.verticalScrollBar()
+        for 毫秒 in (20, 150):                 # 带按钮的气泡要多等一下才排好高度
+            QTimer.singleShot(毫秒, self, lambda: 条.setValue(条.maximum()))
 
     def _构造气泡行(self, 角色: str, 文本: str, 副标题: str = "") -> QWidget:
         行框 = QWidget()
@@ -916,7 +930,7 @@ class AI决策页(QWidget):
         内.setSpacing(4)
 
         时间文 = 副标题 or time.strftime("%H:%M")
-        头 = QLabel(f"你 · {时间文}" if 角色 == "user" else f"✦ 本地 AI · {时间文}")
+        头 = QLabel(f"你 · {时间文}" if 角色 == "user" else f"✦ AI 管家 · {时间文}")
         头.setStyleSheet(
             "color: #FCD34D; font-size: 11px; font-weight: 600; background: transparent; border: none;"
             if 角色 == "user"
@@ -932,8 +946,8 @@ class AI决策页(QWidget):
         )
         内.addWidget(头)
         内.addWidget(文)
-        行框._头标签 = 头
         行框._正文标签 = 文
+        行框._卡内 = 内
 
         if 角色 == "user":
             卡.setStyleSheet(
@@ -955,8 +969,29 @@ class AI决策页(QWidget):
             行.addStretch(1)
         return 行框
 
-    def _追加气泡(self, 角色: str, 文本: str, 副标题: str = "") -> QWidget:
+    def _按钮排(self, 按钮们) -> QWidget:
+        """回答下面能直接点的：先升这个、现在就打、撤回。一行三个。"""
+        排 = QWidget()
+        排.setStyleSheet("background: transparent; border: none;")
+        格 = QGridLayout(排)
+        格.setContentsMargins(0, 4, 0, 0)
+        格.setSpacing(6)
+        for 序, (字, 话) in enumerate(按钮们):
+            钮 = QPushButton(字)
+            钮.setCursor(Qt.PointingHandCursor)
+            钮.setStyleSheet(
+                "QPushButton { background: rgba(245,158,11,0.12); color: #FDE68A; border: 1px solid rgba(245,158,11,0.40); "
+                "border-radius: 10px; padding: 4px 10px; font-size: 12px; }"
+                "QPushButton:hover { background: rgba(245,158,11,0.24); }")
+            钮.clicked.connect(lambda _=False, 字=字, 话=话: self._点了(字, 话, 排))
+            格.addWidget(钮, 序 // 3, 序 % 3)
+        格.setColumnStretch(3, 1)
+        return 排
+
+    def _追加气泡(self, 角色: str, 文本: str, 副标题: str = "", 按钮们=()) -> QWidget:
         行框 = self._构造气泡行(角色, 文本, 副标题)
+        if 按钮们:
+            行框._卡内.addWidget(self._按钮排(按钮们))
         # 插在尾部 stretch 之前
         位置 = max(0, self._消息布局.count() - 1)
         self._消息布局.insertWidget(位置, 行框)
@@ -969,87 +1004,53 @@ class AI决策页(QWidget):
 
     def _发送对话(self):
         问题 = self.输入框.text().strip()
-        if not 问题:
-            return
-        if self._对话线程 is not None and self._对话线程.isRunning():
-            return
-        self.输入框.clear()
-        self._追加气泡("user", 问题)
-        self._思考气泡 = self._追加气泡("assistant", "正在连接本地模型…", "思考中")
-        self._流式头标签 = getattr(self._思考气泡, "_头标签", None)
-        self._流式正文标签 = getattr(self._思考气泡, "_正文标签", None)
-        self._流式已收文本 = ""
+        if 问题 and self._说(问题, 问题):
+            self.输入框.clear()
+
+    def _说(self, 显示: str, 话: str) -> bool:
+        """``话``：真正交给管家的那句；点按钮时跟显示的不一样（「撤回」→「/撤 3」）。"""
+        if self._控制器 is None or (self._对话线程 is not None and self._对话线程.isRunning()):
+            return False
+        self._追加气泡("user", 显示)
+        self._思考气泡 = self._追加气泡("assistant", "…", "在看")
         self.发送按钮.setEnabled(False)
-        self.发送按钮.setText("生成中")
-        数据库 = getattr(self._控制器, "数据库", None)
-        设置 = getattr(数据库, "获取设置", lambda: None)() if 数据库 is not None else None
-        线程 = _本地AI对话线程(设置, 问题, self._对话历史, 数据库, self._会话系统词, self)
-        self._对话线程 = 线程
-        线程.增量文本.connect(self._追加流式文本)
-        线程.收到回复.connect(lambda 结果, q=问题: self._处理对话回复(q, 结果))
-        线程.finished.connect(线程.deleteLater)
+        线程 = self._对话线程 = _AI管家线程(话, self._控制器, self)
+        线程.收到回复.connect(self._收到回复)
+        线程.finished.connect(self._说完了)
         线程.start()
+        return True
 
-    def _追加流式文本(self, 片段: str):
-        if not 片段 or self._流式正文标签 is None:
-            return
-        self._流式已收文本 += 片段
-        self._流式正文标签.setText(self._流式已收文本)
-        if self._流式头标签 is not None:
-            self._流式头标签.setText("✦ 本地 AI · 输出中…")
-        self._滚到最底()
-
-    def _处理对话回复(self, 问题: str, 结果: dict):
+    def _说完了(self):
+        线程, self._对话线程 = self._对话线程, None
+        if 线程 is not None:
+            线程.deleteLater()
         self.发送按钮.setEnabled(True)
-        self.发送按钮.setText("发送")
-        self._对话线程 = None
-        if 结果.get("系统词") and not self._会话系统词:
-            self._会话系统词 = str(结果["系统词"])
-        if 结果.get("成功"):
-            回复 = str(结果.get("回复") or self._流式已收文本 or "")
-            模型 = str(结果.get("模型") or "").split("/")[-1]
-            耗时 = 结果.get("耗时秒") or 0
-            self._对话历史.append({"role": "user", "content": 问题})
-            self._对话历史.append({"role": "assistant", "content": 回复})
-            self._对话历史 = self._对话历史[-12:]
-            if self._流式正文标签 is not None and self._流式头标签 is not None:
-                self._流式头标签.setText(f"✦ 本地 AI · {模型} · {耗时}s · {time.strftime('%H:%M')}")
-                self._流式正文标签.setText(回复)
-                self._滚到最底()
-            else:
-                self._追加气泡("assistant", 回复, f"{模型} · {耗时}s · {time.strftime('%H:%M')}")
-        else:
-            if self._思考气泡 is not None:
-                self._消息布局.removeWidget(self._思考气泡)
-                self._思考气泡.deleteLater()
-            self._追加气泡("system", f"连接失败：{结果.get('错误') or '本地模型暂不可用'}")
-        self._思考气泡 = None
-        self._流式头标签 = None
-        self._流式正文标签 = None
-        self._流式已收文本 = ""
+
+    def _收到回复(self, 果):
+        if self._思考气泡 is not None:
+            self._消息布局.removeWidget(self._思考气泡)
+            self._思考气泡.deleteLater()
+            self._思考气泡 = None
+        self._追加气泡("assistant", 果.文, 按钮们=果.按钮)
+
+    def _点了(self, 字: str, 话: str, 排: QWidget):
+        if self._说(字, 话):
+            排.setVisible(False)               # 点过就收起来，免得又点一次
 
     def _记住为本号规则(self):
-        from 模块 import AI经验库
-
-        偏好 = self.输入框.text().strip()
-        if not 偏好:
-            self._追加气泡("system", "请先在输入框写一句想让本账号记住的规则，例如：「本号优先攒黑油升英雄」。")
-            return
-        AI经验库.记录用户偏好经验(偏好)
-        self._会话系统词 = None
-        self.输入框.clear()
-        self._追加气泡("system", f"✓ 已写入当前账号记忆库：「{偏好}」（下次 AI 决策立即优先遵守）")
-        self.刷新()
+        话 = self.输入框.text().strip()
+        if not 话:
+            self._追加气泡("system", "先在输入框写一句想让我以后都照做的，例如「圣水先留给王」。")
+        elif self._说(话, f"/是 记住 {话}"):
+            self.输入框.clear()
 
     def _清空对话(self):
-        self._对话历史.clear()
-        self._会话系统词 = None
         while self._消息布局.count() > 1:
             项 = self._消息布局.takeAt(0)
             if 项 and 项.widget():
                 项.widget().deleteLater()
         self._思考气泡 = None
-        self._追加气泡("system", "✦ 已清空本次聊天记录（当前账号经验记忆库完整保留）。")
+        self._追加气泡("system", "聊天清空了。你吩咐过的、我学到的都还在。")
 
     def 刷新(self):
         from 模块 import AI经验库, 内置AI, 多账号隔离
@@ -1080,6 +1081,12 @@ class AI决策页(QWidget):
                 f"实战 {统计.get('实战新增经验数', 0)} 条 · 预训 {统计.get('内置种子数', 0)} 条 · "
                 f"LoRA 样本 {统计['可训练样本数']} 条 · 语义规则 {统计['沉淀语义规则数']} 条"
             )
+        from 应用 import AI管家
+
+        try:
+            self.学到标签.setText("\n".join(AI管家.学到的几行(AI管家.学到的话(), time.time())))
+        except Exception:
+            记录当前异常()
         行们 = 统计.get("近期记录") or []
         self.表.setRowCount(len(行们))
         for 行, 项 in enumerate(行们):

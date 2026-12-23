@@ -22,6 +22,8 @@ def 成绩(记录们) -> dict[str, list[float]]:
     分: dict[str, list] = {王先下: [], 王殿后: [], 龙先球后: []}
     for 项 in 记录们:
         try:
+            if "空军单侧" in str(项.get("策略") or ""):
+                continue        # rc380：空军单侧那种打法另外学（战斗学习.py），本来就多几颗星，混进来就不公平
             if 项.get("下兵顺序") in 分 and not 评估.是排位(项) and 项.get("摧毁率") is not None:
                 分[项["下兵顺序"]].append((float(项["摧毁率"]), 拉平.是强敌(项.get("高级防空数"))))
         except (TypeError, ValueError):

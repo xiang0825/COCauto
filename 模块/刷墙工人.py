@@ -237,6 +237,10 @@ def 该留(上下文, 现在: float | None = None) -> bool:
     if not 只剩一个(上下文, 现在):
         return False
     try:
+        from 模块 import 吩咐
+
+        if 吩咐.轮到点名的(((getattr(上下文.数据库.获取最新完整状态(), "状态数据", None) or {}).get("家乡资源")) or {}):
+            return False                       # 你点了名要先升的，钱也够了：这个工人去升它
         return not any(秒 <= 短活最长分钟 * 60 for 秒 in 在忙的还要多久(上下文, 现在))
     except Exception:
         记录当前异常()

@@ -1031,8 +1031,12 @@ class Uma风格ADB强化测试(unittest.TestCase):
         空军行 = next((行 for 行 in 进攻源码.splitlines() if "空军英雄殿后 =" in 行), "")
         self.assertTrue(空军行)
         self.assertNotIn("按职责下兵", 空军行)
-        self.assertIn("return (0, 0)", 进攻源码)  # 气球最先探雷
-        self.assertIn('return (4, 0 if "大守护者" in 名 else 1)', 进攻源码)  # 大守护者优先于其他英雄
+        from 任务流程.主世界打鱼.进攻 import 进攻任务
+
+        先后 = 进攻任务.空军先后
+        气球, 龙, 守护者, 女皇 = (先后({"名称": 叫, "类别": 类}) for 叫, 类 in (
+            ("气球兵", "兵种"), ("飞龙", "兵种"), ("大守护者", "英雄"), ("弓箭女皇", "英雄")))
+        self.assertTrue(气球 < 龙 < 守护者 < 女皇)  # 气球最先探雷；大守护者优先于其他英雄
 
         # 2) Opt #2: 批量刷墙支持安全“选择整行”并在整行费用超额时自动退回单块
         假ctx = SimpleNamespace(
