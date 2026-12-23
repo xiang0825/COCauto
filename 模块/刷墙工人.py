@@ -171,18 +171,9 @@ def 王先不留(上下文, 现在: float | None = None) -> str:
     try:
         if not 该留(上下文, 现在):
             return ""
-        from 模块 import 托管决策脑
-
-        现在 = time.time() if 现在 is None else 现在
         工人 = 上下文.数据库.获取最新完整状态().状态数据["工人状态"]
         忙 = int(工人["工人总数"]) - int(工人["空闲工人"])
-        根 = getattr(上下文, "_托管巡检根目录", None)
-        还要 = sorted(
-            float(项.get("预计完成时间戳") or 0) - 现在
-            for 项 in (托管决策脑.读取档案(根).get("进行中项目") or {}).values()
-            if isinstance(项, dict) and 项.get("世界") == "主世界" and 项.get("类别") == "建筑"
-            and float(项.get("预计完成时间戳") or 0) > 现在
-        )
+        还要 = 在忙的还要多久(上下文, 现在)
         if len(还要) < 忙 or not 还要 or 还要[0] < 快空出来秒:
             return ""
         return f"别的工人最早 {还要[0] / 3600:.1f} 小时后才空，升王的先不留"
@@ -224,8 +215,36 @@ def 钱多(上下文, 现在: float | None = None) -> bool:
     return not 真没墙 and (多久内有("满仓", 富余有效秒) or 多久内有("刷墙", 富余有效秒))
 
 
+def 在忙的还要多久(上下文, 现在: float | None = None) -> list[float]:
+    """主世界在干活的工人各还要几秒，近的在前；照账本，已经过点的不算。"""
+    from 模块 import 托管决策脑
+
+    现在 = time.time() if 现在 is None else 现在
+    return sorted(
+        float(项.get("预计完成时间戳") or 0) - 现在
+        for 项 in (托管决策脑.读取档案(getattr(上下文, "_托管巡检根目录", None)).get("进行中项目") or {}).values()
+        if isinstance(项, dict) and 项.get("世界") == "主世界" and 项.get("类别") == "建筑"
+        and float(项.get("预计完成时间戳") or 0) > 现在
+    )
+
+
 def 该留(上下文, 现在: float | None = None) -> bool:
-    """库里的工人数刚好只剩最后一个，而且钱多。"""
+    """只剩最后一个工人、钱多，而且一个半小时内没有别的工人回来：这个留着刷墙，不派长活。
+
+    rc371：以前只数空了几个。12/23 16:52 干长活的空出来，刷墙那个还在做 30 分钟的弹簧，也被留下；
+    两个错开回来就会一直各做各的短活，等于少一个升建筑的工人。快回来的那个去刷墙，手上这个派长活。
+    """
+    if not 只剩一个(上下文, 现在):
+        return False
+    try:
+        return not any(秒 <= 短活最长分钟 * 60 for 秒 in 在忙的还要多久(上下文, 现在))
+    except Exception:
+        记录当前异常()
+        return True
+
+
+def 只剩一个(上下文, 现在: float | None = None) -> bool:
+    """库里的工人数刚好只剩最后一个，而且钱多。长活派不出去时，它也可以先接短活。"""
     try:
         工人 = (getattr(上下文.数据库.获取最新完整状态(), "状态数据", None) or {}).get("工人状态") or {}
         空闲, 总数 = int(工人["空闲工人"]), int(工人["工人总数"])

@@ -22,6 +22,7 @@ from 任务流程.日常 import 日常公共
 from 任务流程.日常.战斗糕点 import _截图, _读文字
 from 工具包.商店安全词 import 匹配真钱价格
 from 工具包.异常记录 import 记录当前异常
+from 工具包.运行路径 import 解析数据子路径
 
 钟楼任务键 = "night_clock_tower"
 免费间隔秒 = 22 * 3600
@@ -31,6 +32,7 @@ from 工具包.异常记录 import 记录当前异常
 药水顶几秒 = 4.5 * 3600           # 30 分钟按 10 倍走，多走 4.5 小时
 省够几秒才用 = 8 * 3600           # 至少两样差不多吃满
 等几秒就将就 = 24 * 3600          # 一天都凑不到两样，一样吃满也用
+钟楼最低分 = 0.72                 # 同一座、指针转了 0.87，别的建筑最高 0.37
 气泡最低分 = 0.80                 # 实机：对的 1.00，别的夜世界画面最高 0.54
 面板区 = (140, 360, 680, 570)
 按钮区 = (160, 440, 660, 565)
@@ -39,7 +41,7 @@ _禁点词 = ("宝石", "寶石", "gem", "购买", "購買", "buy", "商店", "s
 _工期 = re.compile(r"\d{1,2}(分[钟鐘种锺]?|小时|小時)(\d{1,2}(分[钟鐘种锺]?|秒))?")
 
 
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=4)
 def _模板(名: str):
     文件 = Path(__file__).resolve().parents[2] / "img" / "夜世界气泡" / f"{名}.png"
     return cv2.imdecode(np.fromfile(str(文件), np.uint8), cv2.IMREAD_COLOR) if 文件.exists() else None
@@ -54,6 +56,38 @@ def 找气泡(图像, 名: str) -> tuple[int, int] | None:
     中 = (x + 模板.shape[1] // 2, y + 模板.shape[0] // 2)
     # 左边一列、右上资源栏、右下建造按钮都是界面，气泡只会在地图上
     return 中 if 分 >= 气泡最低分 and 130 <= 中[0] <= 700 and 25 <= 中[1] <= 470 else None
+
+
+def _自己的样子() -> Path:
+    """这个号的钟楼长什么样：第一次点中以后自己存的（每一级样子不同）。"""
+    from 模块 import 多账号隔离
+
+    槽 = str(多账号隔离.读取索引().get("当前槽键") or "default")
+    return Path(解析数据子路径("数据集", "钟楼样子")) / f"{槽}.png"
+
+
+def 找钟楼(图像) -> tuple[int, int] | None:
+    """免费加速还在冷却时没有气泡，直接在画面上认钟楼。
+
+    12/23 16:19、18:18：两瓶钟楼药水想用却用不掉——记着的坐标落在空地上（每次进来画面会偏），
+    建造菜单里又没有它。指针在转，同一座也只有 0.87 分；别的建筑最高 0.37。
+    """
+    if getattr(图像, "shape", None) != (600, 800, 3):
+        return None
+    自己 = None
+    try:
+        if (文件 := _自己的样子()).is_file() and 文件.stat().st_size:
+            自己 = cv2.imdecode(np.fromfile(str(文件), np.uint8), cv2.IMREAD_COLOR)
+    except Exception:
+        记录当前异常()
+    for 样 in (自己, _模板("钟楼")):
+        if 样 is None or 样.shape[:2] != (50, 46):
+            continue
+        _, 分, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(图像, 样, cv2.TM_CCOEFF_NORMED))
+        中 = (x + 样.shape[1] // 2, y + 样.shape[0] // 2)
+        if 分 >= 钟楼最低分 and 130 <= 中[0] <= 700 and 80 <= 中[1] <= 445:
+            return 中
+    return None
 
 
 def _含危险(文字们) -> bool:
@@ -222,12 +256,15 @@ class 钟楼加速Mixin:
     def _选中时光钟楼(self, 记录: dict, 气泡=None) -> bool:
         """点开钟楼，底部出现它的名字才算；气泡、上次的位置、建造菜单依次试。"""
         点们 = [(气泡[0], min(435, 气泡[1] + 40))] if 气泡 else []
+        if (看到 := 找钟楼(_截图(self.上下文))) is not None:
+            点们.append(看到)
         上次 = 记录.get("上次坐标")
         if isinstance(上次, (list, tuple)) and len(上次) == 2 and 130 <= int(上次[0]) <= 665 and 80 <= int(上次[1]) <= 440:
             点们.append((int(上次[0]), int(上次[1])))
         for 点 in 点们:
             if self._点一下(点) and _选中钟楼(self._读面板()[1]):
                 self._记钟楼(上次坐标=[int(点[0]), int(点[1])])
+                self._钟楼点 = (int(点[0]), int(点[1]))
                 return True
             self._收尾关闭残留面板("夜世界时光钟楼候选点未命中收尾")
         成了, 文字 = self._公共_打开建造菜单并切换标签(self.上下文, "建筑和英雄", 夜世界=True)
@@ -262,6 +299,25 @@ class 钟楼加速Mixin:
             self._点一下(确认, 1800)
         return self._看成没成("免费加速", 现在, 免费间隔秒)
 
+    def _记样子(self) -> None:
+        """点中过、面板也关了：把这座钟楼现在的样子存下来，下次照着找。"""
+        点 = getattr(self, "_钟楼点", None)
+        if 点 is None:
+            return
+        try:
+            图 = _截图(self.上下文)
+            if 找钟楼(图) is not None:
+                return                          # 已经认得，不用再存
+            x, y = 点
+            块 = 图[y - 25:y + 25, x - 23:x + 23]
+            if 块.shape[:2] != (50, 46):
+                return
+            文件 = _自己的样子()
+            文件.parent.mkdir(parents=True, exist_ok=True)
+            cv2.imencode(".png", 块)[1].tofile(str(文件))
+        except Exception:
+            记录当前异常()
+
     def _该用药水(self, 记录: dict, 现在: float) -> bool:
         if (not 账号可用药水(self.上下文) or 现在 < float(记录.get("药水下次") or 0) or 现在 < float(记录.get("加速到") or 0)):
             return False
@@ -279,6 +335,10 @@ class 钟楼加速Mixin:
     def _用钟楼药水(self, 记录: dict, 现在: float) -> bool:
         if not self._选中时光钟楼(记录):
             self._记钟楼(药水下次=现在 + 失败间隔秒)
+            self.上下文.置脚本状态("钟楼药水：想用一瓶，但没在画面上找到时光钟楼，3 小时后再试")
+            留 = getattr(self.上下文, "保存待命现场截图", None)
+            if callable(留):
+                留("钟楼药水没找到钟楼")
             return False
         图, 字 = self._读面板()
         剩, 按钮 = 还剩秒(字), 药水按钮(图, 字)
@@ -301,6 +361,7 @@ class 钟楼加速Mixin:
         """面板上出现「还剩」才算开成；顺便把账本里夜世界的完工时间提前。"""
         剩 = 还剩秒(self._读面板()[1])
         self._收尾关闭残留面板("夜世界时光钟楼加速后收尾")
+        self._记样子()
         if not 剩:
             self.上下文.置脚本状态(f"夜世界时光钟楼：点了{什么}，但没看到倒计时，3 小时后再看")
             self._记钟楼(**{"下次检查时间" if 间隔 else "药水下次": 现在 + 失败间隔秒})
@@ -319,4 +380,4 @@ def 账号可用药水(上下文) -> bool:
             and getattr(getattr(上下文, "设置", None), "是否自动使用其他零食", False) is True)
 
 
-__all__ = ["钟楼加速Mixin", "找气泡", "查找时光钟楼免费加速按钮", "药水按钮", "免费确认", "药水确认", "还剩秒", "能省几秒", "账本提前"]
+__all__ = ["钟楼加速Mixin", "找气泡", "找钟楼", "查找时光钟楼免费加速按钮", "药水按钮", "免费确认", "药水确认", "还剩秒", "能省几秒", "账本提前"]

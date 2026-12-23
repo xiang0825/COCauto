@@ -5,31 +5,52 @@
 """
 from __future__ import annotations
 
+import math
 import time
+from functools import lru_cache
 from typing import Any
 
 from 工具包.异常记录 import 记录当前异常
 
 时 = 3600.0
 看多远, 开始攒 = 3 * 时, 2 * 时          # 三小时内会发生的都列出来；两小时内要用的钱现在就开始攒
-够用了 = 0.7                          # 那种钱已经有七成，就不用专门去攒
+刷墙的话 = "这个工人先刷墙，再接个短活"
+够用了, 装不下了 = 0.7, 0.97            # 不知道价钱时有七成就不用专门去攒；快满了再抢也装不下
 
 
-def 下一个(队列: list[str], 档, 在升: set[str], 现在: float) -> tuple[str, str]:
-    """照你排的先后，下一个能升的是谁、花哪种钱；档案里没有的跳过。"""
+@lru_cache(maxsize=1)
+def 价表() -> dict[tuple[str, int], tuple[int, str]]:
+    """(名字, 升到几级) → (多少钱, 哪种钱)。随程序带的离线资料；12/23 拿真提交过的 5 种建筑、大守护者对过，一分不差。
+
+    活动打折时会比真价高，所以菜单上看过的价钱优先，没看过的才用它。
+    """
+    from 模块 import 本级进度
+
+    出 = {(名, int(级)): (int(价["费用"]), str(价["资源"])) for 名, 详 in 本级进度._建筑资料().items()
+         for 级, 价 in 详["等级"].items() if 价.get("费用") and 价.get("资源")}
+    出.update({(名, int(级)): (int(价[1]), str(价[2])) for 名, 详 in 本级进度._研究英雄资料().items() for 级, 价 in 详.items() if 价[1] and 价[2]})
+    return 出
+
+
+def _下一项(队列: list[str], 档, 在升: set[str], 现在: float):
+    """照你排的先后，下一个能升的是哪一条；同名的有几个等级就取最低的那级（便宜，也是菜单先给的）。"""
+    for 名 in 队列 or [] if 档 is not None else []:
+        能升 = [项 for 项 in 档.条目 if 项.名称 == 名 and 名 not in 在升 and 项.世界 == "主世界"
+              and 项.上限 is not None and 项.还差 > 0 and (项.完成时间 or 0) <= 现在]
+        if 能升:
+            return min(能升, key=lambda 项: 项.等级)
+    return None
+
+
+def 下一个(队列: list[str], 档, 在升: set[str], 现在: float) -> tuple[str, str, int]:
+    """下一个能升的是谁、花哪种钱、资料里写多少钱（没有是 0）；档案里没有的跳过。"""
     from 模块 import 账号档案
 
-    if 档 is None:
-        return "", ""
-    编号表 = 账号档案.编号表()
-    for 名 in 队列 or []:
-        if 名 in 在升:
-            continue
-        for 项 in 档.条目:
-            if 项.名称 != 名 or 项.世界 != "主世界" or 项.上限 is None or 项.还差 <= 0 or (项.完成时间 or 0) > 现在:
-                continue
-            return 名, str((编号表.get(项.编号) or {}).get("资源") or "")
-    return "", ""
+    项 = _下一项(队列, 档, 在升, 现在)
+    if 项 is None:
+        return "", "", 0
+    价, 币 = 价表().get((项.名称, 项.等级 + 1), (0, ""))
+    return 项.名称, str((账号档案.编号表().get(项.编号) or {}).get("资源") or 币), 价
 
 
 def 接着(类: str, 下名: str, 币: str = "", 价: int = 0) -> str:
@@ -40,12 +61,23 @@ def 接着(类: str, 下名: str, 币: str = "", 价: int = 0) -> str:
     return f"接着{'研究' if 类 == '实验室' else '升'}{下名}{钱}"
 
 
+def _几点完(项: dict[str, Any]) -> float:
+    try:
+        return float(项.get("预计完成时间戳") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def 接下来(进行中: list[dict[str, Any]], *, 下个建筑: tuple[str, str] = ("", ""), 下个研究: tuple[str, str] = ("", ""),
-        价钱: dict[str, int] | None = None, 星星又能领: float = 0.0, 别的号: list[tuple[str, float]] | None = None, 现在: float | None = None) -> list[dict[str, Any]]:
-    """三小时内会发生的事，近的在前。``要``＝到时候要花哪种钱；``价``＝看过的价钱，没看过是 0。"""
+        价钱: dict[str, int] | None = None, 星星又能领: float = 0.0, 别的号: list[tuple[str, float]] | None = None,
+        现在: float | None = None, 回来刷墙: bool = False) -> list[dict[str, Any]]:
+    """三小时内会发生的事，近的在前。``要``＝到时候要花哪种钱；``价``＝要多少，不知道是 0。
+
+    ``回来刷墙``：主世界最先空出来的那个工人是留着刷墙的，不会去升下一个大的，再后面那个才会。
+    """
     现在 = time.time() if 现在 is None else 现在
     出, 说过 = [], set()
-    for 项 in 进行中:
+    for 项 in sorted(进行中, key=_几点完):
         try:
             剩 = float(项.get("预计完成时间戳") or 0.0) - 现在
         except (TypeError, ValueError):
@@ -55,6 +87,10 @@ def 接下来(进行中: list[dict[str, Any]], *, 下个建筑: tuple[str, str] 
             continue
         if 世 == "夜世界":
             接, 币, 价 = ("夜世界实验室空出来，去开下一个研究" if 类 == "实验室" else "夜世界大师空出来，去派活"), "", 0
+        elif 回来刷墙 and 类 != "实验室":
+            回来刷墙 = False                          # 只有最先回来的那个；不占「下一个」，后面那个才去升大的
+            出.append({"多久": 剩, "话": f"{名}升完，{刷墙的话}", "要": "", "价": 0, "世界": 世})
+            continue
         else:
             下名, 币 = 下个研究 if 类 == "实验室" else 下个建筑
             if (世, 类) in 说过:                      # 第二个空出来的工人升什么，要到时候才知道
@@ -72,14 +108,33 @@ def 接下来(进行中: list[dict[str, Any]], *, 下个建筑: tuple[str, str] 
 
 
 def 要备的钱(事们: list[dict[str, Any]], 仓: dict[str, float], 有: dict[str, int] | None = None) -> tuple[str, dict[str, Any] | None]:
-    """两小时内要用、手上又不够的那种钱；最近的一件优先。看过价钱就照价钱算，没看过就看仓库满几成。"""
+    """两小时内要用、手上又不够的那种钱；最近的一件优先。知道价钱就照价钱算，不知道就看仓库满几成。
+
+    工人和实验室前后脚空出来、花的又是同一种钱：两笔加起来算（rc371），不然升了前一个，后一个又得等。
+    """
+    共: dict[str, int] = {}
     for 事 in 事们:
         币, 价, 手上 = 事["要"], int(事.get("价") or 0), (有 or {}).get(事["要"])
-        if 币 not in ("金币", "圣水") or 事["多久"] > 开始攒 or 仓.get(币) is None:
+        if 币 not in ("金币", "圣水") or 事["多久"] > 开始攒 or 仓.get(币) is None or 仓[币] >= 装不下了:
             continue
-        if (手上 < 价) if 价 and 手上 is not None else 仓[币] < 够用了:
-            return 币, {**事, "差": max(0, 价 - 手上) if 价 and 手上 is not None else 0}
+        共[币] = 共.get(币, 0) + 价
+        if (手上 < 共[币]) if 价 and 手上 is not None else 仓[币] < 够用了:
+            return 币, {**事, "差": 共[币] - 手上 if 价 and 手上 is not None else 0}
     return "", None
+
+
+def 还要几场(差: int, 每场: float | None) -> int:
+    """照最近每场平均抢到的算；没有战绩、或者抢得太少算不出个数就返回 0。"""
+    场 = math.ceil(差 / 每场) if 差 > 0 and 每场 and 每场 > 0 else 0
+    return 场 if 场 <= 60 else 0
+
+
+def 差多少(事: dict[str, Any], 每场: float | None = None) -> str:
+    """「还差 320 万，大约再打 4 场」；不知道价钱就是空的。"""
+    if not 事.get("差"):
+        return ""
+    场 = 还要几场(int(事["差"]), 每场)
+    return f"还差 {max(1, 事['差'] / 10000):.0f} 万" + (f"，大约再打 {场} 场" if 场 else "")
 
 
 def _多久(秒: float) -> str:
@@ -107,12 +162,25 @@ def _下两项(设置, 状态: dict[str, Any], 项们: list[dict[str, Any]], 现
     不升王 = 账号模式.当前模式(设置) != 账号模式.新手号 or len(王们 & 在升) >= 3
     建筑们 = [名 for 名 in getattr(设置, "不闲建筑优先级", None) or [] if not (不升王 and 名 in 王们)]
     预算 = 状态.get("升级预算档案") if isinstance(状态.get("升级预算档案"), dict) else {}
-    return {
-        "下个建筑": 下一个(建筑们, 档, 在升, 现在),
-        "下个研究": 下一个(list(getattr(设置, "不闲研究优先级", None) or []), 档, 在升, 现在),
-        "价钱": {名: 价 for 键 in ("费用", "建筑费用") if isinstance(预算.get(键), dict)
-               for 名, 价 in 预算[键].items() if isinstance(价, int)},
-    }
+    建, 研 = 下一个(建筑们, 档, 在升, 现在), 下一个(list(getattr(设置, "不闲研究优先级", None) or []), 档, 在升, 现在)
+    看过 = {名: 价 for 键 in ("费用", "建筑费用") if isinstance(预算.get(键), dict)
+          for 名, 价 in 预算[键].items() if isinstance(价, int) and 价 > 0}
+    return {"下个建筑": 建[:2], "下个研究": 研[:2], "价钱": {**{名: 价 for 名, _, 价 in (建, 研) if 价}, **看过}}
+
+
+def _回来刷墙(数据库, 设置, 状态: dict[str, Any], 项们: list[dict[str, Any]], 现在: float) -> bool:
+    """最先空出来的那个会不会被留着刷墙：跟 ``刷墙工人.该留`` 同一条规则，只是提前看。"""
+    from types import SimpleNamespace
+
+    from 模块 import 刷墙工人, 账号模式
+
+    工人 = 状态.get("工人状态") if isinstance(状态.get("工人状态"), dict) else {}
+    完 = sorted(时 for 项 in 项们 if 项.get("世界") == "主世界" and 项.get("类别") == "建筑" and (时 := _几点完(项)) > 现在)
+    if 数据库 is None or not 完 or int(工人.get("工人总数") or 0) < 3 or int(工人.get("空闲工人") or 0) > 0:
+        return False
+    if len(完) > 1 and 完[1] - 完[0] <= 刷墙工人.短活最长分钟 * 60:
+        return False                       # 后面那个很快也回来，让它去刷
+    return 刷墙工人.钱多(SimpleNamespace(设置=设置, 数据库=数据库, 账号模式=账号模式.当前模式(设置)), 现在)
 
 
 def _在做的(根目录=None) -> list[dict[str, Any]]:
@@ -121,15 +189,17 @@ def _在做的(根目录=None) -> list[dict[str, Any]]:
     return [项 for 项 in (托管决策脑.读取档案(根目录).get("进行中项目") or {}).values() if isinstance(项, dict)]
 
 
-def 接着做什么(设置, 状态: dict[str, Any], 根目录=None, 现在: float | None = None) -> dict[str, str]:
+def 接着做什么(设置, 状态: dict[str, Any], 根目录=None, 现在: float | None = None, 数据库=None) -> dict[str, str]:
     """给总览页「接下来」用：``{"建筑": "接着升兵营（要 525 万圣水）", "实验室": …}``；不知道的不写。"""
     if getattr(设置, "是否开启账号托管", False) is not True:
         return {}                          # 没开托管，工人和实验室不归程序派
     现在 = time.time() if 现在 is None else 现在
     try:
-        两 = _下两项(设置, 状态, _在做的(根目录), 现在)
-        return {类: 接着(类, 名, 币, int(两["价钱"].get(名) or 0))
-                for 类, (名, 币) in (("建筑", 两["下个建筑"]), ("实验室", 两["下个研究"])) if 名}
+        项们 = _在做的(根目录)
+        两 = _下两项(设置, 状态, 项们, 现在)
+        出 = {类: 接着(类, 名, 币, int(两["价钱"].get(名) or 0))
+             for 类, (名, 币) in (("建筑", 两["下个建筑"]), ("实验室", 两["下个研究"])) if 名}
+        return {**出, "建筑": 刷墙的话} if _回来刷墙(数据库, 设置, 状态, 项们, 现在) else 出
     except Exception:
         记录当前异常()
         return {}
@@ -144,10 +214,11 @@ def 收集(数据库, 设置, 状态: dict[str, Any], 根目录=None, 别的号:
     try:
         项们 = _在做的(根目录)
         星 = float((日常公共.读取任务记录(数据库, "main_star_bonus") or {}).get("冷却截止") or 0.0)
-        return 接下来(项们, **_下两项(设置, 状态, 项们, 现在), 星星又能领=星, 别的号=别的号, 现在=现在)
+        return 接下来(项们, **_下两项(设置, 状态, 项们, 现在), 星星又能领=星, 别的号=别的号, 现在=现在,
+                   回来刷墙=_回来刷墙(数据库, 设置, 状态, 项们, 现在))
     except Exception:
         记录当前异常()
         return []
 
 
-__all__ = ["接下来", "接着", "接着做什么", "下一个", "要备的钱", "说法", "大意", "收集"]
+__all__ = ["接下来", "接着", "接着做什么", "下一个", "价表", "要备的钱", "还要几场", "差多少", "说法", "大意", "收集"]

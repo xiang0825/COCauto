@@ -29,13 +29,16 @@ import re
 import sys
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+import cv2
+
 from 任务流程.基础任务框架 import 基础任务
 from 任务流程.活动.活动日历 import 当前活动状态 as 查询活动日历状态
+from 任务流程.活动 import 竞赛奖励
 from 任务流程.活动.竞赛配兵策略 import 解析指定单位
 from 任务流程.日常 import 日常公共
 
@@ -553,6 +556,13 @@ def 官方API判断满分(累计积分: int | None, 记录: dict | None, 上限:
 
 
 # ------------------------------------------------------------------ 任务
+def 是红叉(图, 点: tuple[int, int]) -> bool:
+    """这个位置真的是红色关闭按钮。"""
+    x, y = 点
+    色 = cv2.cvtColor(图[y - 8:y + 8, x - 12:x + 12], cv2.COLOR_BGR2HSV)
+    return float((((色[:, :, 0] >= 170) | (色[:, :, 0] <= 8)) & (色[:, :, 1] > 130) & (色[:, :, 2] > 130)).mean()) >= 0.25
+
+
 class 部落竞赛超时(Exception):
     pass
 
@@ -1039,6 +1049,8 @@ class 部落竞赛任务(基础任务):
             self.结果 = 结果
             if 结果 in {"已满分", "可领奖", "入口不存在"}:
                 self._清除竞赛配兵("竞赛任务已结束")
+            if 结果 in {"已接任务", "已有任务", "无可接任务", "已满分"}:
+                self._看奖励(记录)
             # 已经打开过活动列表/面板就必须关回主页；还在主页时 _回到主页 不会点击。
             if 结果 != "非主世界":
                 self._截止 = max(self._截止, self._时钟() + self._超时设置("步骤秒", 8) * 3)
@@ -2542,6 +2554,76 @@ class 部落竞赛任务(基础任务):
         return self._卡片已变灰(图像)
 
     # ---------------------------------------------------------------- 关闭
+    # ---------------------------------------------------------------- 奖励：提前读好、想好
+    奖励页签, 奖励窗关闭 = (523, 40), (618, 70)
+    奖励隔多久 = 20 * 3600.0
+
+    def _看奖励(self, 记录: dict) -> None:
+        """面板还开着：去「奖励」栏读一遍六列，照这个号缺什么想好每列选哪个，写进记录和日志。
+
+        一天读一次（约 40 秒）；没读成隔 3 小时再试。中途只用读过的重新想，仓库、手上的东西变了主意也会变。只看不领。
+        """
+        现在, 期 = time.time(), self._现在().strftime("%Y-%m")
+        旧 = 记录.get("奖励") if isinstance(记录.get("奖励"), dict) else {}
+        if 旧.get("期") != 期:
+            旧 = {}
+        列们 = 竞赛奖励.取出(旧.get("列"))
+        try:
+            if 现在 >= float(旧.get("下次读") or 0):
+                self._截止 = max(self._截止, self._时钟() + 90)
+                读到 = self._读奖励()
+                if 读到:
+                    列们 = 读到
+                旧 = {"期": 期, "列": 竞赛奖励.存成(列们), "下次读": 现在 + (self.奖励隔多久 if 读到 else 3 * 3600.0), "想好": 旧.get("想好") or ""}
+            if 列们:
+                from 模块 import 账号档案
+
+                状态 = getattr(self.数据库.获取最新完整状态(), "状态数据", None) or {}
+                满 = bool(self._本轮个人积分 and self._本轮个人积分[0] >= self._本轮个人积分[1])
+                话 = 竞赛奖励.说法(竞赛奖励.想好(列们, 竞赛奖励.看情况(状态, 账号档案.读取最新()), 多选=int(满)))
+                if 话 != 旧.get("想好"):
+                    旧["想好"] = 话
+                    self._日志(f"奖励先想好了（竞赛结束才能领）：{话}")
+            记录["奖励"] = 旧
+        except 部落竞赛超时:
+            记录["奖励"] = {**旧, "期": 期, "下次读": 现在 + 3 * 3600.0}
+            self._日志("看奖励超时，先不看了")
+        except Exception:
+            记录当前异常()
+            记录["奖励"] = {**旧, "期": 期, "下次读": 现在 + 3 * 3600.0}
+
+    def _奖励栏(self):
+        图 = self._截图()
+        return 图, 竞赛奖励.读格子(图, [(项.文本, 项.中心) for 项 in self._OCR(图, (240, 90, 730, 420))])
+
+    def _读奖励(self) -> list:
+        """已经在竞赛面板。逐个点道具右上角的「i」读名字，用窗口自己的红 X 关掉；哪一步对不上就停。"""
+        if not self._点击(self.奖励页签, "奖励栏"):
+            return []
+        self._延时(1300)
+        栏图, 列们 = self._奖励栏()
+        if not 列们:
+            self._日志("奖励栏没读到已解锁的列，先不管")
+            return []
+        for 列 in 列们:
+            for 序, 一 in enumerate(列):
+                if not 一.道具:
+                    continue
+                if not self._点击(一.i点, f"第 {一.列 + 1} 列第 {一.行 + 1} 个的说明"):
+                    return []
+                self._延时(700)
+                图 = self._截图()
+                窗 = 竞赛奖励.读窗([(项.文本, 项.中心) for 项 in self._OCR(图, (165, 45, 640, 300))])
+                # 有红 X 就先关掉再说（没认清也不能把窗留在那儿挡着后面）
+                关了 = 是红叉(图, self.奖励窗关闭) and self._点击已确认关闭X(self.奖励窗关闭, "关闭奖励说明")
+                if 窗 is None or not 关了:
+                    self._日志("奖励说明窗没认清，先不看了")
+                    return []
+                数 = 竞赛奖励.认数量(["".join(项.文本 for 项 in self._OCR(块)) for 块 in 竞赛奖励.数量块(栏图, 一)])
+                列[序] = replace(一, 名=窗[0], 有=窗[1], 限=窗[2], 数=数)
+                self._延时(600)
+        return 列们
+
     def _回到主页(self) -> bool:
         try:
             return self._关闭到主页()

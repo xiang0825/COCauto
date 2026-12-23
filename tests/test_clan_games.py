@@ -537,7 +537,8 @@ class 流程测试(unittest.TestCase):
         任务, _, _, _, _ = 构造任务(游戏)
         self.assertTrue(任务.执行())
         self.assertEqual(任务.结果, "已有任务")
-        self.assertFalse([记录 for 记录 in 游戏.点击记录 if 记录[0] == "panel" and 记录[1:] != (709, 40)])
+        # 只许关页面，和看一眼「奖励」页签（rc371 起提前想好奖励）；任务卡一个都不能点
+        self.assertFalse([记录 for 记录 in 游戏.点击记录 if 记录[0] == "panel" and 记录[1:] not in ((709, 40), 任务.奖励页签)])
         self.assertEqual(游戏.状态, "home")
 
     def test_开始后没有放弃按钮记为超时(self):

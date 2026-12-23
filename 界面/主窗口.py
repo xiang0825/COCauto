@@ -663,6 +663,9 @@ class 主窗口(QMainWindow):
             提示.append("下次检查 " + time.strftime("%H:%M", time.localtime(下次)))
         if 概况.竞赛.get("结果"):
             提示.append(f"上次结果：{概况.竞赛['结果']}")
+        奖励 = 概况.竞赛.get("奖励")
+        if isinstance(奖励, dict) and 奖励.get("想好"):
+            提示.append(f"奖励想好了：{奖励['想好']}")
         self.总览.写竞赛(积分, 有效, 已接, "\n".join(提示))
 
     def _刷新提醒(self):

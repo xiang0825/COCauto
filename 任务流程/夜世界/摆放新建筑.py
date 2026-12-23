@@ -111,14 +111,42 @@ def 找摆放按钮(图) -> tuple[tuple[int, int], tuple[int, int]] | None:
             and 0.06 <= float(白[y:y + 高, x:x + w].mean()) <= 0.5
         ]
 
-    红们 = 方块(((h <= 6) | (h >= 166)) & (s >= 110) & (v >= 75))
+    红 = ((h <= 6) | (h >= 166)) & (s >= 110) & (v >= 75)
+    红们 = 方块(红)
     绿们 = 方块((h >= 32) & (h <= 65) & (s >= 105) & (v >= 85))
     对 = [
         (红[:2], 绿[:2]) for 红 in 红们 for 绿 in 绿们
         if abs(红[2] - 绿[2]) <= max(3, 红[2] * 0.2) and abs(红[3] - 绿[3]) <= max(4, 红[3] * 0.2)
         and 1.4 <= (绿[0] - 红[0]) / max(红[2], 绿[2]) <= 1.95 and abs(绿[1] - 红[1]) <= max(3, 红[3] * 0.12)
     ]
+    if not 对:
+        对 = [(叉, 绿[:2]) for 绿 in 绿们 if (叉 := _绿勾左边的红叉(红, 白, 绿)) is not None]
     return 对[0] if len(对) == 1 else None
+
+
+def _绿勾左边的红叉(红, 白, 绿) -> tuple[int, int] | None:
+    """红叉跟后面的红东西连成一片、量不出大小时，按绿勾的大小去左边那一格看是不是红底白叉。
+
+    12/23 18:19 特斯拉电磁塔顶上自己有盏红灯，正好贴着红叉：连起来 29×28，两天摆了三次都说没绿勾。
+    """
+    x, y, w, 高 = 绿
+    上, 半 = y - 高 // 2, max(2, w // 4)
+    最好, 位 = 0.0, None
+    for 心 in range(round(x - 1.95 * w), round(x - 1.4 * w) + 1):
+        左 = 心 - w // 2
+        if 左 - 半 < 0 or 上 < 0:
+            continue
+        满 = float(红[上:上 + 高, 左:左 + w].mean())
+        if 满 > 最好:
+            最好, 位 = 满, (左, 心)
+    if 位 is None or 最好 < 0.55:
+        return None
+    左, 心 = 位
+    # 左外侧、下外侧都不能还是红的：整片红墙、红横幅不算按钮
+    外 = (红[上:上 + 高, 左 - 半:左 - 1], 红[上 + 高 + 1:上 + 高 + 1 + 半, 左:左 + w])
+    if any(块.size and float(块.mean()) > 0.35 for 块 in 外):
+        return None
+    return (心, y) if 0.06 <= float(白[上:上 + 高, 左:左 + w].mean()) <= 0.5 else None
 
 
 def 找商店卡(ocr结果, 图, 卡: dict) -> tuple[int, int] | None:
