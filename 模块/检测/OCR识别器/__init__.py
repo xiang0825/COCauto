@@ -7,6 +7,7 @@ import threading
 import time
 from collections import OrderedDict
 from functools import wraps
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -15,6 +16,8 @@ from concurrent.futures import ThreadPoolExecutor
 from 工具包.工具函数 import 打印运行耗时
 from 模块 import 性能计数器 as _性能
 from .rapidocr_onnxruntime.main import RapidOCR
+
+高清认字模型 = Path(__file__).resolve().parent / "rapidocr_onnxruntime" / "models" / "PP-OCRv6_rec_small.onnx"
 #
 
 def 线程安全单例(原始类):
@@ -83,6 +86,48 @@ class 安全OCR引擎:
         self._重置冷却秒数 = 20.0
         self._ROI缓存上限 = 64
         self._ROI缓存: OrderedDict = OrderedDict()
+        self._高清引擎 = None
+
+    def 读高清(self, 图像):
+        """高清截图（建造菜单）用新的认字模型 PP-OCRv6，找字还是用原来那个；用不了就照旧。
+
+        12/25 拿 31 张真实菜单比：名字认得 300 个对 277 个；价钱旁边的图标读成多一个 0 的 9 次对 17 次。
+        缩成 800×600 的图上它反而差（15000 读成 1500、1/1 读成 1/I），所以别的地方照旧。多占约 90 MB。
+        """
+        if not 高清认字模型.is_file() or getattr(self, "_高清引擎", None) is False:
+            return self(图像)
+        with self._操作锁:
+            键 = self._计算ROI缓存键((图像,), {"高清": True})
+            if 键 is not None and 键 in self._ROI缓存:
+                self._ROI缓存.move_to_end(键)
+                _性能.记录命中("OCR")
+                return copy.deepcopy(self._ROI缓存[键])
+            开始 = time.perf_counter()
+            try:
+                if getattr(self, "_高清引擎", None) is None:
+                    self._高清引擎 = RapidOCR(self._配置文件路径, **{**self._配置参数, "rec_model_path": str(高清认字模型)})
+                self._原始引擎._ensure_text_det()
+                self._高清引擎.text_det = self._原始引擎.text_det
+                返回 = self._高清引擎(图像)
+            except Exception:
+                记录当前异常()
+                self._高清引擎 = False                 # 这次运行不再试
+                返回 = None
+            finally:
+                _性能.记录("OCR", (time.perf_counter() - 开始) * 1000.0)
+            if 返回 is not None:
+                结果 = ([] if 返回[0] is None else 返回[0]), 返回[1]
+                if 键 is not None and 结果[0]:
+                    self._ROI缓存[键] = copy.deepcopy(结果)
+                    while len(self._ROI缓存) > self._ROI缓存上限:
+                        self._ROI缓存.popitem(last=False)
+                return 结果
+        return self(图像)
+
+    def _放掉高清(self) -> None:
+        if getattr(self, "_高清引擎", None):
+            self._高清引擎.释放模型()
+            self._高清引擎 = None
 
     @staticmethod
     def _计算ROI缓存键(输入参数, 动态参数):
@@ -179,6 +224,7 @@ class 安全OCR引擎:
             # 同时持有两套 ONNX session，正好会把低内存问题放大成崩溃。
             # RapidOCR 已支持懒加载，只释放旧 session，后续真正需要 OCR
             # 时再按需创建一套即可。
+            self._放掉高清()
             旧引擎 = self._原始引擎
             释放 = getattr(旧引擎, "释放模型", None)
             if callable(释放):
@@ -191,6 +237,7 @@ class 安全OCR引擎:
     def 释放模型(self) -> None:
         """在机器人线程结束时释放 RapidOCR 持有的 native ONNX 会话。"""
         with self._操作锁:
+            self._放掉高清()
             引擎 = self._原始引擎
             释放 = getattr(引擎, "释放模型", None)
             if callable(释放):

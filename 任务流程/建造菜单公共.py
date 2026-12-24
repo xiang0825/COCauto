@@ -812,7 +812,8 @@ class 建造菜单公共Mixin:
                 if 缓存 is not None and 缓存[0] == 键:
                     return [[[点.copy() for 点 in 框], 文, 分] for 框, 文, 分 in 缓存[1]]
                 self._菜单文字缓存 = None
-            返回 = 引擎(识别图像)
+            读高清 = getattr(type(引擎), "读高清", None) if 识别图像 is not roi else None
+            返回 = 读高清(引擎, 识别图像) if 读高清 is not None else 引擎(识别图像)
             结果 = 返回[0] if isinstance(返回, tuple) else 返回
         except Exception as 异常:
             上下文.置脚本状态(f"{失败日志前缀}：{异常}")

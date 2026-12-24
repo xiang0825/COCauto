@@ -86,6 +86,7 @@ if ver_file is None or ver_file.read_text(encoding="utf-8").strip() != expected_
 for required_rel in (
     "img",
     "模块/检测/OCR识别器/rapidocr_onnxruntime/config.yaml",
+    "模块/检测/OCR识别器/rapidocr_onnxruntime/models/PP-OCRv6_rec_small.onnx",
     "模块/检测/YOLO检测器/模型/best.onnx",
     "任务流程/战宠升级/模型/战宠小屋检测模块.onnx",
     "任务流程/战宠升级/img.png",

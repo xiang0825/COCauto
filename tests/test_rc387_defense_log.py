@@ -72,15 +72,11 @@ def test_same_raid_is_kept_once_and_accounts_stay_apart(tmp_path):
     assert len(防守档案.读取(tmp_path, 账号="甲")) == 1 and len(防守档案.读取(tmp_path, 账号="乙")) == 1
 
 
-def test_words_compare_the_two_layouts_but_leave_the_choice_to_the_player():
+def test_only_reports_numbers_and_never_nags_about_the_layout():
     们 = [_场(3600 * 几) for 几 in range(1, 6)] + [_场(3600 * 几, 2, "排位", 600_000) for 几 in range(1, 5)]
     话 = 防守档案.几行话(们, 1_000_000)
     assert "平时的村子这 2 天被打 5 次，5 次被打满 3 星，平均 3.0 星" in 话[0] and "金币 1000 万" in 话[0]
-    assert "排位的布局" in 话[1] and "也换成那套" in 话[2] and "由你决定" in 话[2] and "才 4 次" in 话[2]
-    # 12/25 副号：排位 3 次里 2 次被打满，平均刚好低 0.7 星也不能说它守得好
-    也差 = 们[:5] + [_场(3600, 3, "排位"), _场(7200, 3, "排位"), _场(9000, 0, "排位")]
-    assert "换成那套" not in "".join(防守档案.几行话(也差, 1_000_000)) and "值得换一套布局" in 防守档案.几行话(也差, 1_000_000)[2]
-    assert not any("换" in 句 for 句 in 防守档案.几行话([_场(3600), _场(7200)], 1_000_000))      # 才两次，不评
+    assert len(话) == 2 and "排位的布局" in 话[1] and not any("换" in 句 or "守不住" in 句 for 句 in 话)      # 用户 12/25：不用换，被打不扣星
     assert 防守档案.几行话([], 1_000_000) == [] and 防守档案.几行话([_场(5 * 86400)], 1_000_000) == []
 
 

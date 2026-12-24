@@ -464,7 +464,19 @@ def 没进去过的(基础根: str | Path | None = None) -> list[dict[str, Any]]
     索引 = 读取索引(基础根)
     槽们 = [项 for 项 in (索引.get("槽位表") or {}).values() if isinstance(项, dict)]
     return [号 for 号 in _名单上的(索引) if not any(
-        _原名对得上(项, 号["名"]) or 名称相似(号["名"], str(项.get("显示名") or "")) for 项 in 槽们)]
+        _原名对得上(项, 号["名"]) or 名称相似(号["名"], str(项.get("显示名") or "")) or _读花了(项, 号) for 项 in 槽们)]
+
+
+def _读花了(项: dict[str, Any], 号: dict[str, Any]) -> bool:
+    """名单上的名字旁边有徽章，会多读一两个字；本数也一样才算同一个号（「阿明」和「阿明2」可能是两个号）。
+
+    12/24～12/25 副号的名字前面多读了一个字，一直被当成没进去过的新号，AI 每次都说「副号还没进去看过」，隔一阵就跑过去。
+    """
+    规, 本 = 规范玩家名(号.get("名")), int(号.get("大本营") or 0)
+    if not 本 or 本 != int(项.get("大本营") or 0):
+        return False
+    名们 = {规范玩家名(项.get("显示名")), *(规范玩家名(名) for 名 in 项.get("规范名们") or [])}
+    return any(len(名) >= 4 and (名 in 规 and len(规) - len(名) <= 2 or SequenceMatcher(None, 名, 规).ratio() >= 0.65) for 名 in 名们)
 
 
 def 想换到(目标: dict[str, Any] | None = None, *, 取消: bool = False, 现在: float | None = None,
