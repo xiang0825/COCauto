@@ -1671,15 +1671,15 @@ class 玩家设置(_设置快照):
         # 兼容旧配置，同时丢弃未知任务键并补齐新增任务。
         self.任务计划顺序 = 规范化任务计划顺序(self.任务计划顺序)
         # 只保留已登记的兵种并去重，旧配置或手改数据库不会带入未知名字。
-        from 任务流程.军队配置.兵种资料 import 可选兵种名称, 可选法术名称, 攻城列表
-        from 任务流程.军队配置.阵容预设 import 预设选项, 自定义
+        from 模块.公共.兵种资料 import 可选兵种名称, 可选法术名称, 攻城列表
+        from 模块.公共.阵容预设 import 预设映射, 自定义
         已选 = self.配兵兵种 if isinstance(self.配兵兵种, list) else []
         self.配兵兵种 = [名 for 名 in dict.fromkeys(map(str, 已选)) if 名 in 可选兵种名称]
         已选法术 = self.配兵法术 if isinstance(self.配兵法术, list) else []
         self.配兵法术 = [名 for 名 in dict.fromkeys(map(str, 已选法术)) if 名 in 可选法术名称]
         if self.配兵攻城 not in 攻城列表:
             self.配兵攻城 = ""
-        if self.阵容预设 not in 预设选项:
+        if self.阵容预设 not in 预设映射:      # 程序自己改出来的变种也认
             self.阵容预设 = 自定义
         for 字段名, 默认值, 最小值, 最大值 in (
             ("内存保护提交额度阈值MB", 1536, 256, 32768),

@@ -17,6 +17,7 @@ def _战斗链(monkeypatch, 截图序列, 页面序列):
     时钟 = [100.0]
     monkeypatch.setattr(战斗进度, "_恢复时钟", lambda: 时钟[0])
     停止 = Event()
+    monkeypatch.setattr("任务流程.主世界打鱼.等电脑空.等一等", lambda _上下文: 0.0)      # 它也要截图，会吃掉这里排好的画面
 
     def 等待(timeout):
         时钟[0] += timeout

@@ -21,14 +21,12 @@ from 工具包.商店安全词 import 匹配真钱价格
 from 工具包.异常记录 import 记录当前异常
 from 任务流程.日常 import 日常公共
 from 任务流程.日常.建筑之锤 import _蓝绿占比
-from 任务流程.日常.战斗糕点 import _截图, _读文字
+from 任务流程.日常.面板工具 import 截图 as _截图, 读文字 as _读文字
 from 任务流程.日常.魔法物品 import 全屏
+from 模块.学习.超级兵状态 import 任务键, 可启用, 生效中
 
-任务键 = "super_troop"
 花费 = 25_000
 有效秒 = 3 * 86400
-# 想启用的超级兵 → 普通兵（写在确认窗里）。只列有阵容、有卡片模板的。
-可启用 = {"超级飞龙": "飞龙"}
 启用按钮区域 = (498, 487, 623, 560)
 启用按钮坐标 = (560, 522)
 确认按钮区域 = (322, 408, 466, 492)
@@ -44,17 +42,6 @@ from 任务流程.日常.魔法物品 import 全屏
 
 # ------------------------------------------------------------------ 状态
 
-def 生效中(数据库, 现在: float | None = None, 至少还剩秒: float = 900.0) -> set[str]:
-    """现在能用的超级兵。快到期的不算，免得配好兵开打时失效。"""
-    现在 = time.time() if 现在 is None else 现在
-    try:
-        表 = 日常公共.读取任务记录(数据库, 任务键).get("到期") or {}
-        return {str(名) for 名, 到期 in 表.items() if float(到期 or 0) - 现在 > 至少还剩秒}
-    except Exception:
-        记录当前异常()
-        return set()
-
-
 def 用它的阵容(兵: str) -> list[str]:
     from 任务流程.军队配置 import 阵容预设
 
@@ -63,6 +50,7 @@ def 用它的阵容(兵: str) -> list[str]:
 
 def 该启用哪个(数据库, 黑油: int, 上限: int, 现在: float | None = None) -> tuple[str, str]:
     """返回 (超级兵, 理由)；不用启用返回 ("", 原因)。"""
+    from 模块.公共.阵容预设 import 原来那套
     from 模块.学习 import 配兵探索
 
     现在 = time.time() if 现在 is None else 现在
@@ -81,13 +69,14 @@ def 该启用哪个(数据库, 黑油: int, 上限: int, 现在: float | None = 
             原因 = f"{兵}还在生效"
             continue
         阵容们 = 用它的阵容(兵)
-        if 最佳 in 阵容们:
+        if 原来那套(最佳) in 阵容们:
             if 黑油 >= 花费 + 常用时至少留黑油:
                 return 兵, f"【{最佳}】是现在最好的阵容"
             原因 = "黑油不够，先攒着"
             continue
         没试完 = [名 for 名 in 阵容们 if int((统计.get(名) or {}).get("场次") or 0) < 配兵探索.默认试打场次
-                 and not _试输了(名, 统计.get(名) or {}, 少拿)]
+                 and not _试输了(名, 统计.get(名) or {}, 少拿)
+                 and not 配兵探索.比不过现在的(名, 统计.get(名) or {}, 节点, 统计, 少拿)]      # 不会再试的，别白花黑油启用
         if not 没试完:
             原因 = f"{兵}试过了，不如现在的阵容"
         elif 快满:
@@ -228,7 +217,7 @@ def _打开列表(上下文) -> bool:
 
 
 def _关掉(上下文) -> bool:
-    from 任务流程.日常.每日领取 import 关到主页
+    from 任务流程.日常.面板工具 import 关到主页
 
     for _ in range(4):
         字 = _读(上下文)[1]

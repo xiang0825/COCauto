@@ -13,8 +13,8 @@ import cv2
 import numpy as np
 
 from 任务流程.日常 import 日常公共
-from 任务流程.日常.战斗糕点 import _截图, _读文字
-from 任务流程.日常.每日领取 import _拖着找入口, 找入口
+from 任务流程.日常.面板工具 import 截图 as _截图, 读文字 as _读文字
+from 任务流程.日常.面板工具 import 拖着找入口 as _拖着找入口, 找入口
 from 模块.托管巡检日志 import 解析剩余时长秒
 
 任务键 = "capital_forge_free"

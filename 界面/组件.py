@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from 界面.主题 import 配色, 状态颜色
+from 界面.配色 import 状态颜色, 配色
 
 
 # ------------------------------------------------------------------ 后台执行

@@ -19,6 +19,7 @@ from 核心.异常 import 主机内存保护暂停请求, 机器人停止请求
 
 from 核心.键盘操作 import 键盘控制器
 from 核心.鼠标操作 import 鼠标控制器
+from 模块.公共 import 任务端口
 from 任务流程.上下文_升级弹窗 import 升级弹窗Mixin
 from 任务流程.上下文_弹窗清理 import 弹窗清理Mixin
 from 任务流程.上下文_宝石护栏 import 宝石护栏Mixin
@@ -720,7 +721,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
     def _打强对手吃力() -> bool:
         """rc295：刷资源时弱号也要兵：多打掉一截，比 10~30 万金币值。"""
         try:
-            from 任务流程.主世界打鱼 import 战斗档案
+            from 模块.学习 import 战斗档案
 
             return 战斗档案.打强对手吃力()
         except Exception:
@@ -731,9 +732,9 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
         if "符石" not in str(选中.名称) or 选中.已有 is None or not 选中.数量:
             return
         try:
-            from 任务流程.日常 import 每日领取
+            from 模块.符石记录 import 记符石
 
-            每日领取.记符石(self.数据库, min(250, int(选中.已有) + int(选中.数量)))
+            记符石(self.数据库, min(250, int(选中.已有) + int(选中.数量)))
         except Exception:
             记录当前异常()
 
@@ -1950,6 +1951,20 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             and float(getattr(结果, "可信度", 0.0) or 0.0) >= 0.70
         )
 
+    def _搜敌时发现近景就先捏(self, 设备) -> None:
+        """rc381：上一次搜敌、下兵时发现镜头是近的，那村里「已在最远」就是看错了：不看判断，先真捏两下。"""
+        self._进攻前先拉远 = False
+        self._清除最远视距缓存()
+        捏 = getattr(设备, "游戏内拉远视距", None)
+        if not callable(捏):
+            return
+        try:
+            捏(次数=2)
+            self.脚本延时(600)
+            self.置脚本状态("[视距自检] 上次进攻时镜头是近的，先拉远了再打")
+        except Exception:
+            记录当前异常()
+
     def 确保主页最远视距(self) -> bool:
         """进攻前确认主世界主页处于最远视距；拉近则拉远，捏合无效时重置一次游戏触控。
 
@@ -1961,6 +1976,8 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             return False
         if self.停止事件 is not None and self.停止事件.is_set():
             return False
+        if getattr(self, "_进攻前先拉远", False) and self._视距自检确认主世界主页():
+            self._搜敌时发现近景就先捏(getattr(self, "设备", None) or getattr(getattr(self, "op", None), "设备", None))
         已达最远, 详情 = self._视距自检已达最远(self._视距自检取新帧())
         if 已达最远:
             return True
@@ -2979,9 +2996,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                 )
             elif 页面 == "主世界主页":
                 self._最近确认主页世界 = "主世界"
-                from 任务流程.建筑升级.顺手看工人 import 顺手看
-
-                顺手看(self, 屏幕图像)
+                任务端口.取("顺手看")(self, 屏幕图像)       # 右下角的工人数
             elif 页面 == "夜世界主页":
                 self._最近确认主页世界 = "夜世界"
             # 结算页可能先由回营状态机、启动接管或其他页面轮询识别到，
@@ -3571,7 +3586,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
 
         if 屏幕图像 is not None and hasattr(屏幕图像, "shape"):
             try:
-                from 应用.异常留证 import 是近几天的, 检查目录容量是否超限, 累加目录字节缓存, 默认容量上限MB
+                from 模块.异常留证 import 是近几天的, 检查目录容量是否超限, 累加目录字节缓存, 默认容量上限MB
                 from 工具包.运行路径 import 解析数据子路径
 
                 目标目录 = Path(截图目录) if 截图目录 else 解析数据子路径("数据集", "待命现场")
@@ -4213,7 +4228,7 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
 
     def 点击已确认搜索按钮(self, x, y) -> bool:
         """仅在两张新帧均确认搜索页右下按钮时绕过误报的结算锁。"""
-        from 任务流程.主世界打鱼.搜索页面识别 import 搜索页面识别器
+        from 模块.检测.搜索页面识别 import 搜索页面识别器
 
         停止事件 = getattr(self, "停止事件", None)
         if (

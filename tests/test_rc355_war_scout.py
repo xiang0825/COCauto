@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from 任务流程.军队配置 import 军队格
-from 任务流程.日常 import 日常公共, 部落战 as 战, 部落战侦察 as 侦
+from 任务流程.日常 import 日常公共, 部落战 as 战, 部落战侦察 as 侦, 面板工具
 from 应用 import 总览数据
 from 数据库.任务数据库 import 任务数据库
 
@@ -234,8 +234,10 @@ def test_看地图时顺便侦察_最后回到主页(走, 库, monkeypatch):
     上.设置 = NS(是否自动查看部落战状态=True)
     日常公共.写入任务记录(库, 战.状态键, {"状态": "准备日", "截止": time.time() + 4e4, "时间": time.time(), "来源": "主页倒计时"})
     monkeypatch.setattr(战, "_截图", lambda c: 戏.页)
+    monkeypatch.setattr(面板工具, "截图", lambda c: 戏.页)
     monkeypatch.setattr(战, "_读文字", lambda *a: [])
     monkeypatch.setattr(战, "_是主世界主页", lambda c, 图: 图 == "主页")
+    monkeypatch.setattr(面板工具, "是主世界主页", lambda c, 图: 图 == "主页")
     monkeypatch.setattr(战, "_玩家名", lambda *a: None)
     monkeypatch.setattr(战.页面识别器, "_部落战地图分数", staticmethod(lambda 图: 0.9 if 图 in ("我方", "敌方", "小窗") else 0.1))
     monkeypatch.setattr(战, "读地图", lambda *a: {"状态": "准备日", "剩余秒": 40000, "观战": False})

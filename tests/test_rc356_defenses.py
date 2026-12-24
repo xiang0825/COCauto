@@ -128,7 +128,7 @@ def test_认不出或出错_冰冻用原来的落点(打, monkeypatch):
     assert 打._冰冻落点(打.ctx, (1, 1)) is None and "原来的落点" in 打.ctx.日志[-1]
 
 
-def test_放法术时_只有冰冻换落点(打, monkeypatch):
+def test_照固定位置放时_只有冰冻换落点(打, monkeypatch):
     from types import SimpleNamespace as NS
 
     点了 = []
@@ -141,7 +141,7 @@ def test_放法术时_只有冰冻换落点(打, monkeypatch):
     打.读取兵栏槽位图像, 打._槽位数量文字有变化 = lambda *a: None, lambda *a: True
     打.是否为灰色图片 = lambda *a: False
     原 = [点 for _, 点, _ in 打.跟随控制法术计划(打.ctx.当前兵栏清单, [(180, 200)])]
-    assert 打.执行跟随与控制法术(打.ctx, [(180, 200)]) == 3
+    assert 打._照固定位置放法术(打.ctx, 打.跟随控制法术计划(打.ctx.当前兵栏清单, [(180, 200)]), (180, 200)) == 3
     落 = [点 for 点 in 点了 if 点[1] < 540]
     assert len(落) == 3 and sum(点 in 原 for 点 in 落) == 2 and any(abs(点[0] - 265) < 15 for 点 in 落)
 

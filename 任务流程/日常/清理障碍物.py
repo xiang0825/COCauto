@@ -21,8 +21,8 @@ import cv2
 import numpy as np
 
 from 任务流程.日常 import 日常公共
-from 任务流程.日常.战斗糕点 import _截图, _是主世界主页, _读文字
-from 任务流程.日常.每日领取 import 关到主页, 找按钮
+from 任务流程.日常.面板工具 import 截图 as _截图, 是主世界主页 as _是主世界主页, 读文字 as _读文字
+from 任务流程.日常.面板工具 import 关到主页, 找按钮
 from 任务流程.收集资源 import 点在建筑操作栏内
 from 工具包.商店安全词 import 匹配真钱价格
 

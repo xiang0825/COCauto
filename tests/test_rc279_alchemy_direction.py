@@ -99,6 +99,6 @@ def test_炼金转换任务_条件不到不算失败():
     from unittest.mock import patch
 
     上下文 = SimpleNamespace(数据库=None)
-    with patch("任务流程.日常.每日领取._炼金换金币", return_value=True) as 换:
+    with patch("任务流程.日常.炼金转换.按选定方向换", return_value=True) as 换:
         assert 炼金.炼金转换任务(上下文).执行({"黑油": 1}, {"黑油": 2})
     换.assert_called_once()

@@ -10,7 +10,7 @@ import pytest
 
 from 任务流程.主世界打鱼 import 排位状态
 from 任务流程.基础任务框架 import 任务上下文
-from 任务流程.日常 import 日常公共
+from 任务流程.日常 import 日常公共, 面板工具
 from 任务流程.日常 import 每日领取 as 日
 from 任务流程.日常.战斗糕点 import _读文字
 from 数据库.任务数据库 import 任务数据库
@@ -181,12 +181,12 @@ def test_选中了建筑或不在主页_不拖():
 def test_推车在画面外_拖出来再点_办完拖回去(monkeypatch):
     ctx = 镜头()
     monkeypatch.setattr(ctx, "有选中建筑", lambda 画: False)
-    monkeypatch.setattr(日, "拉到最远", lambda c, 画: True)
+    monkeypatch.setattr(面板工具, "拉到最远", lambda c, 画: True)
     位 = iter([None, None, (180, 80), (180, 86), (180, 86)])      # 第二次是拉到最远以后再找
     点 = Mock()
-    monkeypatch.setattr(日, "找入口", lambda 画, 名: next(位))
-    monkeypatch.setattr(日, "_是主世界主页", lambda c, i: True)
-    monkeypatch.setattr(日, "_点", 点)
+    monkeypatch.setattr(面板工具, "找入口", lambda 画, 名: next(位))
+    monkeypatch.setattr(面板工具, "是主世界主页", lambda c, i: True)
+    monkeypatch.setattr(面板工具, "点击并等待", 点)
     assert 日._打开(ctx, "铸造推车") is True
     assert 点.call_args[0][1] == (180, 86)        # 等地图停稳才点
     assert ctx.拖过 == [日.拖图找入口[0]]
@@ -197,8 +197,8 @@ def test_推车在画面外_拖出来再点_办完拖回去(monkeypatch):
 
 def test_选中着建筑时不拖地图(monkeypatch):
     ctx = 镜头("主页_选中英雄殿堂")
-    monkeypatch.setattr(日, "_是主世界主页", lambda c, i: True)
-    monkeypatch.setattr(日, "找入口", lambda 画, 名: None)
+    monkeypatch.setattr(面板工具, "是主世界主页", lambda c, i: True)
+    monkeypatch.setattr(面板工具, "找入口", lambda 画, 名: None)
     monkeypatch.setattr(ctx, "游戏内拉远视距", lambda **_: False, raising=False)      # 它自己会先取消选中，这里只看找入口拖不拖
     assert 日._打开(ctx, "铸造推车") is False and ctx.拖过 == []
 

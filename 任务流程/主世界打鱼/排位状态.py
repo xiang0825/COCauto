@@ -13,6 +13,7 @@ import time
 
 from 任务流程.日常 import 日常公共
 from 工具包.异常记录 import 记录当前异常
+from 模块.公共.文本解析 import 解析时长秒
 
 任务键 = "ranked_state"
 排位卡区域 = (240, 60, 460, 540)
@@ -26,13 +27,6 @@ _联赛正则 = re.compile(
 )
 _场次比例正则 = re.compile(r"(?<!\d)(\d{1,2})\s*/\s*(\d{1,2})(?!\d)")
 _剩余场次正则 = re.compile(r"(?:剩余|还可打|可用)\s*(\d{1,2})\s*(?:场|次)")
-
-
-def 解析时长秒(文本: str) -> int | None:
-    总 = 0
-    for 数, 单位 in re.findall(r"(\d+)(天|小时|分|秒)", 文本):
-        总 += int(数) * {"天": 86400, "小时": 3600, "分": 60, "秒": 1}[单位]
-    return 总 or None
 
 
 def 解析联赛(文本: str) -> str:
@@ -116,13 +110,13 @@ def 顺手读取(上下文) -> dict | None:
         return None
     try:
         上下文._排位下次读取 = 现在 + 最短间隔秒
-        from 任务流程.日常.战斗糕点 import _截图, _读文字
+        from 任务流程.日常.面板工具 import 截图 as _截图, 读文字 as _读文字
 
         图像 = _截图(上下文)
         结果 = 解析(_读文字(上下文, 图像, 排位卡区域))
         if 结果 is None:
             return None
-        旧 = _读取排位记录(上下文.数据库)
+        旧 = 读取排位记录(上下文.数据库)
         见过 = list(旧.get("见过") or [])
         外形 = _外形(结果["原文"])
         if 外形 not in 见过 and len(见过) < 40:
@@ -184,7 +178,7 @@ def 查找排位按钮(文字们, 关键词们: tuple[str, ...]) -> tuple[int, i
     return None
 
 
-def _读取排位记录(数据库):
+def 读取排位记录(数据库):
     """读取失败不能按首次运行处理，否则会绕过暂停和当天次数限制。"""
     if 数据库 is None:
         raise ValueError("缺少排位数据库")
@@ -221,7 +215,7 @@ def 出战要求(上下文) -> tuple[int, bool]:
         保留 = getattr(设置, "排位部落战保留英雄数", None)
         if type(保留) is int and 保留 > 0:
             要求 = min(守门.排位要求王数, 保留)
-        快过期 = 快过期照打(_读取排位记录(getattr(上下文, "数据库", None)))
+        快过期 = 快过期照打(读取排位记录(getattr(上下文, "数据库", None)))
     except Exception:
         记录当前异常()
     return 要求, 快过期
@@ -244,7 +238,7 @@ def 熔断信息(记录, 现在: float | None = None):
 
 
 def 人工解除熔断(数据库):
-    记录 = _读取排位记录(数据库)
+    记录 = 读取排位记录(数据库)
     if not 熔断信息(记录):
         return False
     记录.update(熔断时间=None, 解除时间=time.time(), 解除后星数=[])
@@ -270,7 +264,7 @@ def 检查是否可打排位(上下文, 模式页图像=None, *, 文字们=None)
         if not callable(getattr(上下文, "获取OCR引擎", None)):
             return {"动作": "无", "坐标": None, "原因": "OCR 不可用", "状态信息": None}
         try:
-            from 任务流程.日常.战斗糕点 import _截图, _读文字
+            from 任务流程.日常.面板工具 import 截图 as _截图, 读文字 as _读文字
 
             图像 = 模式页图像 if 模式页图像 is not None else _截图(上下文)
             文字们 = _读文字(上下文, 图像, 排位卡区域)
@@ -288,7 +282,7 @@ def 检查是否可打排位(上下文, 模式页图像=None, *, 文字们=None)
     状态 = 结果["状态"]
     数据库 = getattr(上下文, "数据库", None)
     try:
-        旧 = _读取排位记录(数据库)
+        旧 = 读取排位记录(数据库)
     except Exception:
         return {"动作": "无", "坐标": None, "原因": "排位记录不可用，暂缓出击", "状态信息": 结果}
 
@@ -338,7 +332,7 @@ def 记录排位战果(上下文, 星数: int | None, 摧毁率: int | None) -> 
     杯数 = 排位杯数(星数, 摧毁率)
     今日 = time.strftime("%Y-%m-%d")
     数据库 = getattr(上下文, "数据库", None)
-    旧 = _读取排位记录(数据库) if 数据库 is not None else {}
+    旧 = 读取排位记录(数据库) if 数据库 is not None else {}
     今日已打 = (int(旧.get("今日已打", 0) or 0) if str(旧.get("今日日期", "")) == 今日 else 0) + 1
     最近星数 = list(旧.get("最近星数") or [])
     if 星数 is not None:
@@ -392,7 +386,7 @@ def 托管有待打排位(数据库, 设置) -> tuple[bool, str]:
     if not 自动报名 and not 自动打:
         return False, "未开启自动排位"
     try:
-        旧 = _读取排位记录(数据库)
+        旧 = 读取排位记录(数据库)
     except Exception:
         return False, "排位记录不可用，暂缓出击"
     原因 = 熔断信息(旧)

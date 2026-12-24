@@ -507,7 +507,7 @@ def test_rc331_排位不死等援军_商人留突袭奖章给援军_排位补援
     from unittest.mock import Mock
     from 任务流程.主世界打鱼 import 排位状态, 排位补援军
     from 任务流程.主世界打鱼.打开进攻页面 import 打开进攻页面任务
-    from 任务流程.日常 import 奖章换药水 as 换, 日常公共 as 公, 每日领取 as 领
+    from 任务流程.日常 import 奖章换药水 as 换, 日常公共 as 公, 面板工具
     from 数据库.任务数据库 import 任务数据库
     from 模块 import 本地模型助手
     from 模块.检测.OCR识别器 import 安全OCR引擎
@@ -556,9 +556,9 @@ def test_rc331_排位不死等援军_商人留突袭奖章给援军_排位补援
         置脚本状态=Mock(),
     )
     货架 = [("每周精选", (400, 60)), ("突袭奖章", (110, 210)), ("研究药水", (310, 170)), ("3/3", (310, 203)), ("550", (110, 540))]
-    with patch.object(领, "_打开", return_value=True), \
-         patch.object(领, "_读", return_value=(None, 货架)), \
-         patch.object(领, "关到主页", return_value=True), \
+    with patch.object(面板工具, "打开入口", return_value=True), \
+         patch.object(面板工具, "读页面", return_value=(None, 货架)), \
+         patch.object(面板工具, "关到主页", return_value=True), \
          patch.object(换, "确认窗价格", return_value=200):
         assert 换.换药水(假ctx) is True
     assert 换.确认按钮坐标 not in [c.args for c in 假ctx.点击已确认安全按钮.call_args_list]

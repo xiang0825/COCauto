@@ -7,6 +7,8 @@ import pytest
 from 模块.学习 import 下兵顺序, 技能学习, 拉平
 from 模块.学习 import 配兵探索 as 探
 
+pytestmark = pytest.mark.usefixtures("不试变种")
+
 擂主, 挑战者, 超级 = "闪电雷龙空军", "飞龙气球狂暴", "超级飞龙气球"
 
 
@@ -59,7 +61,7 @@ def test_擂主最近全碰强对手_不当成退化():
     少拿 = 探.打强敌少拿几星(统计["主世界"]["阵容统计"])
     近 = 探._公平近期(项, 少拿)
     assert 1.4 < sum(近) / len(近) < 1.8                # 原来是 1.0
-    assert 探.公平均星(项, 少拿) == pytest.approx(sum(拉平.拉平(探._场们(项), 少拿)) / 30, abs=0.01)
+    assert 探.公平均星(项, 少拿) == pytest.approx(sum(拉平.拉平(探.近期各场(项), 少拿)) / 30, abs=0.01)
 
 
 def test_近强跟近星对齐_旧记录补成没记():

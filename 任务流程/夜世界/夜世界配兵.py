@@ -12,8 +12,8 @@ from __future__ import annotations
 
 import cv2
 
-from 任务流程.日常.战斗糕点 import _截图, _读文字
-from 任务流程.日常.每日领取 import 关到主页
+from 任务流程.日常.面板工具 import 截图 as _截图, 读文字 as _读文字
+from 任务流程.日常.面板工具 import 关到主页
 from 工具包.商店安全词 import 匹配真钱价格
 from 模块.学习 import 配兵探索
 

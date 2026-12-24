@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 import pytest
 
-from 任务流程.日常 import 每日领取 as 领
+from 任务流程.日常 import 每日领取 as 领, 面板工具
 from 模块.检测.OCR识别器 import 安全OCR引擎
 from 模块.检测.模板匹配器 import 模板匹配引擎
 from 模块.检测.页面识别器 import 页面识别器
@@ -272,6 +272,6 @@ def test_出错或认不出都不影响进攻(引擎, monkeypatch):
     上下文, _, 点击, _ = _场景(引擎, lambda *_: None, {"home_panned": np.zeros((600, 800, 3), np.uint8)}, **全开)
     assert 领.顺手做一遍(上下文) == 0 and 点击 == []
     assert 领.顺手做一遍(SimpleNamespace()) == 0
-    monkeypatch.setattr(领, "找入口", lambda *_: 1 / 0)
+    monkeypatch.setattr(面板工具, "找入口", lambda *_: 1 / 0)
     上下文, _, 点击, 日志 = _场景(引擎, lambda *_: None, **全开)
     assert 领.顺手做一遍(上下文) == 0 and 点击 == [] and any("出错" in 文 for 文 in 日志)

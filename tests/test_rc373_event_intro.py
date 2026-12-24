@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 import pytest
 
-from 任务流程.日常 import 每日领取 as 领
+from 任务流程.日常 import 每日领取 as 领, 面板工具
 from 模块.检测.OCR识别器 import 安全OCR引擎
 
 图 = cv2.imdecode(np.fromfile(str(Path(__file__).parent / "fixtures/rc373/活动介绍窗_只有继续.jpg"), np.uint8), 1)
@@ -34,10 +34,10 @@ def test_不是绿按钮_按钮上有数字_有两颗_都不点():
 def test_关到主页会点掉它(monkeypatch):
     步 = []
     画 = ["介绍", "窗", "主页"]
-    monkeypatch.setattr(领, "_截图", lambda 上下文: 图)
-    monkeypatch.setattr(领, "_是主世界主页", lambda 上下文, 图像: 画[0] == "主页")
-    monkeypatch.setattr(领, "_读文字", lambda 上下文, 图像, 区: 字 if 画[0] == "介绍" and 区[0] == 100 else [])
-    monkeypatch.setattr(领, "找红叉", lambda 图像: (701, 64) if 画[0] == "窗" else None)
-    monkeypatch.setattr(领, "_找部落聊天收起按钮", lambda 图像: None)
-    monkeypatch.setattr(领, "_点", lambda 上下文, 点, 等=0: (步.append(点), 画.pop(0)))
+    monkeypatch.setattr(面板工具, "截图", lambda 上下文: 图)
+    monkeypatch.setattr(面板工具, "是主世界主页", lambda 上下文, 图像: 画[0] == "主页")
+    monkeypatch.setattr(面板工具, "读文字", lambda 上下文, 图像, 区: 字 if 画[0] == "介绍" and 区[0] == 100 else [])
+    monkeypatch.setattr(面板工具, "找红叉", lambda 图像: (701, 64) if 画[0] == "窗" else None)
+    monkeypatch.setattr(面板工具, "_找部落聊天收起按钮", lambda 图像: None)
+    monkeypatch.setattr(面板工具, "点击并等待", lambda 上下文, 点, 等=0: (步.append(点), 画.pop(0)))
     assert 领.关到主页(NS()) and 步 == [(400, 455), (701, 64)]

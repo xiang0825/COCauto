@@ -48,7 +48,7 @@ def 开着(上下文) -> bool:
 def 记一笔(数据库, 项: str, 现在: float | None = None, 最短间隔秒: float = 600.0) -> None:
     """项：满仓 / 刷墙。满仓时每场都会来，十分钟内不重复写库。"""
     try:
-        from 任务流程.日常 import 日常公共
+        from 模块.公共 import 日常公共
 
         现在 = time.time() if 现在 is None else 现在
         记录 = 日常公共.读取任务记录(数据库, 记录键)
@@ -70,7 +70,7 @@ def 没翻到墙(数据库, 现在: float | None = None) -> None:
     5 个工人全派去升几天的建筑，金币圣水从 03:01 一直满到早上。
     """
     try:
-        from 任务流程.日常 import 日常公共
+        from 模块.公共 import 日常公共
 
         现在 = time.time() if 现在 is None else 现在
         记录 = 日常公共.读取任务记录(数据库, 记录键)
@@ -88,7 +88,7 @@ def 没翻到墙(数据库, 现在: float | None = None) -> None:
 def 没短活(数据库, 现在: float | None = None, 上限: int = 短活最长分钟) -> None:
     """整个菜单翻完都没有 ``上限`` 分钟以内的活。"""
     try:
-        from 任务流程.日常 import 日常公共
+        from 模块.公共 import 日常公共
 
         现在 = time.time() if 现在 is None else 现在
         记录 = 日常公共.读取任务记录(数据库, 记录键)
@@ -103,7 +103,7 @@ def 没短活(数据库, 现在: float | None = None, 上限: int = 短活最长
 
 def 刚翻过没短活(数据库, 现在: float | None = None, 上限: int = 短活最长分钟) -> bool:
     try:
-        from 任务流程.日常 import 日常公共
+        from 模块.公共 import 日常公共
 
         现在 = time.time() if 现在 is None else 现在
         记录 = 日常公共.读取任务记录(数据库, 记录键)
@@ -146,9 +146,9 @@ def 短活上限(状态数据: dict, 收益: list[dict] | None = None, 现在: f
     """
     try:
         if 收益 is None:
-            from 任务流程.主世界打鱼 import 挑对手
+            from 模块.公共 import 任务端口
 
-            收益 = 挑对手.读收益()
+            收益 = 任务端口.取("读收益")()
         分 = 多久装满分钟(状态数据.get("家乡资源") or {}, 收益, 现在)
     except Exception:
         记录当前异常()
@@ -185,7 +185,7 @@ def 王先不留(上下文, 现在: float | None = None) -> str:
 def 翻到墙(数据库) -> None:
     """菜单里看到城墙分组了：以前记的「没墙」作废。"""
     try:
-        from 任务流程.日常 import 日常公共
+        from 模块.公共 import 日常公共
 
         记录 = 日常公共.读取任务记录(数据库, 记录键)
         if "没墙" in 记录 or "没墙疑似" in 记录:
@@ -199,7 +199,7 @@ def 翻到墙(数据库) -> None:
 def 钱多(上下文, 现在: float | None = None) -> bool:
     if not 开着(上下文):
         return False
-    from 任务流程.日常 import 日常公共
+    from 模块.公共 import 日常公共
 
     现在 = time.time() if 现在 is None else 现在
     记录 = 日常公共.读取任务记录(getattr(上下文, "数据库", None), 记录键)

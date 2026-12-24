@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from 任务流程.基础任务框架 import 任务上下文
-from 任务流程.日常 import 每日领取, 都城捐金币
+from 任务流程.日常 import 每日领取, 都城捐金币, 面板工具
 from 模块 import 镜头
 
 
@@ -99,9 +99,9 @@ def test_真拉远了不推():
 
 def test_镜头偏得远_往上推到底再说没有_办完拖回原位(monkeypatch):
     地 = 假地图((300, 20))
-    monkeypatch.setattr(每日领取, "_截图", lambda 上: 地.截())
-    monkeypatch.setattr(每日领取, "_是主世界主页", lambda *a: True)
-    monkeypatch.setattr(每日领取, "找入口", lambda 图, 名: (300, 480) if 地.镜[1] >= 看得见 else None)
+    monkeypatch.setattr(面板工具, "截图", lambda 上: 地.截())
+    monkeypatch.setattr(面板工具, "是主世界主页", lambda *a: True)
+    monkeypatch.setattr(面板工具, "找入口", lambda 图, 名: (300, 480) if 地.镜[1] >= 看得见 else None)
     上 = NS(鼠标=NS(_设备=NS(滑动=地.拖)), 脚本延时=lambda *a: None, 有选中建筑=lambda 图: False)
     看得见 = 400
     轨 = ((430, 400), (430, 250))

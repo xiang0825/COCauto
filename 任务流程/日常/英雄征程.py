@@ -20,8 +20,8 @@ import cv2
 import numpy as np
 
 from 任务流程.日常 import 日常公共
-from 任务流程.日常.战斗糕点 import _截图, _读文字
-from 任务流程.日常.每日领取 import _收下活动宝箱, _点, 图片库, 找红叉, 拉到最远
+from 任务流程.日常.面板工具 import 尝试收下活动宝箱 as _收下活动宝箱, 截图 as _截图, 点击并等待 as _点, 读文字 as _读文字
+from 任务流程.日常.面板工具 import 图片库, 找红叉, 拉到最远
 from 工具包.异常记录 import 记录当前异常
 
 任务键 = "hero_journey"

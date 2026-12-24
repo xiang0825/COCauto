@@ -20,7 +20,7 @@ import cv2
 import numpy as np
 
 from 任务流程.日常 import 日常公共
-from 任务流程.日常.战斗糕点 import _截图, _是主世界主页, _读文字
+from 任务流程.日常.面板工具 import 截图 as _截图, 是主世界主页 as _是主世界主页, 读文字 as _读文字
 from 工具包.商店安全词 import 匹配真钱价格
 from 工具包.异常记录 import 记录当前异常
 
@@ -192,7 +192,7 @@ def _用一瓶(上下文, 名: str) -> str:
 
 def 用加速药水(上下文) -> bool:
     from 模块 import 托管决策脑, 账号模式
-    from 任务流程.日常.每日领取 import 关到主页
+    from 任务流程.日常.面板工具 import 关到主页
 
     def 记(秒: float, 说明: str) -> bool:
         日常公共.写入任务记录(上下文.数据库, 任务键, {"下次检查时间": time.time() + 秒})

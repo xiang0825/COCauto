@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from 任务流程.建筑升级.更新工人状态 import 更新工人状态任务
-from 任务流程.日常 import 奖章换药水 as 换, 日常公共, 每日领取
+from 任务流程.日常 import 奖章换药水 as 换, 日常公共, 每日领取, 面板工具
 from 数据库.任务数据库 import 任务数据库
 from 模块 import 账号模式
 
@@ -94,9 +94,9 @@ def _跑(店, tmp_path, monkeypatch, 模式=账号模式.新手号):
     库 = 任务数据库(文件路径=str(tmp_path / "t.db"))
     ctx = NS(数据库=库, 账号模式=模式, 置脚本状态=Mock(), 脚本延时=lambda *_: None,
              点击已确认安全按钮=店.点击已确认安全按钮, 鼠标=NS(_设备=店))
-    monkeypatch.setattr(每日领取, "_打开", lambda *a: True)
-    monkeypatch.setattr(每日领取, "_读", 店.看)
-    monkeypatch.setattr(每日领取, "关到主页", lambda *a, **k: None)
+    monkeypatch.setattr(面板工具, "打开入口", lambda *a: True)
+    monkeypatch.setattr(面板工具, "读页面", 店.看)
+    monkeypatch.setattr(面板工具, "关到主页", lambda *a, **k: None)
     return 换.换药水(ctx), 日常公共.读取任务记录(库, 换.任务键), 日常公共.读取任务记录(库, "magic_potions"), ctx
 
 
@@ -178,9 +178,9 @@ def test_研究换满还有多才换战宠药水(读, tmp_path, monkeypatch, 奖
     库 = 任务数据库(文件路径=str(tmp_path / "t.db"))
     ctx = NS(数据库=库, 账号模式=账号模式.新手号, 置脚本状态=Mock(), 脚本延时=lambda *_: None, 设置=NS(突袭奖章援军预留=400),
              点击已确认安全按钮=店.点击已确认安全按钮, 鼠标=NS(_设备=店))
-    monkeypatch.setattr(每日领取, "_打开", lambda *a: True)
-    monkeypatch.setattr(每日领取, "_读", 店.看)
-    monkeypatch.setattr(每日领取, "关到主页", lambda *a, **k: None)
+    monkeypatch.setattr(面板工具, "打开入口", lambda *a: True)
+    monkeypatch.setattr(面板工具, "读页面", 店.看)
+    monkeypatch.setattr(面板工具, "关到主页", lambda *a, **k: None)
     assert 换.换药水(ctx)
     assert (店.奖章, 店.战宠剩) == 期望
 

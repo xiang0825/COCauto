@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 
 from 任务流程.基础任务框架 import 基础任务, 任务上下文
+from 任务流程.日常 import 面板工具
 from 模块.检测.模板匹配器 import 模板匹配引擎
 from 模块.检测.页面识别器 import 页面识别器
 
@@ -363,11 +364,9 @@ class 检测游戏登录状态任务(基础任务):
         识别结果，不发送输入。
         """
         try:
-            # 局部导入是为了避免打开进攻页面模块反向导入本登录任务时
-            # 形成模块初始化环；执行到这里时两个模块都已完成加载。
-            from 任务流程.主世界打鱼.打开进攻页面 import 打开进攻页面任务
-            检测器 = 打开进攻页面任务.__new__(打开进攻页面任务)
-            return 检测器._检测攻击按钮(屏幕图像) is not None
+            from 模块.检测.页面识别器 import 页面识别器 as 原页面识别器
+
+            return 原页面识别器.定位军队配置页攻击按钮(屏幕图像) is not None
         except (AttributeError, TypeError, ValueError, ImportError, cv2.error):
             return False
 
@@ -379,9 +378,7 @@ class 检测游戏登录状态任务(基础任务):
         登录循环，让主页图标再次确认 CoC 已加载。
         """
         上下文 = self.上下文
-        from 任务流程.主世界打鱼.打开进攻页面 import 打开进攻页面任务
-
-        if 打开进攻页面任务.关掉选援军面板(上下文, 屏幕图像):
+        if 面板工具.关掉选援军面板(上下文, 屏幕图像):
             return True                       # 回到军队页，下一帧照平常关掉
         if not self._检测启动时军队配置页(屏幕图像):
             return False
@@ -981,7 +978,7 @@ class 检测游戏登录状态任务(基础任务):
                 上下文.置脚本状态(f"检测到 7 天每日登录奖励弹窗，安全点击领取：{领取点[0]},{领取点[1]}")
                 上下文.点击已确认安全按钮(领取点[0], 领取点[1], 延时=900)
                 return "已处理"
-            from 任务流程.日常.每日领取 import 找红叉
+            from 任务流程.日常.面板工具 import 找红叉
 
             红叉 = 找红叉(屏幕图像)
             if 红叉 is not None:

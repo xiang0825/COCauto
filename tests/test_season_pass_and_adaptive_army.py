@@ -12,7 +12,11 @@ from 任务流程.日常 import 战令免费奖励
 from 任务流程.夜世界 import 夜世界配兵
 from 数据库.任务数据库 import 任务数据库
 from 模块 import 账号接管, 账号档案, 账号模式
+import pytest
+
 from 模块.学习 import 配兵探索
+
+pytestmark = pytest.mark.usefixtures("不试变种")
 
 
 def _空白图() -> np.ndarray:

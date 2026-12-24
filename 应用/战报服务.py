@@ -19,14 +19,10 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterable
 
+from 应用.战报文本 import 安全整数 as _安全整数, 战斗结果正则 as _战斗结果正则
 from 数据库 import 今日统计
 from 数据库.任务数据库 import 任务数据库
 
-_战斗结果正则 = re.compile(
-    r"战斗结果：(?P<结果>[^；;\s]+)"
-    r"(?:[；;]星数：(?P<星数>\d+|待识别))?"
-    r"(?:[；;]摧毁率：(?P<摧毁率>\d+(?:\.\d+)?|待识别)%?)?"
-)
 _夜世界战绩正则 = re.compile(
     r"夜世界战绩：本次\s*(?P<星数>\d+|待识别)★?\s*(?P<摧毁率>\d+(?:\.\d+)?|待识别)%?"
 )
@@ -42,22 +38,6 @@ _搜敌完成标记 = (
     "对方17本，大本营比较高",
     "搜索按钮消失后已连续确认自然回营",
 )
-
-
-def _安全整数(值: Any) -> int | None:
-    if 值 is None or isinstance(值, bool):
-        return None
-    if isinstance(值, int):
-        return 值
-    if isinstance(值, float):
-        return int(值) if math.isfinite(值) else None
-    文本 = str(值).strip().replace(",", "")
-    if not 文本 or 文本 == "待识别":
-        return None
-    try:
-        return int(float(文本))
-    except (TypeError, ValueError, OverflowError):
-        return None
 
 
 def _安全浮点(值: Any) -> float | None:

@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from 工具包.异常记录 import 记录当前异常
-from 任务流程.主世界打鱼 import 再放技能
+from 任务流程.主世界打鱼 import 再放技能, 跟着放法术
 from 任务流程.基础任务框架 import 任务上下文
 import time
 
@@ -175,12 +175,13 @@ class 英雄技能Mixin:
         return bool(待放)
 
     def 等待并释放延后英雄技能(self, 上下文: 任务上下文) -> None:
-        """兵都下完后短暂守着英雄血条；最迟到落地时限，战斗结束立即返回。"""
-        if not getattr(上下文, "_待放英雄技能", None):
+        """兵都下完后短暂守着英雄血条，留着的狂暴、冰冻也在这里看着兵放；最迟到落地时限，战斗结束立即返回。"""
+        if not getattr(上下文, "_待放英雄技能", None) and not 跟着放法术.还有(上下文):
             return
         截止 = time.monotonic() + self.延后技能最长秒 + 5.0
         非战斗次数 = 0
-        while getattr(上下文, "_待放英雄技能", None) and time.monotonic() < 截止:
+        while (getattr(上下文, "_待放英雄技能", None) or 跟着放法术.还有(上下文)) and time.monotonic() < max(
+                截止, min(截止 + 20.0, 跟着放法术.最晚(上下文))):
             if self._已停止(上下文):
                 return
             self._保活心跳(上下文, "主世界等待英雄技能时机")
@@ -205,7 +206,15 @@ class 英雄技能Mixin:
                 continue
             非战斗次数 = 0
             self.处理待放英雄技能(上下文)
+            if 跟着放法术.还有(上下文):
+                try:
+                    跟着放法术.看一眼(self, 上下文)
+                except Exception as 异常:
+                    记录当前异常()
+                    上下文.置脚本状态(f"看着兵放法术出错，照原来的位置放：{异常}")
+                    跟着放法术.到点放完(self, 上下文)
             上下文.脚本延时(400)
+        跟着放法术.到点放完(self, 上下文)
 
     def _英雄技能局部区域(self, 屏幕图像: np.ndarray, 区域: tuple[int, int, int, int]) -> np.ndarray:
         """取单个英雄槽位及其上方技能覆盖区，避免把别的英雄状态串台。"""

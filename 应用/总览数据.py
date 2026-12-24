@@ -5,6 +5,8 @@ from dataclasses import dataclass
 import time
 from typing import Any, Iterable
 
+from 模块.公共.建筑常量 import 占着工人
+
 资源名 = ("金币", "圣水", "黑油")
 
 
@@ -70,7 +72,6 @@ class 升级项:
 
 
 _研究类 = ("兵种", "法术", "攻城器械")
-_占工人类 = ("建筑", "英雄", "陷阱", "城墙")
 
 
 def _显示类别(类别: str) -> str:
@@ -95,7 +96,7 @@ def _细分(名称: str, 世界: str, 类别: str) -> str:
     return 类们[0] if 类们 and "建筑" not in 类们 else 类别
 
 
-def _数(值) -> float:
+def 转数字(值) -> float:
     try:
         return float(值 or 0)
     except (TypeError, ValueError):
@@ -134,12 +135,12 @@ def 正在升级(账本: dict | None, 档=None, 现在: float | None = None, 工
         if not isinstance(项, dict):
             continue
         名称, 世界 = str(项.get("名称") or ""), str(项.get("世界") or "主世界")
-        完成, 记录 = _数(项.get("预计完成时间戳")), _数(项.get("记录时间戳"))
+        完成, 记录 = 转数字(项.get("预计完成时间戳")), 转数字(项.get("记录时间戳"))
         if 完成 <= 现在 or not 名称:
             continue
         类 = _细分(名称, 世界, _显示类别(str(项.get("类别") or "")))
         账项们.append({"名称": 名称, "世界": 世界, "类别": 类, "完成": 完成, "记录": 记录,
-                     "新度": max(记录, _数(同步.get(f"{世界}:{_账本类别(类)}")))})
+                     "新度": max(记录, 转数字(同步.get(f"{世界}:{_账本类别(类)}")))})
     准的: list[升级项] = []
     疑的: list[升级项] = []
     用过: set[int] = set()
@@ -148,7 +149,7 @@ def 正在升级(账本: dict | None, 档=None, 现在: float | None = None, 工
         类, 完成 = _显示类别(项.类别), float(项.完成时间)
         序 = _找同一件(项.名称, 项.世界, 完成, 账项们, 用过, 现在)
         if 序 is None:
-            对过 = _数(同步.get(f"{项.世界}:{_账本类别(类)}"))
+            对过 = 转数字(同步.get(f"{项.世界}:{_账本类别(类)}"))
             (疑的 if 对过 > 档时 else 准的).append(升级项(项.名称, 项.世界, 类, 完成, 档时))
             continue
         用过.add(序)
@@ -164,7 +165,7 @@ def 正在升级(账本: dict | None, 档=None, 现在: float | None = None, 工
 
 def _还能信的(疑的: list[升级项], 准的: list[升级项], 工人状态: dict | None, 档时: float) -> list[升级项]:
     读 = _字典(工人状态)
-    闲, 总, 读时 = _整数(读.get("空闲工人")), _整数(读.get("工人总数")), _数(读.get("更新时间"))
+    闲, 总, 读时 = _整数(读.get("空闲工人")), _整数(读.get("工人总数")), 转数字(读.get("更新时间"))
     if 闲 is None or not 总 or 读时 < 档时:
         return 疑的
     还缺 = max(0, 总 - 闲 - sum(占着工人(项) for 项 in 准的))
@@ -178,10 +179,6 @@ def _还能信的(疑的: list[升级项], 准的: list[升级项], 工人状态
             continue
         结果.append(项)
     return 结果
-
-
-def 占着工人(项: 升级项) -> bool:
-    return 项.世界 == "主世界" and 项.类别 in _占工人类
 
 
 def 提早结束几个(升级: Iterable[升级项], 工人: tuple[int, int] | None) -> int:

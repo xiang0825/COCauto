@@ -225,7 +225,7 @@ def 预计星(项: dict, 强: int | None, 少拿: float, 难度差: float | None
     均, 场 = 配兵探索.公平均星(项, 少拿), int(项.get("场次", 0) or 0)
     底 = 均 if 大家 is None else (均 * 场 + 大家 * 少场往平均靠) / (场 + 少场往平均靠)
     按强弱 = 0.0 if 强 is None else 少拿 * (强 - 拉平.平常占比)
-    打过 = [星 - (底 - 按强弱) for 星, 强弱 in 配兵探索._场们(项) if 强弱 == 强] if 强 is not None else []
+    打过 = [星 - (底 - 按强弱) for 星, 强弱 in 配兵探索.近期各场(项) if 强弱 == 强] if 强 is not None else []
     底 -= 按强弱 if 难度差 is None else 难度差
     return min(3.0, max(0.0, 底 + sum(打过) / (自己的重 + len(打过))))
 

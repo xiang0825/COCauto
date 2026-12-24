@@ -29,7 +29,7 @@ from typing import Any
 from 模块 import 托管巡检日志
 from 模块.运行节流与复盘 import 金水是否达到刷墙阈值
 
-_锁 = threading.RLock()
+档案锁 = threading.RLock()
 到期提前验收秒 = 300.0
 到期过久不再提醒秒 = 3600.0
 
@@ -150,7 +150,7 @@ def 读取档案(根目录: str | Path | None = None) -> dict[str, Any]:
 def 保存档案(档案: dict[str, Any], 根目录: str | Path | None = None, *, 现在: float | None = None) -> None:
     时间戳 = time.time() if 现在 is None else float(现在)
     try:
-        with _锁:
+        with 档案锁:
             路径 = 账本文件路径(根目录, 创建=True)
             档案["更新时间"] = 时间戳
             档案["更新时刻"] = 托管巡检日志.格式化时刻(时间戳)
@@ -174,7 +174,7 @@ def 记录事项执行(
     """把某项托管/日常/升级任务的执行时刻、结果与下次计划时刻记入持久化账本。"""
     时间戳 = time.time() if 现在 is None else float(现在)
     今日 = _今天(时间戳)
-    with _锁:
+    with 档案锁:
         档案 = 读取档案(根目录)
         表 = 档案["事项账本"]
         旧 = dict(表.get(任务键) or {}) if isinstance(表.get(任务键), dict) else {}
@@ -259,7 +259,7 @@ def 记录进行中项目(
     有效剩余 = int(round(float(剩余秒))) if 剩余秒 is not None and float(剩余秒) > 0 else None
     完工戳 = (时间戳 + 有效剩余) if 有效剩余 is not None else 0.0
     键 = f"{世界}:{类别}:{名称}"
-    with _锁:
+    with 档案锁:
         档案 = 读取档案(根目录)
         if 新派:
             还在升 = {键名 for 键名, 项 in 档案["进行中项目"].items()
@@ -437,7 +437,7 @@ def 批量同步建造菜单升级中项目(
 ) -> list[dict[str, Any]]:
     """根据当前建造菜单顶部实拍到的升级中项目与剩余秒数，刷新该世界该类别的进行中账本。"""
     时间戳 = time.time() if 现在 is None else float(现在)
-    with _锁:
+    with 档案锁:
         档案 = 读取档案(根目录)
         表 = 档案["进行中项目"]
         前缀 = f"{世界}:{类别}:"
@@ -487,7 +487,7 @@ def 批量同步建造菜单升级中项目(
 def 清除进行中项目(世界: str, 类别: str, 名称: str = "", *, 根目录: str | Path | None = None) -> None:
     """当确认升级/研究已完成或变空闲时，从进行中列表移除。"""
     名称 = _规范名(名称)
-    with _锁:
+    with 档案锁:
         档案 = 读取档案(根目录)
         表 = 档案["进行中项目"]
         前缀 = f"{世界}:{类别}:{名称}" if 名称 else f"{世界}:{类别}:"
@@ -805,7 +805,7 @@ def 生成本轮托管决策(
         "跳过不重复数": len(跳过不重复),
         "摘要": 决策摘要,
     }
-    with _锁:
+    with 档案锁:
         新档案 = 读取档案(根目录)
         新档案["最近上线快照"] = {
             "时刻": 决策["时刻"],
@@ -853,13 +853,13 @@ def 要紧的(摘要: str) -> str:
 
 def 重置支线熔断状态() -> None:
     """仅供测试重置内存级单任务熔断表。"""
-    with _锁:
+    with 档案锁:
         _支线熔断记录.clear()
 
 
 def 任务是否熔断中(任务键: str, *, 现在: float | None = None) -> tuple[bool, str]:
     时间戳 = time.monotonic() if 现在 is None else float(现在)
-    with _锁:
+    with 档案锁:
         项 = _支线熔断记录.get(str(任务键))
         if not 项:
             return False, ""
@@ -881,7 +881,7 @@ def 记录支线故障与熔断(
     """记录单个托管支线任务连续失败；达到阈值后仅隔离该支线，避免拖死整机。"""
     时间戳 = time.monotonic() if 现在 is None else float(现在)
     键 = str(任务键)
-    with _锁:
+    with 档案锁:
         项 = dict(_支线熔断记录.get(键) or {})
         次数 = int(项.get("连续失败", 0) or 0) + 1
         已熔断 = 次数 >= max(1, int(连续阈值))
@@ -899,7 +899,7 @@ def 闲着就提前再试(隔离多久秒: float = 900.0, *, 现在: float | Non
     """这轮什么都没得做：隔离满一刻钟的支线放出来再试，不干等满一小时。返回放出来的键。"""
     时间戳 = time.monotonic() if 现在 is None else float(现在)
     放 = []
-    with _锁:
+    with 档案锁:
         for 键, 项 in _支线熔断记录.items():
             if float(项.get("熔断截止", 0.0) or 0.0) > 时间戳 >= float(项.get("熔断起", 时间戳)) + 隔离多久秒:
                 项["熔断截止"] = 0.0
@@ -908,7 +908,7 @@ def 闲着就提前再试(隔离多久秒: float = 900.0, *, 现在: float | Non
 
 
 def 重置支线故障(任务键: str) -> None:
-    with _锁:
+    with 档案锁:
         _支线熔断记录.pop(str(任务键), None)
 
 

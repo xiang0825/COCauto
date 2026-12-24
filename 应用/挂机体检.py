@@ -13,7 +13,7 @@ from contextlib import closing
 from pathlib import Path
 
 from 数据库.日志轮转 import 备份文件名, 列出备份日志
-from 应用.战报服务 import _战斗结果正则, _安全整数
+from 应用.战报文本 import 安全整数 as _安全整数, 战斗结果正则 as _战斗结果正则
 
 阶段名 = ("结算", "回营完成", "战后稳定窗口", "开始进攻", "第一个对手", "识别防空", "结算")
 _进度 = re.compile(r"(?:当前战斗摧毁率|战斗等待期间摧毁率进度)[:：]\s*(\d+)%")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from 工具包.异常记录 import 记录当前异常
+from 模块.公共 import 任务端口
 from pathlib import Path
 import time
 from typing import Any, Callable
@@ -1035,8 +1036,7 @@ def 检查是否存在可用工人(
     if 需要刷新 and 允许刷新 and getattr(上下文, "op", None) is not None:
         try:
             if 工人刷新任务类 is None:
-                from 任务流程.建筑升级.更新工人状态 import 更新工人状态任务
-                工人刷新任务类 = 更新工人状态任务
+                工人刷新任务类 = 任务端口.取("更新工人状态任务")
             if bool(工人刷新任务类(上下文).执行()):
                 状态 = _读取状态()
         except Exception as 异常:
@@ -1106,10 +1106,8 @@ def 尝试满仓顺手刷墙(
     ) if not 不看阈值 else (True, [不看阈值])
     if not 达到阈值:
         return False
-    from 模块 import 刷墙工人
-
     if 金水是否达到刷墙阈值(家乡资源, 阈值比例=90, 历史峰值=历史峰值, 显式上限=显式上限)[0]:
-        刷墙工人.记一笔(getattr(上下文, "数据库", None), "满仓")
+        任务端口.取("刷墙记一笔")(getattr(上下文, "数据库", None), "满仓")
 
     置状态 = getattr(上下文, "置脚本状态", None)
     def _记录(文本: str) -> None:
@@ -1150,8 +1148,7 @@ def 尝试满仓顺手刷墙(
         if 数据库 is None:
             return True
         try:
-            from 任务流程.更新主世界账号资源状态 import 更新家乡资源状态任务
-            if not 更新家乡资源状态任务(上下文).执行():
+            if not 任务端口.取("更新家乡资源状态任务")(上下文).执行():
                 return True
             状态 = 数据库.获取最新完整状态()
             资源 = (getattr(状态, "状态数据", None) or {}).get("家乡资源")
@@ -1171,8 +1168,7 @@ def 尝试满仓顺手刷墙(
 
     try:
         if 墙任务类 is None:
-            from 任务流程.升级城墙 import 城墙升级任务
-            墙任务类 = 城墙升级任务
+            墙任务类 = 任务端口.取("城墙升级任务")
         try:
             任务 = 墙任务类(上下文, 最大升级块数=最大块数, 忽略开关=True)
         except TypeError:
@@ -1185,7 +1181,7 @@ def 尝试满仓顺手刷墙(
         实际升级数 = int(getattr(上下文, "_本次顺手刷墙成功块数", 0) or 0)
         if 实际升级数 > 0:
             上下文._最近存在合法消耗 = True
-            刷墙工人.记一笔(getattr(上下文, "数据库", None), "刷墙")
+            任务端口.取("刷墙记一笔")(getattr(上下文, "数据库", None), "刷墙")
             _记录(f"满仓顺手刷墙完成：本次已升级 {实际升级数} 块城墙，继续原打鱼/任务流程")
             return True
         if 结果:

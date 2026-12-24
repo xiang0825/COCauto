@@ -16,7 +16,7 @@ import numpy as np
 
 _奖励候选单调时间 = time.monotonic
 
-from 任务流程.世界跳转.世界识别器 import 世界识别器
+from 模块.检测.世界识别器 import 世界识别器
 from 模块 import 性能计数器 as _性能
 from 模块.检测.公共图像判断 import 不是游戏画面说明, 像系统画面
 from 模块.检测.关闭X import 像关闭X

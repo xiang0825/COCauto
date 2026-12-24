@@ -11,6 +11,7 @@ from 任务流程.基础任务框架 import 基础任务, 任务上下文
 from 任务流程.检测游戏登录状态 import 检测游戏登录状态任务
 from 任务流程.主世界打鱼 import 匹配等待
 from 任务流程.主世界打鱼.搜索页面识别 import 搜索页面识别器
+from 任务流程.日常 import 面板工具
 from 任务流程.世界跳转.新版界面坐标 import 主世界战斗菜单, 锚定
 from 模块.检测.页面识别器 import 页面识别器
 
@@ -93,11 +94,11 @@ class 打开进攻页面任务(基础任务):
                     取图 = getattr(op, "获取屏幕图像cv", None)
                     图 = 取图(0, 0, 800, 600, 强制刷新=True) if callable(取图) else None
                     if 图 is not None:
-                        from 任务流程.日常 import 每日领取
+                        from 任务流程.日常 import 面板工具
                         import cv2 as _cv2
 
                         缩图 = _cv2.resize(图, (800, 600), interpolation=_cv2.INTER_AREA)
-                        红叉 = 每日领取.找红叉(缩图)
+                        红叉 = 面板工具.找红叉(缩图)
                         if 红叉 is not None:
                             关闭点 = 红叉
                 except Exception:
@@ -1087,17 +1088,7 @@ class 打开进攻页面任务(基础任务):
             上下文.脚本延时(350)
         return False
 
-    @staticmethod
-    def 关掉选援军面板(上下文, 屏幕图像) -> bool:
-        """误开了「选援军」就按一次返回，回到军队页；不是它就什么都不做。"""
-        if not 页面识别器.是选援军面板(屏幕图像):
-            return False
-        返回 = getattr(上下文, "安全返回键", None)
-        上下文.置脚本状态("误开了选援军的面板，按返回关掉")
-        if not callable(返回) or not 返回("关掉选援军面板", 已确认可关闭面板=True):
-            return False
-        上下文.脚本延时(900)
-        return True
+    关掉选援军面板 = staticmethod(面板工具.关掉选援军面板)
 
     def _攻击点稳了(self, 点: tuple[int, int]) -> bool:
         """「进攻」一直在 (707,535)。不在老位置多半是军队页还在弹出来，等下一帧也在同一处才点。

@@ -429,7 +429,7 @@ class 总览页(QWidget):
         self._早完 = 总览数据.提早结束几个(self._升级, 工人)
         self._没认出 = 0 if 工人 is None else max(
             0, 工人[1] - 工人[0] - sum(总览数据.占着工人(项) for 项 in self._升级))
-        看的 = 总览数据.多久前(总览数据._数((工人读 or {}).get("更新时间")), 现在)
+        看的 = 总览数据.多久前(总览数据.转数字((工人读 or {}).get("更新时间")), 现在)
         self.升级副.setText(" · ".join(文 for 文 in (
             f"{档.大本营} 本" if 档 is not None else "",
             "" if 工人 is None else f"工人 {工人[1] - 工人[0]}/{工人[1]} 在忙",

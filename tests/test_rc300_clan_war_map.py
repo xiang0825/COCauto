@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 import pytest
 
-from 任务流程.日常 import 部落战 as 战, 日常公共
+from 任务流程.日常 import 部落战 as 战, 日常公共, 面板工具
 from 数据库.任务数据库 import 任务数据库
 from 模块 import 英雄保留
 from 模块.检测.模板匹配器 import 模板匹配引擎
@@ -68,9 +68,11 @@ def 环境(tmp_path, monkeypatch):
     ctx = NS(数据库=库, 设置=NS(是否每天读活动列表=True), 点击已确认安全按钮=Mock(return_value=True),
              脚本延时=Mock(), 置脚本状态=Mock())
     monkeypatch.setattr(战, "_截图", lambda c: None)
+    monkeypatch.setattr(面板工具, "截图", lambda c: None)
     monkeypatch.setattr(战, "_读文字", lambda *a: [])
     monkeypatch.setattr(战, "_是主世界主页", lambda *a: True)
-    monkeypatch.setattr("任务流程.日常.每日领取.关到主页", Mock(return_value=True))
+    monkeypatch.setattr(面板工具, "是主世界主页", lambda *a: True)
+    monkeypatch.setattr("任务流程.日常.面板工具.关到主页", Mock(return_value=True))
     return ctx, 库
 
 
@@ -127,6 +129,7 @@ def test_个人次数只采明确记录(文, 余):
 def test_次数明确只提醒不攻击(环境, monkeypatch, 余):
     ctx, 库 = 环境
     monkeypatch.setattr(战, "_截图", lambda *_: _图("敌方地图_准备日_观战"))
+    monkeypatch.setattr(面板工具, "截图", lambda *_: _图("敌方地图_准备日_观战"))
     monkeypatch.setattr(战, "_读文字", lambda *_: _字("战斗日", "12小時", "5分钟", f"本人剩余进攻次数：{余}"))
     assert 战.看地图(ctx)["剩余秒"] == 43500
     assert 日常公共.读取任务记录(库, 战.状态键)["剩余进攻"] == 余
@@ -138,6 +141,7 @@ def test_横幅空白仍能从确认地图回营且保留旧状态(环境, monke
     ctx, 库 = 环境
     旧 = 日常公共.读取任务记录(库, 战.状态键)
     monkeypatch.setattr(战, "_截图", lambda *_: _图("敌方地图_准备日_观战"))
+    monkeypatch.setattr(面板工具, "截图", lambda *_: _图("敌方地图_准备日_观战"))
     assert 战.看地图(ctx) is None
     assert 日常公共.读取任务记录(库, 战.状态键) == 旧
     assert [调.args for 调 in ctx.点击已确认安全按钮.call_args_list] == [战.图标坐标, 战.回营坐标]

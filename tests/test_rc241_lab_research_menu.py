@@ -171,10 +171,10 @@ def test_免费日常每读一页都续心跳():
     """12/17 17:48：铸造活动 74 秒没续心跳，被当成卡死停机。"""
     from unittest.mock import patch
 
-    from 任务流程.日常 import 每日领取
+    from 任务流程.日常 import 每日领取, 面板工具
 
     上下文 = SimpleNamespace(保活心跳=Mock())
-    with patch.object(每日领取, "_截图", return_value=None), patch.object(每日领取, "_读文字", return_value=[]):
+    with patch.object(面板工具, "截图", return_value=None), patch.object(面板工具, "读文字", return_value=[]):
         每日领取._读(上下文)
         每日领取._读(上下文)
     assert 上下文.保活心跳.call_count == 2

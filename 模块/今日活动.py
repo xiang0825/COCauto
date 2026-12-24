@@ -35,7 +35,7 @@ class 活动:
 
 def 解析活动页(文字们) -> list[tuple[str, int]]:
     """游戏“活动”页的 OCR → [(名称, 剩余秒)]。名称和“剩余时间”在同一行，一左一右。"""
-    from 任务流程.主世界打鱼.排位状态 import 解析时长秒
+    from 模块.公共.文本解析 import 解析时长秒
 
     结果 = []
     for 文, (x, y) in 文字们:
@@ -63,7 +63,7 @@ def _来自游戏(记录: dict | None, 现在: float) -> list[活动]:
 
 
 def _来自日历(日历: dict | None) -> list[活动]:
-    from 任务流程.活动.活动日历 import 解析ISO时间
+    from 模块.公共.活动日历 import 解析ISO时间
 
     结果 = []
     for 项 in (日历 or {}).get("活动") or []:

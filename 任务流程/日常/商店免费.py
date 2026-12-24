@@ -13,7 +13,7 @@ import re
 import time
 
 from 任务流程.日常 import 日常公共
-from 任务流程.日常.战斗糕点 import _截图, _读文字
+from 任务流程.日常.面板工具 import 截图 as _截图, 读文字 as _读文字
 from 工具包.商店安全词 import 免费按钮有价格风险, 匹配真钱价格
 
 任务键 = "shop_free"

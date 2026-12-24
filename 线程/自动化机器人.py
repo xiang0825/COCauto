@@ -2134,10 +2134,10 @@ class 自动化机器人:
         if 页面名 in {"主世界主页", "夜世界主页"}:
             return True
         if 页面名 in {"部落战地图", "部落战侦察"}:
-            from 任务流程.日常 import 部落战
+            from 任务流程.日常 import 面板工具
 
             上下文.置脚本状态("有人打开了部落战地图，点「回营」回主页")
-            部落战._回主页(上下文, 在地图=True)
+            面板工具.从战争地图回主页(上下文, 在地图=True)
             return str(getattr(识别(强制=True), "页面", "") or "") == "主世界主页"
         if 页面名 == "部落都城":
             from 任务流程.日常.都城捐金币 import 都城回家
@@ -2479,8 +2479,15 @@ class 自动化机器人:
                 刷墙结果摘要 = "未开启自动刷墙"
 
             if 是否资源打满:
-                防空跑 = 防空跑开启
-                动作 = getattr(当前设置, "资源打满后动作", "退出")
+                # rc381：学习试打就是冲着「满了也打」来的。这里以前直接读设置，看不到 ``_满仓动作覆盖``，
+                # 12/24 08:59 起每 50 秒进一次夜世界又被挡回来，一百分钟空转 112 轮、一场没打。
+                学着打 = getattr(self, "_满仓动作覆盖", None) == "继续打鱼"
+                if 学着打 and (夜世界成功进攻次数 >= self.托管夜世界单批最大场次 or self._有人点了换号()):
+                    上下文._资源计划已打满 = False      # 仓库满着，下面那套「打几场就回去」走不到，在这里收
+                    上下文.置脚本状态(f"夜世界学习试打：这批打了 {夜世界成功进攻次数} 场，先回去看看别的")
+                    return True
+                防空跑 = 防空跑开启 and not 学着打
+                动作 = "继续打鱼" if 学着打 else getattr(当前设置, "资源打满后动作", "退出")
                 if 动作 == "继续下一项":
                     等待秒 = (
                         self._计算夜世界防空跑等待秒(
@@ -2821,8 +2828,8 @@ class 自动化机器人:
 
     _防空跑等待步长秒 = 5.0
 
-    def _防空跑满仓待机等待(self, 上下文, 等待秒: float) -> bool:
-        """防空跑自适应等待：切到满仓待机节流，每步续期心跳并即时响应停止事件。"""
+    def _防空跑满仓待机等待(self, 上下文, 等待秒: float, 提前醒=None) -> bool:
+        """防空跑自适应等待：切到满仓待机节流，每步续期心跳并即时响应停止事件。``提前醒``：说有事了就不等满。"""
         总秒 = max(0.0, float(等待秒 or 0.0))
         if 总秒 <= 0.0:
             return True
@@ -2841,7 +2848,7 @@ class 自动化机器人:
                 if self.停止事件.is_set():
                     return False
                 剩余秒 = 截止 - _安全待命单调时间()
-                if 剩余秒 <= 0.0:
+                if 剩余秒 <= 0.0 or (提前醒 is not None and 提前醒()):
                     return True
                 self.续期心跳(90.0, "夜世界满仓防空跑待机")
                 if callable(保活):
@@ -3841,12 +3848,17 @@ class 自动化机器人:
                         and getattr(上下文, "_托管带着竞赛", False) and self._竞赛要在主世界打()):
                     self._满仓动作覆盖 = 只为竞赛        # 打着打着才满的也一样，不先停半小时
                 任务名 = getattr(任务计划定义映射.get(子键), "名称", 子键)
+                if self._白跑歇着(子键, 上下文):
+                    self._满仓动作覆盖 = None
+                    continue
                 上下文.置脚本状态(f"账号托管自动执行：{任务名}")
                 上下文._本项请求等待秒 = 0.0
+                这趟 = self._开始一趟()
                 try:
                     成功, 打满 = self._执行任务计划项(子键, 上下文, 检测登录)
                 finally:
                     self._满仓动作覆盖 = None
+                self._结一趟(上下文, 子键, 这趟)
                 请求等待秒 = float(getattr(上下文, "_本项请求等待秒", 0.0) or 0.0)
                 if 子键 in {"main_resource", "night_resource"} and not 打满 and 请求等待秒 <= 0.0:
                     本轮已跑战斗 = True
@@ -3903,7 +3915,8 @@ class 自动化机器人:
                     学习任务 = 配兵探索.检查待学习探索(self.数据库)
                     学习打了 = False
                     学习键 = str(学习任务.get("任务键") or "")
-                    if 学习任务.get("需要学习") and 学习键 in {"main_resource", "night_resource"}:
+                    if (学习任务.get("需要学习") and 学习键 in {"main_resource", "night_resource"}
+                            and not self._白跑歇着("学习试打", 上下文)):
                         允许学习 = True
                         if 学习键 == "night_resource":
                             最新态 = self.数据库.获取最新完整状态()
@@ -3919,16 +3932,9 @@ class 自动化机器人:
                             上下文.置脚本状态(
                                 f"账号托管自主学习：主/夜世界均满仓但仍有未完成探索（{学习任务['摘要']}），主动发起学习试打！"
                             )
-                            if 设置 is not None:
-                                设置.资源打满后动作 = "继续打鱼"
-                            self._满仓动作覆盖 = "继续打鱼"
-                            学习打了 = True
-                            try:
-                                self._执行任务计划项(学习键, 上下文, 检测登录)
-                            finally:
-                                self._满仓动作覆盖 = None
+                            学习打了 = self._满仓也打(学习键, "学习试打", 上下文, 检测登录)
                     if not 学习打了 and 任务开关已打开(设置, "main_resource"):
-                        学习打了 = self._空档打仗攒符石(上下文, 检测登录)
+                        学习打了 = self._空档打仗攒符石(上下文, 检测登录) or self._空档练打法(上下文, 检测登录)
                     if not 学习打了:
                         from 模块 import 托管决策脑
 
@@ -4562,6 +4568,156 @@ class 自动化机器人:
     空档没拿到上限 = 5
     空档歇多久秒 = 2 * 3600
 
+    # ------------------------------------------------------------ 空跑看守（``模块/空跑看守``）
+    def _现在状态(self) -> dict:
+        try:
+            态 = getattr(self.数据库.获取最新完整状态(), "状态数据", None)
+        except Exception:
+            记录当前异常()
+            态 = None
+        return 态 if isinstance(态, dict) else {}
+
+    def _白跑歇着(self, 键: str, 上下文=None) -> bool:
+        """这件事老是白跑，还在歇。部落战、竞赛最后半小时不歇。"""
+        from 模块 import 空跑看守
+
+        状态 = self._现在状态()
+        剩 = 空跑看守.歇着(self.数据库, 键, 状态) if 状态 else 0.0
+        if 剩 <= 0 or self._这个号要收尾():
+            return False
+        说过 = self.__dict__.setdefault("_说过歇着", {})
+        到 = round((time.time() + 剩) / 60)
+        if 上下文 is not None and abs(说过.get(键, 0) - 到) > 1:
+            说过[键] = 到
+            上下文.置脚本状态(f"空跑看守：{空跑看守.名们.get(键, 键)}老是白跑，还要歇 {max(1, 剩 / 60):.0f} 分钟，先做别的")
+        return True
+
+    def _开始一趟(self) -> tuple[dict, float]:
+        from 模块 import 空跑看守
+
+        return 空跑看守.现况(self._现在状态()), time.monotonic()
+
+    def _结一趟(self, 上下文, 键: str, 这趟: tuple[dict, float], 成: bool | None = None) -> None:
+        """这一趟花了多久、干没干成；白跑的歇一阵。中途被叫停、叫去换号、画面没回来的不算它的错。"""
+        from 模块 import 大脑, 托管决策脑, 空跑看守
+
+        try:
+            状态, (前, 起) = self._现在状态(), 这趟
+            if not 状态 or 成 is None and not 前:
+                return
+            花了 = time.monotonic() - 起
+            后 = 空跑看守.现况(状态)
+            抢回 = sum((大脑.多了多少(前, 后) or (0, 0, 0, 0))[2:])
+            if 成 is None:
+                成 = bool(空跑看守.干成了(前, 后))
+            else:
+                花了 = max(花了, 空跑看守.算一趟最少秒)
+            if not 成 and (self.停止事件.is_set() or getattr(上下文, "页面恢复失败", False)
+                          or getattr(上下文, "_内层让出外层调度", False) or self._有人点了换号()):
+                return
+            世 = "夜世界" if 键.startswith("night") else "主世界"
+            下个 = [float(项.get("预计完成时间戳") or 0) for 项 in 托管决策脑.读取档案(
+                getattr(上下文, "_托管巡检根目录", None))["进行中项目"].values() if 项.get("世界") == 世 or 键 == "学习试打"]
+            歇, 连 = 空跑看守.记一趟(self.数据库, 键, 花了, 成, 状态, min((戳 for 戳 in 下个 if 戳 > time.time()), default=0.0), 抢回=抢回)
+            if 歇:
+                上下文.置脚本状态(f"空跑看守：{空跑看守.名们.get(键, 键)}花了 {花了:.0f} 秒一件没干成"
+                           + (f"（连着 {连} 趟）" if 连 > 1 else "") + f"，歇 {max(1, 歇 / 60):.0f} 分钟，先做别的")
+        except Exception:
+            记录当前异常()
+
+    def _看空转(self, 上下文) -> None:
+        """每一轮开头：上一轮打没打、刷没刷墙、派没派工人。一件都没有就记一轮空转，不管从哪条路绕回来的。"""
+        from 模块 import 多账号隔离, 空跑看守
+
+        try:
+            现 = 空跑看守.现况(self._现在状态())
+            前, self._上轮现况 = getattr(self, "_上轮现况", None), 现
+            self._空转轮数 = 0 if 前 is None or 空跑看守.干成了(前, 现) else getattr(self, "_空转轮数", 0) + 1
+            if self._空转轮数 >= 空跑看守.几轮算空转:
+                self.__dict__.setdefault("_空转过", {})[str(多账号隔离.读取索引().get("当前槽键") or "default")] = time.time()
+        except Exception:
+            记录当前异常()
+            self._空转轮数 = 0
+
+    def _空转换去哪(self, 槽们: list[dict], 设置, 状态: dict, 歇到: float, 现在: float) -> tuple[dict, str] | None:
+        """连着几轮没干成事：不等「最短停留」，马上换到另一个号；那边也刚空转过就不去。"""
+        from 模块 import 空跑看守, 轮流换号
+
+        轮 = getattr(self, "_空转轮数", 0)
+        if 轮 < 空跑看守.几轮算空转 or 现在 < 歇到 <= 现在 + 轮流换号.换不成歇秒 + 60:
+            return None
+        if 轮 < 空跑看守.手上有事几轮算 and (self._换号前手上的事(设置) or 轮流换号.手上有事(状态, 现在)):
+            return None
+        空过 = getattr(self, "_空转过", {})
+        if any(槽.get("主号") and 槽["当前"] for 槽 in 槽们):      # 重点是主号：刚从副号回来不到一小时，宁可在这边歇着
+            槽们 = [槽 for 槽 in 槽们 if 现在 - float(槽.get("更新时间") or 0.0) >= 空跑看守.主号空转多久去一次]
+        目标 = 轮流换号.轮到谁([槽 for 槽 in 槽们 if 现在 - 空过.get(槽["槽键"], 0.0) >= 空跑看守.空转过多久不回去], 现在)
+        return (目标, f"这边连着 {轮} 轮没干成一件事，不在这里空转") if 目标 else None
+
+    def _空转就歇(self, 上下文) -> None:
+        """空转了又换不了号：歇一两分钟再看，不再十几秒一轮原地重复。你点了换号、吩咐了事就马上醒。"""
+        from 模块 import 吩咐, 托管决策脑, 空跑看守
+
+        轮 = getattr(self, "_空转轮数", 0)
+        秒 = 空跑看守.歇多久(轮)
+        if 秒 <= 0 or not self._是否托管模式(上下文) or self._这个号要收尾():
+            return
+        try:
+            下个 = 托管决策脑.扫描到期项目(托管决策脑.读取档案(getattr(上下文, "_托管巡检根目录", None)))["最早完工剩余秒"]
+            秒 = min(秒, max(15.0, float(下个))) if 下个 else 秒
+        except Exception:
+            记录当前异常()
+        几件 = len(吩咐.读())
+        上下文.置脚本状态(f"空跑看守：连着 {轮} 轮没干成一件事，也没有别的号可去，不原地重复，歇 {秒:.0f} 秒再看")
+        self._防空跑满仓待机等待(上下文, 秒, lambda: self._有人点了换号() or len(吩咐.读()) != 几件)
+
+    def _今日打过几场(self) -> tuple[int, int]:
+        """（主世界, 夜世界）两天内一共打了几场，用来看刚才那一趟到底打没打。"""
+        from 模块 import 大脑
+
+        try:
+            按日 = 大脑.每天战绩(getattr(self.数据库.获取最新完整状态(), "状态数据", None) or {}).values()
+        except Exception:
+            记录当前异常()
+            return 0, 0
+        return sum(天[0] for 天 in 按日), sum(天[1] for 天 in 按日)
+
+    def _满仓也打(self, 任务键: str, 记作: str, 上下文, 检测登录) -> bool:
+        """临时当成「满了也继续打」跑一趟，返回真的打了没有；没打成记一趟白跑，别每一轮再跑一趟。"""
+        设置 = getattr(self, "设置", None) or 上下文.设置
+        设置.资源打满后动作 = self._满仓动作覆盖 = "继续打鱼"      # 托管那一轮收尾时会把设置改回来
+        打前, 这趟 = self._今日打过几场(), self._开始一趟()
+        try:
+            self._执行任务计划项(任务键, 上下文, 检测登录)
+        finally:
+            self._满仓动作覆盖 = None
+        打了 = self._今日打过几场() != 打前
+        self._结一趟(上下文, 记作, 这趟, 成=打了)
+        return 打了
+
+    def _空档练打法(self, 上下文, 检测登录) -> bool:
+        """rc381：主号仓库满了、工人全忙，也不空转、不去副号攒钱，接着打几场练打法。
+
+        12/24 用户：「我的重点明明是主号」。兵和法术不花钱，胜利之星照拿，阵容、下兵、法术越打越会，
+        工人空出来时仓库也还是满的。副号不练：活派完就回主号。
+        """
+        from 模块 import 多账号隔离
+
+        设置 = getattr(self, "设置", None) or 上下文.设置
+        if not (getattr(设置, "自动试打法", False) and getattr(设置, "是否自适应调整配兵", False)):
+            return False
+        if getattr(设置, "轮流托管多个账号", False) is True and any(
+                槽.get("主号") and not 槽["当前"] for 槽 in 多账号隔离.列出全部账号槽()):
+            return False
+        if getattr(上下文, "_外层任务下次检查时间", {}).get("main_resource", 0.0) <= time.monotonic():
+            return False                              # 不是因为满仓才没打的（在歇、没搜到人）：别绕过去硬打
+        if self._这个号要收尾():                     # 部落战、竞赛最后半小时要随时能去看，别被这一批占住
+            return False
+        if self._白跑歇着("空档练打法", 上下文):
+            return False
+        上下文.置脚本状态("空档练打法：仓库满了、工人全忙，不空等，接着打几场，练阵容、下兵和法术")
+        return self._满仓也打("main_resource", "空档练打法", 上下文, 检测登录)
+
     def _空档打仗攒符石(self, 上下文, 检测登录) -> bool:
         """rc289：资源满了、工人也忙，反正闲着，就用拿星打法打一场攒铸造活动的符石。
 
@@ -4817,7 +4973,8 @@ class 自动化机器人:
             估 = getattr(上下文, "本场估计能抢", None)
             if 行 and isinstance(估, tuple):
                 得 = 估[1](*行["抢到"].values())
-                上下文.置脚本状态(f"[挑对手] 这场估计能抢 {估[0] / 1e4:,.0f} 万，实际抢到 {得 / 1e4:,.0f} 万")
+                星话 = f"；估计拿 {估[2]:.1f} 星，实际 {行['星数']} 星" if len(估) > 2 and 估[2] is not None and 行.get("星数") is not None else ""
+                上下文.置脚本状态(f"[挑对手] 这场估计能抢 {估[0] / 1e4:,.0f} 万，实际抢到 {得 / 1e4:,.0f} 万{星话}")
         except Exception as 异常:
             上下文.置脚本状态(f"实际进账没记成，不影响刷资源：{异常}")
 
@@ -5045,12 +5202,14 @@ class 自动化机器人:
                     return None
                 if 到点 := self._别的号到点():
                     return 到点
+                if 空 := self._空转换去哪(槽们, 设置, self._现在状态(), float(索引.get("换号歇到") or 0.0), 现在):
+                    return 空
             # 登录了还没进去过的号也要轮到，不然开了轮流托管却永远不去
             全部 = 槽们 + [{**号, "槽键": "", "当前": False} for 号 in 多账号隔离.没进去过的()]
             状态 = getattr(self.数据库.获取最新完整状态(), "状态数据", None) or {}
-            主号有活, 副号更值得打 = self._看主号(槽们, 设置, 状态, 现在)
+            主号有活 = self._看主号(槽们, 设置, 状态, 现在)
             return 轮流换号.该换到(
-                全部, 设置, 状态, 主号有活=主号有活, 副号更值得打=副号更值得打,
+                全部, 设置, 状态, 主号有活=主号有活,
                 有事=self._换号前手上的事(设置), 别处在用=别处,
                 歇到=float(索引.get("换号歇到") or 0.0),
                 建议=换号参谋.有效建议(索引.get("换号建议"), str(索引.get("当前槽键") or "default"), 现在), 现在=现在)
@@ -5058,20 +5217,17 @@ class 自动化机器人:
             记录当前异常()
             return None
 
-    def _看主号(self, 槽们: list[dict], 设置, 状态: dict, 现在: float) -> tuple[str, bool]:
-        """人在副号时：（主号那边有什么事要做，是不是留在副号打更值得）；在主号或不分主副就是空的。"""
+    def _看主号(self, 槽们: list[dict], 设置, 状态: dict, 现在: float) -> str:
+        """人在副号时，主号那边有什么事要做；没有、在主号、不分主副就是空的。"""
         if not any(槽.get("主号") and not 槽["当前"] for 槽 in 槽们):
-            return "", False
+            return ""
         from 应用 import 多账号概览
         from 模块 import 换号参谋
 
         留 = getattr(设置, "留一个工人刷墙", False) is True
         卡们 = 多账号概览.全部账号(状态, getattr(设置, "账号模式", "大号"), 现在)
         主 = next((换号参谋.局势(卡, 现在, 留) for 卡 in 卡们 if 卡.主号 and not 卡.当前), None)
-        副 = next((换号参谋.局势(卡, 现在, 留) for 卡 in 卡们 if 卡.当前), None)
-        if 主 is None:
-            return "", False
-        return 换号参谋.主号的活(主), 副 is not None and 换号参谋.副号更值得打(主, 副)
+        return 换号参谋.主号的活(主) if 主 is not None else ""
 
     def _看看要不要换号(self, 上下文, 检测登录) -> None:
         """每轮开头看一眼：用户点了换号，或者这个号没事可做了，就切到另一个已经登录的号。
@@ -5119,7 +5275,7 @@ class 自动化机器人:
             if 建议.get("换"):
                 状态 = getattr(self.数据库.获取最新完整状态(), "状态数据", None) or {}
                 先做完 = self._换号前手上的事(设置) or 轮流换号.手上有事(状态, 现在)
-                if not 先做完 and (差 := 轮流换号.还要待几分钟(多账号隔离.列出全部账号槽(), 设置, 状态, 现在)):
+                if not 先做完 and (差 := 轮流换号.还要待几分钟(多账号隔离.列出全部账号槽(), 设置, 现在)):
                     先做完 = f"这边还要待 {差} 分钟"
             上下文.置脚本状态(换号参谋.说法(建议, 多账号隔离.称呼(建议)) + (f"（{先做完}，先不换）" if 先做完 else ""))
             上下文._参谋先做 = "" if 建议.get("换") else str(建议.get("先做") or "")
@@ -5133,7 +5289,7 @@ class 自动化机器人:
                   if 卡.当前 or (卡.轮流 and 卡.让开到 <= 现在)]
             到 = 多账号隔离.当前账号信息().get("到达时间") or 现在
             换号参谋.后台想(设置, 卡们, max(0.0, 现在 - 到), 有事 or 轮流换号.手上有事(状态, 现在),
-                       [名 for 名, (键, _) in 换号参谋.先做选项.items() if 任务开关已打开(设置, 键) and self._现在有得做(键, 状态, 设置)])
+                       [名 for 名, (键, _) in 换号参谋.先做选项.items() if 任务开关已打开(设置, 键) and self._值得排(键, 状态, 设置)])
 
     def _叫大脑想(self, 上下文, 设置, 当前槽: str, 轮流: bool, 现在: float, 还要打几场: int | None = None) -> bool:
         """让内置 AI 在后台排好先做哪件、资源怎么打、换不换号。返回 True＝这些归它管，不用再问换号参谋。
@@ -5149,7 +5305,7 @@ class 自动化机器人:
             return False
         try:
             状态 = getattr(self.数据库.获取最新完整状态(), "状态数据", None) or {}
-            键们 = [键 for 键 in 大脑.键名 if 任务开关已打开(设置, 键) and self._现在有得做(键, 状态, 设置)]
+            键们 = [键 for 键 in 大脑.键名 if 任务开关已打开(设置, 键) and self._值得排(键, 状态, 设置)]
             局 = 大脑.收集(self.数据库, 设置, 键们, 现在, self._接下来(上下文, 状态, 现在), 还要打几场 or 0,
                         getattr(上下文, "_托管巡检根目录", None))
             局["提前"] = 还要打几场 is not None
@@ -5294,6 +5450,9 @@ class 自动化机器人:
             记录当前异常()
         return True
 
+    def _值得排(self, 键: str, 状态: dict, 设置) -> bool:
+        return self._现在有得做(键, 状态, 设置) and not self._白跑歇着(键)
+
     def _换号前手上的事(self, 设置) -> str:
         try:
             from 任务流程.主世界打鱼 import 排位状态
@@ -5339,6 +5498,7 @@ class 自动化机器人:
         self._满仓动作覆盖 = None
         self._空档没拿到 = 0
         self._空档打仗歇到 = 0.0
+        self._上轮现况, self._空转轮数, self._说过歇着 = None, 0, {}
         生命周期.丢弃旧帧(新)
         return 新
 
@@ -7625,7 +7785,11 @@ class 自动化机器人:
                     重新开始本轮 = False
                     任务轮次 += 1
                     生命周期.准备轮次(上下文, 任务轮次)
+                    self._看空转(上下文)
                     self._看看要不要换号(上下文, 检测登录)
+                    self._空转就歇(上下文)
+                    if self.停止事件.is_set():
+                        break
                     self._模拟器占太多就重开(上下文, 检测登录)
                     托管模式本轮 = self._是否托管模式(上下文)
                     本轮任务状态映射: dict[str, dict] = {}
@@ -7909,13 +8073,14 @@ class 自动化机器人:
                             (键 in 任务顺序 or "account_hosting" in 任务顺序)
                             and float(上下文._外层任务下次检查时间.get(键, 0.0) or 0.0) <= time.monotonic()
                             and not 托管决策脑.任务是否熔断中(键)[0]      # 隔离着的打不了，别每 15 秒空转一轮
+                            and not self._白跑歇着(键)
                             for 键 in ("main_resource", "night_resource")
                         )
                         if not 仍有活跃打鱼 and "account_hosting" in 任务顺序:
                             try:
                                 from 模块.学习 import 配兵探索
 
-                                if 配兵探索.检查待学习探索(self.数据库).get("需要学习"):
+                                if not self._白跑歇着("学习试打") and 配兵探索.检查待学习探索(self.数据库).get("需要学习"):
                                     仍有活跃打鱼 = True
                                     等待原因 = "自主学习探索待继续"
                             except Exception:

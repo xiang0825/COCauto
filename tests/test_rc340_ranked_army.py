@@ -12,6 +12,8 @@ from 数据库.任务数据库 import 任务数据库
 from 模块.学习 import 配兵探索
 from 线程.自动化机器人 import 自动化机器人
 
+pytestmark = pytest.mark.usefixtures("不试变种")
+
 旧, 新 = "闪电雷龙空军", "超级飞龙气球"
 
 

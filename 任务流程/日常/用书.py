@@ -18,7 +18,7 @@ from 工具包.商店安全词 import 匹配真钱价格
 from 工具包.异常记录 import 记录当前异常
 from 任务流程.日常 import 日常公共
 from 任务流程.日常.建筑之锤 import _蓝, _蓝绿占比, 锤子按钮区域
-from 任务流程.日常.战斗糕点 import _截图, _读文字
+from 任务流程.日常.面板工具 import 截图 as _截图, 读文字 as _读文字
 from 任务流程.日常.魔法物品 import 全屏, 确认按钮区域, 确认按钮坐标, 确认窗关闭坐标
 from 任务流程.兵种或法术升级.建造菜单研究 import 主世界建造菜单研究任务
 from 模块.名称识别 import 同名, 名录, 标准名
@@ -184,7 +184,7 @@ def _工人(上下文) -> tuple[int, int] | None:
 
 
 def 自动用书(上下文) -> bool:
-    from 任务流程.日常.每日领取 import 关到主页
+    from 任务流程.日常.面板工具 import 关到主页
     from 模块 import 托管决策脑, 账号档案, 账号模式
 
     库 = 上下文.数据库

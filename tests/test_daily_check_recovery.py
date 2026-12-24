@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from 任务流程.日常 import 每日领取 as 领, 日常公共 as 公, 奖章换药水 as 换
+from 任务流程.日常 import 每日领取 as 领, 日常公共 as 公, 奖章换药水 as 换, 面板工具
 from 应用.战报服务 import 战报服务
 from 应用.过夜早报 import 生成过夜早报
 from 应用.挂机体检 import 统计
@@ -24,6 +24,7 @@ def 环境(tmp_path, monkeypatch):
     monkeypatch.setattr(领, "_是主世界主页", lambda *_: True)
     monkeypatch.setattr(领, "_拖回原位", Mock())
     monkeypatch.setattr(领, "关到主页", lambda *_: True)
+    monkeypatch.setattr(面板工具, "关到主页", lambda *_: True)
     monkeypatch.setattr(托管巡检日志, "记录巡检事件", Mock())
     from 模块 import 部落战倒计时
     from 任务流程.日常 import 部落战
@@ -39,8 +40,8 @@ def test_旧账本不能挡住兑换后首次检查(环境, monkeypatch, tmp_pat
     领._记(环境, "magic_potions", 36000)
     货架 = [("每周精选", (400, 60)), ("突袭奖章", (110, 210)),
            ("研究药水", (310, 170)), ("1/3", (310, 203)), ("228", (110, 540))]
-    monkeypatch.setattr(领, "_打开", lambda *_: True)
-    monkeypatch.setattr(领, "_读", Mock(side_effect=[(None, 货架)]*5 + [(None, [("28", (110, 540))])]))
+    monkeypatch.setattr(面板工具, "打开入口", lambda *_: True)
+    monkeypatch.setattr(面板工具, "读页面", Mock(side_effect=[(None, 货架)]*5 + [(None, [("28", (110, 540))])]))
     monkeypatch.setattr(换, "确认窗价格", lambda *_: 200)
     def 用(ctx):
         领._记(ctx, "magic_potions", 3600)
@@ -109,8 +110,8 @@ def test_兑换受阻不得写成已换满或唤醒用药(环境, monkeypatch, �
            ("研究药水", (310, 170)), ("1/3", (310, 203))]
     if 拒绝 != "无余额":
         货架.append(("228", (110, 540)))
-    monkeypatch.setattr(领, "_打开", lambda *_: True)
-    monkeypatch.setattr(领, "_读", Mock(return_value=(None, 货架)))
+    monkeypatch.setattr(面板工具, "打开入口", lambda *_: True)
+    monkeypatch.setattr(面板工具, "读页面", Mock(return_value=(None, 货架)))
     monkeypatch.setattr(换, "确认窗价格", lambda *_: 0 if 拒绝 == "零价" else 200)
     环境.点击已确认安全按钮.side_effect = lambda x, y: (x,y) != {"商品": (310,255), "确认": 换.确认按钮坐标}.get(拒绝)
     assert 换.换药水(环境) is False

@@ -11,6 +11,8 @@ os.environ.setdefault("COCAUTO_ADB_SOCKET", "0")
 
 import pytest
 
+import 任务流程  # noqa: F401  # 登记任务端口，下层模块单独测试时也取得到任务
+
 
 @pytest.fixture(scope="session", autouse=True)
 def _隔离CoreML编译缓存(tmp_path_factory):
@@ -64,3 +66,11 @@ def _待命留图写到临时目录(tmp_path_factory):
     原, 异常留证.待命开头目录 = 异常留证.待命开头目录, tmp_path_factory.mktemp("standby-first")
     yield
     异常留证.待命开头目录 = 原
+
+
+@pytest.fixture
+def 不试变种(monkeypatch):
+    """锁定以后会接着试变种（rc381）；只想验别的规矩的测试用这个关掉。"""
+    from 模块.公共 import 阵容预设
+
+    monkeypatch.setattr(阵容预设, "变种表", {})

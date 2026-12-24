@@ -17,8 +17,8 @@ import time
 import cv2
 
 from 任务流程.日常 import 日常公共
-from 任务流程.日常.战斗糕点 import _截图, _是主世界主页, _读文字
-from 任务流程.日常.每日领取 import 关到主页, 找按钮, 有标题
+from 任务流程.日常.面板工具 import 截图 as _截图, 是主世界主页 as _是主世界主页, 读文字 as _读文字
+from 任务流程.日常.面板工具 import 关到主页, 找按钮, 有标题
 from 工具包.商店安全词 import 匹配真钱价格
 from 模块 import 装备建议, 知识库, 账号档案
 from 模块.名称识别 import 同名

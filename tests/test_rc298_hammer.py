@@ -55,7 +55,7 @@ def 环境(tmp_path, monkeypatch):
     库 = 任务数据库(文件路径=str(tmp_path / "t.db"))
     库.更新状态("工人状态", {"空闲工人": 1, "工人总数": 5, "更新时间": time.time()})
     monkeypatch.setattr(更新工人状态任务, "执行", lambda self: True)
-    monkeypatch.setattr("任务流程.日常.每日领取.关到主页", Mock(return_value=True))
+    monkeypatch.setattr("任务流程.日常.面板工具.关到主页", Mock(return_value=True))
     ctx = NS(数据库=库, 账号模式=账号模式.新手号, 置脚本状态=Mock())
     return ctx, 库
 

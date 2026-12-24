@@ -9,6 +9,7 @@ import numpy as np
 from 任务流程.世界跳转.新版界面坐标 import 主世界资源栏OCR区域, 锚定
 from 任务流程.基础任务框架 import 基础任务
 import random
+from 模块.公共 import 任务端口
 from 工具包.工具函数 import 单行资源识别, 估计资源数字位数, _裁剪资源数字区域
 
 
@@ -584,9 +585,8 @@ class 更新家乡资源状态任务(基础任务):
                 return False
         self._等资源数字停住(上下文)
         try:
-            from 任务流程.日常.切换账号 import 读名片
             from 模块 import 多账号隔离
-            多账号隔离.检测并自动切换主页账号(上下文, 读名片=读名片)
+            多账号隔离.检测并自动切换主页账号(上下文, 读名片=任务端口.取("读名片"))
         except Exception:
             记录当前异常()
         资源字典=self.识别当前资源(上下文)

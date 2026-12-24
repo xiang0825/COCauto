@@ -234,12 +234,13 @@ def 台(monkeypatch):
     monkeypatch.setattr(格, "_打开编辑", lambda 任, 号: 步.append(f"编辑{号}") or True)
     monkeypatch.setattr(格, "_点", lambda 任, 点, 等=900: 步.append("返回") or True)
     monkeypatch.setattr(格, "_英雄人数", lambda 任: (任.英雄, 4))
+    monkeypatch.setattr(格, "灰的王", lambda 任: 任.灰)
     monkeypatch.setattr(格, "补回英雄", lambda 任, 原: 步.append("补英雄") or (4, 4))
     monkeypatch.setattr(格, "调守护者", lambda 任, 空: False)
     monkeypatch.setattr(格, "核对", lambda 任, 计: {"配置": {}, "人口": [300, 300], "分区容量": {}} if 任.对得上 else None)
     monkeypatch.setattr(格, "_回到我的军队", lambda 任: 步.append("收拾") or True)
     任 = NS(
-        能用=True, 对得上=True, 英雄=4, 下一格=4, 候选=[], 统计={},
+        能用=True, 对得上=True, 英雄=4, 灰=0, 下一格=4, 候选=[], 统计={},
         _截图=lambda: None, _按个数分配=编.编辑军队任务._按个数分配,
         _读取人口=lambda 区: {"兵种": (0, 300), "法术": (0, 11), "攻城": (0, 3)}[区],
         _打开编辑页=lambda: 步.append("开") or True, _退出到主世界=lambda: 步.append("关"), _结束编辑状态=lambda: None,
@@ -269,6 +270,29 @@ def test_存的时候有王在升级_用的时候补上空位(台):
     台.步.clear()
     台.任.英雄 = 3
     assert 换(台) and 台.步 == ["页签", "使用4", "补英雄"]
+
+
+def test_格子里存的王去升级了_换成能上场的(台):
+    """12/24 02:42：第 4 格的大守护者在升级，数起来还是 4/4，刚升好的女皇没上场。"""
+    换(台)
+    台.步.clear()
+    台.任.灰, 台.任.上下文._上次补英雄没得换, 台.任.上下文._上次补英雄时间 = 1, True, 9e9
+    assert 换(台) and 台.步 == ["页签", "使用4", "补英雄"]
+    assert 台.任.上下文._上次补英雄没得换 is False and 台.任.上下文._上次补英雄时间 == 0.0      # 换了一套，补位不用再等两小时
+
+
+def test_补英雄_灰的换掉_亮的不碰(monkeypatch):
+    卡 = lambda 名: {"名": 名}  # noqa: E731
+    现 = [卡("守护者"), 卡("蛮王"), 卡("亡灵王子"), 卡("公爵")]
+    任, 点了 = _假任务([None])
+    换上去 = lambda: any(点 == (347, 302) for 点 in 点了)  # noqa: E731
+    monkeypatch.setattr(格, "记英雄卡", lambda 图: [卡("女皇") if 换上去() else 现[0], *现[1:]])
+    monkeypatch.setattr(格, "同一个英雄", lambda 甲, 乙: bool(甲 and 乙) and 甲["名"] == 乙["名"])
+    monkeypatch.setattr(格.出战英雄, "灰英雄格", lambda 图: [] if 换上去() else [0])
+    monkeypatch.setattr(格.出战英雄, "可选英雄", lambda 图, 偏: [] if 换上去() else [(347, 302)])
+    monkeypatch.setattr(格, "_英雄人数", lambda 任: (4, 4))
+    assert 格.补回英雄(任, [None, 卡("蛮王"), 卡("女皇"), None]) == (4, 2)
+    assert 点了 == [(格.出战英雄.英雄卡x[0], 300), (347, 302), 编.关闭按钮]
 
 
 def test_军营变大以后重新存同一格(台):

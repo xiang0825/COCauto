@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 import pytest
 
-from 任务流程.日常 import 奖章换药水 as 换, 每日领取 as 日
+from 任务流程.日常 import 奖章换药水 as 换, 每日领取 as 日, 面板工具
 from 任务流程.日常.铸币坊 import 图标条展开, 收起箭头
 
 夹具 = Path(__file__).resolve().parent / "fixtures"
@@ -46,10 +46,10 @@ def test_镜头近着找不到_先拉到最远再找_不拖地图(monkeypatch):
         态["远"], 态["拉"] = True, 态["拉"] + 1
         return True
     ctx = SimpleNamespace(游戏内拉远视距=拉)
-    monkeypatch.setattr(日, "_截图", lambda c: None)
-    monkeypatch.setattr(日, "_是主世界主页", lambda c, i: True)
-    monkeypatch.setattr(日, "找入口", lambda i, 名: (377, 523) if 态["远"] else None)
-    monkeypatch.setattr(日, "_拖地图", lambda *a: pytest.fail("不该拖"))
+    monkeypatch.setattr(面板工具, "截图", lambda c: None)
+    monkeypatch.setattr(面板工具, "是主世界主页", lambda c, i: True)
+    monkeypatch.setattr(面板工具, "找入口", lambda i, 名: (377, 523) if 态["远"] else None)
+    monkeypatch.setattr(面板工具, "_拖地图", lambda *a: pytest.fail("不该拖"))
     assert 日._拖着找入口(ctx, "铸币坊", ()) == (377, 523) and 态["拉"] == 1
     assert 日._拖着找入口(ctx, "铸币坊", ()) == (377, 523) and 态["拉"] == 1        # 看得见就不拉
 

@@ -40,6 +40,7 @@ import numpy as np
 from 工具包 import 运行路径
 from 工具包.异常记录 import 记录当前异常
 from 工具包.洗记录 import 是数, 洗
+from 模块.公共 import 任务端口
 
 _锁 = threading.RLock()
 
@@ -121,12 +122,12 @@ def 索引文件路径(基础根: str | Path | None = None, *, 创建: bool = Fa
     return 目录 / "索引.json"
 
 
-def _规范玩家名(名称: str | None) -> str:
+def 规范玩家名(名称: str | None) -> str:
     return re.sub(r"[\s\u200b-\u200f]+", "", str(名称 or "").strip()).lower()
 
 
-def _名称相似(名A: str, 名B: str) -> bool:
-    a, b = _规范玩家名(名A), _规范玩家名(名B)
+def 名称相似(名A: str, 名B: str) -> bool:
+    a, b = 规范玩家名(名A), 规范玩家名(名B)
     if not a or not b:
         return False
     if a == b:
@@ -178,7 +179,7 @@ def 按标签找槽(索引: dict[str, Any], 标签: Any) -> str | None:
 
 
 def 生成账号槽键(名称: str) -> str:
-    规 = _规范玩家名(名称)
+    规 = 规范玩家名(名称)
     摘要 = hashlib.sha1(规.encode("utf-8")).hexdigest()[:10]
     return f"acc_{摘要}"
 
@@ -462,7 +463,7 @@ def 没进去过的(基础根: str | Path | None = None) -> list[dict[str, Any]]
     索引 = 读取索引(基础根)
     槽们 = [项 for 项 in (索引.get("槽位表") or {}).values() if isinstance(项, dict)]
     return [号 for 号 in _名单上的(索引) if not any(
-        _原名对得上(项, 号["名"]) or _名称相似(号["名"], str(项.get("显示名") or "")) for 项 in 槽们)]
+        _原名对得上(项, 号["名"]) or 名称相似(号["名"], str(项.get("显示名") or "")) for 项 in 槽们)]
 
 
 def 想换到(目标: dict[str, Any] | None = None, *, 取消: bool = False, 现在: float | None = None,
@@ -556,8 +557,8 @@ def _原名对得上(项: dict[str, Any] | None, 名称: str) -> bool:
     """跟这个槽以前读到过的名字一字不差（不算「差不多像」）。"""
     if not isinstance(项, dict):
         return False
-    规 = _规范玩家名(名称)
-    return bool(规) and 规 in {_规范玩家名(项.get("显示名"))} | {_规范玩家名(x) for x in (项.get("规范名们") or [])}
+    规 = 规范玩家名(名称)
+    return bool(规) and 规 in {规范玩家名(项.get("显示名"))} | {规范玩家名(x) for x in (项.get("规范名们") or [])}
 
 
 def _没坐实(项: dict[str, Any] | None) -> bool:
@@ -575,7 +576,7 @@ def _匹配已有槽键(索引: dict[str, Any], 名称: str) -> str | None:
             continue
         候选名们 = [str(项.get("显示名") or "")] + [str(x) for x in (项.get("规范名们") or [])]
         for 旧名 in 候选名们:
-            if 旧名 and _名称相似(名称, 旧名):
+            if 旧名 and 名称相似(名称, 旧名):
                 return str(键)
     return None
 
@@ -675,32 +676,6 @@ def _挪历史读数(数据库: Any, 旧槽键: str, 新槽键: str) -> None:
         记录当前异常()
 
 
-def _刷新下游模块缓存(*, 上下文: Any = None, 基础根: str | Path | None = None) -> None:
-    try:
-        from 模块 import AI经验库, 本地模型助手
-        AI经验库.重置预灌注缓存()
-        本地模型助手.重置运行状态()
-        # 仅在正常目录（非传入临时基础根的纯单测）自动确保新槽预灌注
-        if 基础根 is None:
-            AI经验库.确保已预灌注基础经验()
-    except Exception:
-        记录当前异常()
-    if 上下文 is not None:
-        try:
-            from 模块 import 账号模式
-
-            if hasattr(上下文, "_锁定账号模式"):
-                上下文._锁定账号模式 = 账号模式.当前模式(getattr(上下文, "设置", None))
-        except Exception:
-            记录当前异常()
-        for 属性 in ("_上次资源栏直读时间", "_最近存在合法消耗", "_本次名称档案", "最近接管计划", "_托管巡检根目录"):
-            try:
-                if hasattr(上下文, 属性):
-                    setattr(上下文, 属性, False if 属性 == "_最近存在合法消耗" else (0.0 if 属性 == "_上次资源栏直读时间" else None))
-            except Exception:
-                pass
-
-
 def 绑定当前账号标签(标签: str, 大本营: int = 0, *, 基础根: str | Path | None = None) -> None:
     """导出/导入村庄 JSON 档案后，把玩家 #标签 与大本营等级记入当前激活槽位元数据。"""
     标 = str(标签 or "").strip()
@@ -737,7 +712,7 @@ def 切换或绑定账号(
     """
     global _当前内存槽键, _待复核候选
     显示名 = str(玩家名 or "").strip()[:24]
-    规范名 = _规范玩家名(显示名)
+    规范名 = 规范玩家名(显示名)
     if len(规范名) < 2:
         return {"切换": False, "原因": "玩家名无效"}
     现在 = time.time() if 现在 is None else float(现在)
@@ -789,7 +764,7 @@ def 切换或绑定账号(
             上次名 = str(_待复核候选.get("规范名") or "")
             上次时 = float(_待复核候选.get("时间") or 0.0)
             待 = {"切换": False, "待复核": True, "槽键": 当前键, "候选名": 显示名}
-            if not (上次名 and 0.0 <= 现在 - 上次时 <= 复核有效秒 and _名称相似(规范名, 上次名)):
+            if not (上次名 and 0.0 <= 现在 - 上次时 <= 复核有效秒 and 名称相似(规范名, 上次名)):
                 _待复核候选 = {"规范名": 规范名, "显示名": 显示名, "首次": 现在, "时间": 现在, "次数": 1}
                 return 待
             if 现在 - 上次时 < 两次最少隔秒:
@@ -832,8 +807,8 @@ def _正式切换(索引, 当前键: str, 目标键: str | None, 显示名: str,
         目标键 = 生成账号槽键(标签 or 显示名)
         槽表[目标键] = {
             "显示名": 显示名,
-            "大本营": next((int(号.get("大本营") or 0) for 号 in _名单上的(索引) if _名称相似(号["名"], 显示名)), 0),
-            "规范名们": [_规范玩家名(显示名)],
+            "大本营": next((int(号.get("大本营") or 0) for 号 in _名单上的(索引) if 名称相似(号["名"], 显示名)), 0),
+            "规范名们": [规范玩家名(显示名)],
             "使用原有根目录": False,
             "见过次数": 坐实要见几次 if 标签 else 1,
             "标签": 标签,
@@ -853,7 +828,7 @@ def _正式切换(索引, 当前键: str, 目标键: str | None, 显示名: str,
 
     _挪历史读数(数据库, 当前键, 目标键)
     已恢复快照 = _恢复或重置数据库槽快照(目标键, 数据库, 设置, 基础根=基础根)
-    _刷新下游模块缓存(上下文=上下文, 基础根=基础根)
+    任务端口.取("切号后刷新")(上下文=上下文, 基础根=基础根)
     return {
         "切换": True,
         "旧槽键": 当前键,
@@ -884,7 +859,7 @@ def 按标签绑定(
     if not 标:
         return {"切换": False, "原因": "UID 没读清楚"}
     显示名 = str(玩家名 or "").strip()[:24]
-    规范名 = _规范玩家名(显示名)
+    规范名 = 规范玩家名(显示名)
     现在 = time.time() if 现在 is None else float(现在)
     with _锁:
         索引 = 读取索引(基础根)
@@ -900,14 +875,14 @@ def 按标签绑定(
             # 以前只按名字建的槽还没有 UID：名字对得上就认领
             没标 = [键 for 键 in (当前键, *槽表) if isinstance(槽表.get(键), dict) and not 规范标签(槽表[键].get("标签"))]
             目标键 = next((键 for 键 in 没标 if _原名对得上(槽表[键], 显示名)
-                        or _名称相似(显示名, str(槽表[键].get("显示名") or ""))), None)
+                        or 名称相似(显示名, str(槽表[键].get("显示名") or ""))), None)
         if 目标键 is not None:
             项 = 槽表[目标键]
             项.setdefault("标签", 标)
             项["标签"] = 项["标签"] or 标
             改名 = False
             if 规范名 and not _原名对得上(项, 显示名):
-                改名 = not _名称相似(显示名, str(项.get("显示名") or ""))
+                改名 = not 名称相似(显示名, str(项.get("显示名") or ""))
                 if 改名 or not 项.get("显示名"):
                     项["显示名"] = 显示名
                 项["规范名们"] = [*(项.get("规范名们") or []), 规范名][-6:]

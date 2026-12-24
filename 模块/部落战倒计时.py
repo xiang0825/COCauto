@@ -49,7 +49,7 @@ def 读主页(图像, 引擎) -> dict | None:
     类 = max(分们, key=分们.get, default=None)
     if 类 is None or 分们[类] < 图标最低分:
         return None
-    from 任务流程.主世界打鱼.排位状态 import 解析时长秒
+    from 模块.公共.文本解析 import 解析时长秒
 
     全 = "".join(_读(引擎, 图像, 文字区域, 3))
     剩余 = 0 if any(词 in 全 for 词 in ("结束", "結束")) else 解析时长秒(全)
@@ -73,7 +73,7 @@ def 还是观战那场(旧: dict, 新截止: float) -> bool:
 
 def 更新(上下文, 图像, 现在: float | None = None) -> dict | None:
     """主页画面上看一眼，写进 ``clan_war_state``。最多 5 分钟一次；任何失败都不影响别的事。"""
-    from 任务流程.日常 import 日常公共
+    from 模块.公共 import 日常公共
 
     数据库, 取引擎 = getattr(上下文, "数据库", None), getattr(上下文, "获取OCR引擎", None)
     if 数据库 is None or not callable(取引擎) or not isinstance(图像, np.ndarray):

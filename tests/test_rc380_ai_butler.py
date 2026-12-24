@@ -14,6 +14,10 @@ from 模块 import 吩咐, 听懂, 多账号隔离, 托管决策脑, 账号档�
 副, 主 = "default", "acc_test"
 
 
+def _字(类):
+    return "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[list(听懂.要什么).index(类)]
+
+
 @pytest.mark.parametrize("话, 类", [
     ("现在在干什么活", "在干嘛"), ("工人什么时候有空", "升级情况"), ("黑油满了没有", "资源"), ("下一步先升什么比较好", "该升什么"),
     ("主号什么时候打部落战", "限时"), ("刚才那场怎么才一星", "刚才那场"), ("为什么老是一星", "战绩"), ("你学到了什么", "学到什么"),
@@ -53,6 +57,7 @@ def 家(tmp_path, monkeypatch):
     设 = 库.获取设置()
     设.是否刷夜世界, 设.是否夜世界星星奖励, 设.战利品优先级, 设.是否自动打部落战 = True, False, "均衡", True
     库.保存设置(设)
+    AI管家._上文.update(时间=0.0, 话="", 意=None)
     yield SimpleNamespace(库=库, 现=现, 卡们=卡们, 根=tmp_path)
     多账号隔离.重置内存状态()
 
@@ -224,7 +229,7 @@ def test_记住两个号都记(家):
 
 
 def test_听不准就反问_点了以后记住这种说法(家, monkeypatch):
-    monkeypatch.setattr("模块.本地模型助手.答选择题", lambda *a: {"K": 0.45, "A": 0.30, "S": 0.25})
+    monkeypatch.setattr("模块.本地模型助手.答选择题", lambda *a: {_字("关掉"): 0.45, _字("在干嘛"): 0.30, _字("别的"): 0.25})
     配 = {"启用": True}
     果 = AI管家.回("夜里那边歇着呗", 家.库, 配置=配)
     assert [话.split()[1] for _, 话 in 果.按钮] == ["关掉", "在干嘛"] and 吩咐.读() == []       # 没听准之前什么都不做
@@ -234,7 +239,7 @@ def test_听不准就反问_点了以后记住这种说法(家, monkeypatch):
 
 
 def test_模型说得准才照做(家, monkeypatch):
-    monkeypatch.setattr("模块.本地模型助手.答选择题", lambda *a: {"N": 0.95})
+    monkeypatch.setattr("模块.本地模型助手.答选择题", lambda *a: {_字("停"): 0.95})
     控 = 假控()
     AI管家.回("手机借我一会", 家.库, 控, 配置={"启用": True})
     assert 控.状态 == "暂停中"
@@ -330,7 +335,7 @@ def test_部落战要明说才打开_模型听错也开不了(家, monkeypatch, 
     设 = 家.库.获取设置()
     设.是否自动打部落战 = False
     家.库.保存设置(设)
-    monkeypatch.setattr(听懂, "问模型", lambda 配置, 话: [("打开", 0.99), ("限时", 0.01)])
+    monkeypatch.setattr(听懂, "问模型", lambda 配置, 话, 上句="": [("打开", 0.99), ("限时", 0.01)])
     monkeypatch.setattr(听懂, "照词认", lambda 句, 原=听懂.照词认: None if 句 == 话 and not 开了 else 原(句))      # 没明说的，当成模型一口咬定是「打开」
     回 = AI管家.回(话, 家.库, 配置={"开": 1})
     assert 家.库.获取设置().是否自动打部落战 is 开了
@@ -342,7 +347,14 @@ def test_部落战要明说才打开_模型听错也开不了(家, monkeypatch, 
 
 def test_模型听成现在就打部落战_先问一声(家, monkeypatch):
     _部落战中(家)
-    monkeypatch.setattr(听懂, "问模型", lambda 配置, 话: [("打部落战", 0.95), ("限时", 0.05)])
+    monkeypatch.setattr(听懂, "问模型", lambda 配置, 话, 上句="": [("打部落战", 0.95), ("限时", 0.05)])
     回 = AI管家.回("那个部落的仗呢", 家.库, 配置={"开": 1})
     assert 吩咐.没办的() == [] and 回.按钮 == (("现在就打", "部落战现在就打"),)
     assert "打完告诉你" in AI管家.回(回.按钮[0][1], 家.库).文 and 吩咐.现在就打部落战()
+
+
+def test_部落战的记录键跟任务里用的是同一个():
+    from 任务流程.日常 import 部落战, 部落战进攻
+    from 模块 import 收尾排班
+
+    assert 收尾排班.战记录键 == 部落战进攻.记录键 and 收尾排班.战地图键 == 部落战.记录键

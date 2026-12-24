@@ -31,8 +31,8 @@ from 任务流程.建造菜单公共 import 建造菜单公共Mixin
 from 任务流程.夜世界 import 摆放新建筑
 from 任务流程.夜世界.钟楼加速 import 查找时光钟楼免费加速按钮, 钟楼任务键, 钟楼加速Mixin  # noqa: F401  # 旧导入路径
 from 任务流程.日常 import 日常公共
-from 任务流程.日常.战斗糕点 import _截图, _读文字
-from 任务流程.日常.每日领取 import 关到主页, 找按钮
+from 任务流程.日常.面板工具 import 截图 as _截图, 读文字 as _读文字
+from 任务流程.日常.面板工具 import 关到主页, 找按钮
 from 工具包.商店安全词 import 匹配真钱价格
 from 模块 import 账号档案, 账号模式
 
@@ -388,21 +388,6 @@ def 解析建造菜单优先目标(
             if 名 in 名录():
                 return 名, 点
     return None
-
-
-def _按钮含宝石绿(图像, 点: tuple[int, int]) -> bool:
-    """检查按钮内部图标区是否出现翡翠绿宝石图标（排除主世界 H=43 草地与夜世界低饱和青绿草地）。"""
-    if 图像 is None or not hasattr(图像, "shape"):
-        return False
-    h, w = 图像.shape[:2]
-    cx, cy = int(点[0]), int(点[1])
-    x1, y1 = max(0, cx - 34), max(0, cy - 32)
-    x2, y2 = min(w, cx + 34), min(h, cy + 12)
-    if x2 <= x1 or y2 <= y1:
-        return False
-    块 = cv2.cvtColor(图像[y1:y2, x1:x2], cv2.COLOR_BGR2HSV)
-    绿 = (块[:, :, 0] >= 50) & (块[:, :, 0] <= 84) & (块[:, :, 1] >= 140) & (块[:, :, 2] >= 140)
-    return int(绿.sum()) >= 45
 
 
 class 夜世界发育任务(钟楼加速Mixin, 建造菜单公共Mixin, 基础任务):

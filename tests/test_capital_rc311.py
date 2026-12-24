@@ -191,8 +191,10 @@ def test_部落战独立开关_详情窗解析与同场提醒去重(tmp_path, mo
         np.fromfile(根 / "tests" / "fixtures" / "rc300" / "敌方地图_准备日_观战.jpg", np.uint8), 1
     )
     monkeypatch.setattr(战, "_截图", lambda c: 图)
+    monkeypatch.setattr("任务流程.日常.面板工具.截图", lambda c: 图)
+    monkeypatch.setattr("任务流程.日常.面板工具.是主世界主页", lambda *a: True)
     monkeypatch.setattr(战, "_是主世界主页", lambda *a: True)
-    monkeypatch.setattr("任务流程.日常.每日领取.关到主页", Mock(return_value=True))
+    monkeypatch.setattr("任务流程.日常.面板工具.关到主页", Mock(return_value=True))
     monkeypatch.setattr(
         战, "_读文字", lambda *a: [("战斗日", (400, 80)), ("10小时", (400, 100)), ("我的剩余进攻次数：2/2", (400, 120))]
     )

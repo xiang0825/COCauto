@@ -4,7 +4,7 @@
 """
 from __future__ import annotations
 
-from 任务流程.主世界打鱼 import 再放技能
+from 任务流程.主世界打鱼 import 再放技能, 跟着放法术
 from 任务流程.基础任务框架 import 任务上下文
 from 工具包.异常记录 import 记录当前异常
 from 模块.学习 import 战斗时间线
@@ -95,6 +95,17 @@ class 法术Mixin:
     # 冰冻先冻哪座：离入口近的先冻（部队先碰到它），越凶的越优先，25 像素≈两格。
     冰冻优先 = {"擎天巨柱": 4.0, "地狱之塔": 3.0, "投石炮": 2.5, "喷火器": 2.0, "天鹰火炮": 1.5}
 
+    def _要紧防御(self, 上下文: 任务上下文) -> tuple[list, Path]:
+        """（这家还没冻过的要紧防御，模板目录）；开战画面每场只认一次。"""
+        from 模块.检测 import 防御识别
+
+        目录 = Path(self._防空模板目录()) / "防御"
+        表 = getattr(上下文, "_本场要紧防御", None)
+        if not isinstance(表, list):
+            表 = 上下文._本场要紧防御 = 防御识别.查找防御(
+                getattr(上下文, "_战斗开始兵栏画面", None), 目录, [(点.x, 点.y) for 点 in self.地图边界顶点])
+        return 表, 目录
+
     def _冰冻落点(self, 上下文: 任务上下文, 入口) -> tuple[int, int] | None:
         """还没被打掉、离入口最近的要紧防御；同一座不冻两次。认不出返回 None，用原来的落点。
 
@@ -103,11 +114,7 @@ class 法术Mixin:
         from 模块.检测 import 防御识别
 
         try:
-            目录 = Path(self._防空模板目录()) / "防御"
-            表 = getattr(上下文, "_本场要紧防御", None)
-            if not isinstance(表, list):
-                表 = 上下文._本场要紧防御 = 防御识别.查找防御(
-                    getattr(上下文, "_战斗开始兵栏画面", None), 目录, [(点.x, 点.y) for 点 in self.地图边界顶点])
+            表, 目录 = self._要紧防御(上下文)
             if not 表:
                 return None
             图像 = self._获取屏幕图像(上下文, 0, 0, 800, 600, 强制刷新=True)
@@ -121,18 +128,42 @@ class 法术Mixin:
             上下文.置脚本状态(f"找要冻的防御出错，用原来的落点：{异常}")
         return None
 
+    def _放一个法术(self, 上下文: 任务上下文, 项: dict, 落点) -> bool | None:
+        """先选槽位再点落点，数量少了才算放出去；点不下去返回 None。"""
+        左, 上, 右, 下 = 项["区域"]
+        前图像 = self.读取兵栏槽位图像(上下文, 项)
+        if 上下文.点击((左 + 右) // 2, (上 + 下) // 2, 延时=120, 是否精确点击=True) is False:
+            return None
+        if 上下文.点击(*落点, 延时=150, 是否精确点击=True) is False:
+            return None
+        后图像 = self.读取兵栏槽位图像(上下文, 项)
+        if self._槽位数量文字有变化(前图像, 后图像) or (后图像 is not None and self.是否为灰色图片(后图像)):
+            战斗时间线.记(上下文, "记投放", "法术_" + str(项.get("名称") or "").removesuffix(".bmp").removeprefix("法术_"))
+            return True
+        return False
+
     def 执行跟随与控制法术(self, 上下文: 任务上下文, 最后下兵坐标列表: list) -> int:
-        """按计划逐个施放；每次先选槽位再点落点，以兵栏数量下降为准，返回成功个数。"""
+        """先留着，看兵走到哪再放（``跟着放法术``）；没有开战画面可比，就照固定位置放。返回当场放了几个。"""
         计划 = self.跟随控制法术计划(getattr(上下文, "当前兵栏清单", None), 最后下兵坐标列表)
         if not 计划:
             return 0
+        入口 = tuple(sum(点[k] for 点 in 最后下兵坐标列表) / len(最后下兵坐标列表) for k in (0, 1))
+        try:
+            if 跟着放法术.备好(self, 上下文, 计划, 入口):
+                return 0
+        except Exception:
+            记录当前异常()
+            上下文._待放法术 = None
+        return self._照固定位置放法术(上下文, 计划, 入口)
+
+    def _照固定位置放法术(self, 上下文: 任务上下文, 计划: list, 入口) -> int:
+        """按计划逐个施放，返回成功个数。"""
         上下文.置脚本状态(
             "跟随/控制法术计划：" + "、".join(
                 f"{str(项.get('名称')).removeprefix('法术_')}@{落点}第{批 + 1}批" for 项, 落点, 批 in 计划
             )
         )
         已用, 上一批 = 0, 0
-        入口 = tuple(sum(点[k] for 点 in 最后下兵坐标列表) / len(最后下兵坐标列表) for k in (0, 1))
         for 项, 落点, 批 in 计划:
             if self._已停止(上下文):
                 break
@@ -145,18 +176,10 @@ class 法术Mixin:
                 上一批 = 批
             if "冰冻" in str(项.get("名称")):
                 落点 = self._冰冻落点(上下文, 入口) or 落点
-            左, 上, 右, 下 = 项["区域"]
-            前图像 = self.读取兵栏槽位图像(上下文, 项)
-            if 上下文.点击((左 + 右) // 2, (上 + 下) // 2, 延时=120, 是否精确点击=True) is False:
+            成 = self._放一个法术(上下文, 项, 落点)
+            if 成 is None:
                 break
-            if 上下文.点击(*落点, 延时=150, 是否精确点击=True) is False:
-                break
-            后图像 = self.读取兵栏槽位图像(上下文, 项)
-            if self._槽位数量文字有变化(前图像, 后图像) or (
-                后图像 is not None and self.是否为灰色图片(后图像)
-            ):
-                已用 += 1
-                战斗时间线.记(上下文, "记投放", "法术_" + str(项.get("名称") or "").removesuffix(".bmp").removeprefix("法术_"))
+            已用 += 成
         上下文.置脚本状态(f"跟随/控制法术已施放 {已用}/{len(计划)} 个")
         return 已用
 

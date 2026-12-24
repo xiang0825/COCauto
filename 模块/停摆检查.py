@@ -49,7 +49,7 @@ def _开着(键: str, 设置, 模式) -> bool:
     if 只新手号 and 模式 != 账号模式.新手号:
         return False
     if 键 == "craft_event":
-        from 任务流程.日常.每日领取 import 铸造活动进行中
+        from 模块.公共.活动日历 import 铸造活动进行中
 
         if not 铸造活动进行中():
             return False
@@ -97,7 +97,7 @@ def 找停摆(账本: dict, 日常记录: dict, 设置, 模式, *, 现在: float
 
 
 def _催一次(上下文, 键: str) -> None:
-    from 任务流程.日常 import 日常公共
+    from 模块.公共 import 日常公共
     from 模块 import 托管决策脑
 
     库 = 上下文.数据库
@@ -115,7 +115,7 @@ def 查一遍(上下文, 现在: float | None = None) -> list[dict]:
     """每轮托管开头调用；20 分钟最多查一次。有停摆就写日志、存下来给界面看，并各催一次。"""
     现在 = time.time() if 现在 is None else float(现在)
     try:
-        from 任务流程.日常 import 日常公共
+        from 模块.公共 import 日常公共
         from 模块 import 托管决策脑
 
         旧 = 日常公共.读取任务记录(上下文.数据库, 记录键)
@@ -158,7 +158,7 @@ def 读库日常记录(数据库) -> dict:
     import sqlite3
     from contextlib import closing
     from pathlib import Path
-    from 任务流程.日常 import 日常公共
+    from 模块.公共 import 日常公共
 
     try:
         if 数据库 is None:

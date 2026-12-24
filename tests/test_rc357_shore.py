@@ -7,18 +7,18 @@ from types import SimpleNamespace as NS
 import numpy as np
 import pytest
 
-from 任务流程.日常 import 都城捐金币, 每日领取, 铸币坊
+from 任务流程.日常 import 都城捐金币, 每日领取, 铸币坊, 面板工具
 
 图 = np.full((600, 800, 3), 200, np.uint8)
 
 
 def _找小岛(monkeypatch, 拖后看得见, 选中=False):
     轨迹, 点了 = [], []
-    monkeypatch.setattr(每日领取, "_截图", lambda 上: 图)
+    monkeypatch.setattr(面板工具, "截图", lambda 上: 图)
     monkeypatch.setattr(铸币坊, "_截图", lambda 上: 图)
-    monkeypatch.setattr(每日领取, "_是主世界主页", lambda *a: True)
+    monkeypatch.setattr(面板工具, "是主世界主页", lambda *a: True)
     假找 = lambda 图像, 名: (337, 470) if 轨迹 and 拖后看得见 else None      # noqa: E731
-    monkeypatch.setattr(每日领取, "找入口", 假找)
+    monkeypatch.setattr(面板工具, "找入口", 假找)
     monkeypatch.setattr(铸币坊, "找入口", 假找)
     monkeypatch.setattr(铸币坊, "_记", lambda *a: None)
     monkeypatch.setattr(铸币坊, "_读文字", lambda *a: [])

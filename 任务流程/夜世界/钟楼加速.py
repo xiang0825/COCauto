@@ -107,10 +107,23 @@ def _色占比(图像, 区) -> tuple[float, float]:
     return float(蓝.mean()), float(绿.mean())
 
 
+def _按钮含宝石绿(图像, 点: tuple[int, int]) -> bool:
+    """检查按钮内部图标区是否出现翡翠绿宝石图标（排除主世界 H=43 草地与夜世界低饱和青绿草地）。"""
+    if 图像 is None or not hasattr(图像, "shape"):
+        return False
+    h, w = 图像.shape[:2]
+    cx, cy = int(点[0]), int(点[1])
+    x1, y1 = max(0, cx - 34), max(0, cy - 32)
+    x2, y2 = min(w, cx + 34), min(h, cy + 12)
+    if x2 <= x1 or y2 <= y1:
+        return False
+    块 = cv2.cvtColor(图像[y1:y2, x1:x2], cv2.COLOR_BGR2HSV)
+    绿 = (块[:, :, 0] >= 50) & (块[:, :, 0] <= 84) & (块[:, :, 1] >= 140) & (块[:, :, 2] >= 140)
+    return int(绿.sum()) >= 45
+
+
 def 查找时光钟楼免费加速按钮(图像, 文字们) -> tuple[int, int] | None:
     """选中的是钟楼、写着「免费提速／免费加速」、附近除了「24分钟」没有别的数字，才返回按钮位置。"""
-    from 任务流程.夜世界.夜世界发育 import _按钮含宝石绿
-
     if not _选中钟楼(文字们):
         return None
     左, 上, 右, 下 = 按钮区
@@ -184,7 +197,7 @@ def 账本提前(根目录, 快了几秒: float, 现在: float) -> None:
     from 模块 import 托管决策脑, 托管巡检日志
 
     try:
-        with 托管决策脑._锁:
+        with 托管决策脑.档案锁:
             账本 = 托管决策脑.读取档案(根目录)
             改过 = False
             for 项 in (账本.get("进行中项目") or {}).values():

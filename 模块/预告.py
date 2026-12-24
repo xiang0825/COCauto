@@ -240,10 +240,10 @@ def 几个候选(设置, 状态: dict[str, Any], 根目录=None, 现在: float |
 
 def _下两项(设置, 状态: dict[str, Any], 项们: list[dict[str, Any]], 现在: float) -> dict[str, Any]:
     """下一个升谁、下一个研究什么、看过的价钱；``接下来`` 的那三个参数。大脑挑过的听大脑的。"""
-    from 模块 import 大脑
+    from 模块.公共 import 任务端口
 
     队列, 档, 在升, 看过 = _排好的(设置, 状态, 项们, 现在)
-    建, 研 = (下一个([挑, *队] if (挑 := 大脑.取挑(设置, 类, 队, 现在)) else 队, 档, 在升, 现在)
+    建, 研 = (下一个([挑, *队] if (挑 := 任务端口.取("大脑挑的")(设置, 类, 队, 现在)) else 队, 档, 在升, 现在)
             for 类, 队 in ((类, 队列[类]) for 类 in ("建筑", "实验室")))
     return {"下个建筑": 建[:2], "下个研究": 研[:2], "价钱": {**{名: 价 for 名, _, 价 in (建, 研) if 价}, **看过}}
 
@@ -288,7 +288,7 @@ def 接着做什么(设置, 状态: dict[str, Any], 根目录=None, 现在: floa
 def 收集(数据库, 设置, 状态: dict[str, Any], 根目录=None, 别的号: list[tuple[str, float]] | None = None,
        现在: float | None = None) -> list[dict[str, Any]]:
     """从账本、档案、日常记录里凑；哪样读不出来就少说一样。"""
-    from 任务流程.日常 import 日常公共
+    from 模块.公共 import 日常公共
 
     现在 = time.time() if 现在 is None else 现在
     try:

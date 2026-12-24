@@ -34,6 +34,7 @@ from 任务流程.基础任务框架 import 基础任务, 任务上下文
 from 任务流程.世界跳转.新版界面坐标 import 主世界战斗菜单, 锚定
 from 任务流程.军队配置 import 兵种资料
 from 任务流程.军队配置 import 阵容预设 as 预设
+from 模块.公共 import 任务端口
 
 状态类型 = "自动配兵"
 
@@ -1112,8 +1113,7 @@ class 编辑军队任务(基础任务):
                     return None
                 return 已套用
             # rc354：整套存在游戏的 8 格里，点「使用」就换好；不成再一个个点兵
-            from 任务流程.军队配置 import 军队格
-            已换 = 军队格.换上(self, 配置, 关键)
+            已换 = 任务端口.取("换上")(self, 配置, 关键)
             if 已换 is not None:
                 return 已换 or None
         总计划, 分区容量, 兵种容量 = {}, {}, None

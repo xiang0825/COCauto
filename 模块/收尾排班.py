@@ -13,6 +13,7 @@ from 模块 import 部落战排班
 from 模块.部落战排班 import 提前回来秒, 最后半小时
 
 战记录键, 战侦察键, 战状态键, 竞赛记录键 = "clan_war_attack", "clan_war_scout", "clan_war_state", "部落竞赛检查记录"
+战地图键 = "clan_war_map"      # 任务流程/日常/部落战.py 看战争地图的记录
 竞赛来不及秒 = 300
 竞赛打完手上的秒 = 900          # 手上的竞赛任务还没做完：留到这时候，再去看别的号
 看过算数 = ("已接任务", "已有任务", "无可接任务", "已满分")
@@ -30,7 +31,7 @@ def 竞赛截止(现在: float | None = None) -> float:
     """这一期部落竞赛几点结束；不在进行中返回 0。"""
     from datetime import datetime
 
-    from 任务流程.活动.活动日历 import 当前活动状态
+    from 模块.公共.活动日历 import 当前活动状态
 
     现在 = time.time() if 现在 is None else 现在
     try:

@@ -1,5 +1,9 @@
 """rc347：早退的阵容先歇 20 场，不跟着擂主的一场输赢来回换军队；超级兵的阵容多打几场再判。"""
+import pytest
+
 from 模块.学习 import 配兵探索 as 探
+
+pytestmark = pytest.mark.usefixtures("不试变种")
 
 擂主, 挑战者, 超级 = "闪电雷龙空军", "飞龙气球狂暴", "超级飞龙气球"
 

@@ -19,7 +19,7 @@ def 刷墙工人短活上限(只做短活=True) -> int:
 class 建筑升级任务(夜世界基础任务):
     """循环执行建筑升级，直到没有空闲工人为止；失败记录并一天内不重试"""
 
-    def __init__(self, 上下文, 指定建筑覆盖=None, 启用建议覆盖=None, 只做短活=False, 先找=""):
+    def __init__(self, 上下文, 指定建筑覆盖=None, 启用建议覆盖=None, 只做短活=False, 先找="", 不留刷墙=False):
         super().__init__(上下文)
         self.空闲工人: bool = False
         self.当前建筑: str | None = None
@@ -29,6 +29,8 @@ class 建筑升级任务(夜世界基础任务):
         self._启用建议覆盖 = 启用建议覆盖
         # rc303：这一趟是给留着刷墙的最后一个工人找短活
         self._只做短活 = 只做短活
+        # R176：黑油满着花不完，最后一个工人这趟去升王，不留着刷墙
+        self._不留刷墙 = 不留刷墙
         # rc378：大脑（没开 AI 就是规则）挑好的那一个，翻完整张菜单找它，找不到再照列表来
         self._先找 = 先找 or ""                  # 名字；或者一个函数，真有工人可派时才叫它定
         self.本轮已升级建筑: list[str] = []
@@ -192,7 +194,7 @@ class 建筑升级任务(夜世界基础任务):
                     self._请求建筑任务退避("无空闲工人")
                     return True
 
-                if getattr(self, "_指定建筑覆盖", None) is not None and not 只做短活:
+                if getattr(self, "_指定建筑覆盖", None) is not None and not 只做短活 and not getattr(self, "_不留刷墙", False):
                     from 模块 import 刷墙工人
 
                     if 刷墙工人.该留(self.上下文):

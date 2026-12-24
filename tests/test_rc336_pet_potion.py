@@ -10,7 +10,7 @@ import pytest
 
 from 任务流程.基础任务框架 import 任务上下文
 from 任务流程.战宠升级 import 建造菜单战宠 as 宠
-from 任务流程.日常 import 日常公共, 每日领取
+from 任务流程.日常 import 日常公共, 面板工具
 from 任务流程.日常 import 魔法物品 as 药
 from 任务流程.日常.战斗糕点 import _读文字
 from 数据库.任务数据库 import 任务数据库
@@ -97,7 +97,7 @@ def test_用掉一瓶就提早派下一只(库, monkeypatch, 剩时, 再看时):
         "上次": "已送", "下次检查时间": time.time() + 剩时 * 3600, "完成时间戳": time.time() + 剩时 * 3600})
     monkeypatch.setattr(药, "_是主世界主页", lambda c, i: True)
     monkeypatch.setattr(药, "_截图", lambda c: 图["背包"])
-    monkeypatch.setattr(每日领取, "关到主页", lambda c, **k: True)
+    monkeypatch.setattr(面板工具, "关到主页", lambda c, **k: True)
     monkeypatch.setattr(药, "_点", lambda *a, **k: True)
     用了 = []
     monkeypatch.setattr(药, "_用一瓶", lambda c, 名: 用了.append(名) or "用了")

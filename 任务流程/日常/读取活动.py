@@ -7,8 +7,8 @@ from __future__ import annotations
 import time
 
 from 任务流程.日常 import 日常公共
-from 任务流程.日常.每日领取 import _点, 关到主页
-from 任务流程.日常.战斗糕点 import _截图, _读文字
+from 任务流程.日常.面板工具 import 点击并等待 as _点, 关到主页
+from 任务流程.日常.面板工具 import 截图 as _截图, 读文字 as _读文字
 from 模块 import 今日活动
 
 日历图标 = (197, 557)

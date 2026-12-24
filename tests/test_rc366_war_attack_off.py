@@ -14,7 +14,7 @@ import pytest
 
 from 任务流程.主世界打鱼 import 战斗档案
 from 任务流程.主世界打鱼.打开进攻页面 import 打开进攻页面任务
-from 任务流程.日常 import 日常公共, 部落战 as 战, 部落战进攻 as 攻, 部落战侦察 as 侦
+from 任务流程.日常 import 日常公共, 部落战 as 战, 部落战进攻 as 攻, 部落战侦察 as 侦, 面板工具
 from 数据库.任务数据库 import 任务数据库, 玩家设置
 from 模块.学习 import 选择器
 
@@ -116,7 +116,9 @@ def 台(tmp_path, monkeypatch):
         for 模 in (战, 攻, 侦):
             monkeypatch.setattr(模, "_截图", lambda c: c.图)
             monkeypatch.setattr(模, "_读文字", lambda c, 图, 区: c.读(区))
+        monkeypatch.setattr(面板工具, "截图", lambda c: c.图)
         monkeypatch.setattr(战, "_是主世界主页", lambda c, 图: c.在 == "主页")
+        monkeypatch.setattr(面板工具, "是主世界主页", lambda c, 图: c.在 == "主页")
         monkeypatch.setattr(攻, "_是主世界主页", lambda c, 图: c.在 == "主页")
         monkeypatch.setattr(战, "读地图", lambda 图, 字: dict(读到) if 机.在 == "我方地图" else None)
         monkeypatch.setattr(战.页面识别器, "_部落战地图分数", lambda 图: float(机.在 in ("我方地图", "敌方地图", "小窗")))
@@ -135,6 +137,7 @@ def 台(tmp_path, monkeypatch):
             机.点过.append(("关到主页", None))
             机.在 = "敌方地图" if 机.在 in ("军队页", "小窗") else 机.在
         monkeypatch.setattr("任务流程.日常.每日领取.关到主页", 关)
+        monkeypatch.setattr(面板工具, "关到主页", 关)
 
         def 打(c):
             assert c.在 == "战斗中" and 攻.打过的(库, 侦.读记录(库))[-1]["星数"] is None      # 先记了一笔才打
@@ -175,7 +178,7 @@ def test_只有一个地方会点进攻():
     点的 = {函.name: [ast.unparse(调.args[0]) for 调 in ast.walk(函) if isinstance(调, ast.Call)
                      and ast.unparse(调.func).endswith("点击已确认安全按钮")] for 函 in 树.body if isinstance(函, ast.FunctionDef)}
     assert {名: 参 for 名, 参 in 点的.items() if 参} == {
-        "_点进攻": ["x"], "_到敌军地图": ["*侦察.切换点"], "_换军队": ["*军队按钮"], "_等开打": ["*窗['进攻']"], "打一次": ["*找到[1]"],
+        "_点进攻": ["x"], "_到敌军地图": ["*侦察.切换点"], "_换军队": ["*军队按钮"], "_等开打": ["*窗['进攻']"], "打一次": ["*找到[1]"], "_过确认窗到军队页": ["*点"],
         "_小窗调到": ["*箭头们[往大]"]}
     for 文件 in (仓 / "任务流程").rglob("*.py"):
         if 文件.name != "部落战进攻.py":
@@ -264,19 +267,22 @@ def test_前几家都满了也要往下看(台):
     assert [项["号"] for 项 in 攻.打过的(机.数据库, 侦.读记录(机.数据库))] == [5]
 
 
-def test_整页漏了一行就分两半再读(monkeypatch):
-    """12/23 19:02：5 号在画面里，整页识字漏掉它，单读下半屏就有。"""
-    读过 = []
+def test_整页漏了一行就放大再读(monkeypatch):
+    """12/23 19:02、12/24 12:57：5 号（名字两边带符号）在画面里，原尺寸整行读不出来，放大两倍就有。"""
+    读过, 图 = [], np.zeros((600, 800, 3), np.uint8)
+    左, 上, 右, 下 = 侦.标签区域
+    大 = (0, 0, (右 - 左) * 2, (下 - 上) * 2)
 
     def 读(c, 图, 区):
         读过.append(区)
-        字 = [("4. 某", (478, 275)), ("6. 某", (545, 468))]
-        return 字 if 区 == 侦.标签区域 else [("5. 某", (316, 378)), ("6. 某", (544, 466))] if 区[1] > 200 else 字[:1]
+        if 区 == 大:
+            return [("5. 某", ((316 - 左) * 2, (378 - 上) * 2)), ("6. 某", ((544 - 左) * 2, (466 - 上) * 2))]
+        return [("4. 某", (478, 275)), ("6. 某", (545, 468))]
     monkeypatch.setattr(攻, "_读文字", 读)
-    assert [(号, 点) for 号, _, 点 in 攻._看标签(None, None, 5)] == [(4, (478, 323)), (6, (545, 516)), (5, (316, 426))]
-    assert len(读过) == 3
+    assert [(号, 点) for 号, _, 点 in 攻._看标签(None, 图, {5})] == [(4, (478, 323)), (6, (545, 516)), (5, (316, 426))]
+    assert 读过 == [侦.标签区域, 大]
     读过.clear()
-    assert len(攻._看标签(None, None, 9)) == 2 and len(读过) == 1      # 本来就不在这一屏，不多花时间
+    assert len(攻._看标签(None, 图, {9})) == 2 and len(读过) == 1      # 本来就不在这一屏，不多花时间
 
 
 def _小窗台(monkeypatch, 从, 右边变大=True, 读得出=True):
@@ -304,7 +310,7 @@ def test_小窗标题读不出_只有点的就是它才放行(monkeypatch):
 
 def test_来回翻都读不到就先点隔壁(monkeypatch):
     monkeypatch.setattr(攻, "_拖地图", lambda *a: None)
-    monkeypatch.setattr(攻, "_截图", lambda c: None)
+    monkeypatch.setattr(攻, "_截图", lambda c: np.zeros((600, 800, 3), np.uint8))
     monkeypatch.setattr(攻, "_读文字", lambda c, 图, 区: [("4. 某", (478, 275)), ("6. 某", (545, 300))])
     assert 攻._找基地(None, 6) == (6, (545, 348)) and 攻._找基地(None, 5)[0] in (4, 6) and 攻._找基地(None, 9) is None
 
@@ -339,8 +345,8 @@ def test_第一场脚本改得动副本里的开关(tmp_path):
 
 
 # ---------------------------------------------------------------- 换军队、打法、档案
-@pytest.mark.parametrize("英雄,行", [((4, 4), True), ((1, 4), False), (None, False)])
-def test_英雄不够两个就不打(monkeypatch, tmp_path, 英雄, 行):
+@pytest.mark.parametrize("英雄,灰,行,补", [((4, 4), 0, True, False), ((1, 4), 0, False, True), (None, 0, False, False), ((4, 4), 1, True, True), ((4, 4), 3, False, True)])
+def test_英雄不够两个就不打_灰的不算(monkeypatch, tmp_path, 英雄, 灰, 行, 补):
     from 任务流程.军队配置 import 军队格
     from 任务流程.军队配置.编辑军队 import 编辑军队任务
 
@@ -348,13 +354,13 @@ def test_英雄不够两个就不打(monkeypatch, tmp_path, 英雄, 行):
     军队格._记一格(库, 3, {"签名": "x", "阵容": "甲", "计划": {"兵": 1}})
     monkeypatch.setattr(编辑军队任务, "__init__", lambda self, c: setattr(self, "上下文", c))
     monkeypatch.setattr(编辑军队任务, "_结束编辑状态", 收 := Mock(), raising=False)
-    for 名, 值 in (("_等", object()), ("_换页签", True), ("_使用", True), ("核对", True), ("_英雄人数", 英雄), ("_点", True)):
+    for 名, 值 in (("_等", object()), ("_换页签", True), ("_使用", True), ("核对", True), ("_英雄人数", 英雄), ("灰的王", 灰), ("补回英雄", (4, 0)), ("_点", True)):
         monkeypatch.setattr(军队格, 名, Mock(return_value=值))
     monkeypatch.setattr(侦, "_等", lambda *a, **k: (object(), None))
     ctx = NS(数据库=库, 点击已确认安全按钮=Mock(), 置脚本状态=Mock())
     ctx._本次运行已配兵签名 = "打鱼那套"
     库.更新状态("自动配兵", {"签名": "打鱼那套"})
-    assert bool(攻._换军队(ctx, 3)) is 行 and 收.called
+    assert bool(攻._换军队(ctx, 3)) is 行 and 收.called and 军队格.补回英雄.called is 补
     # 部落战和打鱼共用一套军队：换过格子，打鱼前要重新配（rc368）
     assert ctx._本次运行已配兵签名 is None and not (库.获取最新完整状态().状态数据.get("自动配兵") or {}).get("签名")
     assert 攻._换军队(ctx, 7) is False and ctx.点击已确认安全按钮.call_count == 1      # 空格子不开军队页

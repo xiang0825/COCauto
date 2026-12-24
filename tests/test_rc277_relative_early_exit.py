@@ -1,5 +1,9 @@
 """rc277：挑战者早退要和擂主比——擂主最近 15 场全 0 星时，3 场均 0.67 的挑战者不该被淘汰。"""
+import pytest
+
 from 模块.学习 import 配兵探索 as 探
+
+pytestmark = pytest.mark.usefixtures("不试变种")
 
 
 def _状态(擂主近期):

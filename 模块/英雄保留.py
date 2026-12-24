@@ -30,9 +30,7 @@ def 记录菜单里的英雄(数据库, 进行中: Iterable[tuple[str, int]], �
     """建造菜单「进行中」里读到的英雄：记下完工时间（rc283）。"""
     现在 = time.time() if 现在 is None else float(现在)
     try:
-        from 任务流程.建筑升级.寻找建筑 import 寻找建筑
-
-        全部英雄 = 寻找建筑.英雄名称集合
+        from 模块.名称识别 import 英雄名称集合 as 全部英雄
     except Exception:
         记录当前异常()
         return
@@ -49,7 +47,7 @@ def _写英雄记录(数据库, 新: dict) -> None:
     if 数据库 is None:
         return
     try:
-        from 任务流程.日常 import 日常公共
+        from 模块.公共 import 日常公共
 
         日常公共.写入任务记录(数据库, 提交记录键, {**_读记录(数据库, 提交记录键), **新})
     except Exception:
@@ -80,7 +78,7 @@ def _英雄还在升(记录, 档案时间: float, 账本时间: float, 最近读
 
 def _读记录(数据库, 键: str) -> dict:
     try:
-        from 任务流程.日常 import 日常公共
+        from 模块.公共 import 日常公共
 
         记录 = 日常公共.读取任务记录(数据库, 键)
         return dict(记录) if isinstance(记录, dict) else {}
@@ -109,10 +107,10 @@ def 排位或部落战期间(数据库, 现在: float | None = None) -> tuple[bo
 def _是英雄(名称: str, 英雄们: Iterable[str]) -> str | None:
     """账本里的名字是 OCR 读的（如「写箭女皇」），按英雄名匹配规则认。"""
     try:
-        from 任务流程.建筑升级.寻找建筑 import 寻找建筑
+        from 模块.名称识别 import 英雄文本匹配
 
         for 英雄 in 英雄们:
-            if 寻找建筑._英雄文本匹配(英雄, str(名称)):
+            if 英雄文本匹配(英雄, str(名称)):
                 return 英雄
     except Exception:
         记录当前异常()

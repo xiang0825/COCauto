@@ -16,7 +16,7 @@ from __future__ import annotations
 from 工具包.异常记录 import 记录当前异常
 import time
 
-from 任务流程.日常.战斗糕点 import _关掉窗口, _截图, _是主世界主页, _读文字
+from 任务流程.日常.面板工具 import 关掉窗口 as _关掉窗口, 截图 as _截图, 是主世界主页 as _是主世界主页, 读文字 as _读文字
 from 工具包 import 剪贴板
 from 模块 import 账号档案
 

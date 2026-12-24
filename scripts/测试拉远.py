@@ -14,6 +14,7 @@ import sys
 if str(根目录) not in sys.path:
     sys.path.insert(0, str(根目录))
 
+import 任务流程  # noqa: E402,F401  # 登记任务端口，比较手势要用
 from 模块.连续捏合 import 捏合参数, 比较手势
 
 

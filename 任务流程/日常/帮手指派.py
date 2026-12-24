@@ -16,8 +16,8 @@ from __future__ import annotations
 import time
 
 from 任务流程.日常 import 帮手窗, 日常公共
-from 任务流程.日常.战斗糕点 import _截图, _是主世界主页, _读文字
-from 任务流程.日常.每日领取 import 关到主页, 找入口
+from 任务流程.日常.面板工具 import 截图 as _截图, 是主世界主页 as _是主世界主页, 读文字 as _读文字
+from 任务流程.日常.面板工具 import 关到主页, 找入口
 from 模块 import 账号档案, 账号模式
 
 任务键 = "helper_assign"

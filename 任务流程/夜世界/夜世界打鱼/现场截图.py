@@ -55,7 +55,7 @@ def 保存夜世界现场截图(
         if 屏幕图像 is None or not hasattr(屏幕图像, "shape"):
             return None
 
-        from 应用.异常留证 import 是近几天的, 检查目录容量是否超限, 累加目录字节缓存
+        from 模块.异常留证 import 是近几天的, 检查目录容量是否超限, 累加目录字节缓存
         from 工具包.运行路径 import 解析数据子路径
 
         目录 = 截图目录 or getattr(上下文, "_夜世界现场截图目录", None)

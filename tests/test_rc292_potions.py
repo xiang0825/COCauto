@@ -7,7 +7,7 @@ import cv2
 import pytest
 
 from 任务流程.基础任务框架 import 任务上下文
-from 任务流程.日常 import 日常公共, 每日领取
+from 任务流程.日常 import 日常公共, 面板工具
 from 任务流程.日常 import 魔法物品 as 药
 from 任务流程.日常.战斗糕点 import _读文字
 from 数据库.任务数据库 import 任务数据库
@@ -110,7 +110,7 @@ class 假机(任务上下文):
 @pytest.fixture
 def 库(tmp_path, monkeypatch):
     monkeypatch.setattr(药, "_是主世界主页", lambda c, i: c.页 == "主页")
-    monkeypatch.setattr(每日领取, "关到主页", lambda c, **k: setattr(c, "页", "主页") or True)
+    monkeypatch.setattr(面板工具, "关到主页", lambda c, **k: setattr(c, "页", "主页") or True)
     monkeypatch.setattr(托管决策脑, "读取档案", lambda 根=None: _账本(74))
     return 任务数据库(str(tmp_path / "t.db"))
 

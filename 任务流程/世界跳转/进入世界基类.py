@@ -7,7 +7,7 @@ import numpy as np
 
 from 任务流程.基础任务框架 import 基础任务, 任务上下文
 from 工具包.工具函数 import 生成贝塞尔轨迹
-from 任务流程.世界跳转.世界识别器 import 世界识别器
+from 模块.检测.世界识别器 import 世界识别器
 
 from 模块.检测.模板匹配器 import 模板匹配引擎 as 模板匹配引擎  # noqa: F401  # 兼容旧模块导入路径
 @dataclass
