@@ -57,6 +57,10 @@ class 建筑升级任务(夜世界基础任务):
         except Exception:
             记录当前异常()
 
+    def _工人全空着(self) -> bool:
+        空闲, 总数 = self.最新工人状态.get("空闲"), self.最新工人状态.get("总数")
+        return isinstance(空闲, int) and isinstance(总数, int) and 空闲 == 总数 > 0
+
     def _刷新最新工人快照(self) -> None:
         try:
             状态数据 = self.数据库.获取最新完整状态().状态数据
@@ -278,7 +282,8 @@ class 建筑升级任务(夜世界基础任务):
                     return True
 
                 from 模块.升级验收 import 暂缓, 登记
-                if 暂缓(self.上下文, "建筑", self.当前建筑):
+                # 工人全空着，就是刚才那个已经升完了（低本一两分钟一个），不用再等
+                if 暂缓(self.上下文, "建筑", self.当前建筑) and not self._工人全空着():
                     # 只跳过这一个名字，还有别的工人空着就接着派别的。
                     self.上下文.置脚本状态(f"{self.当前建筑}：10 分钟内刚提交过同名的，先派别的")
                     if not self._升级提交后确认主世界():

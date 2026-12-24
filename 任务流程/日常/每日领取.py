@@ -750,6 +750,12 @@ def _领战令免费奖励(上下文, 现有: dict, 上限: dict) -> bool:
     return 战令免费奖励.领取战令免费奖励(上下文, 现有, _合并储罐上限(上下文, 上限))
 
 
+def _看防守记录(上下文) -> bool:
+    from 任务流程.日常 import 防守记录
+
+    return 防守记录.看防守记录(上下文)
+
+
 def _领商店免费(上下文) -> bool:
     from 任务流程.日常 import 商店免费
 
@@ -760,7 +766,8 @@ def _领商店免费(上下文) -> bool:
 几本才有 = {
     "treasury": 3, "hero_journey": 7, "helper_assign": 9, "alchemist": 9, "capital_forge_free": 6, "craft_event": 6,
     "equipment_upgrade": 8, "super_troop": 11, "army_slots": 5, "medal_potion": 6, "pet_upgrade": 14, "clan_request": 3,
-    "clan_games": 6, "capital_donate": 6,
+    "clan_games": 6, "capital_donate": 6, "capital_raid": 6, "event": 6, "ranked_battle": 7,
+    "night_star_bonus": 4, "night_resource": 4,          # 去夜世界的船要到 4 本以后才修得好（rc387：2 本号 25 分钟里找船找了近 5 分钟）
 }
 
 
@@ -813,6 +820,8 @@ def 顺手做一遍(
         ("是否保持实验室工人不闲", "pet_upgrade", "战宠升级", lambda: _升战宠(上下文)),
         ("是否自动请求增援", "clan_request", "请求增援", lambda: 请求增援(上下文)),
         ("是否每天读活动列表", "events_page", "今日活动", lambda: _看活动列表(上下文)),
+        # 只看不动，跟读活动列表一样；看了才知道自己的布局守不守得住。
+        ("是否每天读活动列表", "defense_log", "防守记录", lambda: _看防守记录(上下文)),
     )
     巡检 = None
     if 记录巡检:

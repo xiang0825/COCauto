@@ -103,11 +103,14 @@ def 找摆放按钮(图) -> tuple[tuple[int, int], tuple[int, int]] | None:
     h, s, v = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
     白 = (s <= 85) & (v >= 135)
 
-    def 方块(掩):
+    def 方块(掩, 修边: bool = False):
         # 中间白色的叉、勾和上沿高光占掉一半，填充率只有 0.51～0.70。
-        _, _, 表, _ = cv2.connectedComponentsWithStats(掩.astype(np.uint8))
+        _, 标, 表, _ = cv2.connectedComponentsWithStats(掩.astype(np.uint8))
+        框们 = [tuple(行) for 行 in 表[1:]]
+        if 修边:
+            框们 = [_修掉粘上来的(标 == 号, 行) for 号, 行 in enumerate(框们, 1) if 12 <= 行[2] <= 60 and 13 <= 行[3] <= 80]
         return [
-            (int(x + w // 2), int(y + 高 // 2), int(w), int(高)) for x, y, w, 高, 面 in 表[1:]
+            (int(x + w // 2), int(y + 高 // 2), int(w), int(高)) for x, y, w, 高, 面 in 框们
             if 12 <= w <= 48 and 1.1 <= 高 / w <= 1.6 and 面 >= 0.42 * w * 高
             and 0.06 <= float(白[y:y + 高, x:x + w].mean()) <= 0.5
         ]
@@ -124,8 +127,23 @@ def 找摆放按钮(图) -> tuple[tuple[int, int], tuple[int, int]] | None:
         对 = [(叉, 绿[:2]) for 绿 in 绿们 if (叉 := _绿勾左边的红叉(红, 白, 绿)) is not None]
     if not 对:
         绿 = (h >= 32) & (h <= 65) & (s >= 105) & (v >= 85)
-        对 = [(叉[:2], 勾) for 叉 in 红们 if (勾 := _红叉右边的绿勾(绿, 白, v, 叉)) is not None]
+        for 修边 in (False, True):
+            对 = 对 or [(叉[:2], 勾) for 叉 in (方块(红, True) if 修边 else 红们) if (勾 := _红叉右边的绿勾(绿, 白, v, 叉)) is not None]
     return 对[0] if len(对) == 1 else None
+
+
+def _修掉粘上来的(块, 框) -> tuple[int, int, int, int, int]:
+    """后面的红屋顶、红旗跟红叉粘在一起，会多量出一截：两边只剩一小条的列、行去掉再量。
+
+    12/24 22:37 新号摆第 4 段城墙，红叉右边粘着帐篷的红顶，13×19 量成 20×19，绿勾好好的也说没等到。
+    """
+    x, y, w, 高, _ = 框
+    块 = 块[y:y + 高, x:x + w]
+    列 = np.flatnonzero(块.sum(0) >= 0.5 * 块.sum(0).max())
+    块 = 块[:, 列[0]:列[-1] + 1]
+    行 = np.flatnonzero(块.sum(1) >= 0.35 * 块.sum(1).max())
+    块 = 块[行[0]:行[-1] + 1]
+    return int(x + 列[0]), int(y + 行[0]), 块.shape[1], 块.shape[0], int(块.sum())
 
 
 def 找摆放红叉(图, 间距: int, 靠近=None, 多远: float = 90.0) -> tuple[int, int] | None:
@@ -200,7 +218,8 @@ def _红叉右边的绿勾(绿, 白, 亮, 叉) -> tuple[int, int] | None:
         左框, 右框 = min(列亮[1:6]), min(列亮[-6:-1])
         里 = float(np.median(亮[上 + 2:上 + 高 - 2, 左 + 2:右 - 1]))
         差 = min(里 - 左框, 里 - 右框)
-        if min(左框, 右框) <= 110 and 差 >= 35 and 差 > 最好:
+        # 最远的镜头里黑框不到一格宽，两边都不够黑（126、148），但两边都比里面暗一大截（12/24 22:37 城墙）
+        if (min(左框, 右框) <= 110 and 差 >= 35 or 差 >= 60) and 差 > 最好:
             最好, 位 = 差, 心
     return (位, y) if 位 is not None else None
 

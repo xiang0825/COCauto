@@ -3642,17 +3642,14 @@ class 自动化机器人:
 
         # 若用户只勾选了「账号托管」，外层未启用主/夜世界作业，则由托管自动全包接管，绝不空转！
         from 数据库.任务数据库 import 任务开关已打开
+        from 任务流程.日常.每日领取 import 还没解锁
+
         设置 = _取当前设置()
-        托管全包顺序 = [
-            键 for 键 in ("event", "main_star_bonus", "ranked_battle", "main_resource", "night_star_bonus", "night_resource")
-            # 只看各项自己的开关；整组没勾正是要托管接手的情况。rc239~rc242 用了会看整组的
-            # 任务计划是否启用，只勾托管时一项都不打，12/17 13:45 起一场仗都没打。
-            if 键 not in 外层启用 and 任务开关已打开(设置, 键)
-        ]
+        托管全包顺序 = self._全包要做的(设置, 外层启用)
         # 独立任务优先。托管内的突袭检查不把冷却传给其他日常或打鱼。
         if ("capital_raid" not in 外层启用 and getattr(上下文, "数据库", None) is not None
                 and getattr(设置, "是否开启账号托管", False) is True
-                and getattr(设置, "托管参加已开启突袭", False) is True):
+                and getattr(设置, "托管参加已开启突袭", False) is True and not 还没解锁("capital_raid")):
             from 任务流程.日常.都城突袭 import 都城突袭任务
             突袭 = 都城突袭任务(上下文)
             突袭.托管检查 = True
@@ -3674,7 +3671,6 @@ class 自动化机器人:
                 and getattr(设置, "是否开启账号托管", False) is True
                 and getattr(设置, "托管自动捐都城金币", False) is True):
             from 任务流程.日常.都城捐金币 import 都城捐金币任务
-            from 任务流程.日常.每日领取 import 还没解锁
             捐献 = 都城捐金币任务(上下文)
             捐献.托管检查 = True
             if not 还没解锁("capital_donate") and 捐献.可以运行():
@@ -4329,6 +4325,19 @@ class 自动化机器人:
             上下文._托管前置资源可复用时间 = time.monotonic()
         上下文.置脚本状态(f"托管前置内政（第{轮次}轮）完成，开始进入刷资源/星级奖励等作业")
         return True
+
+    @staticmethod
+    def _全包要做的(设置, 外层启用) -> list[str]:
+        """托管接手哪几项。只看各项自己的开关；整组没勾正是要托管接手的情况：rc239~rc242 用了会看整组的
+        ``任务计划是否启用``，只勾托管时一项都不打，12/17 13:45 起一场仗都没打。没到本数的不去找（2 本没有夜世界）。
+        """
+        from 数据库.任务数据库 import 任务开关已打开
+        from 任务流程.日常.每日领取 import 还没解锁
+
+        return [
+            键 for 键 in ("event", "main_star_bonus", "ranked_battle", "main_resource", "night_star_bonus", "night_resource")
+            if 键 not in 外层启用 and 任务开关已打开(设置, 键) and not 还没解锁(键)
+        ]
 
     def _补对手强弱(self, 上下文, 探索态) -> None:
         """每次开程序看一回：以前的场次没记对手强弱，用战斗档案补上再比阵容。"""
@@ -5524,6 +5533,10 @@ class 自动化机器人:
         12/23 夜里主号夜世界满着、大师全忙，参谋还是六次叫先去夜世界，每次白跑一分半。
         """
         try:
+            from 任务流程.日常.每日领取 import 还没解锁
+
+            if 还没解锁(键):                     # 2 本没有夜世界、竞赛、排位：AI 排活时也别放进去
+                return False
             if 键 == "night_star_bonus":
                 from 任务流程.日常 import 日常公共
 

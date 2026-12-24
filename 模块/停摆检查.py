@@ -33,6 +33,7 @@ from 工具包.异常记录 import 记录当前异常
     "trader_free": ("商人免费货品", ("是否自动领商人免费货品",), 8 * 时, False),
     "equipment_upgrade": ("装备升级", ("是否自动升级英雄装备",), 12 * 时, False),
     "events_page": ("今日活动", ("是否每天读活动列表",), 8 * 时, False),
+    "defense_log": ("防守记录", ("是否每天读活动列表",), 16 * 时, False),
     "pet_upgrade": ("战宠升级", ("是否保持实验室工人不闲",), 8 * 时, True),
     "magic_potions": ("加速药水", ("是否自动使用其他零食",), 14 * 时, True),
     "magic_books": ("用书", ("是否自动用书",), 14 * 时, True),
