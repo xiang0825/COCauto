@@ -11,7 +11,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 自定义 = "自定义勾选"
 
@@ -156,7 +156,25 @@ def _改出来(方案: 阵容预设) -> list[阵容预设]:
     return 出
 
 
-变种表 = {方案.名称: tuple(_改出来(方案)) for 方案 in 预设列表}
+# 只换法术的变种（rc384），兵和攻城一个不动。12/24 拿战斗截图核对「飞龙气球狂暴」的 2 个闪电：对手防空等级低时
+# 7 场里 3 场拆掉一两座，四座都是高级防空时 5 场一座没拆掉。换成狂暴还是冰冻更好说不准，让程序自己打了比。
+法术变种: dict[str, tuple[tuple[str, dict[str, int]], ...]] = {
+    "飞龙气球狂暴": (("四瓶狂暴", {"狂暴法术": 4, "冰冻法术": 3}), ("五瓶冰冻", {"狂暴法术": 3, "冰冻法术": 5})),
+}
+
+
+def _换法术的(方案: 阵容预设) -> list[阵容预设]:
+    return [replace(方案, 名称=f"{方案.名称}·{叫}", 说明=f"「{方案.名称}」只换法术：" + "、".join(
+        f"{名.removesuffix('法术')} {数} 瓶" for 名, 数 in 法术.items()), 法术个数=法术)
+        for 叫, 法术 in 法术变种.get(方案.名称, ())]
+
+
+def 只换法术(变: 阵容预设) -> bool:
+    原 = 预设映射.get(原来那套(变.名称))
+    return 原 is not None and 原 is not 变 and 原.兵种权重 == 变.兵种权重
+
+
+变种表 = {方案.名称: (*_改出来(方案), *_换法术的(方案)) for 方案 in 预设列表}
 预设映射.update({变.名称: 变 for 变们 in 变种表.values() for 变 in 变们})
 
 

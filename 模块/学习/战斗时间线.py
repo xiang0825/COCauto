@@ -12,6 +12,25 @@ import time
 倍速 = 4.0
 
 
+def _还在打(图: bytes) -> bool:
+    """左下角还看得见红色的「放弃」「结束战斗」。12/24 核对 22 场：还在打时那一块七成以上是红的，结算画面是 0。"""
+    import cv2
+    import numpy as np
+
+    画 = cv2.imdecode(np.frombuffer(图, np.uint8), cv2.IMREAD_COLOR)
+    if 画 is None or 画.shape[:2] != (600, 800):
+        return False
+    蓝, 绿, 红 = (画[430:466, 14:100, 道] for 道 in range(3))
+    return bool(((红 > 200) & (绿 < 110) & (蓝 < 120)).mean() >= 0.4)
+
+
+def _到百(值) -> bool:
+    try:
+        return int(值) >= 100
+    except (TypeError, ValueError):
+        return False
+
+
 class 战斗时间线:
     def __init__(self, 时钟=time.monotonic, 留图间隔秒: float = 5.0, 最多留图: int = 45):
         self._时钟, self.留图间隔秒, self.最多留图 = 时钟, 留图间隔秒, 最多留图
@@ -21,6 +40,7 @@ class 战斗时间线:
         self.进度: list[tuple[float, int]] = []
         self.奖励: list[str] = []
         self.打掉的防空: set = set()
+        self.剩防空: int | None = None
         self.图: list[tuple[float, bytes]] = []
         self.帧数 = 0
 
@@ -36,6 +56,50 @@ class 战斗时间线:
 
     def 记打掉防空(self, 点) -> None:
         self.打掉的防空.add(tuple(点))
+
+    def 补数打掉防空(self, 防空们, 目录) -> None:
+        """闪电拆了几座，战后拿过程截图数一遍（rc384）。
+
+        只带两个闪电时放完就赶着下兵，没人回头看，档案一直记 0 座；12/24 拿截图核对，12 场里 4 场其实拆了一两座。
+        放完一秒以后连着两张都不见了才算（烟会盖住）；头一张离下兵超过六秒就不数，那可能是兵拆的。
+        """
+        时 = self.投放.get("法术_闪电")
+        if not 时 or not 防空们:
+            return
+        兵 = min((值[0] for 名, 值 in self.投放.items() if 名.startswith("兵种_")), default=时[1])
+        后 = [(秒, 图) for 秒, 图 in self.图 if 秒 >= 时[1] + 1.0][:2]
+        if len(后) < 2 or 后[0][0] > 兵 + 6.0:
+            return
+        看得见 = self._看得见的(防空们)
+        self.打掉的防空.update(set(看得见) - self._还站着(看得见, 目录, [图 for _, 图 in 后]))
+
+    @staticmethod
+    def _看得见的(防空们) -> list[tuple[int, int]]:
+        """屏幕上面的倒计时盖着的不算，看不出还在不在（12/24 15:19 两座都还站着，却认成没了）。"""
+        return [(项[0], 项[1]) for 项 in 防空们 if not (项[1] - 30 < 66 and 320 < 项[0] < 480)]
+
+    @staticmethod
+    def _还站着(点们, 目录, 图们) -> set:
+        import cv2
+        import numpy as np
+
+        from 模块.检测 import 防空识别
+
+        画们 = [cv2.imdecode(np.frombuffer(图, np.uint8), cv2.IMREAD_COLOR) for 图 in 图们]
+        return {点 for 点 in 点们 if any(防空识别.防空仍在(画, 目录, 点) for 画 in 画们)}
+
+    def 数剩下的防空(self, 防空们, 目录, 摧毁率=None) -> None:
+        """打完时还站着几座（rc384）。以前拿总数减闪电拆的，兵拆的没算，三星满分也说「还有 4 座没打掉」。"""
+        if not 防空们:
+            return
+        if _到百(摧毁率):
+            self.剩防空 = 0
+            return
+        图们 = [图 for _, 图 in self.图[1:]]
+        while 图们 and not _还在打(图们[-1]):          # 结算画面常常拍进去一两张，上面一座防空都认不出
+            图们.pop()
+        if 图们 and len(看得见 := self._看得见的(防空们)) == len(防空们):
+            self.剩防空 = len(self._还站着(看得见, 目录, 图们[-1:]))
 
     def 记进度(self, 值) -> None:
         if 值 is not None and (not self.进度 or int(值) > self.进度[-1][1]):
@@ -71,6 +135,7 @@ class 战斗时间线:
             "进度": [list(项) for 项 in self.进度],
             "奖励": list(self.奖励),
             "打掉防空": len(self.打掉的防空),
+            "剩防空": self.剩防空,
             "每秒截图": round(self.帧数 / self.秒(), 1) if self.秒() > 0 else None,
         }
 

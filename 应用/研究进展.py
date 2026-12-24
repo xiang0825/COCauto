@@ -66,11 +66,8 @@ def _阵容成绩(战斗: list[dict], 正在试: str, 现在: float) -> dict[str
     for 项 in 战斗:
         if 现在 - float(项.get("时间") or 0) > 阵容看几天 * 86400 or 项.get("摧毁率") is None or 评估.是排位(项):
             continue
-        签 = str(项.get("阵容") or "")
-        if 签 not in 认过:
-            认过[签] = 配兵探索.按实际兵种认阵容(签)
-        if 认过[签]:
-            分.setdefault(认过[签], []).append((float(项["摧毁率"]), 拉平.是强敌(项.get("高级防空数"))))
+        if 名 := 配兵探索.按档案认阵容(项, 认过):
+            分.setdefault(名, []).append((float(项["摧毁率"]), 拉平.是强敌(项.get("高级防空数"))))
     分 = 拉平.拉平摧毁率(分)
     前几 = sorted((名 for 名, 值们 in 分.items() if 名 != 正在试 and len(值们) >= 配兵探索.默认试打场次),
                 key=lambda 名: -sum(分[名]) / len(分[名]))[:最多几套]

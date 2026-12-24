@@ -289,6 +289,27 @@ def 复盘(脑: 学会的, 记录: dict, 条们: dict[str, Any] | None = None) -
     return {"时间": 记录.get("时间"), "星": 星, "预计": round(预, 2), "因": [[*项] for 项 in 因[:3]], "事实": 事实, "下次": 改, "话": "。".join(段)}
 
 
+没罩住, 放晚了秒 = 0.3, 15.0          # 狂暴落下时圈里不到三成的兵算白放；兵下完这么久才放第一瓶算晚
+
+
+def 法术账(记录: dict) -> dict[str, Any] | None:
+    """这场的狂暴、冰冻放得怎么样（rc384）：{"跟": 几瓶狂暴, "空": 没罩住兵的, "冰": 几瓶, "冻空": 没冻到防御的, "晚": 兵下完几秒才放第一瓶}。"""
+    落 = [项 for 项 in 记录.get("法术落点") or () if isinstance(项, dict)]
+    冰, 跟 = ([项 for 项 in 落 if 词 in str(项.get("法术"))] for 词 in ("冰冻", "狂暴"))
+    if not 冰 and not 跟:
+        return None
+    冻空的 = ("兵群前面", "认不出兵群") if "带的法术" in 记录 else ("兵群前面",)      # 更早的档案，冻到防御的也写「认不出兵群」
+    兵末 = max((值[1] for 名, 值 in (记录.get("投放") or {}).items() if 名.startswith("兵种_") and "攻城" not in 名), default=None)
+    晚 = _数(跟[0].get("秒")) - 兵末 if 跟 and 跟[0].get("秒") is not None and 兵末 is not None else None
+    return {"跟": len(跟), "空": sum(项.get("罩住") is not None and 项["罩住"] < 没罩住 for 项 in 跟),
+            "冰": len(冰), "冻空": sum(项.get("因") in 冻空的 for 项 in 冰), "晚": 晚}
+
+
+def 剩防空(记录: dict) -> int | None:
+    """打完还站着几座防空；rc384 以前没数过，只知道闪电拆了几座，说不准就返回 None。"""
+    return None if 记录.get("剩防空") is None else int(_数(记录["剩防空"]))
+
+
 def 经过(记录: dict) -> list[str]:
     """从这场的经过里看得出来的事，不用学也知道。"""
     出 = []
@@ -298,12 +319,18 @@ def 经过(记录: dict) -> list[str]:
         出.append("大本营没打掉" + (f"，兵 {末:.0f} 秒就打光了" if 记录.get("结束原因") == "兵打光" and 0 < 末 < 110 else ""))
     elif 丢 == "没全部摧毁":
         出.append(f"大本营掉了，剩 {100 - 毁:.0f}% 没拆完" + ("，时间到" if 记录.get("结束原因") == "时间到" else ""))
-    剩 = _数(记录.get("防空数")) - _数(记录.get("打掉防空"))
-    if 记录.get("打掉防空") is not None and 剩 >= 1:
-        出.append(f"还有 {剩:.0f} 座防空没打掉")
+    if 剩防空(记录):
+        出.append(f"还有 {剩防空(记录)} 座防空没打掉")
     慢 = next((前[0] for 前, 后 in zip(进, 进[1:]) if 后[1] - 前[1] <= 2 and 后[0] - 前[0] >= 10 and 前[1] < 90), None)
     if 慢 is not None and 毁 < 90:
         出.append(f"{慢:.0f} 秒以后推不动了")
+    if (法 := 法术账(记录)) is not None:
+        if 法["空"]:
+            出.append(f"{法['跟']} 瓶狂暴有 {法['空']} 瓶没罩住兵")
+        if 法["晚"] is not None and 法["晚"] > 放晚了秒:
+            出.append(f"第一瓶狂暴放晚了，兵下完 {法['晚']:.0f} 秒才放")
+        if 法["冻空"]:
+            出.append(f"{法['冰']} 瓶冰冻有 {法['冻空']} 瓶没冻到防御")
     return 出
 
 
@@ -333,9 +360,15 @@ def 老毛病(记录们: list[dict], 近: int = 60) -> list[str]:
     if len(差) >= 5:
         没掉 = sum(str(项.get("丢星") or "").startswith("大本营没掉") for 项 in 差)
         早光 = sum(项.get("结束原因") == "兵打光" and 0 < _数((项.get("事件") or {}).get("结束")) < 110 for 项 in 差)
-        剩 = [_数(项.get("防空数")) - _数(项["打掉防空"]) for 项 in 差 if 项.get("打掉防空") is not None]
+        剩 = [几 for 项 in 差 if (几 := 剩防空(项)) is not None]
         出.append(f"只拿一星或没星的 {len(差)} 场里，{没掉} 场是大本营没打掉"
                  + (f"，{早光} 场兵不到两分钟就死光了" if 早光 else "") + (f"，平均还剩 {sum(剩) / len(剩):.1f} 座防空没拆" if 剩 else ""))
+    账 = [法 for 项 in 好 if (法 := 法术账(项)) is not None]
+    跟, 冰 = sum(法["跟"] for 法 in 账), sum(法["冰"] for 法 in 账)
+    if len(账) >= 5 and 跟:
+        空, 晚 = sum(法["空"] for 法 in 账), sum(法["晚"] is not None and 法["晚"] > 放晚了秒 for 法 in 账)
+        出.append(f"狂暴放了 {跟} 瓶，{空} 瓶没罩住兵" + (f"，{晚} 场第一瓶放晚了" if 晚 else "")
+                 + (f"；冰冻 {冰} 瓶，{sum(法['冻空'] for 法 in 账)} 瓶没冻到防御" if 冰 else ""))
     return 出
 
 

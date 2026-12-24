@@ -31,6 +31,21 @@ class 兵栏配兵Mixin:
         上下文.置脚本状态(f"自动配兵玩法：{玩法}，按优先级编排当前兵栏")
         return 结果
 
+    @staticmethod
+    def _数法术(兵栏清单: list[dict]) -> dict[str, int] | None:
+        """{法术: 自己带了几瓶}；有一格没认出来或数不清就返回 None，不拿来分阵容。
+
+        部落援军带来的同一种另占一格、排在后面，不算：算进去「四瓶狂暴」加上援军的一狂两冰，会认成「五瓶冰冻」。
+        """
+        自己: dict[str, int] = {}
+        for 项 in sorted((项 for 项 in 兵栏清单 or () if 项.get("类别") == "药水"), key=lambda 项: int(项.get("槽位") or 0)):
+            名 = str(项.get("名称") or "").removesuffix(".bmp").removeprefix("法术_")
+            几 = int(项.get("数量") or 0)
+            if not 名.endswith("法术") or 几 <= 0 or 项.get("数量已确认") is False:      # 数字没读到时记的是 0
+                return None
+            自己.setdefault(名, 几)
+        return 自己 or None
+
     def _记录本场阵容(self, 上下文: 任务上下文, 兵栏清单: list[dict]) -> None:
         """记下本场阵容签名；阵容变化时提示它与当前玩法是否匹配。
 
@@ -39,7 +54,7 @@ class 兵栏配兵Mixin:
         try:
             from 任务流程.主世界打鱼 import 阵容学习
             签名 = 阵容学习.阵容签名(兵栏清单)
-            上下文.本场阵容签名 = 签名
+            上下文.本场阵容签名, 上下文.本场带的法术 = 签名, self._数法术(兵栏清单)
             if not 签名 or 签名 == getattr(上下文, "_上次提示阵容签名", None):
                 return
             上下文._上次提示阵容签名 = 签名

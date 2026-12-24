@@ -21,6 +21,7 @@ from 任务流程.主世界打鱼.进攻坐标逻辑计算 import (
     地图边界边,
 )
 from 模块.检测.模板匹配器 import 模板匹配引擎
+from 任务流程.主世界打鱼 import 跟着放法术
 from 任务流程.主世界打鱼.进攻_英雄技能 import 英雄技能Mixin
 from 任务流程.主世界打鱼.进攻_法术 import 法术Mixin
 from 任务流程.主世界打鱼.进攻_兵栏配兵 import 兵栏配兵Mixin
@@ -2093,6 +2094,8 @@ class 进攻任务(英雄技能Mixin, 法术Mixin, 兵栏配兵Mixin, 战斗结�
                 continue
             self.战中画面检查(上下文)
             self.处理待放英雄技能(上下文)
+            if 空军英雄殿后 and 项.get("类别") == "英雄" and not (先下的[0] and "野蛮人之王" in str(项.get("名称") or "")):
+                跟着放法术.早备好(self, 上下文, 最后下兵坐标列表)
             格子名称 = f"第{项['槽位']}格"
             左, 上, 右, 下 = 项["区域"]
             格子中心x = (左 + 右) // 2
@@ -2895,6 +2898,7 @@ class 进攻任务(英雄技能Mixin, 法术Mixin, 兵栏配兵Mixin, 战斗结�
                 return
             self._保活心跳(上下文, f"主世界漏兵复核：{格子名称}")
             self.处理待放英雄技能(上下文)
+            跟着放法术.顺便看(self, 上下文)
             槽位序号 = int(格子名称.removeprefix("第").removesuffix("格"))
             原兵栏项 = 当前兵栏按槽位.get(槽位序号, {})
             格子区域 = tuple(原兵栏项.get("区域") or 默认格子区域)

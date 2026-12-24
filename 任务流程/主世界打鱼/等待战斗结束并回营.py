@@ -2392,6 +2392,7 @@ class 等待战斗结束并回营任务(倍速按钮Mixin, 基础任务):
                             星数=int(星数),
                             摧毁率=float(摧毁率),
                             强敌=None if 是否夜世界 else 拉平.是强敌(getattr(上下文, "_本场高级防空数", None)),
+                            实际法术=None if 是否夜世界 else getattr(上下文, "本场带的法术", None),
                         )
                         if 说明:
                             上下文.置脚本状态(说明)

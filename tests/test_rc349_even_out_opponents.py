@@ -132,7 +132,7 @@ def _旧状态(场次=20, 上次=1000.0):
 
 
 def test_擂主最近碰的都是强对手_补上以后不再跑去试烂阵容(monkeypatch):
-    monkeypatch.setattr(探, "按实际兵种认阵容", lambda 签: 擂主 if 签 == 雷龙签 else "")
+    monkeypatch.setattr(探, "按实际兵种认阵容", lambda 签, *_: 擂主 if 签 == 雷龙签 else "")
     候选 = [擂主, "巨人法师地面"]
     assert 探.选择当前阵容(_旧状态(), "主世界", 候选)["阵容名"] == "巨人法师地面"      # 12/22 21:11 的样子
     档 = [_档(700 + 数, 2, 0) for 数 in range(8)] + [_档(800 + 数, 数 % 3 == 0, 4) for 数 in range(15)]
@@ -149,7 +149,7 @@ def test_擂主最近碰的都是强对手_补上以后不再跑去试烂阵容(
 
 
 def test_别的账号的档案不拿来补(monkeypatch):
-    monkeypatch.setattr(探, "按实际兵种认阵容", lambda 签: 擂主)
+    monkeypatch.setattr(探, "按实际兵种认阵容", lambda 签, *_: 擂主)
     状态 = _旧状态(上次=99_999.0)
     assert 探.补上对手强弱(状态, [_档(800 + 数, 1, 4) for 数 in range(20)]) == []
     assert 状态["主世界"]["阵容统计"][擂主]["近星"] == [0]
