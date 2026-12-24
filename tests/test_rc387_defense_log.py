@@ -49,8 +49,9 @@ def test_attack_tab_and_other_screens_are_not_mistaken():
     图 = _图("attack_log_village")
     assert 防守日志.在哪页(图) == ("常规", "进攻") and [防守日志.数星(图, 顶) for 顶 in 防守日志.找行(图)] == [1, 1, 1]
     assert 防守记录.找按钮(_图("mode_ranked_closed")) and 防守记录.找按钮(图) is None
-    x, y = 防守记录.找按钮(_图("mode_ranked_closed"))
-    assert abs(x - 72) <= 3 and abs(y - 134) <= 3
+    for 名 in ("mode_ranked_closed", "mode_revenge_ready"):            # 可以反击时按钮是橙的、图标烧着火
+        x, y = 防守记录.找按钮(_图(名))
+        assert abs(x - 72) <= 3 and abs(y - 134) <= 3
 
 
 @pytest.mark.parametrize("文,秒", [("4小时13分钟前", 15180), ("1天5小时1分钟前", 104460), ("7时24分钟前", 26640), ("45秒前", 45), ("前", None), ("", None)])
@@ -75,7 +76,10 @@ def test_words_compare_the_two_layouts_but_leave_the_choice_to_the_player():
     们 = [_场(3600 * 几) for 几 in range(1, 6)] + [_场(3600 * 几, 2, "排位", 600_000) for 几 in range(1, 5)]
     话 = 防守档案.几行话(们, 1_000_000)
     assert "平时的村子这 2 天被打 5 次，5 次被打满 3 星，平均 3.0 星" in 话[0] and "金币 1000 万" in 话[0]
-    assert "排位的布局" in 话[1] and "也换成那套" in 话[2] and "由你决定" in 话[2]
+    assert "排位的布局" in 话[1] and "也换成那套" in 话[2] and "由你决定" in 话[2] and "才 4 次" in 话[2]
+    # 12/25 副号：排位 3 次里 2 次被打满，平均刚好低 0.7 星也不能说它守得好
+    也差 = 们[:5] + [_场(3600, 3, "排位"), _场(7200, 3, "排位"), _场(9000, 0, "排位")]
+    assert "换成那套" not in "".join(防守档案.几行话(也差, 1_000_000)) and "值得换一套布局" in 防守档案.几行话(也差, 1_000_000)[2]
     assert not any("换" in 句 for 句 in 防守档案.几行话([_场(3600), _场(7200)], 1_000_000))      # 才两次，不评
     assert 防守档案.几行话([], 1_000_000) == [] and 防守档案.几行话([_场(5 * 86400)], 1_000_000) == []
 

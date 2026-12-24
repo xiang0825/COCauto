@@ -42,6 +42,19 @@ def 找进程(程序名: str) -> int | None:
     return int(号们[0]) if len(号们) == 1 else None
 
 
+def 开了多久秒(进程号: int) -> float | None:
+    """这个进程开了多久；查不出来是 None。``ps`` 写成「天-时:分:秒」，前面没有的就不写。"""
+    try:
+        文 = subprocess.run(["/bin/ps", "-o", "etime=", "-p", str(int(进程号))], capture_output=True, text=True, timeout=5, check=False).stdout.strip()
+        天, _, 钟 = 文.rpartition("-")
+        秒 = 0
+        for 段 in 钟.split(":"):
+            秒 = 秒 * 60 + int(段)
+        return float(int(天 or 0) * 86400 + 秒)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
 def 电脑内存MB() -> float:
     try:
         return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1048576
