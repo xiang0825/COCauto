@@ -1234,6 +1234,11 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                     and 0.15 <= 占比["左下"] <= 0.60
                 )
             )
+            if not 命中 and not cls.外围地形过多(详情):
+                from 模块 import 默认地图
+
+                对上 = 默认地图.已经最远(屏幕图像)      # rc385：草地地图的树林跟草地一个颜色，按颜色认不出
+                命中, 详情 = bool(对上), f"{详情}；{对上}" if 对上 else 详情
             return bool(命中), 详情
         except Exception as 异常:
             记录当前异常()
@@ -4101,6 +4106,10 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             )
             return False
 
+        if not getattr(self, "_战斗中", False) and 任务上下文._点在宝石栏上(self, x, y):
+            self.置脚本状态(f"[安全拦截] ({x},{y}) 是宝石栏，一点就进花真钱的宝石商店，不点")
+            return False
+
         if self._结算后回营区禁点(x, y):
             self.置脚本状态(
                 f"点击护栏：结算页刚出现，禁止战斗点击落在回营按钮区域({x},{y})"
@@ -4170,6 +4179,19 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
 
         return _账号模式.可以花宝石(self.账号模式, 用途)
 
+    def _点在宝石栏上(self, x, y) -> bool:
+        """rc385：2 本没有黑油栏，读仓库容量点「黑油栏」点到了宝石栏，打开了标着 MYR 的宝石商店（12/24 两次，都马上退出，没买）。"""
+        取图 = getattr(getattr(self, "op", None), "获取屏幕图像cv", None)
+        if not (640 <= int(x) <= 800 and 92 <= int(y) <= 180) or not callable(取图):
+            return False
+        from 模块 import 账号接管
+
+        try:
+            return 账号接管.点在宝石栏上(取图(0, 0, 800, 600), x, y)
+        except Exception:
+            记录当前异常()
+            return False
+
     def 点击已确认安全按钮(self, x, y, 延时=100):
         """点击已经由专用模板/弹窗识别确认的非购买按钮。
 
@@ -4199,6 +4221,9 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
             self.置脚本状态("恢复按钮点击失败：鼠标控制器未初始化")
             return False
         if not 任务上下文._现在允许输入(self):
+            return False
+        if 任务上下文._点在宝石栏上(self, x, y):
+            self.置脚本状态(f"[安全拦截] ({int(x)},{int(y)}) 是宝石栏，一点就进花真钱的宝石商店，不点")
             return False
         原子点击 = getattr(self.鼠标, "点击已确认坐标", None)
         if callable(原子点击):

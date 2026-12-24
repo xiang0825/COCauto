@@ -92,7 +92,7 @@ def 找新卡(ocr结果, 菜单图, 左: int = 585) -> list[dict]:
 def 找摆放按钮(图) -> tuple[tuple[int, int], tuple[int, int]] | None:
     """摆放时飘在建筑上面的一对按钮：(红叉, 绿勾)，800×600 坐标。绿勾变灰（位置不行）就返回 None。
 
-    按钮跟着镜头缩放：近景 39×51，拉到最远只有 16×23（12/22 12:06 特斯拉电磁塔、城墙就是这样漏掉的），
+    按钮跟着镜头缩放：近景 39×51，拉到最远只有 16×23（12/22 12:06 特斯拉电磁塔、城墙就是这样漏掉的），2 本新村更远，只有 13×18，
     灯光外还会暗一截。所以不认死尺寸，只认「一样大、并排、隔 1.6 个身位、中间有白色图案」。
     """
     if not isinstance(图, np.ndarray) or 图.ndim != 3:
@@ -107,7 +107,7 @@ def 找摆放按钮(图) -> tuple[tuple[int, int], tuple[int, int]] | None:
         _, _, 表, _ = cv2.connectedComponentsWithStats(掩.astype(np.uint8))
         return [
             (int(x + w // 2), int(y + 高 // 2), int(w), int(高)) for x, y, w, 高, 面 in 表[1:]
-            if 14 <= w <= 48 and 1.1 <= 高 / w <= 1.6 and 面 >= 0.42 * w * 高
+            if 12 <= w <= 48 and 1.1 <= 高 / w <= 1.6 and 面 >= 0.42 * w * 高
             and 0.06 <= float(白[y:y + 高, x:x + w].mean()) <= 0.5
         ]
 
@@ -121,6 +121,9 @@ def 找摆放按钮(图) -> tuple[tuple[int, int], tuple[int, int]] | None:
     ]
     if not 对:
         对 = [(叉, 绿[:2]) for 绿 in 绿们 if (叉 := _绿勾左边的红叉(红, 白, 绿)) is not None]
+    if not 对:
+        绿 = (h >= 32) & (h <= 65) & (s >= 105) & (v >= 85)
+        对 = [(叉[:2], 勾) for 叉 in 红们 if (勾 := _红叉右边的绿勾(绿, 白, v, 叉)) is not None]
     return 对[0] if len(对) == 1 else None
 
 
@@ -147,6 +150,31 @@ def _绿勾左边的红叉(红, 白, 绿) -> tuple[int, int] | None:
     if any(块.size and float(块.mean()) > 0.35 for 块 in 外):
         return None
     return (心, y) if 0.06 <= float(白[上:上 + 高, 左:左 + w].mean()) <= 0.5 else None
+
+
+def _红叉右边的绿勾(绿, 白, 亮, 叉) -> tuple[int, int] | None:
+    """主世界的草地跟绿勾一个颜色、连成一片，量不出大小：按红叉的大小去右边那一格看是不是绿底白勾、两边有黑框。
+
+    12/24 17:20 新号摆箭塔、加农炮：绿勾好好的，两次都说没等到。
+    """
+    x, y, w, 高 = 叉
+    上 = y - 高 // 2
+    最好, 位 = 0.0, None
+    for 心 in range(round(x + 1.28 * w), round(x + 1.95 * w) + 1):      # 红叉会量宽一两格，左边放宽点
+        左 = 心 - w // 2
+        右 = 左 + w - 1
+        if 上 < 1 or 左 < 4 or 右 + 4 > 绿.shape[1] or 上 + 高 + 3 > 绿.shape[0]:
+            continue
+        if not (0.06 <= float(白[上:上 + 高, 左:右 + 1].mean()) <= 0.5 and float(绿[上:上 + 高, 左:右 + 1].mean()) >= 0.45):
+            continue
+        # 红叉、绿勾量出来会差一两格，框就在边上前后两格里找。黑框只有一格宽，落在两格中间就不够黑：一边要真的黑，另一边比按钮里面暗一截就行
+        列亮 = [float(np.median(亮[上 + 2:上 + 高 - 2, 列])) for 列 in range(左 - 3, 右 + 4)]
+        左框, 右框 = min(列亮[1:6]), min(列亮[-6:-1])
+        里 = float(np.median(亮[上 + 2:上 + 高 - 2, 左 + 2:右 - 1]))
+        差 = min(里 - 左框, 里 - 右框)
+        if min(左框, 右框) <= 110 and 差 >= 35 and 差 > 最好:
+            最好, 位 = 差, 心
+    return (位, y) if 位 is not None else None
 
 
 def 找商店卡(ocr结果, 图, 卡: dict) -> tuple[int, int] | None:

@@ -61,7 +61,7 @@ def test_雷龙那套改出几乎全雷龙和多气球():
 
 @pytest.mark.parametrize("营", [200, 240, 260, 300, 320, 340, 350, 352])
 def test_各种军营大小都配得满_配出来也认得是它(营):
-    for 变 in (变 for 变们 in 阵容预设.变种表.values() for 变 in 变们):
+    for 变 in (变 for 变们 in 阵容预设.变种表.values() for 变 in 变们 if 变.最高本 > 6):      # 低本的另外测（rc385）
         兵 = (计划(变.名称, 营=营) or {}).get("兵种")
         assert 兵, f"{营} 人口配不出 {变.名称}"
         assert sum(兵种资料.人口(名) * 数 for 名, 数 in 兵.items()) == 营

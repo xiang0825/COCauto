@@ -24,7 +24,8 @@ class 认实际阵容测试(unittest.TestCase):
         )
 
     def test_对不上或没认出返回空(self):
-        self.assertIsNone(配兵探索.按实际兵种认阵容("野蛮人x50"))
+        self.assertIsNone(配兵探索.按实际兵种认阵容("戈仑石人x10"))
+        self.assertEqual(配兵探索.按实际兵种认阵容("野蛮人x50"), "全野蛮人")      # rc385 起低本有这一套
         self.assertIsNone(配兵探索.按实际兵种认阵容(""))
         self.assertIsNone(配兵探索.按实际兵种认阵容("大守护者+弓箭女皇"))
 

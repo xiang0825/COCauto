@@ -256,7 +256,8 @@ class 寻找建筑(夜世界基础任务):
                         提取建议升级建筑(ocr结果, 最低置信度=0.70
                         ) or []
                     ) if not self._明确非普通建筑(项目[1])
-                        and not (getattr(self, "禁止英雄", False) and self._像英雄名(项目[1]))]
+                        and not (getattr(self, "禁止英雄", False) and self._像英雄名(项目[1]))
+                        and not self._这一行是新卡(项目[0])]      # 还没摆的（含 500 宝石的工人小屋）归「摆新建筑」管
                 )
                 if not 选中成功 and not getattr(
                     self.上下文, "页面恢复失败", False
@@ -1225,6 +1226,9 @@ class 寻找建筑(夜世界基础任务):
                 )
                 continue
 
+            if self._这一行是新卡(识别项[0]):      # 还没摆的新建筑，点了是进摆放，不是升级；归「摆新建筑」管
+                continue
+
             from 模块.刷墙工人 import 这一行工期, 这一行秒数
 
             上限 = getattr(self, "工期上限分钟", None)
@@ -1252,6 +1256,20 @@ class 寻找建筑(夜世界基础任务):
             return self.选中建筑(x1, y1, x2, y2)
 
         return False
+
+    def _这一行是新卡(self, 坐标列表) -> bool:
+        """蓝底的「[新]」卡：名字下面 10~20 那一条是亮蓝色（跟 摆放新建筑.找新卡 一样的量法）。"""
+        try:
+            _, 上, _, 下 = self.解析坐标(坐标列表)
+            中 = (上 + 下) // 2
+            图 = self.上下文.op.获取屏幕图像cv(0, 0, 800, 600)
+            if getattr(图, "shape", ())[:2] != (600, 800):
+                return False
+            色 = cv2.cvtColor(图[中 + 10:中 + 20, 690:728], cv2.COLOR_BGR2HSV)
+            return float(((色[:, :, 0] >= 94) & (色[:, :, 0] <= 106) & (色[:, :, 1] >= 140) & (色[:, :, 2] >= 180)).mean()) >= 0.5
+        except Exception:
+            记录当前异常()
+            return False
 
     def 解析坐标(self, 坐标列表):
         """解析OCR坐标"""

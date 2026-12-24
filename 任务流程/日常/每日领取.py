@@ -756,6 +756,22 @@ def _领商店免费(上下文) -> bool:
     return 商店免费.领商店免费(上下文)
 
 
+# 没到这个本数，游戏里还没有这样东西，不用去找（rc385：2 本号一件件找了几分钟）
+几本才有 = {
+    "treasury": 3, "hero_journey": 7, "helper_assign": 9, "alchemist": 9, "capital_forge_free": 6, "craft_event": 6,
+    "equipment_upgrade": 8, "super_troop": 11, "army_slots": 5, "medal_potion": 6, "pet_upgrade": 14, "clan_request": 3,
+    "clan_games": 6, "capital_donate": 6,
+}
+
+
+def 还没解锁(键: str) -> int:
+    """这个号还没到能做这件事的本数时返回要几本；认不出自己几本时返回 0（照做）。"""
+    from 模块 import 账号档案
+
+    要 = 几本才有.get(键, 0)
+    return 要 if 要 > (账号档案.自己几本() or 99) else 0
+
+
 # ---------------------------------------------------------------- 总入口
 def 顺手做一遍(
     上下文,
@@ -838,6 +854,14 @@ def 顺手做一遍(
                     巡检.记录巡检事件(
                         上下文, 阶段="日常福利", 任务键=键, 任务名=名称,
                         状态="跳过(开关关闭)", 原因=f"设置项 {开关} 未开启",
+                    )
+                continue
+            要几本 = 还没解锁(键)
+            if 要几本:
+                if 巡检 is not None:
+                    巡检.记录巡检事件(
+                        上下文, 阶段="日常福利", 任务键=键, 任务名=名称,
+                        状态="跳过(还没解锁)", 原因=f"要 {要几本} 本才有",
                     )
                 continue
             if _冷却中(上下文, 键):

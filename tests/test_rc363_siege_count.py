@@ -28,6 +28,7 @@ def test_感叹号整个抹掉_数字没碰到():
 def test_实机画面读得对(区, 应该):
     引擎 = 安全OCR引擎()
     任务 = SimpleNamespace(上下文=SimpleNamespace(获取OCR引擎=lambda: 引擎, 脚本延时=lambda *_: None), _截图=lambda: 图)
+    任务._人口区域 = lambda 区: 编.分区表[区].人口OCR区域
     任务._OCR文本 = lambda 画, 域: 编.编辑军队任务._OCR文本(任务, 画, 域)
     assert 编.编辑军队任务._读取人口(任务, 区) == 应该
 

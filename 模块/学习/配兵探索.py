@@ -145,6 +145,7 @@ def 候选主世界阵容(档: 账号档案.档案 | None, 超级兵们=()) -> l
     for 兵 in 超级兵们:
         if 可启用.get(兵) in 已解锁:
             已解锁[兵] = 已解锁[可启用[兵]]          # 等级跟普通兵一样
+    本 = int(getattr(档, "大本营", 0) or 0) if 档 is not None else 0
     if not 已解锁:
         return ["闪电雷龙空军", "飞龙气球狂暴", "纯飞龙闪电", "巨人法师地面"]
 
@@ -154,6 +155,8 @@ def 候选主世界阵容(档: 账号档案.档案 | None, 超级兵们=()) -> l
         if "超级哥布林" in 方案.关键兵种 and "超级哥布林" not in 已解锁:
             continue
         if 方案.关键兵种 and not all(兵 in 已解锁 for 兵 in 方案.关键兵种):
+            continue
+        if 本 > 方案.最高本:
             continue
         # 练度评分：关键兵种平均进度 + 略微偏重高本三星阵容
         进度们 = [
@@ -166,7 +169,7 @@ def 候选主世界阵容(档: 账号档案.档案 | None, 超级兵们=()) -> l
 
     候选们.sort(key=lambda x: (-x[0], x[1]))
     结果 = [名 for _, 名 in 候选们]
-    return 结果 or ["纯飞龙闪电", "巨人法师地面"]
+    return 结果 or (["纯飞龙闪电", "巨人法师地面"] if 本 >= 7 or not 本 else ["全野蛮人"])
 
 
 def 候选夜世界阵容(档: 账号档案.档案 | None) -> list[str]:

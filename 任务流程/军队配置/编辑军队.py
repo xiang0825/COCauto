@@ -26,6 +26,7 @@ import re
 import time
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -34,6 +35,7 @@ from 任务流程.基础任务框架 import 基础任务, 任务上下文
 from 任务流程.世界跳转.新版界面坐标 import 主世界战斗菜单, 锚定
 from 任务流程.军队配置 import 兵种资料
 from 任务流程.军队配置 import 阵容预设 as 预设
+from 工具包.识别参数 import 资源候选目录
 from 模块.公共 import 任务端口
 
 状态类型 = "自动配兵"
@@ -41,6 +43,8 @@ from 模块.公共 import 任务端口
 编辑军队按钮 = (62, 565)
 编辑军队按钮OCR区域 = (10, 545, 120, 588)
 编辑页标题OCR区域 = (100, 40, 270, 82)
+# 低本还没有军队格，「我的军队」是唯一一页，标题在正中间（rc385：2 本号认不出，一直配不了兵）。
+低本编辑页标题OCR区域 = (300, 40, 500, 82)
 # OCR 常把“軍隊”的“隊”读成“隧”，只用前两个字符判断。
 编辑页标题关键字 = ("我的軍", "我的军")
 关闭按钮 = (772, 55)
@@ -63,6 +67,8 @@ from 模块.公共 import 任务端口
     "攻城": (637, 312, 2),
 }
 阵容卡片间距 = 64
+兵数图标搜索区 = (200, 118, 500, 162)
+兵数图标标准X = 346
 # 主页面卡片比列表卡片小：列表模板缩放到这些宽度后再在卡片区域内匹配。
 # 竞赛原阵容页的攻城卡片宽度约 34px；旧尺度会让攻城气球/飞艇分差停在 0.05 左右。
 阵容模板宽度 = (34, 36, 38, 40, 42, 44, 46)
@@ -123,25 +129,45 @@ def _按原尺寸认卡片(卡: np.ndarray, 名单) -> tuple[str, str] | None:
     return 排名[0][1], f"{排名[0][1]}={排名[0][0]:.3f}/{次名}={次分:.3f}/原尺寸"
 
 
-def 阵容卡片区域(区: str, 序号: int) -> tuple[int, int, int, int]:
+def 页面左移(图像) -> int:
+    """低本英雄栏只有一格宽，兵和法术那半页整个靠左；按兵数前面的小人图标量出差多少，高本是 0。
+
+    实测同一枚图标在别的号 0.93 以上、没有这个图标的页面 0.30 以下；攻城那格靠右对齐，不动。
+    """
+    try:
+        x1, y1, x2, y2 = 兵数图标搜索区
+        分, _, 点 = cv2.minMaxLoc(cv2.matchTemplate(图像[y1:y2, x1:x2], _兵数图标(), cv2.TM_CCOEFF_NORMED))[1:]
+    except (cv2.error, TypeError, OSError, StopIteration):
+        return 0
+    差 = 点[0] + x1 - 兵数图标标准X
+    return 差 if 分 >= 0.75 and 差 <= -20 else 0
+
+
+@lru_cache(maxsize=1)
+def _兵数图标():
+    文件 = next(路 for 目录 in 资源候选目录() if (路 := Path(目录) / "资源" / "识别" / "兵数图标.png").is_file())
+    return cv2.imdecode(np.fromfile(str(文件), dtype=np.uint8), cv2.IMREAD_COLOR)
+
+
+def 阵容卡片区域(区: str, 序号: int, 左移: int = 0) -> tuple[int, int, int, int]:
     x0, y0, _ = 阵容卡片槽[区]
-    x = x0 + 序号 * 阵容卡片间距
+    x = x0 + 序号 * 阵容卡片间距 + (左移 if 区 != "攻城" else 0)
     return x - 6, y0 - 4, x + 64, y0 + 84
 
 
-def 阵容数量区域(区: str, 序号: int) -> tuple[int, int, int, int]:
+def 阵容数量区域(区: str, 序号: int, 左移: int = 0) -> tuple[int, int, int, int]:
     x0, y0, _ = 阵容卡片槽[区]
-    x = x0 + 序号 * 阵容卡片间距
+    x = x0 + 序号 * 阵容卡片间距 + (左移 if 区 != "攻城" else 0)
     return x - 2, y0 - 2, x + 42, y0 + 24
 
 
-def 识别阵容卡片(图像, 区: str, 序号: int) -> tuple[str | None, str]:
+def 识别阵容卡片(图像, 区: str, 序号: int, 左移: int = 0) -> tuple[str | None, str]:
     """返回 (单位名, 说明)；疑似空槽返回 ("", 说明)，无法可靠识别返回 (None, 原因)。
 
     说明里带最佳分/第二名/灰度标准差，写进日志方便实机标定。疑似空槽还要由调用方
     再确认数量区没有 “x数字” 才算真的空。
     """
-    x1, y1, x2, y2 = 阵容卡片区域(区, 序号)
+    x1, y1, x2, y2 = 阵容卡片区域(区, 序号, 左移)
     if 图像 is None or 图像.shape[0] < y2 or 图像.shape[1] < x2:
         return None, "截图尺寸不足"
     卡 = 图像[y1:y2, x1:x2]
@@ -699,8 +725,8 @@ class 编辑军队任务(基础任务):
         明细: list[str] = []
         _, _, 槽数 = 阵容卡片槽[区]
         for 序号 in range(槽数):
-            名, 说明 = 识别阵容卡片(图, 区, 序号)
-            数文本 = self._OCR文本(图, 阵容数量区域(区, 序号))
+            名, 说明 = 识别阵容卡片(图, 区, 序号, self._左移)
+            数文本 = self._OCR文本(图, 阵容数量区域(区, 序号, self._左移))
             if 名 == "":
                 # 空槽要同时满足：灰度平坦 且 数量区没有 “x数字”。
                 if 解析卡片数量(数文本) is not None:
@@ -1433,10 +1459,13 @@ class 编辑军队任务(基础任务):
         from 任务流程.主世界打鱼.打开进攻页面 import 打开进攻页面任务
         return 打开进攻页面任务._确认主世界主页(self.上下文)
 
-    def _等待文字(self, 区域, 关键字: tuple[str, ...], 超时秒=5.0) -> bool:
+    def _等待文字(self, 区域, 关键字: tuple[str, ...], 超时秒=5.0, 另看=None) -> bool:
         截止 = time.time() + 超时秒
         while time.time() < 截止:
-            文本 = self._OCR文本(self._截图(), 区域)
+            图 = self._截图()
+            文本 = self._OCR文本(图, 区域)
+            if 另看 and not any(字 in 文本 for 字 in 关键字):
+                文本 = self._OCR文本(图, 另看)
             if any(字 in 文本 for 字 in 关键字):
                 return True
             self.上下文.脚本延时(400)
@@ -1454,17 +1483,25 @@ class 编辑军队任务(基础任务):
             return False
         if 上下文.点击(*编辑军队按钮, 延时=900, 是否精确点击=True) is False:
             return False
-        if not self._等待文字(编辑页标题OCR区域, 编辑页标题关键字):
+        if not self._等待文字(编辑页标题OCR区域, 编辑页标题关键字, 另看=低本编辑页标题OCR区域):
             上下文.置脚本状态("自动配兵：没确认到“我的军队”编辑页")
             return False
+        self._左移 = 页面左移(self._截图())
         # 已用 OCR 确认在编辑页：页面识别会把它误判成“战斗结算”而锁住输入，
         # 这里告诉点击护栏当前在编辑军队（宝石/商店检查照常进行）。
         上下文._军队编辑中 = True
         return True
 
+    _左移 = 0                                  # 这个号的兵和法术那半页比标准位置靠左多少，进编辑页时量
+
+    def _人口区域(self, 区: str) -> tuple[int, int, int, int]:
+        x1, y1, x2, y2 = 分区表[区].人口OCR区域
+        移 = self._左移 if 区 != "攻城" else 0
+        return x1 + 移, y1, x2 + 移, y2
+
     def _读取人口(self, 区: str = "兵种") -> tuple[int, int] | None:
         for _ in range(3):
-            区域 = 分区表[区].人口OCR区域
+            区域 = self._人口区域(区)
             人口 = 解析人口(self._OCR文本(抹掉红色感叹号(self._截图(), 区域), 区域), 区)
             if 人口:
                 return 人口
@@ -1776,7 +1813,7 @@ class 编辑军队任务(基础任务):
 
     def _列表中容量(self, 区: str) -> tuple[int, int] | None:
         """法术/攻城列表打开时面板上移约 100px，容量文字随之上移。"""
-        x1, y1, x2, y2 = 分区表[区].人口OCR区域
+        x1, y1, x2, y2 = self._人口区域(区)
         区域 = (x1, y1 - 102, x2, y2 - 102)
         return 解析人口(self._OCR文本(抹掉红色感叹号(self._截图(), 区域), 区域), 区)
 
@@ -1820,8 +1857,8 @@ class 编辑军队任务(基础任务):
         上下文 = self.上下文
         if self._已请求停止():
             return
-        文本 = self._OCR文本(self._截图(), 编辑页标题OCR区域)
-        if any(字 in 文本 for 字 in 编辑页标题关键字):
+        图 = self._截图()
+        if any(字 in self._OCR文本(图, 区域) for 区域 in (编辑页标题OCR区域, 低本编辑页标题OCR区域) for 字 in 编辑页标题关键字):
             if self._已请求停止():
                 return
             上下文.点击(*关闭按钮, 延时=900, 是否精确点击=True)

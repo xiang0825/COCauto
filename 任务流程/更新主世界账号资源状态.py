@@ -96,6 +96,25 @@ class 更新家乡资源状态任务(基础任务):
                 return 灰度读数
         return 彩色读数
 
+    def _补回首位(self, 图像, 点, 数字: str) -> str:
+        """「1 521」的 1 落在黄条外面，整栏 OCR 只框到「521」：把框往左多带一截，单行再读一次。
+
+        rc385：2 本号天天是这种四位数，读成 521 就以为没钱。只认「后面几位一样、前面多出一两位」的结果。
+        """
+        if len(数字) != 3 or getattr(图像, "ndim", 0) != 3:
+            return 数字
+        上, 下 = int(min(y for _, y in 点)), int(max(y for _, y in 点))
+        左, 右 = int(min(x for x, _ in 点)), int(max(x for x, _ in 点))
+        块 = 图像[max(0, 上 - 2):下 + 3, max(0, 左 - 26):右 + 4]
+        if not 块.size:
+            return 数字
+        try:
+            结果, _ = self.ocr引擎(cv2.resize(块, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC), use_det=False, use_cls=False)
+            新, 把握 = "".join(字 for 字 in str(结果[0][0]) if 字 in "0123456789"), float(结果[0][1])
+        except (TypeError, ValueError, IndexError, cv2.error):
+            return 数字
+        return 新 if 把握 >= 0.75 and 新.endswith(数字) and 0 < len(新) - len(数字) <= 2 else 数字
+
     def _完整资源栏复核单次(self, 资源栏图像) -> tuple[int, int, int] | None:
         """对可疑的三行资源栏做一次整块 OCR，并按文字坐标归位。
 
@@ -142,7 +161,7 @@ class 更新家乡资源状态任务(基础任务):
                     数字 = "".join(字符 for 字符 in 文本 if 字符 in "0123456789")
                     if not 数字:
                         continue
-                    数字候选.append((中心y, 中心x, 数字, float(置信度)))
+                    数字候选.append((中心y, 中心x, self._补回首位(资源栏图像, 点, 数字), float(置信度)))
                 except (TypeError, ValueError, IndexError):
                     continue
 
@@ -539,6 +558,17 @@ class 更新家乡资源状态任务(基础任务):
         return 确认资源
 
     @staticmethod
+    def _还没有黑油(上下文) -> bool:
+        from 模块 import 账号接管
+
+        try:
+            图 = 上下文.op.获取屏幕图像cv(0, 0, 800, 600)
+        except Exception:
+            记录当前异常()
+            return False
+        return isinstance(图, np.ndarray) and 图.ndim == 3 and 账号接管.还没有黑油(图)
+
+    @staticmethod
     def _等资源数字停住(上下文) -> None:
         """等右上角的资源数字不再跳再读。刚打完回来的那次，比较两张图的白色数字，一样才读。
 
@@ -810,6 +840,8 @@ class 更新家乡资源状态任务(基础任务):
             资源字典["识别成功"] = False
             资源字典["识别错误"] = "金币/圣水读数超过一亿，判定为 OCR 错读"
             上下文.置脚本状态("金币/圣水读数超过一亿，判定为 OCR 错读；保留上一份资源状态")
+        if 资源字典.get("识别成功") and 0 < int(资源字典.get("黑油", 0) or 0) < 100_000 and self._还没有黑油(上下文):
+            资源字典 = {**资源字典, "黑油": 0}
         # 给调用方留下本轮识别结果。识别失败时数据库可能从未有过
         # 家乡资源状态，调用方必须把它视为“未知”，不能当作 0。
         上下文._最近资源识别结果 = dict(资源字典 or {})
@@ -1090,6 +1122,10 @@ class 更新家乡资源状态任务(基础任务):
                         允许完整识别=True, 最大值=1_000_000
                     )
 
+                # 还没有黑油的号（6 本以下）第三格是宝石：先去掉再往下判断，不然宝石会被当成黑油去比跳变。
+                没黑油 = max(金币文本, 圣水文本) < 1_000_000 and 0 < 黑油文本 < 100_000 and self._还没有黑油(上下文)
+                if 没黑油:
+                    黑油文本 = 0
                 资源值列表 = (金币文本, 圣水文本, 黑油文本)
                 非零资源 = [值 for 值 in 资源值列表 if int(值 or 0) > 0]
                 低位资源 = [值 for 值 in 非零资源 if int(值) < 1000]
@@ -1107,12 +1143,9 @@ class 更新家乡资源状态任务(基础任务):
                     and min(金币文本, 圣水文本) < 1_000
                 )
                 主资源超出上限 = max(金币文本, 圣水文本) > self.主资源读数上限
-                OCR读数可信 = bool(非零资源) and not (
-                    (金币文本 < 1000 and 圣水文本 < 1000)
-                    or (len(低位资源) >= 2 and sum(资源值列表) < 2000)
-                    or 主资源疑似漏读
-                    or 主资源超出上限
-                )
+                数目太小 = (金币文本 < 1000 and 圣水文本 < 1000) or (len(低位资源) >= 2 and sum(资源值列表) < 2000)
+                # 没有黑油的号本来就只有几百几千：第三格认得出是宝石，说明资源栏没被挡住，照样算数。
+                OCR读数可信 = bool(非零资源) and not ((数目太小 and not 没黑油) or 主资源疑似漏读 or 主资源超出上限)
                 结果 = {
                     "金币": 金币文本,
                     "圣水": 圣水文本,

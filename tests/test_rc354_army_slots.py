@@ -62,7 +62,7 @@ def test_查不到编号就不拼链接():
     assert 格.拼链接({"兵种": {}}) is None
 
 
-@pytest.mark.parametrize("名", [方.名称 for 方 in 阵容预设.预设列表])
+@pytest.mark.parametrize("名", [方.名称 for 方 in 阵容预设.预设列表 if 方.最高本 > 6])      # 低本没有法术，不走军队格
 def test_每套预设都能放满并拼成链接(名):
     计 = 计划(名)
     assert 编.阵容占用(计["兵种"]) == 300 and 编.阵容占用(计["法术"]) == 11

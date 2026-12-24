@@ -145,12 +145,17 @@ for _项 in 知识库.装备列表:
     _别名[_项.英文名.lower().replace(" ", "")] = 知识库.官方名.get(_项.名称, _项.名称)
 
 
+_加农炮错读 = re.compile(r"[加如][农衣表]?炮")
+
+
 @lru_cache(maxsize=2048)
 def 标准名(文本: str) -> str:
     if not 文本:
         return ""
     名 = "".join(unicodedata.normalize("NFKC", 文本).lower().split()).translate(_简体)
     名 = _后缀.sub("", 名)
+    if _加农炮错读.fullmatch(名):          # 拉到最远时字只有几格高，12/24 一天读出五种写法
+        return "加农炮"
     return _别名.get(名, 名)
 
 

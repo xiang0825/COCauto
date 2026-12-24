@@ -788,6 +788,15 @@ class 保持不闲任务(基础任务):
                 )
         if self._托管自救启用():
             try:
+                from 任务流程.建筑升级 import 摆主世界新建筑
+
+                if 摆主世界新建筑.该去(self.上下文):
+                    摆主世界新建筑.摆新建筑(self.上下文)
+            except Exception:
+                记录当前异常()
+            if self._页面不可信():
+                return False
+            try:
                 from 任务流程.日常 import 建筑之锤
 
                 建筑之锤.有空就用(self.上下文, 优先级)

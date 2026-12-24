@@ -55,6 +55,37 @@ def 找采集器气泡(图像, 中心x: int, 中心y: int, 类别名称: str) ->
     return 最佳
 
 
+def 全图找气泡(图像, 类别名称: str) -> tuple[int, int] | None:
+    """rc385：不靠认建筑，直接找收集气泡（米色方框＋黑边，里面一枚金币或一滴粉色圣水）。
+
+    低级的金矿、收集器长得不一样，YOLO 认不出来：12/24 新号四个气泡挂着，每次都说没有。
+    """
+    if not isinstance(图像, np.ndarray) or 图像.shape[:2] != (600, 800) or 类别名称 not in ("金矿", "圣水采集器"):
+        return None
+    色 = cv2.cvtColor(图像, cv2.COLOR_BGR2HSV)
+    h, s, v = 色[:, :, 0], 色[:, :, 1], 色[:, :, 2]
+    里 = ((h >= 18) & (h <= 32) & (s >= 170) & (v >= 185)) if 类别名称 == "金矿" else ((h >= 142) & (h <= 160) & (s >= 120) & (v >= 170))
+    米 = (h >= 20) & (h <= 40) & (s >= 20) & (s <= 85) & (v >= 160)
+    黑 = v < 95
+    数, _, 统, 心 = cv2.connectedComponentsWithStats(里.astype(np.uint8))
+    for 序 in range(1, 数):
+        x, y, 宽, 高, 积 = (int(值) for 值 in 统[序])
+        if not (8 <= 宽 <= 18 and 11 <= 高 <= 24 and 积 >= 0.5 * 宽 * 高) or x < 8 or y < 8 or x + 宽 > 790 or y + 高 > 590:
+            continue
+        cx, cy = int(round(心[序][0])), int(round(心[序][1]))
+        # 图案外一圈是米色，再往外左、右、上三边是黑框
+        左列, 右列 = 米[y:y + 高, x - 3:x - 1], 米[y:y + 高, x + 宽 + 1:x + 宽 + 3]
+        if min(float(左列.mean()), float(右列.mean())) < 0.3:
+            continue
+        边 = [max(float(黑[y:y + 高, 列].mean()) for 列 in range(x - 9, x - 2)),
+             max(float(黑[y:y + 高, 列].mean()) for 列 in range(x + 宽 + 2, min(799, x + 宽 + 9))),
+             max(float(黑[行, x:x + 宽].mean()) for 行 in range(y - 7, y))]
+        # 操作栏上价格旁边也有一样的小图标，那一块不找
+        if sorted(边)[1] >= 0.5 and not 点在主页HUD内(cx, cy) and not (150 <= cx <= 650 and cy >= 480):
+            return cx, cy
+    return None
+
+
 class 收集资源任务(基础任务):
 
     # 当前 YOLO 权重支持金矿/圣水采集器，同时兼容暗黑重油钻井类别标签。
@@ -184,6 +215,8 @@ class 收集资源任务(基础任务):
                 目标坐标 = 气泡
                 点气泡 = True
                 break
+            if 目标坐标 is None and (气泡 := 全图找气泡(屏幕图像, 类别名称)) and not (操作栏开着 and 点在建筑操作栏内(*气泡)):
+                目标坐标, 点气泡 = 气泡, True
             for 候选 in ([] if 目标坐标 is not None else 候选列表):
                 坐标 = 候选["裁剪坐标"]
                 中心x = (int(坐标[0]) + int(坐标[2])) // 2

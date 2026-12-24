@@ -222,7 +222,7 @@ def 去掉锁着的行(ocr结果) -> tuple[list, list[str]]:
     return 剩下, [名 for 名 in 锁着 if 名]
 
 
-def 去掉买不起的行(ocr结果, 菜单图, 左: int = 585, *, 留圣水: bool = False) -> tuple[list, dict[str, int]]:
+def 去掉买不起的行(ocr结果, 菜单图, 左: int = 585, *, 留圣水: bool = False, 跳过城墙: bool = True) -> tuple[list, dict[str, int]]:
     """菜单里价格是红字就是钱不够：整行拿掉，返回 (剩下的文字, {名称: 价格})。
 
     实机 12/22：红字价格的红色占 0.29～0.35，买得起的是 0.0。以前每行都点开窗才知道
@@ -265,7 +265,7 @@ def 去掉买不起的行(ocr结果, 菜单图, 左: int = 585, *, 留圣水: bo
             continue
         价 = next(((价, 不够) for 价y, 价, 不够 in 红价 if 2 <= 价y - y <= 30), None) if x < 735 else None
         文 = str(项[1] or "").strip()
-        if 价 is not None and _是菜单可点击候选文本(文):
+        if 价 is not None and _是菜单可点击候选文本(文, 跳过城墙=跳过城墙):
             if 价[1]:
                 买不起.setdefault(标准名(_清洗菜单条目名(文)), 价[0])
             continue

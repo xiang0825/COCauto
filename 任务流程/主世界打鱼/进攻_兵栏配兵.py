@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from 工具包.异常记录 import 记录当前异常
 from 任务流程.基础任务框架 import 任务上下文
+from 模块 import 账号档案
 from 模块.检测 import 攻城识别
 import cv2
 import numpy as np
@@ -116,9 +117,12 @@ class 兵栏配兵Mixin:
         临时结果 = []
         全屏图像 = 上下文.op.获取屏幕图像cv(0, 0, 800, 600)
         当前模板列表 = self.取本次兵种模板列表(上下文)
-        本场槽位 = self.本场兵栏槽位(上下文, 全屏图像)
+        本场槽位, 小村子 = self.本场兵栏槽位(上下文, 全屏图像), 账号档案.是小村子()
         for 序号, (格子名称, 区域) in enumerate(本场槽位, 1):
             左, 上, 右, 下 = 区域
+            # 12/24 18:21 新号只带了野蛮人：右边 8 个虚线空格全被当成「不认识的英雄」。
+            if 小村子 and self._是兵栏空位(上下文, 左):
+                continue
             格子图像 = 全屏图像[上:下, 左:右].copy()
             文本 = self._识别槽位文本(格子图像)
             数量 = self._识别槽位数量(格子图像, 文本)
