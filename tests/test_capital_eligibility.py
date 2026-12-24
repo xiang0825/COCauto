@@ -99,5 +99,5 @@ def test_不允许重复确认或编辑():
     t, c, g = 构造()
     from unittest.mock import Mock
 
-    t._立即进攻点 = Mock(side_effect=[(661, 346), (662, 346)])
+    t._立即进攻点 = Mock(side_effect=[(661, 346), (690, 346)])
     assert t._确认出击() == "失败" and not 点(c)

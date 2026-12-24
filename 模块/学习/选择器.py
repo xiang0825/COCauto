@@ -13,7 +13,7 @@ from __future__ import annotations
 import math
 import random
 
-from 模块.学习.评估 import 排位杯数, 现在的打法
+from 模块.学习.评估 import 是排位, 排位杯数, 现在的打法
 
 先打场数 = 40
 最少判断场数 = 20
@@ -42,7 +42,7 @@ def 各打法杯数(候选们, 记录们, 阵容: str = "") -> dict[str, list[in
     结果: dict[str, list[int]] = {名: [] for 名 in 候选们}
     目标核心 = 兵种核心签名(阵容)
     for 项 in 记录们:
-        if not 项.get("参加比较") or 项.get("打法") not in 结果:
+        if not 项.get("参加比较") or 是排位(项) or 项.get("打法") not in 结果:
             continue
         if 目标核心 and 兵种核心签名(项.get("阵容")) != 目标核心:
             continue

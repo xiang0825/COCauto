@@ -30,7 +30,7 @@ from datetime import datetime, timedelta, timezone
 
 from 模块.都城策略 import 选择区域, 战术顺序
 from 任务流程.日常 import 日常公共
-from 任务流程.日常.都城捐金币 import 都城导航, 有效都城坐标
+from 任务流程.日常.都城捐金币 import 都城回家, 都城导航, 有效都城坐标
 from 任务流程.活动 import 活动日历 as 活动日历模块
 
 任务键 = "capital_raid"
@@ -408,8 +408,19 @@ def _禁发起(文):
     ) or 日常公共.含危险词(文)
 
 
+def _同一处(甲, 乙) -> bool:
+    """两帧读到的是不是同一样东西：字和数要一致，位置差几个像素不算变（OCR 框每帧都会抖一点，rc382）。"""
+    if not 甲 or not 乙:
+        return False
+    *字甲, 点甲 = 甲
+    *字乙, 点乙 = 乙
+    return 字甲 == 字乙 and bool(点甲) and bool(点乙) and max(abs(点甲[0] - 点乙[0]), abs(点甲[1] - 点乙[1])) <= 8
+
+
 class 都城突袭任务(都城导航):
     日志前缀 = "都城突袭"
+    最多重选 = 3            # 选好的战区被队友抢先打了，换一个再选；一趟最多这么多次
+    整屏复核秒 = 6.0        # 下兵时每隔这么久有一下走通用护栏，看整屏有没有弹窗、电脑内存够不够
 
     def __init__(self, 上下文, 参数: dict | None = None, 现在: datetime | None = None):
         self.上下文 = 上下文
@@ -428,6 +439,8 @@ class 都城突袭任务(都城导航):
         self._战区 = None
         self._起点 = None
         self._未开启 = False
+        self._先不选 = set()         # 刚刚没选成的战区：先换别的，都不行才回头
+        self._上次整屏复核 = 0.0
         self.本周受限 = False
         self.次数用完 = False
         # 本轮是否真正读到过有效次数，以及“最后一次读到之后”连续读不出的次数。
@@ -494,11 +507,26 @@ class 都城突袭任务(都城导航):
             # 停止后不再发任何点击，也不标记失败；已出击次数照常记下。
             self._保存(完成=False)
             return True
-        if not 结果:
+        if not 结果 and not self._自己回家():
             self._保存(完成=False)
             self.上下文.页面恢复失败 = True
             return False
         self._保存(完成=True)
+        return True
+
+    def _自己回家(self) -> bool:
+        """没做成，但人还在都城里：退出突袭地图、回主页，过一阵子再来，不让整个挂机停手。战斗里绝不乱点。"""
+        try:
+            if not self.已进入都城 or self._战斗页在(图 := self.截图()):
+                return False
+            if self._突袭页在(图) and not self._退出突袭页():
+                return False
+            if not 都城回家(self.上下文):
+                return False
+        except Exception as 异常:
+            self.日志(f"回主页时出错：{异常}")
+            return False
+        self.日志("这次没打完，已回到主页，过一阵子再来")
         return True
 
     def _流程(self) -> bool:
@@ -507,6 +535,7 @@ class 都城突袭任务(都城导航):
             return 进入 == "跳过"
         上限 = int(getattr(self.上下文.设置, "都城突袭每轮最多出击", 6) or 6)
         上限 = min(上限, 6 - int(self.读取记录().get("出击次数", 0)))
+        重选过 = 0
         while self.本轮出击 < 上限 and not self.已停止():
             if not self._打开突袭页():
                 if self._未开启:
@@ -515,7 +544,11 @@ class 都城突袭任务(都城导航):
             结果 = self._出击一次()
             if 结果 == "失败":
                 return False
-            if 结果 == "无次数":
+            if 结果 == "重选" and 重选过 < self.最多重选:
+                重选过 += 1
+                self.上下文.脚本延时(1500)
+                continue
+            if 结果 in ("无次数", "重选"):
                 break
         if self.已停止():
             return True
@@ -583,7 +616,7 @@ class 都城突袭任务(都城导航):
         if self._发起风险(新图) or not self.都城页在(新图):
             return False
         图 = 新图
-        if not 按钮 or self._唯一按钮(图, 区, 允许) != 按钮:
+        if not _同一处(按钮, self._唯一按钮(图, 区, 允许)):
             self._未开启 = True
             return self._记("没有确认已开放的突袭入口，绝不发起突袭")
         if not self.点击前护栏(图, 日常公共.扩展区域(按钮[1], 50, 24), "突袭入口"):
@@ -677,6 +710,8 @@ class 都城突袭任务(都城导航):
         if len(值) != 1:
             return None
         if 值[0] in ("s", "S", "5"):
+            if 值[0] == "5" and 普通剑分 < 0.90:
+                return 5        # 多送的那一次带金光，跟没金光的模板比不到 0.96；字已经读得清清楚楚（rc382）
             分 = cv2.matchTemplate(
                 图[448:477, 723:747], 标记[:, :24], cv2.TM_CCOEFF_NORMED
             )[0, 0]
@@ -722,7 +757,7 @@ class 都城突袭任务(都城导航):
             候选 = []
             for 原始名, 点 in 行:
                 名 = 规范战区名(原始名)
-                if 名 not in 允许 or not 点:
+                if 名 not in 允许 or 名 in self._先不选 or not 点:
                     continue
                 x, y = map(round, 点)
                 附近 = [
@@ -801,9 +836,10 @@ class 都城突袭任务(都城导航):
 
     def _确认出击(self):
         点 = self._立即进攻点(self.截图())
-        if not 点 or self.已停止() or self._立即进攻点(self.截图()) != 点:
+        if not 点 or self.已停止() or not _同一处((点,), (self._立即进攻点(self.截图()),)):
             return "失败"
-        if not self.点击(*点, "立即进攻", 等待毫秒=600):
+        # 标题、说明、兵和法术都带满、绿色按钮已核对过两帧；这种窗长得像活动弹窗，不再让通用护栏判。
+        if not self.点击(*点, "立即进攻", 等待毫秒=600, 已确认=True):
             return "失败"
         点击时刻 = time.monotonic()
         截止 = 点击时刻 + 30
@@ -889,13 +925,13 @@ class 都城突袭任务(都城导航):
                         return "失败"
                     目标 = self._候选战区(图)
             图 = self.截图()
-            if (
-                not 目标
-                or self._发起风险(图)
-                or not self._突袭页在(图)
-                or 目标 != self._候选战区(图)
-            ):
+            if not 目标 and self._先不选:
+                self._先不选.clear()        # 别的都不能打：刚才那个也许只是没看清，再给一次机会
+                目标 = self._候选战区(图)
+            if not 目标 or self._发起风险(图) or not self._突袭页在(图):
                 return "无次数"
+            if not _同一处(目标, self._候选战区(图)):
+                return "重选"
             self._战区, self._战前进度, 点 = 目标
             if not self.点击前护栏(
                 图, 日常公共.扩展区域(点, 40, 22), "选择战区"
@@ -904,8 +940,9 @@ class 都城突袭任务(都城导航):
             图 = self.截图()
             if self.参数.get("新版突袭地图"):
                 if not self._选中战区相符(图, 目标) or self._读剩余次数(图) != 剩余:
-                    self.日志("战区已变化、已打满或未确认可进攻，退出地图稍后再看")
-                    return "无次数"
+                    self.日志("战区已变化、已打满或未确认可进攻，重新选一个")
+                    self._先不选.add(self._战区)
+                    return "重选"
             elif not any(
                 文 == 日常公共.规范文本(self._战区)
                 for 文, _ in self.OCR或空(图, self.参数["突袭页确认区域"])
@@ -925,21 +962,18 @@ class 都城突袭任务(都城导航):
             return "无次数"
         if self.参数.get("新版突袭地图"):
             新图 = self.截图()
-            if (
-                self.已停止()
-                or not self._战区
-                or self._发起风险(新图)
-                or not self._选中战区相符(新图, 目标)
-                or self._读剩余次数(新图) != 剩余
-                or self._唯一按钮(
-                    新图, self.参数["进攻按钮区域"], {"进攻", "攻击", "進攻", "攻擊"}
-                )
-                != 按钮
-                or not self.点击前护栏(
-                    新图, tuple(self.参数["进攻按钮区域"]), "进攻前复核"
-                )
-            ):
+            if self.已停止() or not self._战区 or self._发起风险(新图) or not self.点击前护栏(
+                    新图, tuple(self.参数["进攻按钮区域"]), "进攻前复核"):
                 return "无次数"
+            if (
+                not self._选中战区相符(新图, 目标)
+                or self._读剩余次数(新图) != 剩余
+                or not _同一处(按钮, self._唯一按钮(
+                    新图, self.参数["进攻按钮区域"], {"进攻", "攻击", "進攻", "攻擊"}
+                ))
+            ):
+                self._先不选.add(self._战区)
+                return "重选"
             self._战前星数 = 选中栏星数(新图)
         if not self.点击(*按钮[1], f"开始出击（剩余 {剩余} 次）"):
             return "无次数" if not self.已停止() else "完成"
@@ -954,6 +988,7 @@ class 都城突袭任务(都城导航):
             self._已核对奖励 = True
         self._首次清区待核对 = False
         self._上次剩余 = 剩余
+        self._先不选.clear()
         self.本轮出击 += 1
         self._下兵()
         if self.已停止():
@@ -984,7 +1019,14 @@ class 都城突袭任务(都城导航):
             return "停止"
         if not self.点击前护栏(图, 日常公共.扩展区域(点, 半宽, 半高), 说明):
             return "跳过"
-        return "已点" if self.点击(点[0], 点[1], 说明, 等待毫秒=等待毫秒) else "停止"
+        # 战斗页、危险字、宝石图标这一帧都核对过了；每下都再走通用护栏要多等一秒多，三分钟里兵下不完（rc382）。
+        # 点的附近看不到屏幕中间的弹窗，所以隔几秒照旧走一次通用的；没过就这一点先不点，下一点还是走通用的。
+        if time.monotonic() - self._上次整屏复核 < self.整屏复核秒:
+            return "已点" if self.点击(点[0], 点[1], 说明, 等待毫秒=等待毫秒, 已确认=True) else "停止"
+        if self.点击(点[0], 点[1], 说明, 等待毫秒=等待毫秒):
+            self._上次整屏复核 = time.monotonic()
+            return "已点"
+        return "停止" if self.已停止() else "跳过"
 
     def _下兵(self) -> None:
         下兵点 = [tuple(点) for 点 in self.参数["下兵点"]]
@@ -1092,12 +1134,24 @@ class 都城突袭任务(都城导航):
     def _等待结算并回营(self) -> bool:
         截止 = time.monotonic() + float(self.参数["战斗最长秒"])
         轮询 = int(self.参数["结算轮询毫秒"])
+        下次看断线 = time.monotonic() + 10
         while time.monotonic() < 截止:
             if self.已停止():
                 return True
             图 = self.截图()
             按钮 = self.区域有关键词(图, self.参数["结算区域"], self.参数["结算关键词"])
-            if 按钮 is not None and 按钮[1] is not None and not self._战斗页在(图):
+            战斗中 = self._战斗页在(图)
+            if not 战斗中 and 按钮 is None and self._突袭页在(图):
+                self.日志("已经回到突袭地图，不用再等结算")
+                return True
+            if not 战斗中 and 按钮 is None and time.monotonic() >= 下次看断线:
+                下次看断线 = time.monotonic() + 10
+                识别 = getattr(self.上下文, "识别点击画面", None)
+                页面 = str(getattr(识别(强制=True), "页面", "") or "") if callable(识别) else ""
+                if 页面 in ("断线弹窗", "系统维护"):
+                    self.日志(f"等结算时遇到{页面}，交给恢复流程")
+                    return False
+            if 按钮 is not None and 按钮[1] is not None and not 战斗中:
                 if not self.点击前护栏(
                     图, 日常公共.扩展区域(按钮[1], 60, 24), "回营按钮"
                 ):
@@ -1113,8 +1167,12 @@ class 都城突袭任务(都城导航):
                     稳定按钮 = self.区域有关键词(
                         稳定图, self.参数["结算区域"], self.参数["结算关键词"]
                     )
-                    if 稳定按钮 is not None and 稳定按钮[1] is not None:
-                        图, 按钮 = 稳定图, 稳定按钮
+                    if 稳定按钮 is None or 稳定按钮[1] is None:
+                        continue        # 这一秒多里画面变了（断线、弹窗、自己切走）：重新看，绝不拿旧位置去点
+                    图, 按钮 = 稳定图, 稳定按钮
+                    if 按钮[0] not in ("返回", "回营", "回營", "地图", "地圖") or not self.点击前护栏(
+                            图, 日常公共.扩展区域(按钮[1], 60, 24), "回营按钮"):
+                        return False
                 if 区 and self._起点:
                     数 = [
                         int(文[:-1])
@@ -1145,7 +1203,8 @@ class 都城突袭任务(都城导航):
                                 方案=self._方案,
                             )
                         )
-                if not self.点击(*按钮[1], "结算回营", 等待毫秒=2500):
+                # 按钮字、位置、宝石都核对过；通用护栏把这页认成「战斗结算」会不让点，人就卡在结算页。
+                if not self.点击(*按钮[1], "结算回营", 等待毫秒=2500, 已确认=True):
                     return False
                 if self.参数.get("新版突袭地图"):
                     # 点「地图」返回突袭地图会经过约 3~5 秒白屏云层过渡，等地图真正载入。
@@ -1153,8 +1212,12 @@ class 都城突袭任务(都城导航):
                     while not self.已停止() and time.monotonic() < 回图截止:
                         回图 = self.截图()
                         if self._突袭页在(回图) or self.都城页在(回图):
-                            break
+                            清 = getattr(self.上下文, "清除战斗结算保护状态", None)
+                            if callable(清):
+                                清("都城突袭结算回营")
+                            return True
                         self.上下文.脚本延时(800)
+                    return self.已停止() or self._记("点了回营，十几秒还没回到突袭地图")
                 return True
             延时 = getattr(self.上下文, "脚本延时", None)
             停止事件 = getattr(self.上下文, "停止事件", None)
@@ -1183,7 +1246,7 @@ class 都城突袭任务(都城导航):
             点, self.参数["突袭页确认区域"], self.参数["突袭页关键词"], "退出突袭页"
         ):
             return False
-        return self.都城页在(self.截图()) or self._记("退出突袭页后未确认都城页")
+        return self._等到(self.都城页在) is not None or self._记("退出突袭页后未确认都城页")
 
     def _记(self, 文本: str) -> bool:
         self.日志(文本)

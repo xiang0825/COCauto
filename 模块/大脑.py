@@ -220,7 +220,8 @@ def _专抢(名: str, 局: dict[str, Any]) -> str:
 def 理由(安排: dict[str, Any], 局: dict[str, Any]) -> str:
     """照事实写，不用模型写的：小模型选得对，理由却常常是编的，还多花半分钟。"""
     头 = next((事 for 事 in 局["事"] if 事["键"] == (安排["顺序"] or [""])[0]), None)
-    段 = [] if 头 is None else ["没有特别急的事" if 头["贴"] == "平常" else f"{'' if 头['名'] == '打资源' else 头['名']}{头['贴']}"]
+    段 = [] if 头 is None else ["没有特别急的事" if 头["贴"] == "平常" else "仓库满着没别的活，拿来练打法"
+                            if 头["贴"] == "白打" else f"{'' if 头['名'] == '打资源' else 头['名']}{头['贴']}"]
     段 += [f"{键名.get(键, 键)}装不下" for 键 in 安排.get("先放着") or []]
     return "，".join(段)
 
