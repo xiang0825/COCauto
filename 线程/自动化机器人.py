@@ -834,6 +834,9 @@ class 自动化机器人:
 
             if 页面识别器.定位哥布林宝石提示关闭按钮(屏幕图像) is None:
                 return False
+            关 = getattr(上下文, "_关掉哥布林宝石提示", None)
+            if callable(关) and 关() is True:
+                return False
             上下文.页面恢复失败 = True
             上下文.置脚本状态(
                 "主世界被哥布林10宝石提示遮挡，已安全停止；"
@@ -6722,11 +6725,12 @@ class 自动化机器人:
     def _安全待命收活动宝箱(上下文) -> bool:
         """画面确实是活动奖励宝箱时点开收下，再关掉活动窗口；不是宝箱就什么都不点。"""
         try:
-            from 任务流程.主世界打鱼.奖励宝箱 import 是点击宝箱页
+            from 任务流程.主世界打鱼.奖励宝箱 import 是点击宝箱页, 是白锤子宝箱
             from 任务流程.日常 import 每日领取
             from 任务流程.日常.战斗糕点 import _截图
 
-            if not 是点击宝箱页(_截图(上下文)):
+            图 = _截图(上下文)
+            if not 是点击宝箱页(图) and not 是白锤子宝箱(图):      # 黄色擀面杖的是胜利之星，另有流程、要记账
                 return False
             if not 每日领取._收下活动宝箱(上下文):
                 return False

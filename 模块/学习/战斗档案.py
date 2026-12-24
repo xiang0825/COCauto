@@ -311,6 +311,14 @@ def 打强对手吃力(记录们: list[dict] | None = None, 现在: float | None
     return len(星) >= 4 and sum(星) / len(星) < 0.8
 
 
+def 低本经验(目录: Path | None = None) -> list[dict]:
+    """下兵怎么铺、多大的村子打得下来：所有低本号一起用（用户 12/24：「为什么要分开」）。
+
+    记录里写着那时几本，用的人只拿前后一本的比；以后再开新号，一开始就有前一个号的经验，不用从零试。
+    """
+    return [项 for 项 in 读取(目录, 全部账号=True) if isinstance(项.get("地面打法"), dict) or 项.get("村子大小")]
+
+
 def 读取(目录: Path | None = None, *, 全部账号: bool = False, 账号: str | None = None) -> list[dict]:
     """默认只给现在这个账号的，也可以指定看哪个号；rc351 以前没记账号，都算第一个号的。"""
     目录 = 目录 or 档案目录()

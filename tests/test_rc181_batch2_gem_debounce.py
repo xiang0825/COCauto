@@ -113,6 +113,7 @@ class 全局过渡帧双帧防抖测试(unittest.TestCase):
             依据=("哥布林10宝石",),
             摘要=lambda: "哥布林宝石提示",
         )
+        上下文._关掉哥布林宝石提示 = Mock(return_value=False)      # 关不掉才停
         self.assertTrue(上下文.检查宝石商店危险页面(强制=True))
         self.assertTrue(上下文.页面恢复失败)
         上下文.停止事件.set.assert_called_once()

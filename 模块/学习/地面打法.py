@@ -74,9 +74,10 @@ def 成绩(记录们: list[dict], 哪样: str, 本: int | None = None) -> dict[s
     """
     总: dict[str, list[float]] = {名: [] for 名 in 选项[哪样]}
     收: list[tuple[str, float, float | None]] = []
-    for 记 in list(记录们)[-只看最近 * 4:]:
+    同本 = [记 for 记 in 记录们 if isinstance(记, dict) and (not 本 or (记.get("自己几本") and abs(int(记["自己几本"]) - 本) <= 1))]
+    for 记 in 同本[-只看最近 * 4:]:
         分 = 得分(记)
-        if 分 is None or (本 and abs(int(记.get("自己几本") or 本) - 本) > 1):
+        if 分 is None:
             continue
         名 = 记["地面打法"].get(哪样)
         if 名 in 总:

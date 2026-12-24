@@ -41,13 +41,19 @@ def 村子大小(图像: Any) -> int:
     return 最大 if 最大 < 0.75 * int(罩.sum()) else 0            # 云层、弹窗盖满整块
 
 
+def _同本的(记录们: list[dict], 本: int) -> list[dict]:
+    """先挑出前后一本、量过大小的，再取最近的：各号共用以后，先截再挑会被别的本数挤掉。没写几本的不算。"""
+    return [记 for 记 in 记录们 if isinstance(记, dict) and 记.get("村子大小") and 记.get("自己几本")
+            and abs(int(记["自己几本"]) - 本) <= 1][-地面打法.只看最近:]
+
+
 def 估几分(记录们: list[dict], 大小: int, 本: int, 兵力: int) -> tuple[float, int]:
     """（估计拿几分，参考了几场差不多大的）。只看同一个本前后一本的。"""
     和, 重 = 地面打法.先估(大小, 兵力) * 先估的分量, 先估的分量
     几场 = 0
-    for 记 in 记录们[-地面打法.只看最近:]:
-        分, 那时 = 地面打法.这场几分(记), 记.get("村子大小") if isinstance(记, dict) else None
-        if 分 is None or not 那时 or abs(int(记.get("自己几本") or 本) - 本) > 1:
+    for 记 in _同本的(记录们, 本):
+        分, 那时 = 地面打法.这场几分(记), 记["村子大小"]
+        if 分 is None:
             continue
         远 = abs(math.log(float(那时) / 大小)) / 像
         if 远 < 2.5:
@@ -70,9 +76,9 @@ def 打不打(记录们: list[dict], 大小: int, 本: int, 兵力: int, 第几�
 def 学到的(记录们: list[dict], 本: int) -> list[str]:
     """多大的村子打得下来，给成长总结用；每一档至少两场才说。"""
     档们: dict[str, list[float]] = {"小": [], "中": [], "大": []}
-    for 记 in 记录们[-地面打法.只看最近:]:
-        大小 = 记.get("村子大小") if isinstance(记, dict) else None
-        if 大小 and 地面打法.这场几分(记) is not None and abs(int(记.get("自己几本") or 本) - 本) <= 1:
+    for 记 in _同本的(记录们, 本):
+        大小 = 记["村子大小"]
+        if 地面打法.这场几分(记) is not None:
             档们["小" if 大小 < 20000 else "中" if 大小 < 32000 else "大"].append(float(记["星数"]))
     话 = [f"{名}村子（{范围}）打了 {len(星们)} 场，平均 {sum(星们) / len(星们):.1f} 星"
          for (名, 星们), 范围 in zip(档们.items(), ("2 万格以下", "2～3.2 万格", "3.2 万格以上")) if len(星们) >= 2]

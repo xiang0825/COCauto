@@ -9,11 +9,12 @@ from __future__ import annotations
 import time
 
 from 任务流程.兵种或法术升级.建造菜单研究 import 主世界建造菜单研究任务
+from 任务流程.建筑升级 import 挑防御位置
 from 任务流程.夜世界 import 摆放新建筑
 from 任务流程.夜世界.夜世界发育 import 去掉买不起的行
 from 任务流程.日常 import 日常公共
 from 工具包.异常记录 import 记录当前异常
-from 模块 import 多账号隔离
+from 模块 import 多账号隔离, 账号档案
 
 记录键 = "home_new_buildings"
 先后 = (
@@ -91,12 +92,29 @@ class 摆主世界新建筑任务(主世界建造菜单研究任务):
             self.上下文.置脚本状态(f"摆新建筑：待放置的物品摆好了 {摆了} 个")
         return 摆了
 
+    def _摆出来(self, 卡: dict) -> tuple[bool, str]:
+        """小村子的新防御拖到大本营旁边再点绿勾；别的、大一点的村子照游戏给的位置放。"""
+        if 卡["名称"] not in 挑防御位置.防御们 or not 账号档案.是小村子():
+            return 摆放新建筑.摆出来(self, 卡)
+        放在: list = []
+
+        def 挪(对):
+            新对, 格 = 挑防御位置.挪(self, 卡["名称"], 对)
+            放在[:] = [格] if 格 else []
+            return 新对
+
+        行, 说明 = 摆放新建筑.摆出来(self, 卡, 挪)
+        if 行 and 放在:
+            挑防御位置.记摆过(self.上下文.数据库, 卡["名称"], 放在[0])
+        return 行, 说明
+
     def 摆一轮(self) -> tuple[list[str], list[str]]:
         """（摆成的，还摆不了的）。工人不够、钱不够就停。"""
         成了: list[str] = []
         没成: list[str] = []
         try:
-            self.摆待放的()
+            if 账号档案.是小村子():      # 大号的村子怎么摆是玩家的事，送的装饰放哪留给他（12/24 21:04 在 16 本上摆了一个）
+                self.摆待放的()
         except Exception:
             记录当前异常()
         for _ in range(一次最多):
@@ -107,7 +125,7 @@ class 摆主世界新建筑任务(主世界建造菜单研究任务):
                 没成 += [名 for 名 in 买不起 if 名 not in 没成]
                 break
             self.上下文.置脚本状态(f"摆新建筑：先摆【{卡['名称']}】（{卡['资源']} {卡['价']:,}）")
-            行, 说明 = 摆放新建筑.摆出来(self, 卡)
+            行, 说明 = self._摆出来(卡)
             self._收尾关闭残留面板("摆新建筑收尾")
             self.上下文.置脚本状态(f"摆新建筑：{说明}")
             (成了 if 行 else 没成).append(卡["名称"])

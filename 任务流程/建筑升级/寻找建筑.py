@@ -765,6 +765,7 @@ class 寻找建筑(夜世界基础任务):
         随机半径 = random.randint(0, 5)
         上轮OCR文本 = None
         连续OCR无变化轮数 = 0
+        上张画面, 没动几次 = None, 0
 
         try:
             最大扫描轮数 = max(1, int(self.建筑扫描最大轮数))
@@ -802,6 +803,20 @@ class 寻找建筑(夜世界基础任务):
                     "建筑扫描延时结束时收到停止请求，禁止继续读取当前页面"
                 )
                 return False
+            现画面 = self._菜单画面()
+            if self._菜单没动(上张画面, 现画面):
+                # rc386：滑了一下画面一动不动，就是到底了，不用再认一遍一样的字（一遍九秒，以前每次多认两遍）。
+                没动几次 += 1
+                if 没动几次 >= 2:
+                    self.上下文.置脚本状态("建筑升级面板滑了两次画面都没动，确认列表已到边界")
+                    if 从底往上 and not getattr(self.上下文, "_菜单红价建筑", None):
+                        self.上下文._短活翻完没有 = True
+                    break
+                if (self.往上翻(随机半径) if 从底往上 else self.滑动屏幕(随机半径)) is False:
+                    self.安全跳过 = True
+                    return False
+                continue
+            上张画面, 没动几次 = 现画面, 0
             ocr结果 = self._识别建造面板OCR(锚定(self.建造面板OCR区域))
 
             # 用去数字的中文文本做翻页到底判断，避免倒计时/数值 OCR 轻微抖动导致无法退出
@@ -890,6 +905,21 @@ class 寻找建筑(夜世界基础任务):
         self.上下文.置脚本状态(f"未找到可升级的建筑: {self._目标文字()}")
         self.安全跳过 = True
         return False
+
+    def _菜单画面(self):
+        """右边菜单中间那一段（不含标题和底下的工人栏）；拿不到图返回 None，照旧靠认字判断。"""
+        try:
+            图 = self.上下文.op.获取屏幕图像cv(600, 60, 800, 500, 强制刷新=True)
+        except Exception:
+            return None
+        return 图 if isinstance(图, np.ndarray) and 图.ndim == 3 and 图.shape[0] >= 200 else None
+
+    @staticmethod
+    def _菜单没动(前, 后) -> bool:
+        """倒计时会跳字，所以容许一点点不同；滑动过一行就有两成以上的点变了。"""
+        if 前 is None or 后 is None or 前.shape != 后.shape:
+            return False
+        return float((cv2.absdiff(前, 后).max(axis=2) > 25).mean()) < 0.02
 
     # ---------------------- 界面操作 ----------------------
     def 打开建筑页面(self,划到底部=True):

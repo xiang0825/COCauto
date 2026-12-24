@@ -150,6 +150,32 @@ class 宝石护栏Mixin:
         )
         return True
 
+    def _关掉哥布林宝石提示(self) -> bool:
+        """「实验室很忙，给我宝石我帮您研究」：只点右上角红叉，绝不碰绿色宝石按钮。关掉了返回 True。
+
+        以前认出来就整个停机等人关；自动重启后窗还在，又停（12/24 21:08～21:30 副号）。
+        """
+        from 模块.检测.页面识别器 import 页面识别器
+
+        取图 = getattr(getattr(self, "op", None), "获取屏幕图像cv", None)
+        if not callable(取图) or getattr(self, "_正在关哥布林提示", False):
+            return False
+        self._正在关哥布林提示 = True
+        try:
+            for 次 in range(3):
+                叉 = 页面识别器.定位哥布林宝石提示关闭按钮(取图(0, 0, 800, 600, 强制刷新=True))
+                if 叉 is None:
+                    if 次:
+                        self.置脚本状态("哥布林要宝石才帮忙研究：不花，已点红叉关掉，接着做别的")
+                    return True
+                if 次 == 2 or self.点击已确认安全按钮(*叉, 延时=900) is False:
+                    return False
+        except Exception:
+            记录当前异常()
+        finally:
+            self._正在关哥布林提示 = False
+        return False
+
     def 检查宝石商店危险页面(self, 强制: bool = False) -> bool:
         """识别宝石/商店弹窗，ESC 退出后恢复任务，不允许点宝石。
 
@@ -446,6 +472,8 @@ class 宝石护栏Mixin:
                 页面置信度 = float(getattr(页面结果, "可信度", 0.0) or 0.0)
             except (TypeError, ValueError):
                 页面置信度 = 0.0
+            if 页面名称 == "哥布林宝石提示" and self._关掉哥布林宝石提示():
+                return True                          # 这一下点击不发，窗已经关了，任务接着跑
             if 页面名称 == "哥布林宝石提示":
                 self.页面恢复失败 = True
                 if not getattr(self, "_哥布林宝石提示已记录", False):
@@ -625,6 +653,8 @@ class 宝石护栏Mixin:
                     记录当前异常()
                     复核页面结果 = None
                 复核页面名 = str(getattr(复核页面结果, "页面", "") or "")
+                if 复核页面名 == "哥布林宝石提示" and self._关掉哥布林宝石提示():
+                    return True
                 if 复核页面名 == "哥布林宝石提示":
                     self.页面恢复失败 = True
                     self.置脚本状态(

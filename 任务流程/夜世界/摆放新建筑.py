@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import math
 import re
 import time
 
@@ -127,6 +128,33 @@ def 找摆放按钮(图) -> tuple[tuple[int, int], tuple[int, int]] | None:
     return 对[0] if len(对) == 1 else None
 
 
+def 找摆放红叉(图, 间距: int, 靠近=None, 多远: float = 90.0) -> tuple[int, int] | None:
+    """放不下的时候绿勾变灰，``找摆放按钮`` 认不出那一对，红叉还在：返回红叉中心。
+
+    只在刚看过那一对按钮以后用：``间距`` 是那时红叉到绿勾隔几格，大小和间隔都要对得上；
+    ``靠近``：按钮应该在哪附近。凭红叉和灰勾单独去认，1,137 张旧图里错 22 张（屋顶、旗子、菜单）。
+    """
+    if not isinstance(图, np.ndarray) or 图.ndim != 3:
+        return None
+    图 = 图 if 图.shape[:2] == (600, 800) else cv2.resize(图, (800, 600))
+    h, s, v = (cv2.cvtColor(图, cv2.COLOR_BGR2HSV)[:, :, 层] for 层 in range(3))
+    红, 白 = (((h <= 6) | (h >= 166)) & (s >= 110) & (v >= 75)).astype(np.uint8), (s <= 85) & (v >= 135)
+    灰, 绿 = (s <= 50) & (v >= 110), (h >= 32) & (h <= 65) & (s >= 105)
+    _, _, 表, _ = cv2.connectedComponentsWithStats(红)
+    中 = []
+    for x, y, 宽, 高, 面 in 表[1:]:
+        if not (100 <= x <= 690 and 80 <= y <= 520 and 12 <= 宽 <= 48 and 1.1 <= 高 / 宽 <= 1.6 and 面 >= 0.42 * 宽 * 高):
+            continue
+        if not 0.06 <= float(白[y:y + 高, x:x + 宽].mean()) <= 0.5:
+            continue
+        最好, 隔 = max((max(float(层[y + 2:y + 高 - 2, x + 差 + 2:x + 差 + 宽 - 2].mean()) for 层 in (灰, 绿)), 差)
+                    for 差 in range(round(1.28 * 宽), round(1.8 * 宽) + 1))
+        心 = (int(x + 宽 // 2), int(y + 高 // 2))
+        if 最好 >= 0.6 and abs(隔 - 间距) <= 3 and (靠近 is None or math.dist(心, 靠近) <= 多远):
+            中.append(心)
+    return 中[0] if len(中) == 1 else None
+
+
 def _绿勾左边的红叉(红, 白, 绿) -> tuple[int, int] | None:
     """红叉跟后面的红东西连成一片、量不出大小时，按绿勾的大小去左边那一格看是不是红底白叉。
 
@@ -223,17 +251,21 @@ def _等按钮(任务, 秒: float):
 
 
 def _等稳(任务, 秒: float):
-    """镜头还在飘的时候绿勾跟着动，等两次看到在同一处再点。"""
-    对 = _等按钮(任务, 秒)
-    for _ in range(6):
-        if 对 is None:
-            return None
+    """镜头还在飘的时候绿勾跟着动，等两次看到在同一处再点。
+
+    兵走过按钮后面时会有一两张认不出来（12/24 20:34、20:40 城墙），没看到就再看，不当成没有。
+    最后给出去的一定是**现在**看得到的：中间摆放可能已经结束、弹了窗，拿旧位置去点会点到别的东西。
+    """
+    见 = _等按钮(任务, 秒)
+    for _ in range(8 if 见 is not None else 0):
         任务.上下文.脚本延时(300)
         新 = 找摆放按钮(任务._公共_取最新画面兼容(任务.上下文))
-        if 新 is not None and abs(新[1][0] - 对[1][0]) <= 4 and abs(新[1][1] - 对[1][1]) <= 4:
+        if 新 is None:
+            continue
+        if abs(新[1][0] - 见[1][0]) <= 4 and abs(新[1][1] - 见[1][1]) <= 4:
             return 新
-        对 = 新 or _等按钮(任务, 1.0)
-    return None
+        见 = 新
+    return _等按钮(任务, 1.0) if 见 is not None else None
 
 
 def _弹了窗(任务) -> bool:
@@ -262,13 +294,17 @@ def _留图(上下文, 名: str):
         return None
 
 
-def 摆出来(任务, 卡: dict) -> tuple[bool, str]:
-    """菜单里已经看到这张新卡：点卡 → 等绿勾 → 点绿勾。城墙一次接着摆完。"""
+def 摆出来(任务, 卡: dict, 挪=None) -> tuple[bool, str]:
+    """菜单里已经看到这张新卡：点卡 → 等绿勾 → 点绿勾。城墙一次接着摆完。
+
+    ``挪(绿勾那一对)``：点勾以前先换个地方，返回新的一对；返回 None 当没绿勾。
+    """
     上下文 = 任务.上下文
     名 = 卡["名称"]
     if not 任务._公共_点击建造菜单安全点(上下文, *卡["坐标"], 延时=900):
         return False, f"{名} 点新卡被拒"
     成, 存图 = 0, None
+    那一对, 收好 = None, False
     try:
         进店 = 找商店卡(任务.执行OCR识别((0, 0, 800, 600)), 任务._公共_取最新画面兼容(上下文), 卡)
         if 进店 is not None:
@@ -277,12 +313,18 @@ def 摆出来(任务, 卡: dict) -> tuple[bool, str]:
                 return False, f"{名} 商店里点卡被拒"
         for _ in range(max(1, min(50, 卡["数量"]))):
             对 = _等稳(任务, 3.0 if not 成 else 1.5)
+            if 对 is not None:
+                那一对, 收好 = 对, False
+            if 对 is not None and 挪 is not None:
+                对 = 挪(对)
             if 对 is None:
                 存图 = None if 成 else _留图(上下文, 名)
                 break
             if 上下文.点击已确认安全按钮(*对[1], 延时=700) is False:
                 break
-            后 = 找摆放按钮(任务._公共_取最新画面兼容(上下文))
+            后图 = 任务._公共_取最新画面兼容(上下文)
+            后 = 找摆放按钮(后图)
+            收好 = 后 is None and 找摆放红叉(后图, 对[1][0] - 对[0][0], 对[0]) is None      # 绿勾变灰的不算收好
             if 后 is None and _弹了窗(任务):
                 return False, f"{名} 点了绿勾却弹窗（大师都在忙或钱不够），没摆成"
             if 后 is not None and 卡["数量"] == 1:
@@ -291,9 +333,13 @@ def 摆出来(任务, 卡: dict) -> tuple[bool, str]:
             if 后 is None and 卡["数量"] == 1:
                 break
     finally:
-        剩 = 找摆放按钮(任务._公共_取最新画面兼容(上下文))
-        if 剩 is not None:
-            上下文.点击已确认安全按钮(*剩[0], 延时=600)  # 红叉：退出摆放，不花钱
+        图 = 任务._公共_取最新画面兼容(上下文)
+        剩 = 找摆放按钮(图)
+        # 绿勾灰着退不出来时按红叉退；已经摆成、按钮收起来的就别再找，免得点到别的红东西
+        叉 = 剩[0] if 剩 is not None else None if 收好 or 那一对 is None else 找摆放红叉(
+            图, 那一对[1][0] - 那一对[0][0], None if 挪 is not None else 那一对[0])      # 没拖过的，按钮就在刚才那附近
+        if 叉 is not None:
+            上下文.点击已确认安全按钮(*叉, 延时=600)  # 红叉：退出摆放，不花钱
     if not 成:
         return False, f"{名} 没等到能摆的绿勾" + ("，画面已存下来" if 存图 else "")
     return True, f"已摆出新建筑【{名}】" + (f"×{成}" if 卡["数量"] > 1 else "") + (

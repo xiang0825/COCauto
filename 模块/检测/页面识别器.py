@@ -1532,8 +1532,13 @@ class 页面识别器:
                 近似面板, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
             )
             多按钮分, 断线分 = 0.0, 0.0
+            # 窗是深灰的，背后变暗的画面有时跟它连成一片（12/24 21:30 哥布林身上），量不出窗的边：
+            # 再拿断开细连接以后的看一遍，大小、位置、三段字的要求一样。
+            断开的, _ = cv2.findContours(
+                cv2.morphologyEx(近似面板, cv2.MORPH_OPEN, np.ones((15, 15), dtype=np.uint8)),
+                cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
-            for 轮廓 in sorted(轮廓列表, key=cv2.contourArea, reverse=True):
+            for 轮廓 in [*sorted(轮廓列表, key=cv2.contourArea, reverse=True), *sorted(断开的, key=cv2.contourArea, reverse=True)[:4]]:
                 x, y, w, h = cv2.boundingRect(轮廓)
                 x += 区域左
                 y += 区域上

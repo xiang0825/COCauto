@@ -45,6 +45,8 @@ class 宝石安全保护测试(unittest.TestCase):
             依据=("白色对话框+红X+宝石按钮",), 摘要=lambda: "哥布林宝石提示",
         )
 
+        # rc386：先点红叉关；关不掉才停下来等人
+        上下文._关掉哥布林宝石提示 = Mock(return_value=False)
         self.assertTrue(上下文.检查宝石商店危险页面(强制=True))
         self.assertTrue(上下文.页面恢复失败)
         上下文.停止事件.set.assert_called_once()

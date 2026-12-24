@@ -47,26 +47,9 @@ from 工具包.商店安全词 import (
 ) + 领奖页商店危险词_规范))
 
 
-def 识别宝箱页(图像) -> int | None:
-    """是宝箱页时返回剩余黄色擀面杖根数（1–4），否则 None。"""
-    try:
-        if 图像 is None or not hasattr(图像, "shape") or 图像.ndim != 3 or 图像.shape[2] < 3:
-            return None
-        if 图像.size == 0 or 图像.shape[0] < 300 or 图像.shape[1] < 400:
-            return None
-        if 图像.shape[1] != 800 or 图像.shape[0] != 600:
-            图像 = cv2.resize(图像, (800, 600), interpolation=cv2.INTER_AREA)
-        左, 上, 右, 下 = 擀面杖区域
-        区域 = 图像[上:下, 左:右]
-        if 区域.size == 0 or float(区域.mean()) > 底栏最大平均亮度:
-            return None
-        遮罩 = cv2.inRange(
-            cv2.cvtColor(区域, cv2.COLOR_BGR2HSV),
-            np.array([18, 120, 150], np.uint8), np.array([35, 255, 255], np.uint8),
-        )
-        轮廓, _ = cv2.findContours(遮罩, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    except (cv2.error, TypeError, AttributeError, IndexError, ValueError):
-        return None
+def _数还亮着的(区域, 遮罩) -> int | None:
+    """四个槽位里还亮着几个；大小、位置对不上就不是宝箱页。"""
+    轮廓, _ = cv2.findContours(遮罩, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     命中槽位 = set()
     for 项 in 轮廓:
         if cv2.contourArea(项) < 25:
@@ -78,12 +61,51 @@ def 识别宝箱页(图像) -> int | None:
         if 槽 is None:
             return None
         命中槽位.add(槽)
-    if not 命中槽位:
-        return None
     # 暗下去的总是左边的：剩下的必须是连续的右侧槽位
-    if 命中槽位 != set(range(4 - len(命中槽位), 4)):
+    return len(命中槽位) if 命中槽位 and 命中槽位 == set(range(4 - len(命中槽位), 4)) else None
+
+
+def _数锤子(区域, 色) -> int | None:
+    """战令送的宝箱用的是白锤子（12/24 19:41 不认得，主号干等十分钟）：白锤头＋下面一截橙木柄，槽位跟擀面杖一样。"""
+    几把 = _数还亮着的(区域, cv2.inRange(色, np.array([0, 0, 190], np.uint8), np.array([179, 70, 255], np.uint8)))
+    if 几把 is None:
         return None
-    return len(命中槽位)
+    柄 = cv2.inRange(色, np.array([5, 110, 110], np.uint8), np.array([17, 255, 255], np.uint8))
+    return 几把 if all(int((柄[20:44, max(0, 槽x - 7):槽x + 12] > 0).sum()) >= 30 for 槽x in 擀面杖槽位x[4 - 几把:]) else None
+
+
+def 识别宝箱页(图像) -> int | None:
+    """是宝箱页时返回还剩几下可以敲（黄色擀面杖或白锤子，1–4），否则 None。"""
+    看 = _看宝箱(图像)
+    return None if 看 is None else 看[0]
+
+
+def 是白锤子宝箱(图像) -> bool:
+    看 = _看宝箱(图像)
+    return 看 is not None and 看[1]
+
+
+def _看宝箱(图像) -> tuple[int, bool] | None:
+    """（还能敲几下，是不是白锤子）。白锤子是战令、活动送的，不算今天的胜利之星。"""
+    try:
+        if 图像 is None or not hasattr(图像, "shape") or 图像.ndim != 3 or 图像.shape[2] < 3:
+            return None
+        if 图像.size == 0 or 图像.shape[0] < 300 or 图像.shape[1] < 400:
+            return None
+        if 图像.shape[1] != 800 or 图像.shape[0] != 600:
+            图像 = cv2.resize(图像, (800, 600), interpolation=cv2.INTER_AREA)
+        左, 上, 右, 下 = 擀面杖区域
+        区域 = 图像[上:下, 左:右]
+        if 区域.size == 0 or float(区域.mean()) > 底栏最大平均亮度:
+            return None
+        色 = cv2.cvtColor(区域, cv2.COLOR_BGR2HSV)
+        黄 = cv2.inRange(色, np.array([18, 120, 150], np.uint8), np.array([35, 255, 255], np.uint8))
+        for 几下, 白锤 in ((_数还亮着的(区域, 黄), False), (_数锤子(区域, 色), True)):
+            if 几下 is not None:
+                return 几下, 白锤
+        return None
+    except (cv2.error, TypeError, AttributeError, IndexError, ValueError):
+        return None
 
 
 奖励宝箱截图上限 = 80
@@ -255,8 +277,8 @@ def _记一次开箱(上下文) -> None:
         记录当前异常()
 
 
-def 开启奖励宝箱(上下文, 等待出现秒: float = 0.0) -> bool:
-    """敲开宝箱。``等待出现秒`` > 0 时先等宝箱页出现（领取奖励后有一段过场）。"""
+def 开启奖励宝箱(上下文, 等待出现秒: float = 0.0, *, 胜利之星: bool = True) -> bool:
+    """敲开宝箱。``等待出现秒`` > 0 时先等宝箱页出现（领取奖励后有一段过场）。战令、活动送的不算今天的胜利之星。"""
     置状态 = getattr(上下文, "置脚本状态", lambda *_a, **_k: None)
     if _停止已置位(上下文):
         置状态("奖励宝箱：收到停止请求，取消开箱")
@@ -286,14 +308,17 @@ def 开启奖励宝箱(上下文, 等待出现秒: float = 0.0) -> bool:
             图像 = 截图()
             if _停止已置位(上下文):
                 return False
-            根数 = 识别宝箱页(图像)
+            看 = _看宝箱(图像)
+            根数 = None if 看 is None else 看[0]
+            if 看 is not None and 看[1]:            # 从哪个入口进来都一样：白锤子的不是胜利之星宝箱
+                胜利之星 = False
             if 根数 is not None or time.time() >= 截止:
                 break
             上下文.脚本延时(500)
         if _停止已置位(上下文) or 根数 is None:
             return False
         _保存截图(图像, f"宝箱页_{根数}根")
-        置状态(f"奖励宝箱：识别到宝箱页，黄色擀面杖 {根数} 根，开始敲宝箱")
+        置状态(f"奖励宝箱：识别到宝箱页，还能敲 {根数} 下，开始敲宝箱")
 
         # 1. 敲到黄色擀面杖剩 3 根
         次数 = 0
@@ -425,7 +450,8 @@ def 开启奖励宝箱(上下文, 等待出现秒: float = 0.0) -> bool:
             最近页 = str(getattr(getattr(上下文, "_最近点击页面结果", None), "页面", "") or "")
             if 最近页 == "主世界主页":
                 置状态("奖励宝箱：已开箱、收起全部奖励页并确认回到主世界")
-                _记一次开箱(上下文)
+                if 胜利之星:
+                    _记一次开箱(上下文)
                 return True
             if 最近页 in {"断线弹窗", "系统维护", "选择卡片弹窗", "升级详情弹窗", "圣水车弹窗", "战斗星级奖励", "多按钮弹窗"}:
                 置状态(f"奖励宝箱：领奖页已收起，后续页面为{最近页}，交给主流程处理")
@@ -450,7 +476,8 @@ def 开启奖励宝箱(上下文, 等待出现秒: float = 0.0) -> bool:
             页面名 = getattr(结果, "页面", "")
             if 页面名 == "主世界主页":
                 置状态("奖励宝箱：已开箱、点击繼續并确认回到主世界")
-                _记一次开箱(上下文)
+                if 胜利之星:
+                    _记一次开箱(上下文)
                 return True
             if (
                 页面名 == "宝箱领奖页"
@@ -462,7 +489,8 @@ def 开启奖励宝箱(上下文, 等待出现秒: float = 0.0) -> bool:
                         最近页 = str(getattr(getattr(上下文, "_最近点击页面结果", None), "页面", "") or "")
                         if 最近页 == "主世界主页":
                             置状态("奖励宝箱：已开箱、连续收起领奖页并确认回到主世界")
-                            _记一次开箱(上下文)
+                            if 胜利之星:
+                                _记一次开箱(上下文)
                             return True
                     else:
                         _保存截图(截图(), "连续领奖页未收起")
@@ -517,7 +545,7 @@ def 收下活动宝箱(上下文, 最多空读: int = 6, 最长秒: float = 40.0
         return False
     置状态 = getattr(上下文, "置脚本状态", lambda *_a, **_k: None)
     上下文._正在开启奖励宝箱 = True
-    收了 = 开了 = 空读 = 0
+    收了 = 开了 = 空读 = 敲了 = 0
     截止 = time.time() + 最长秒
     try:
         while time.time() < 截止 and not _停止已置位(上下文):
@@ -533,6 +561,13 @@ def 收下活动宝箱(上下文, 最多空读: int = 6, 最长秒: float = 40.0
                 点 = 定位继续按钮(_OCR(上下文, 图像))
                 if 点 is not None:
                     收了 += 1
+            elif 敲了 < 最多敲击次数 * 2 and 识别宝箱页(图像) is not None:
+                # 要敲四下的那种（白锤子）。一下一下敲，开出来的奖励照这里的「继续」收；收完是回到活动页，
+                # 不能用 开启奖励宝箱（它一定要回到主世界主页才算完，见不到就把后面的事全停了）。
+                点 = 宝箱点击点
+                敲了 += 1
+                if 敲了 == 1:
+                    置状态("奖励里送了要敲的宝箱，敲开收下（免费）")
             elif 开了 < 6 and 是点击宝箱页(图像):
                 点 = 活动宝箱点击点
                 开了 += 1
@@ -540,7 +575,7 @@ def 收下活动宝箱(上下文, 最多空读: int = 6, 最长秒: float = 40.0
                     置状态("活动奖励开出宝箱，点开收下（免费）")
             if 点 is None:
                 空读 += 1
-                if 空读 >= (min(2, 最多空读) if 收了 else 最多空读):
+                if 空读 >= (min(2, 最多空读) if 收了 else max(最多空读, 9) if 敲了 else 最多空读):      # 敲完要演三四秒才开
                     break
                 上下文.脚本延时(700)
                 continue
