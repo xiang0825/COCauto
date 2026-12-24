@@ -251,7 +251,7 @@ class OCR限时测试(unittest.TestCase):
         游戏 = 模拟游戏(卡片=标准卡片())
         放行 = threading.Event()
         任务, 上下文, 日志, _, _ = 构造任务(
-            游戏, 配置覆盖={"超时": {**配置["超时"], "OCR秒": 1.2, "OCR进度日志秒": 1}})
+            游戏, 配置覆盖={"超时": {**配置["超时"], "OCR秒": 2.4, "OCR进度日志秒": 1}})      # 差 1.4 秒：电脑忙时线程醒得晚
 
         def 卡住的OCR(图):
             放行.wait(10)
@@ -268,7 +268,7 @@ class OCR限时测试(unittest.TestCase):
         self.assertFalse(上下文.页面恢复失败)
         文本 = "|".join(日志)
         self.assertIn("OCR 识别中", 文本)
-        self.assertIn("OCR 识别超过1秒仍未返回", 文本)
+        self.assertIn("OCR 识别超过2秒仍未返回", 文本)
         记录 = 上下文.数据库.状态["部落竞赛检查记录"]
         self.assertEqual(记录["结果"], "入口异常")
 

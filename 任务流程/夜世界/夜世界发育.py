@@ -25,7 +25,7 @@ from 任务流程.世界跳转.新版界面坐标 import (
     锚定,
 )
 from 任务流程.基础任务框架 import 基础任务
-from 任务流程.建筑升级.升级安全识别 import 定位安全升级按钮, 费用数字发红
+from 任务流程.建筑升级.升级安全识别 import 定位安全升级按钮, 确认后没成, 费用数字发红
 from 任务流程.建筑升级.更新工人状态 import 更新工人状态任务
 from 任务流程.建造菜单公共 import 建造菜单公共Mixin
 from 任务流程.夜世界 import 摆放新建筑
@@ -478,6 +478,7 @@ class 夜世界发育任务(钟楼加速Mixin, 建造菜单公共Mixin, 基础�
         except Exception:
             记录当前异常()
             return False, None, ""
+        self._整屏字 = OCR结果
         if not OCR结果:
             return False, None, ""
 
@@ -650,10 +651,14 @@ class 夜世界发育任务(钟楼加速Mixin, 建造菜单公共Mixin, 基础�
             if self.上下文.点击已确认安全按钮(int(绿点[0]), int(绿点[1]), 延时=1100) is False:
                 self._收尾关闭残留面板(f"{前缀}点击被拒收尾")
                 return False, f"{目标名} 确认按钮点击被安全护栏拒绝"
+            self._整屏字 = None
             仍在窗, _, _ = self._识别直接升级确认弹窗()
+            没成 = 确认后没成(self._整屏字)
             self._收尾关闭残留面板(f"{前缀}提交后收尾")
             if 仍在窗:
                 return False, f"{目标名} 点击确认后弹窗未关闭（可能资源不足或无空闲位）"
+            if 没成:
+                return False, f"{目标名} 资源不足或没有空闲位，没提交上（弹出「{没成}」）"
             return True, f"已提交【{目标名}】（{说明}）"
 
         if re.search(r"尚未解[锁鎖]|[请請]先建造", 说明):
@@ -687,10 +692,14 @@ class 夜世界发育任务(钟楼加速Mixin, 建造菜单公共Mixin, 基础�
             if self.上下文.点击已确认安全按钮(int(绿点2[0]), int(绿点2[1]), 延时=1100) is False:
                 self._收尾关闭残留面板(f"{前缀}点击被拒")
                 return False, f"{目标名} 安全点击被拒，未提交"
+            self._整屏字 = None
             仍在窗2, _, _ = self._识别直接升级确认弹窗()
+            没成 = 确认后没成(self._整屏字)
             self._收尾关闭残留面板(f"{前缀}二次确认后收尾")
             if 仍在窗2:
                 return False, f"{目标名} 二次确认后弹窗未关闭"
+            if 没成:
+                return False, f"{目标名} 资源不足或没有空闲位，没提交上（弹出「{没成}」）"
             return True, f"已提交【{目标名}】（{说明2}）"
 
         from 模块.名称识别 import 标题相符

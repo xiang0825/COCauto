@@ -156,7 +156,8 @@ def 英雄出战情况(
     for 项 in ((账本 or {}).get("进行中项目") or {}).values():
         if not isinstance(项, dict) or str(项.get("世界") or "主世界") != "主世界":
             continue
-        if str(项.get("类别") or "建筑") == "建筑":
+        # rc383：刚派一个建筑也会记一笔，那不算读过菜单，不能拿来当「英雄已经升完了」
+        if str(项.get("类别") or "建筑") == "建筑" and not 项.get("刚派"):
             最近读菜单 = max(最近读菜单, float(项.get("记录时间戳", 0.0) or 0.0))
         完工 = float(项.get("预计完成时间戳", 0.0) or 0.0)
         英雄 = _是英雄(str(项.get("名称") or ""), 英雄们)

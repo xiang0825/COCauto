@@ -1,10 +1,11 @@
 
 from 工具包.异常记录 import 记录当前异常
+import re
 import cv2
 import numpy as np
 
 from 任务流程.基础任务框架 import 任务上下文
-from 任务流程.建筑升级.升级安全识别 import 定位安全升级按钮
+from 任务流程.建筑升级.升级安全识别 import 定位安全升级按钮, 确认后没成
 from 任务流程.夜世界.夜世界打鱼.夜世界基础任务类 import 夜世界基础任务
 
 class 英雄不可升级错误(Exception):
@@ -431,7 +432,11 @@ class 升级英雄任务(夜世界基础任务):
             return False
         self.上下文.脚本延时(600)
         try:
-            仍在, _, _ = self._新版确认窗识别器()._识别直接升级确认弹窗()
+            看 = self._新版确认窗识别器()
+            仍在, _, _ = 看._识别直接升级确认弹窗()
+            没成 = 确认后没成(getattr(看, "_整屏字", None))      # 换成「缺资源」「工人都在忙」的窗也是没升成
+            if 没成 and not 仍在:
+                仍在, self.跳过原因 = True, "工人都在忙" if re.search(r"工人|大师|空闲", 没成) else "资源不足"
         except Exception:
             记录当前异常()
             仍在 = False

@@ -113,7 +113,7 @@ def test_没打完_先自己回主页_回得去就不停手(到家, monkeypatch)
         return False
     务._流程 = 流程
     assert 务.执行() is 到家 and ctx.页面恢复失败 is not 到家
-    assert (日常公共.冷却剩余秒(务.读取记录()) > 0) is 到家
+    assert 日常公共.冷却剩余秒(务.读取记录()) > (1800 if 到家 else 0)      # rc383：回不了家也歇半小时，免得恢复一次又马上来
 
 
 def test_还在打_绝不乱点回家(monkeypatch):

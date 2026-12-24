@@ -54,12 +54,24 @@ def 局势(卡, 现在: float, 留一个刷墙: bool = False) -> dict[str, Any]:
         "闲工人": max(0, 闲 - (1 if 留一个刷墙 and not 卡.没进去过 and not 该刷墙 else 0)) if 闲 is not None else None,
         "工人总数": 卡.工人[1] if 卡.工人 else None,
         "下个工人": 占[0] if 占 else None,
-        "研究空": not 研 if not 卡.当前 or 卡.实验室空闲 is None else bool(卡.实验室空闲),
+        "研究空": _研究空(卡, 研, 没看),
         "研究还要": min(研) if 研 else None,
         "夜世界在忙": len(夜),
         "仓": 仓,
         "多久没看": 没看,
     }
+
+
+def _研究空(卡, 研: list[float], 没看: float) -> bool:
+    """rc383：离开时右下角写着实验室在忙、只是没读到还要多久的，不当成空着（以前会为这个白跑一趟）。
+
+    记过倒计时、已经走完的才算空；很久没看了也算，反正该回去看一眼。
+    """
+    if 卡.当前 and 卡.实验室空闲 is not None:
+        return bool(卡.实验室空闲)
+    if 研:
+        return False
+    return 卡.研究做完了 or 卡.实验室空闲 is None or bool(卡.实验室空闲) or 没看 >= 很久没看秒
 
 
 def 事情多少(势: dict[str, Any]) -> float:

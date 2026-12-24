@@ -85,6 +85,9 @@ from 任务流程.活动 import 活动日历 as 活动日历模块
 }
 
 
+没成歇秒 = 1800.0
+
+
 def 资源缺项(参数):
     if not 日常公共.已校准(参数):
         return "资源/日常/都城突袭.json 尚未实机校准（calibrated=false）"
@@ -508,7 +511,7 @@ class 都城突袭任务(都城导航):
             self._保存(完成=False)
             return True
         if not 结果 and not self._自己回家():
-            self._保存(完成=False)
+            self._保存(完成=False, 歇=没成歇秒)      # rc383：不歇的话恢复一次又马上来，几趟就把整个挂机的恢复次数用光
             self.上下文.页面恢复失败 = True
             return False
         self._保存(完成=True)
@@ -1252,7 +1255,7 @@ class 都城突袭任务(都城导航):
         self.日志(文本)
         return False
 
-    def _保存(self, 完成: bool) -> None:
+    def _保存(self, 完成: bool, 歇: float = 0.0) -> None:
         记录 = self.读取记录()
         开始, 结束, 下次 = 活动时间表(self.现在, self.参数)
         记录.update(
@@ -1292,5 +1295,8 @@ class 都城突袭任务(都城导航):
             )
             记录["下次检查时间"] = time.time() + 间隔
             self._等待(间隔, "都城突袭检查间隔")
+        elif 歇:
+            记录["下次检查时间"] = time.time() + 歇
+            self._等待(歇, "都城突袭没做成，过一会儿再来")
         日常公共.写入任务记录(self.数据库, 任务键, 记录)
         self.日志(f"本轮出击 {self.本轮出击} 次，本周末累计 {记录['出击次数']} 次")

@@ -276,6 +276,7 @@ def 记录进行中项目(
             "预计完成时间戳": 完工戳,
             "预计完成时刻": 托管巡检日志.格式化时刻(完工戳) if 完工戳 > 0 else "未知",
             "状态": "进行中",
+            **({"刚派": True} if 新派 else {}),      # 是自己派出去时记的，不是翻菜单读到的
         }
         档案["进行中项目"][键] = 条目
         保存档案(档案, 根目录, 现在=时间戳)
@@ -842,7 +843,13 @@ def 生成本轮托管决策(
     "纯刷墙刷资源",
 )
 
-_支线熔断记录: dict[str, dict[str, Any]] = {}
+_支线熔断记录: dict[tuple[str, str], dict[str, Any]] = {}      # （哪个号, 任务键）：副号打不成的，不能连主号一起停
+
+
+def _熔断键(任务键: str) -> tuple[str, str]:
+    from 模块 import 多账号隔离
+
+    return 多账号隔离.当前激活槽键(), str(任务键)
 
 
 def 要紧的(摘要: str) -> str:
@@ -858,9 +865,9 @@ def 重置支线熔断状态() -> None:
 
 
 def 任务是否熔断中(任务键: str, *, 现在: float | None = None) -> tuple[bool, str]:
-    时间戳 = time.monotonic() if 现在 is None else float(现在)
+    时间戳, 键 = time.monotonic() if 现在 is None else float(现在), _熔断键(任务键)
     with 档案锁:
-        项 = _支线熔断记录.get(str(任务键))
+        项 = _支线熔断记录.get(键)
         if not 项:
             return False, ""
         到期 = float(项.get("熔断截止", 0.0) or 0.0)
@@ -880,7 +887,7 @@ def 记录支线故障与熔断(
 ) -> tuple[bool, int]:
     """记录单个托管支线任务连续失败；达到阈值后仅隔离该支线，避免拖死整机。"""
     时间戳 = time.monotonic() if 现在 is None else float(现在)
-    键 = str(任务键)
+    键 = _熔断键(任务键)
     with 档案锁:
         项 = dict(_支线熔断记录.get(键) or {})
         次数 = int(项.get("连续失败", 0) or 0) + 1
@@ -898,18 +905,19 @@ def 记录支线故障与熔断(
 def 闲着就提前再试(隔离多久秒: float = 900.0, *, 现在: float | None = None) -> list[str]:
     """这轮什么都没得做：隔离满一刻钟的支线放出来再试，不干等满一小时。返回放出来的键。"""
     时间戳 = time.monotonic() if 现在 is None else float(现在)
-    放 = []
+    放, 我 = [], _熔断键("")[0]
     with 档案锁:
-        for 键, 项 in _支线熔断记录.items():
-            if float(项.get("熔断截止", 0.0) or 0.0) > 时间戳 >= float(项.get("熔断起", 时间戳)) + 隔离多久秒:
+        for (槽, 键), 项 in _支线熔断记录.items():
+            if 槽 == 我 and float(项.get("熔断截止", 0.0) or 0.0) > 时间戳 >= float(项.get("熔断起", 时间戳)) + 隔离多久秒:
                 项["熔断截止"] = 0.0
                 放.append(键)
     return 放
 
 
 def 重置支线故障(任务键: str) -> None:
+    键 = _熔断键(任务键)
     with 档案锁:
-        _支线熔断记录.pop(str(任务键), None)
+        _支线熔断记录.pop(键, None)
 
 
 def _主世界最早完工剩余秒(决策: dict[str, Any] | None) -> float | None:

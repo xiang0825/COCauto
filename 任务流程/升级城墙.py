@@ -1,4 +1,5 @@
 from 工具包.异常记录 import 记录当前异常
+from 工具包.商店安全词 import _繁简表
 import random
 import time
 import math
@@ -2879,7 +2880,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         for 识别项 in ocr结果 or []:
             if len(识别项) < 2:
                 continue
-            文本 = self._规范OCR文本(识别项[1])
+            文本 = self._规范OCR文本(识别项[1]).translate(_繁简表)
             if len(文本) > 5:
                 continue
             if not any(词 in 文本 for 词 in ("确定", "确认", "confirm", "ok")):

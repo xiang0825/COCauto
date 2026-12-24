@@ -1084,7 +1084,7 @@ class AI决策页(QWidget):
         from 应用 import AI管家
 
         try:
-            self.学到标签.setText("\n".join(AI管家.学到的几行(AI管家.学到的话(), time.time())))
+            self.学到标签.setText("\n".join(AI管家.学到的几行(AI管家.学到的话(), time.time(), getattr(self._控制器, "数据库", None))))
         except Exception:
             记录当前异常()
         行们 = 统计.get("近期记录") or []

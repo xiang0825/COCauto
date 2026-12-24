@@ -33,4 +33,4 @@ def test_没捐成_回得到主页就过一小时再试(回得来, monkeypatch):
     monkeypatch.setattr(都.日常公共, "写入任务记录", lambda 库, 键, 值: 记.append(值))
     务, _ = _任务(_流程=lambda: False, _等待=lambda 秒, 因: 等.append(秒), 已进入都城=True)
     assert 务.执行() is 回得来 and 务.上下文.页面恢复失败 is not 回得来
-    assert 等 == ([3600] if 回得来 else []) and len(记) == len(等)
+    assert 等 == [3600] and len(记) == 1        # rc383：回不回得到都歇一小时

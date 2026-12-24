@@ -80,7 +80,8 @@ _看主世界 = frozenset({"pet_upgrade", "building_hammer"})
 
 _锁 = threading.Lock()
 _在问 = threading.Event()
-_回答: list[tuple[str, dict]] = []      # 带上是哪个账号的库，多开时不串号
+_回答: list[tuple[str, dict, float]] = []      # 带上是哪个库、哪个号、什么时候答的，换号和多开都不串
+回答管多久秒 = 1800.0
 
 
 # ------------------------------------------------------------------ 数次数
@@ -381,7 +382,7 @@ def _想一想(设置, 题们: list[dict], 库名: str) -> None:
             except Exception:
                 记录当前异常()
             with _锁:
-                _回答.append((库名, _组答(题, 答 or 题["规则答"], 模型 if 答 else "规则")))
+                _回答.append((库名, _组答(题, 答 or 题["规则答"], 模型 if 答 else "规则"), time.time()))
     finally:
         _在问.clear()
 
@@ -394,7 +395,10 @@ def 每轮(上下文, 现在: float | None = None, *, 等回答: bool = False) -
         库, 设置 = getattr(上下文, "数据库", None), getattr(上下文, "设置", None)
         if not hasattr(库, "_获取连接"):
             return 话
-        根目录, 库名 = getattr(上下文, "_托管巡检根目录", None), str(getattr(库, "文件路径", id(库)))
+        from 模块 import 多账号隔离
+
+        根目录 = getattr(上下文, "_托管巡检根目录", None)
+        库名 = f"{getattr(库, '文件路径', id(库))}|{多账号隔离.当前激活槽键()}"
 
         def 落实(答: dict) -> None:
             答["时间"] = 现在
@@ -403,8 +407,9 @@ def 每轮(上下文, 现在: float | None = None, *, 等回答: bool = False) -
             记["决定"].append(答)
 
         with _锁:
-            回答 = [答 for 名, 答 in _回答 if 名 == 库名]
-            _回答[:] = [项 for 项 in _回答 if 项[0] != 库名]
+            还新 = [项 for 项 in _回答 if time.time() - 项[2] < 回答管多久秒]
+            回答 = [答 for 名, 答, _ in 还新 if 名 == 库名]
+            _回答[:] = [项 for 项 in 还新 if 项[0] != 库名]
         记 = _读(库)
         for 答 in 回答:
             落实(答)

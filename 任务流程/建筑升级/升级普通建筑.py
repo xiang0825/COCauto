@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 
 from 任务流程.基础任务框架 import 任务上下文, 基础任务
-from 任务流程.建筑升级.升级安全识别 import 定位安全升级按钮, 费用数字发红
+from 任务流程.建筑升级.升级安全识别 import 定位安全升级按钮, 确认后没成, 费用数字发红
 
 class 升级按钮定位失败错误(Exception):
     """当英雄不可升级时抛出的异常"""
@@ -278,6 +278,7 @@ class 升级普通建筑任务(基础任务):
         except Exception:
             记录当前异常()
             return False, None, ""
+        self._整屏字 = OCR结果
         if not OCR结果:
             return False, None, ""
 
@@ -392,7 +393,16 @@ class 升级普通建筑任务(基础任务):
             return False
 
         self.上下文.脚本延时(600)
+        self._整屏字 = None
         仍在弹窗, _, _ = self._识别直接升级确认弹窗()
+        没成 = 确认后没成(self._整屏字)
+        if 没成 and not 仍在弹窗:
+            self.上下文.置脚本状态(f"[{self.要升级的建筑}]没升成：弹出「{没成}」，关掉跳过")
+            self.安全跳过 = True
+            # 工人都在忙不能记成资源不足：那样会六小时不再点它
+            self.跳过原因 = "工人都在忙" if re.search(r"工人|大师|空闲", 没成) else "资源不足"
+            self._安全关闭当前建筑面板()
+            return False
         if 仍在弹窗:
             self.上下文.置脚本状态(
                 f"点击[{self.要升级的建筑}]绿色确认后弹窗仍未关闭，可能资源不足或工人已满，安全关闭跳过"
