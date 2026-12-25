@@ -27,7 +27,7 @@ from 任务流程.世界跳转.新版界面坐标 import (
 from 任务流程.基础任务框架 import 基础任务
 from 任务流程.建筑升级.升级安全识别 import 定位安全升级按钮, 确认后没成, 费用数字发红
 from 任务流程.建筑升级.更新工人状态 import 更新工人状态任务
-from 任务流程.建造菜单公共 import 建造菜单公共Mixin
+from 任务流程.建造菜单公共 import 建造菜单公共Mixin, 菜单文字
 from 任务流程.夜世界 import 摆放新建筑
 from 任务流程.夜世界.钟楼加速 import 查找时光钟楼免费加速按钮, 钟楼任务键, 钟楼加速Mixin  # noqa: F401  # 旧导入路径
 from 任务流程.日常 import 日常公共
@@ -839,7 +839,7 @@ class 夜世界发育任务(钟楼加速Mixin, 建造菜单公共Mixin, 基础�
                 return 命中
             if 步 >= 最大滑动次数:
                 break
-            当前签名 = tuple(str(项[1]).strip() for 项 in ocr if isinstance(项, (list, tuple)) and len(项) >= 2)
+            当前签名 = 菜单文字(ocr)       # 不看每秒在跳的倒计时
             if 上次签名 is not None and 当前签名 == 上次签名:
                 break
             上次签名 = 当前签名

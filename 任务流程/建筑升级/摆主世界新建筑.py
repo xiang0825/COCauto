@@ -11,6 +11,7 @@ import time
 from 任务流程.兵种或法术升级.建造菜单研究 import 主世界建造菜单研究任务
 from 任务流程.建筑升级 import 挑防御位置
 from 任务流程.夜世界 import 摆放新建筑
+from 任务流程.建造菜单公共 import 菜单文字
 from 任务流程.夜世界.夜世界发育 import 去掉买不起的行
 from 任务流程.日常 import 日常公共
 from 工具包.异常记录 import 记录当前异常
@@ -60,7 +61,7 @@ class 摆主世界新建筑任务(主世界建造菜单研究任务):
                     能摆.append(卡)
             if 能摆:
                 return min(能摆, key=lambda 卡: (排第几(卡["名称"]), 卡["价"])), 买不起
-            页 = tuple(str(项[1]) for 项 in 字 or [])
+            页 = 菜单文字(字)        # 不看每秒在跳的倒计时
             if not 字 or 页 == 上页 or self._公共_包含危险词(字):
                 break
             上页 = 页

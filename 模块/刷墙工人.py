@@ -269,6 +269,22 @@ def 只剩一个(上下文, 现在: float | None = None) -> bool:
     return 总数 >= 3 and 真空闲 == 1 and 钱多(上下文, 现在)
 
 
+def 先派再刷(上下文, 现在: float | None = None) -> bool:
+    """空着两个以上工人、又会留一个刷墙的：先把前面的派去升建筑，派完那一个再刷。
+
+    12/25 13:49 副号空着 2 个、金币 2100 万，开头先刷掉 2400 万的墙，大脑挑好的攻城机器工坊就没钱升了。
+    最缺的是工人的时间，墙只是花掉多出来的钱。
+    """
+    try:
+        现在 = time.time() if 现在 is None else 现在
+        工人 = (getattr(上下文.数据库.获取最新完整状态(), "状态数据", None) or {}).get("工人状态") or {}
+        空闲, 总数 = int(工人["空闲工人"]), int(工人["工人总数"])
+        return (总数 >= 3 and 空闲 - (总数 == 7) >= 2 and 0 <= 现在 - float(工人["更新时间"]) <= 900
+                and 钱多(上下文, 现在))
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
 def 刷墙阈值(上下文, 平时: int = 90) -> int:
     try:
         return min(平时, 富余时刷墙阈值) if 钱多(上下文) else 平时

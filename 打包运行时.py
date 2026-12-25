@@ -7,7 +7,7 @@ import sys
 if getattr(sys, "frozen", False):
     if sys.platform == "darwin":
         # macOS .app 包内部必须只读：所有可写数据与工作目录统一路由到用户目录。
-        数据根目录 = os.path.join(
+        数据根目录 = os.environ.get("COCAUTO_DATA_ROOT", "").strip() or os.path.join(
             os.path.expanduser("~"), "Library", "Application Support", "COCauto"
         )
         os.makedirs(os.path.join(数据根目录, "数据库"), exist_ok=True)

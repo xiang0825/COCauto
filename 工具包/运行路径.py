@@ -53,7 +53,9 @@ def 是macOS打包环境() -> bool:
 
 
 def 获取macOS数据根目录(创建: bool = True, 账号标识: str | None = None) -> Path:
-    基准 = Path.home() / "Library" / "Application Support" / MACOS_应用目录名
+    # 设了 COCAUTO_DATA_ROOT 就全都跟着走：以前打包版的数据库、模型缓存不看它，试跑安装包会打开真的数据库（rc396）
+    显式根 = os.environ.get(数据根目录环境变量, "").strip()
+    基准 = Path(显式根) if 显式根 else Path.home() / "Library" / "Application Support" / MACOS_应用目录名
     return 解析账号数据目录(基准, 账号标识, 创建=创建)
 
 

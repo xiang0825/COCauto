@@ -167,7 +167,9 @@ def 默认输出目录(根目录: Optional[Path] = None) -> Path:
     if 根目录 is not None:
         目录 = Path(根目录)
     elif sys.platform == "darwin" and bool(getattr(sys, "frozen", False)):
-        目录 = Path.home() / "Library" / "Application Support" / "COCauto" / "问题包"
+        from 工具包.运行路径 import 获取macOS数据根目录
+
+        目录 = 获取macOS数据根目录() / "问题包"
     else:
         目录 = Path(异常留证.程序目录()) / "问题包"
     目录.mkdir(parents=True, exist_ok=True)
