@@ -1,4 +1,10 @@
-"""实体手机录屏流截图：``screenrecord --output-format=raw-frames`` 持续推送缩小帧。
+"""录屏流截图：``screenrecord --output-format=raw-frames`` 持续推送画面，要的时候直接拿最新一张。
+
+Mac 的 BlueStacks（rc394，原尺寸）：12/25 实测每秒 30 张，跟 ``screencap`` 逐点一模一样，从画面出现到拿到手
+约 75 毫秒；``screencap`` 一张要 160～300 毫秒，而且每截一次 BlueStacks 就漏一块 16 KB 的内存（一天约 1.6 GB）。
+它一次最多录 180 秒，就在模拟器里循环接着录，接的时候最多空 0.09 秒，16 次对照没有错位。
+
+实体手机（缩小一半）：
 
 ELP-NX9（2700×1224，USB）实测：游戏内 ``screencap`` 原始帧 13MB，单次
 1.3–2.3 秒，ADB 命令被截图传输拖到平均 1 秒，主世界下兵/闪电严重滞后。
@@ -27,6 +33,13 @@ _注册锁 = threading.Lock()
 
 class 录屏流错误(RuntimeError):
     """录屏流不可用（未启动、已退出、帧超时或画面无效）。"""
+
+
+class 画面没动(录屏流错误):
+    """流还开着，但好一阵没有新画面：可能真的静止，也可能卡住了。"""
+
+
+闲着停了 = "一阵子没人要图，先停掉"
 
 
 def _清理全部() -> None:
@@ -66,8 +79,11 @@ class 录屏流截图器:
         *,
         环境: dict | None = None,
         缩放: float = 0.5,
+        每段秒: int = 0,
+        闲置秒: float = 0.0,
         popen=subprocess.Popen,
     ):
+        """``每段秒``：这台一次最多录这么久，录完马上接着录；0＝不限时。``闲置秒``：这么久没人要图就自己停，0＝不停。"""
         self.命令前缀 = list(命令前缀)
         self.原生宽, self.原生高 = int(原生宽), int(原生高)
         self.流宽, self.流高 = 计算流尺寸(self.原生宽, self.原生高, 缩放)
@@ -82,10 +98,19 @@ class 录屏流截图器:
         self._帧计数 = 0
         self._已关闭 = False
         self._退出原因 = ""
+        self.每段秒, self.闲置秒 = int(每段秒), float(闲置秒)
+        self._上次要图 = time.monotonic()
 
     # ---- 生命周期 ----
     def 构造命令(self) -> list[str]:
-        录屏 = f"screenrecord --output-format=raw-frames --size {self.流宽}x{self.流高} --time-limit 0 -"
+        录屏 = f"screenrecord --output-format=raw-frames --size {self.流宽}x{self.流高} --time-limit {self.每段秒} -"
+        if self.每段秒:
+            return self.命令前缀 + [
+                "shell",
+                "-T",
+                f"(while true; do {录屏} || exit 1; done) & P=$!; cat >/dev/null; "
+                "kill $P 2>/dev/null; pkill -INT screenrecord; wait",
+            ]
         # shell -T（无 PTY）输出二进制安全；cat 等到电脑端 stdin 关闭再结束录屏。
         return self.命令前缀 + [
             "shell",
@@ -148,6 +173,10 @@ class 录屏流截图器:
                         self._退出原因 = self._退出原因 or "录屏输出结束"
                         return
                     已读 += n
+                if self.闲置秒 and time.monotonic() - self._上次要图 > self.闲置秒:
+                    self._退出原因 = 闲着停了
+                    self.关闭()                    # 模拟器里那头也停掉，不白耗电
+                    return
                 with self._锁:
                     self._最新帧 = bytes(缓冲)
                     self._最新到达 = time.monotonic()
@@ -200,23 +229,27 @@ class 录屏流截图器:
         _活跃流.discard(self)
 
     # ---- 取帧 ----
-    def 截图(self, *, 新鲜秒: float = 0.07, 最长等待秒: float = 0.35) -> np.ndarray:
+    def 截图(self, *, 新鲜秒: float = 0.07, 最长等待秒: float = 0.35, 最久没动秒: float = 0.0) -> np.ndarray:
         """返回原生尺寸 BGR 帧（sRGB）。
 
         优先等一帧在调用后 ``新鲜秒`` 才到达的画面（即调用之后才采集）；画面静止
         时 screenrecord 不推新帧，等满 ``最长等待秒`` 后返回最新帧（画面未变）。
+        ``最久没动秒``：这么久没来新帧就抛 ``画面没动``，让调用方截一张真的来对。
         """
         import cv2
 
         if not self.存活:
             raise 录屏流错误(self._退出原因 or "录屏流未运行")
-        截止 = time.monotonic() + 新鲜秒
+        self._上次要图 = time.monotonic()
+        截止 = self._上次要图 + 新鲜秒
         with self._锁:
             self._锁.wait_for(
                 lambda: self._最新到达 >= 截止 or not self.存活,
                 timeout=max(新鲜秒, 最长等待秒),
             )
-            数据 = self._最新帧
+            数据, 到达 = self._最新帧, self._最新到达
+        if 最久没动秒 and self.存活 and time.monotonic() - 到达 > 最久没动秒:
+            raise 画面没动(f"{time.monotonic() - 到达:.0f} 秒没有新画面")
         if not self.存活:
             raise 录屏流错误(self._退出原因 or "录屏流已退出")
         if 数据 is None:
@@ -225,4 +258,6 @@ class 录屏流截图器:
         if 帧像侧边黑带(帧):
             raise 录屏流错误("录屏画面两侧为黑带（可能是竖屏锁屏/桌面），改用 screencap")
         帧 = cv2.cvtColor(帧, cv2.COLOR_RGB2BGR)
+        if (self.流宽, self.流高) == (self.原生宽, self.原生高):
+            return 帧
         return cv2.resize(帧, (self.原生宽, self.原生高), interpolation=cv2.INTER_LINEAR)

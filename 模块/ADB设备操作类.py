@@ -2737,55 +2737,80 @@ class ADB设备操作类:
         if self._高速截图核对失败次数 >= 3:
             截图器.关闭()
 
-    # 实体手机录屏流（screenrecord raw-frames）：首帧仍走 screencap 测速以确定
-    # 原生尺寸与映射，之后游戏内截图从 1.3–2.3 秒降到 ~0.1 秒。
-    启用录屏流截图 = True
+    # 录屏流（screenrecord raw-frames）：首帧仍走 screencap 测速以确定原生尺寸与映射，
+    # 之后实体手机游戏内截图从 1.3–2.3 秒降到 ~0.1 秒；Mac 的 BlueStacks 从 160～300 毫秒降到约 0.1 秒。
+    启用录屏流截图 = os.environ.get("COCAUTO_NO_STREAM", "") != "1"
     录屏流冷却秒数 = 30.0
     录屏流最多启动失败次数 = 3
+    录屏流失败多久再试 = 600.0          # 模拟器每天重开一次，重开那阵连着起不来不能就此不用
+    模拟器每段秒, 模拟器闲置秒 = 180, 30.0
+    流多久没动就截一张, 流多久没动就重开 = 2.0, 10.0
+
+    def _能用录屏流的模拟器(self) -> bool:
+        """Mac 上的 BlueStacks；测试注入假 runner 的不算，免得真去连模拟器。"""
+        return (sys.platform == "darwin" and self._runner is subprocess.run
+                and str(self.adb路径 or "").startswith("/Applications/BlueStacks.app/"))
 
     def _录屏流取帧(self):
-        """实体手机：从录屏流取原生尺寸 sRGB 帧；不可用时返回 None（照常 screencap）。"""
+        """实体手机、Mac 的 BlueStacks：从录屏流取原生尺寸 sRGB 帧；不可用时返回 None（照常 screencap）。"""
         if not getattr(self, "启用录屏流截图", False):
             return None
         try:
-            if not self._是实体设备连接():
+            实体 = self._是实体设备连接()
+            if not 实体 and not self._能用录屏流的模拟器():
                 return None
         except Exception:
             记录当前异常()
             return None
-        尺寸 = getattr(self, "_原生屏幕尺寸", None)
+        尺寸 = getattr(self, "_原生屏幕尺寸" if 实体 else "_最近截图尺寸", None)
         if not 尺寸 or int(尺寸[1]) > int(尺寸[0]):
             # 还没截过原生横屏帧（或当前是竖屏）：先用 screencap 建立映射。
             return None
         if time.monotonic() < float(getattr(self, "_录屏流冷却截止", 0.0) or 0.0):
             return None
-        from 模块.实体手机录屏流 import 录屏流截图器, 录屏流错误
+        from 模块.实体手机录屏流 import 录屏流截图器, 录屏流错误, 画面没动, 闲着停了
 
         宽, 高 = int(尺寸[0]), int(尺寸[1])
         流 = getattr(self, "_录屏流", None)
+        哪种 = "实体手机" if 实体 else "录屏流"
         try:
             if 流 is not None and ((流.原生宽, 流.原生高) != (宽, 高) or not 流.存活):
                 流.关闭()
                 流 = self._录屏流 = None
             if 流 is None:
                 if int(getattr(self, "_录屏流启动失败次数", 0)) >= self.录屏流最多启动失败次数:
-                    return None
+                    if 实体 or time.monotonic() - float(getattr(self, "_录屏流上次失败", 0.0)) < self.录屏流失败多久再试:
+                        return None
+                    self._录屏流启动失败次数 = 0
                 流 = 录屏流截图器(
                     self.构造设备命令(self.adb路径, self.设备序列号, []),
                     宽,
                     高,
                     环境=self._ADB子进程环境(),
+                    **({} if 实体 else {"缩放": 1.0, "每段秒": self.模拟器每段秒, "闲置秒": self.模拟器闲置秒}),
                 ).启动()
                 self._录屏流 = 流
                 self._录屏流启动失败次数 = 0
-                self._记录截图日志(
-                    f"[实体手机] 已启用录屏流截图：{流.流宽}×{流.流高} 原始帧持续推送（sRGB），"
-                    "游戏内截图不再等待 screencap"
-                )
-            return 流.截图()
+                if 实体 or not getattr(self, "_说过用录屏流", False):
+                    self._说过用录屏流 = True
+                    self._记录截图日志(
+                        f"[{哪种}] 已启用录屏流截图：{流.流宽}×{流.流高} 原始帧持续推送（sRGB），"
+                        "游戏内截图不再等待 screencap"
+                    )
+            return 流.截图() if 实体 else 流.截图(最久没动秒=self.流多久没动就截一张)
+        except 画面没动:
+            # 真静止还是卡住了分不清：这一张照旧 screencap；太久没动就把流重开，静止的画面重开也会马上推一张
+            if time.monotonic() - 流._最新到达 > self.流多久没动就重开:
+                流.关闭()
+                self._录屏流 = None
+            return None
         except 录屏流错误 as 异常:
+            if str(异常) == 闲着停了:
+                self._录屏流 = None
+                return None
             if 流 is None or getattr(self, "_录屏流", None) is None:
                 self._录屏流启动失败次数 = int(getattr(self, "_录屏流启动失败次数", 0)) + 1
+                self._录屏流上次失败 = time.monotonic()
             if "黑带" in str(异常):
                 # 竖屏锁屏/桌面：本帧走 screencap（会识别为竖屏并停用映射），流保留。
                 return None
@@ -2793,7 +2818,7 @@ class ADB设备操作类:
                 流.关闭()
             self._录屏流 = None
             self._录屏流冷却截止 = time.monotonic() + float(self.录屏流冷却秒数)
-            self._记录截图日志(f"[实体手机] 录屏流暂不可用（{异常}），{int(self.录屏流冷却秒数)}秒内改用 screencap", 警告=True)
+            self._记录截图日志(f"[{哪种}] 录屏流暂不可用（{异常}），{int(self.录屏流冷却秒数)}秒内改用 screencap", 警告=True)
             return None
 
     def 关闭录屏流(self) -> None:

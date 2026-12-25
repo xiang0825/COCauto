@@ -12,6 +12,15 @@ def _亮像素(面板灰度, 上比例, 下比例, 左比例=0.04, 右比例=0.9
     return 面板灰度[上边:下边, 左边:右边] > 120
 
 
+def _去掉粘上的边(面板: np.ndarray, x: int, y: int, w: int, h: int) -> tuple[int, int, int, int]:
+    """弹窗背后的页面也是深色时，一小条同色的会粘在面板上下，把框撑高：只留大半都是面板色的行。
+
+    12/25 11:40 2 本号的进攻页上弹「还在吗？」，框高 268 被算成 308，差 5 像素不合规格，不认、不点，卡了一刻钟。
+    """
+    行 = np.nonzero((面板[y:y + h, x:x + w] > 0).mean(axis=1) >= 0.45)[0]
+    return (x, y, w, h) if len(行) < 20 else (x, y + int(行[0]), w, int(行[-1] - 行[0]) + 1)
+
+
 def 检测断线弹窗(屏幕图像: np.ndarray, *, 登录: bool) -> tuple[bool, tuple[int, int]]:
     """模板失效时识别测试服断线弹窗，并返回文字按钮的点击中心。
 
@@ -47,8 +56,9 @@ def 检测断线弹窗(屏幕图像: np.ndarray, *, 登录: bool) -> tuple[bool,
         近似面板, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
     )
     灰度 = cv2.cvtColor(屏幕图像, cv2.COLOR_BGR2GRAY)
-    for 轮廓 in sorted(轮廓列表, key=cv2.contourArea, reverse=True):
-        x, y, w, h = cv2.boundingRect(轮廓)
+    大到小 = [(轮廓, cv2.boundingRect(轮廓)) for 轮廓 in sorted(轮廓列表, key=cv2.contourArea, reverse=True)[:12]]
+    # 先按原来的框认；全都对不上，才把粘在上下的边去掉再认一遍（有的断线窗标题行本来就是浅色，先裁会裁坏）
+    for 轮廓, (x, y, w, h) in 大到小 + [(轮廓, _去掉粘上的边(近似面板, *框)) for 轮廓, 框 in 大到小[:3]]:
         x += 区域左
         y += 区域上
         面积 = cv2.contourArea(轮廓)

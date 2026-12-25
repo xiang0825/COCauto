@@ -85,6 +85,17 @@ def 没翻到墙(数据库, 现在: float | None = None) -> None:
         记录当前异常()
 
 
+def 刚翻过没墙(数据库, 现在: float | None = None) -> bool:
+    """半小时内把建造菜单从头翻到底，没有城墙。"""
+    try:
+        from 模块.公共 import 日常公共
+
+        现在 = time.time() if 现在 is None else 现在
+        return 0 <= 现在 - float(日常公共.读取任务记录(数据库, 记录键).get("没墙疑似") or 0.0) < 没墙要隔秒
+    except Exception:
+        return False
+
+
 def 没短活(数据库, 现在: float | None = None, 上限: int = 短活最长分钟) -> None:
     """整个菜单翻完都没有 ``上限`` 分钟以内的活。"""
     try:
