@@ -2511,15 +2511,28 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
 
         12/25 新号 2 本：面板上写着 1000，被当成没读到价钱，钱满着、两个工人闲着也刷不了墙，卡着升不了 3 本。
         """
-        等级 = self._这面墙几级(ocr结果)
-        return 1_000 if 等级 is not None and 等级 <= self.低级墙最高 else 10_000
+        return 1_000 if self._是低级墙(self._这面墙几级(ocr结果)) else 10_000
+
+    def _是低级墙(self, 等级: int | None) -> bool:
+        """标题里细细的「1」常常读不到（「城墙级」）：那就看这个号几本，3 本以下的墙全是低级墙。"""
+        return 等级 <= self.低级墙最高 if 等级 is not None else 0 < self._几本() <= self.低级墙最高
+
+    @staticmethod
+    def _几本() -> int:
+        from 模块 import 账号档案
+
+        try:
+            return int(账号档案.自己几本() or 0)
+        except Exception:
+            记录当前异常()
+            return 0
 
     def _只收金币(self, ocr结果) -> bool:
         """低级墙只有一张「升级」卡，收的是金币，不管它在左边还是右边。4～8 级的要亲眼看到只有一张才算。"""
         等级 = self._这面墙几级(ocr结果)
-        if 等级 is None or 等级 > 8:
-            return False
-        return 等级 <= self.低级墙最高 or len(self._升级卡们(ocr结果)) == 1
+        if self._是低级墙(等级):
+            return True
+        return 0 < (self._几本() if 等级 is None else 等级) <= 8 and len(self._升级卡们(ocr结果)) == 1
 
     def _升级卡们(self, ocr结果) -> list[int]:
         """操作条上写着「升级」的卡片在哪（中心 x）；「升级更多」「选择整行」不算。"""

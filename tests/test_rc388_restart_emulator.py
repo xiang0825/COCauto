@@ -122,9 +122,9 @@ def test_kill_only_touches_that_one_process(monkeypatch):
     assert 库.强行结束(睡=lambda 秒: None) and 杀 == [(4321, 15), (4321, 9)]
 
 
-def test_setting_is_on_the_settings_page_and_defaults_to_three_hours():
+def test_setting_is_on_the_settings_page_and_defaults_to_one_day():
     from 应用 import 任务计划
     from 数据库.任务数据库 import 玩家设置
 
-    assert 玩家设置().模拟器几小时重开 == 3
+    assert 玩家设置().模拟器几小时重开 == 24
     assert any(字段.字段 == "模拟器几小时重开" for 字段 in 任务计划.高级参数表["adv_general"].字段)

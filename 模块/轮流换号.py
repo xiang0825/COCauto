@@ -12,6 +12,9 @@ from typing import Any
 # 重点是主号：副号有活才去，去了把活派完就回，再怎样也只待半小时（竞赛、排位打到一半的再给半小时）。
 # 12/23～12/24 量过：主号仓库满、工人全忙时副号一待就是三四个小时，三十小时里有一半多在副号（rc381）
 副号最短秒, 副号最长秒, 副号有事多待秒 = 600.0, 1800.0, 1800.0
+# 主号工人全忙、仓库又满，打来的一点都装不下，那边又真有工人闲着：不用待满一小时。12/25 08:43 就知道
+# 新号两个工人闲着，还在主号白打到 09:16（rc392）。那边只是很久没看的，照旧待满
+主号白打最短秒 = 1800.0
 
 
 def _数(值) -> float:
@@ -50,26 +53,33 @@ def 手上有事(状态: dict[str, Any], 现在: float) -> str:
     return ""
 
 
-def 最短停留(目标: dict[str, Any], 设置) -> float:
+def 最短停留(目标: dict[str, Any], 设置, 白打: bool = False) -> float:
     秒 = 60 * _数(getattr(设置, "换号最短停留分钟", 60))
-    return min(秒, 副号最短秒) if 目标.get("主号") is True else 秒
+    return min(秒, 副号最短秒) if 目标.get("主号") is True else min(秒, 主号白打最短秒) if 白打 else 秒
 
 
-def 还要待几分钟(槽们: list[dict[str, Any]], 设置, 现在: float) -> int:
+def 在白打(当前: dict[str, Any], 状态: dict[str, Any] | None, 设置, 现在: float) -> bool:
+    """人在主号，没有工人可派、实验室在忙，金币圣水也都满了。"""
+    return bool(状态) and 当前.get("主号") is True and 都忙着(状态, 设置, 现在) and 仓库满了(状态)
+
+
+def 还要待几分钟(槽们: list[dict[str, Any]], 设置, 现在: float, 状态: dict[str, Any] | None = None,
+          那边闲着: bool = False) -> int:
     """想换但还没待够：再过几分钟才换。日志里写清楚，免得看着像说了不做（12/23 20:09）。"""
     目标, 当前 = 轮到谁(槽们, 现在), next((项 for 项 in 槽们 if 项.get("当前")), None)
     if 目标 is None or 当前 is None:
         return 0
-    差 = 最短停留(目标, 设置) - (现在 - _数(当前.get("到达时间")))
+    差 = 最短停留(目标, 设置, 那边闲着 and 在白打(当前, 状态, 设置, 现在)) - (现在 - _数(当前.get("到达时间")))
     return max(0, int(-(-差 // 60)))
 
 
 def 该换到(槽们: list[dict[str, Any]], 设置, 状态: dict[str, Any], *, 有事: str = "", 别处在用: bool = False,
-        歇到: float = 0.0, 建议: dict[str, Any] | None = None, 主号有活: str = "",
+        歇到: float = 0.0, 建议: dict[str, Any] | None = None, 主号有活: str = "", 那边闲着: bool = False,
         现在: float | None = None) -> tuple[dict[str, Any], str] | None:
     """返回（目标, 为什么）；不用换返回 None。``建议``：``换号参谋`` 刚给的，只在「AI 看情况」时用。
 
     ``主号有活``：现在在副号、而主号那边有事要做时写明是什么事；不管选了哪种时机都先回主号。
+    ``那边闲着``：建议去的那个号有工人闲着；主号在白打时就不用待满最短停留。
     """
     现在 = time.time() if 现在 is None else 现在
     if getattr(设置, "轮流托管多个账号", False) is not True or 现在 < 歇到 <= 现在 + 换不成歇秒 + 60:
@@ -81,7 +91,7 @@ def 该换到(槽们: list[dict[str, Any]], 设置, 状态: dict[str, Any], *, �
     if 别处在用:
         return 目标, "这个号像是正在别的设备上玩，让开 2 小时"
     待了 = 现在 - _数(当前.get("到达时间"))
-    最短, 最长 = 最短停留(目标, 设置), 60 * _数(getattr(设置, "换号最长停留分钟", 240))
+    最短, 最长 = 最短停留(目标, 设置, 那边闲着 and 在白打(当前, 状态, 设置, 现在)), 60 * _数(getattr(设置, "换号最长停留分钟", 240))
     在副号 = 目标.get("主号") is True
     if 在副号:
         最长 = min(最长, 副号最长秒)
