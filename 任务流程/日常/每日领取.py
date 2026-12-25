@@ -41,6 +41,7 @@ from 任务流程.日常.面板工具 import (  # noqa: F401  # 原来就定义�
 )
 from 工具包.商店安全词 import 免费按钮有价格风险
 from 模块.公共.日常公共 import 合并储罐上限 as _合并储罐上限
+from 模块.账号档案 import 几本才有 as 几本才有, 还没解锁
 from 模块.公共.活动日历 import 铸造活动进行中
 from 模块.符石记录 import 符石键, 记符石
 
@@ -760,23 +761,6 @@ def _领商店免费(上下文) -> bool:
     from 任务流程.日常 import 商店免费
 
     return 商店免费.领商店免费(上下文)
-
-
-# 没到这个本数，游戏里还没有这样东西，不用去找（rc385：2 本号一件件找了几分钟）
-几本才有 = {
-    "treasury": 3, "hero_journey": 7, "helper_assign": 9, "alchemist": 9, "capital_forge_free": 6, "craft_event": 6,
-    "equipment_upgrade": 8, "super_troop": 11, "army_slots": 5, "medal_potion": 6, "pet_upgrade": 14, "clan_request": 3,
-    "clan_games": 6, "capital_donate": 6, "capital_raid": 6, "event": 6, "ranked_battle": 7,
-    "night_star_bonus": 4, "night_resource": 4,          # 去夜世界的船要到 4 本以后才修得好（rc387：2 本号 25 分钟里找船找了近 5 分钟）
-}
-
-
-def 还没解锁(键: str) -> int:
-    """这个号还没到能做这件事的本数时返回要几本；认不出自己几本时返回 0（照做）。"""
-    from 模块 import 账号档案
-
-    要 = 几本才有.get(键, 0)
-    return 要 if 要 > (账号档案.自己几本() or 99) else 0
 
 
 # ---------------------------------------------------------------- 总入口

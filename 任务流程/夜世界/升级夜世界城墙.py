@@ -24,6 +24,7 @@ from 任务流程.世界跳转.新版界面坐标 import (
 from 任务流程.升级城墙 import 城墙升级任务
 from 任务流程.建造菜单公共 import (
     建造菜单公共Mixin,
+    菜单文字,
     写入满墙记忆,
     清除满墙记忆,
 )
@@ -277,11 +278,7 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
             # 列表并写入 24h 满墙记忆；必须先排除并立即中止。
             if self._公共_检测建造菜单中断弹窗(self.上下文):
                 return False
-            当前文本 = tuple(
-                str(项[1]).strip()
-                for 项 in (结果 or [])
-                if isinstance(项, (list, tuple)) and len(项) >= 2 and str(项[1] or "").strip()
-            )
+            当前文本 = 菜单文字(结果)
             if not 当前文本:
                 self.上下文.置脚本状态("夜世界建造菜单 OCR 结果为空，中止扫描且不写入满墙记忆")
                 break
@@ -298,11 +295,7 @@ class 升级夜世界城墙任务(建造菜单公共Mixin, 基础任务):
                     条目 = self._解析夜世界城墙条目(结果)
                     if not 条目:
                         # 严禁沿用滚动前的旧坐标（旧坐标此时可能已对应下方建筑如弹射陷阱）
-                        当前文本 = tuple(
-                            str(项[1]).strip()
-                            for 项 in (结果 or [])
-                            if isinstance(项, (list, tuple)) and len(项) >= 2 and str(项[1] or "").strip()
-                        )
+                        当前文本 = 菜单文字(结果)
                         if not 当前文本:
                             self.上下文.置脚本状态("夜世界建造菜单微调后 OCR 为空，中止扫描且不写入满墙记忆")
                             break

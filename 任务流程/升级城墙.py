@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 from 任务流程.基础任务框架 import 任务上下文, 基础任务
-from 任务流程.建造菜单公共 import 建造菜单公共Mixin
+from 任务流程.建造菜单公共 import 建造菜单公共Mixin, 菜单文字
 from 任务流程.更新主世界账号资源状态 import 更新家乡资源状态任务
 from 数据库.任务数据库 import 玩家设置
 
@@ -1915,7 +1915,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             结果 = self._识别建造菜单(上下文)
         if 预滑次数 > 0 and not self.解析建造菜单城墙条目(结果):
             上下文.置脚本状态("刷墙：记忆位置附近没有城墙分组，先向上逐屏回看")
-            上一屏 = tuple(str(项[1]) for 项 in 结果)
+            上一屏 = 菜单文字(结果)
             for _ in range(预滑次数 + 1):
                 if 停止事件 is not None and 停止事件.is_set():
                     return False
@@ -1926,7 +1926,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                 结果 = self._识别建造菜单(上下文)
                 if self.解析建造菜单城墙条目(结果):
                     break
-                当前屏 = tuple(str(项[1]) for 项 in 结果)
+                当前屏 = 菜单文字(结果)
                 if 当前屏 == 上一屏:
                     break
                 上一屏 = 当前屏
@@ -1950,11 +1950,11 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                     结果 = self._识别建造菜单(上下文)
                     条目 = self.解析建造菜单城墙条目(结果)
                     if not 条目:
-                        上次文本 = tuple(str(项[1]) for 项 in 结果)
+                        上次文本 = 菜单文字(结果)
                         continue
                 条目 = self._确认建造菜单条目稳定(上下文, 条目)
                 if not 条目:
-                    上次文本 = tuple(str(项[1]) for 项 in 结果)
+                    上次文本 = 菜单文字(结果)
                     continue
                 目标 = 条目[0]
                 from 任务流程.建筑升级.升级安全识别 import _规范文本
@@ -1977,7 +1977,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                 上下文._主世界墙组滑动次数 = int(本次滑动次数)
                 self._关闭建造菜单(上下文)
                 return True
-            当前文本 = tuple(str(项[1]) for 项 in 结果)
+            当前文本 = 菜单文字(结果)
             if 当前文本 == 上次文本:
                 if not 已回滚:
                     已回滚 = True

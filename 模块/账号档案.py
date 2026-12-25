@@ -234,6 +234,25 @@ def 自己几本(目录: Path | None = None) -> int | None:
 
 
 _几本缓存: dict = {}
+
+
+# 没到这个本数，游戏里还没有这样东西，不用去找（rc385：2 本号一件件找了几分钟）
+几本才有 = {
+    "treasury": 3, "hero_journey": 7, "helper_assign": 9, "alchemist": 9, "capital_forge_free": 6, "craft_event": 6,
+    "equipment_upgrade": 8, "super_troop": 11, "army_slots": 5, "medal_potion": 6, "pet_upgrade": 14, "clan_request": 3,
+    "trader_free": 6,                                    # 6 本以前商人的位置只有一块卷起来的地毯（rc395：2 本号白找了 6 次）
+    "clan_games": 6, "capital_donate": 6, "capital_raid": 6, "event": 6, "ranked_battle": 7,
+    "night_develop_upgrade": 4, "night_lab_research": 4,
+    "night_star_bonus": 4, "night_resource": 4,          # 去夜世界的船要到 4 本以后才修得好（rc387：2 本号 25 分钟里找船找了近 5 分钟）
+}
+
+
+def 还没解锁(键: str) -> int:
+    """这个号还没到能做这件事的本数时返回要几本；认不出自己几本时返回 0（照做）。"""
+    要 = 几本才有.get(键, 0)
+    return 要 if 要 > (自己几本() or 99) else 0
+
+
 小村子最高本 = 6
 
 

@@ -4,7 +4,7 @@ import numpy as np
 
 from 任务流程.世界跳转.进入世界基类 import 进入世界任务基类, 滑动配置
 from 任务流程.基础任务框架 import 任务上下文
-from 任务流程.建造菜单公共 import 建造菜单公共Mixin, 选墙后复位视距并取消选中
+from 任务流程.建造菜单公共 import 建造菜单公共Mixin, 菜单文字, 选墙后复位视距并取消选中
 from 任务流程.建筑升级.升级安全识别 import _规范文本, 匹配商店付费危险词
 
 
@@ -104,11 +104,7 @@ class 到主世界任务(建造菜单公共Mixin, 进入世界任务基类):
 
     @staticmethod
     def _建造菜单文本指纹(ocr结果) -> tuple[str, ...]:
-        return tuple(
-            str(项[1]).strip()
-            for 项 in (ocr结果 or [])
-            if isinstance(项, (list, tuple)) and len(项) >= 2 and str(项[1] or "").strip()
-        )
+        return 菜单文字(ocr结果)
 
     # 仅允许点击明确位于夜世界一阶段的安全建筑条目，绝不包含奥仔前哨/城墙/商店/宝石付费词。
     夜世界一阶段优先锚点词 = (

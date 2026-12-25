@@ -10,6 +10,7 @@ import math
 import time
 
 from 工具包.异常记录 import 记录当前异常
+from 模块.账号档案 import 还没解锁
 
 记录键 = "stall_check"
 检查间隔秒 = 20 * 60
@@ -62,7 +63,7 @@ def 找停摆(账本: dict, 日常记录: dict, 设置, 模式, *, 现在: float
     事项 = (账本 or {}).get("事项账本") or {}
     结果 = []
     for 键, (名称, _, 宽限, _) in 监视表.items():
-        if not _开着(键, 设置, 模式):
+        if not _开着(键, 设置, 模式) or 还没解锁(键):
             continue
         条 = 事项.get(键) if isinstance(事项.get(键), dict) else {}
         try:

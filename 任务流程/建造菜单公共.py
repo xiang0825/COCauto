@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 from 工具包.异常记录 import 记录当前异常
+import re
 import time
 from typing import Any, Callable
 
@@ -540,6 +541,15 @@ def _点外围地形取消选中(上下文, 场景: str, 日志, *, 仅角落: b
         return False
     日志(f"{场景}后已点外围地形{点}取消城墙选中，避免操作条遮挡世界入口")
     return True
+
+
+def 菜单文字(结果) -> tuple[str, ...]:
+    """这一屏菜单上的字，用来看有没有翻到底：两屏一样就是到底了。
+
+    正在升的那行有个每秒在跳的倒计时，带着它比，两屏永远不一样，两三行的菜单也要空滑 18 次、花 52 秒（12/25 12:38）。
+    """
+    字们 = (str(项[1] or "").strip() for 项 in (结果 or []) if isinstance(项, (list, tuple)) and len(项) >= 2)
+    return tuple(字 for 字 in 字们 if 字 and not re.search(r"\d\s*(天|小时|小時|分|秒)", 字))
 
 
 class 建造菜单公共Mixin:
