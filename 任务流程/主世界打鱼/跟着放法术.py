@@ -221,7 +221,7 @@ def _看冰冻(任务, 上下文, 待, 图, 群, 挨打, 进, 兵龄, 死着, �
         到了 = sorted((项 for 项 in 表 if math.dist((项.x, 项.y), 心) <= 射程.get(项.名称, 110.0) + 45),
                     key=lambda 项: math.dist((项.x, 项.y), 心))
     for 项 in 到了:
-        if not 防御识别.还在(图, 项, 目录):
+        if not 防御识别.还在(图, 项, 目录, getattr(上下文, "_战斗开始兵栏画面", None)):
             表.remove(项)
             continue
         因 = f"正在打兵的{项.名称}" if math.dist((项.x, 项.y), 心) <= 射程.get(项.名称, 110.0) else f"快打到的{项.名称}"

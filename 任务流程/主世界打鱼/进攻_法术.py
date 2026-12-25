@@ -4,7 +4,7 @@
 """
 from __future__ import annotations
 
-from 任务流程.主世界打鱼 import 再放技能, 跟着放法术
+from 任务流程.主世界打鱼 import 再放技能, 认清这家, 跟着放法术
 from 任务流程.基础任务框架 import 任务上下文
 from 工具包.异常记录 import 记录当前异常
 from 模块.学习 import 战斗时间线
@@ -104,6 +104,13 @@ class 法术Mixin:
         if not isinstance(表, list):
             表 = 上下文._本场要紧防御 = 防御识别.查找防御(
                 getattr(上下文, "_战斗开始兵栏画面", None), 目录, [(点.x, 点.y) for 点 in self.地图边界顶点])
+            上下文._本场待补防御 = list(表)              # 冻过、打掉的会从表里拿走，补的时候不能再加回来
+        见过 = getattr(上下文, "_本场待补防御", None)
+        if isinstance(见过, list) and (建们 := 认清这家.建筑们(上下文)):
+            上下文._本场待补防御 = None                  # 后台认完了：把模板漏掉的补进来，一场只补一次
+            多 = 防御识别.补上(表, 建们, 见过)
+            if 多:
+                上下文.置脚本状态("整村识别多认出：" + "、".join(f"{项.名称}（{项.x},{项.y}）" for 项 in 多))
         return 表, 目录
 
     def _冰冻落点(self, 上下文: 任务上下文, 入口) -> tuple[int, int] | None:
@@ -119,7 +126,7 @@ class 法术Mixin:
                 return None
             图像 = self._获取屏幕图像(上下文, 0, 0, 800, 600, 强制刷新=True)
             for 项 in sorted(表, key=lambda 项: math.dist((项.x, 项.y), 入口) - 25 * self.冰冻优先.get(项.名称, 0)):
-                if 防御识别.还在(图像, 项, 目录):
+                if 防御识别.还在(图像, 项, 目录, getattr(上下文, "_战斗开始兵栏画面", None)):
                     表.remove(项)
                     上下文._本场冰冻 = [*(getattr(上下文, "_本场冰冻", None) or []), 项.名称]
                     上下文.置脚本状态(f"冰冻放在还没打掉的{项.名称}上（{项.x},{项.y}）")

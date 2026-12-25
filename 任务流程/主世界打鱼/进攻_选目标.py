@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+from 任务流程.主世界打鱼 import 认清这家
 from 任务流程.主世界打鱼.战斗学习规则 import 战斗记录可用于策略学习
 from 任务流程.主世界打鱼.战斗学习规则 import 统计连续低表现次数
 from 任务流程.主世界打鱼.进攻坐标逻辑计算 import 判断目标点到可进攻边缘距离是否小于设定值
@@ -398,6 +399,8 @@ class 选目标Mixin:
                 上下文._战斗开始兵栏画面, Path(self._防空模板目录()) / "大本营",
                 [(点.x, 点.y) for 点 in self.地图边界顶点],
             )
+            if 大本营 is None and (大本营 := 认清这家.大本营(上下文)) is not None:
+                上下文.置脚本状态(f"大本营换了皮肤、模板认不出，用整村识别找到在 {大本营[0]},{大本营[1]}")
             if 大本营 is None:
                 return 默认结果
             距离 = {名: 战斗档案.到边距离(大本营, 边) for 名, 边 in self.地图边界边.items()}

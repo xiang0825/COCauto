@@ -24,6 +24,10 @@ from 模块.检测.防空识别 import _得分图
 单独阈值: dict[str, float] = {
     "喷火器_17": 0.76, "喷火器_18": 0.72, "天弩_12": 0.62, "天弩_14": 0.62, "天弩_15": 0.62, "天弩_16": 0.62}
 最多几座 = {"地狱之塔": 3, "投石炮": 3, "擎天巨柱": 1, "天鹰火炮": 1, "喷火器": 2, "天弩": 4}
+# 有这两种塔的对手明显难打（见 对手难度）；模板是 12/25 用整村识别的结果自动剪、对齐、取中值做的，
+# 拿没参与制作的 150 家考：尖刺塔 109 座认出 102，超级法师塔 166 座认出 158，一座没认错。
+标志几座 = {"尖刺塔": 2, "超级法师塔": 2}
+全部几座 = {**最多几座, **标志几座}
 看到哪 = 505          # 下面是兵栏
 
 
@@ -49,7 +53,7 @@ def _加载(目录: str) -> tuple:
     for 文件 in sorted(Path(目录).glob("*.png")):
         名 = 文件.stem.rsplit("_", 1)[0]
         图 = cv2.imdecode(np.fromfile(str(文件), dtype=np.uint8), cv2.IMREAD_UNCHANGED)
-        if 名 not in 最多几座 or 图 is None or 图.ndim != 3 or 图.shape[2] != 4:
+        if 名 not in 全部几座 or 图 is None or 图.ndim != 3 or 图.shape[2] != 4:
             continue
         高, 宽 = 图.shape[:2]
         权 = (图[:, :, 3] > 127).astype(np.float32)
@@ -64,13 +68,38 @@ def _加载(目录: str) -> tuple:
     return tuple(果)
 
 
+自比阈值 = 0.5       # 12/25 核对 42 处：完好的 18 处只有 1 处低过它，打掉的 24 处只有 2 处高过它
 仍在阈值 = 0.62      # 12/23 用 66 场战斗过程核对：完好的 ≥0.70，打掉以后 ≤0.60
 
 
-def 还在(图像: np.ndarray, 项: 防御, 模板目录) -> bool:
-    """同一位置还认不认得出这座防御（被打掉后只剩废墟）。"""
+整村款 = "整村识别"          # 建筑模型认出来、模板没有的：没有模板可比，拿开战那张自己当样子
+
+
+def 补上(表: list, 建们, 见过=()) -> list:
+    """把建筑模型认出来、``见过`` 里没有的要紧防御加进 ``表``；返回加了哪些。"""
+    多 = [防御(项.名称, 项.x, 项.y - 4, 项.分, 整村款) for 项 in 建们 if 项.名称 in 最多几座
+         and not any(有.名称 == 项.名称 and abs(有.x - 项.x) <= 22 and abs(有.y - 项.y) <= 26 for 有 in (*表, *见过))]
+    表.extend(多)
+    return 多
+
+
+def _跟开战时一样(图像, 开战, 项: 防御, 半宽: int = 13, 半高: int = 15, 移: int = 3) -> bool:
+    if not isinstance(开战, np.ndarray) or 开战.shape != 图像.shape:
+        return True                      # 没得比：当它还在，总比该冻的不冻好
+    x, y = int(项.x), int(项.y)
+    样 = 开战[max(0, y - 半高):y + 半高, max(0, x - 半宽):x + 半宽]
+    现 = 图像[max(0, y - 半高 - 移):y + 半高 + 移, max(0, x - 半宽 - 移):x + 半宽 + 移]
+    if 样.shape[0] < 20 or 样.shape[1] < 18 or 现.shape[0] <= 样.shape[0] or 现.shape[1] <= 样.shape[1]:
+        return True
+    return float(cv2.matchTemplate(现, 样, cv2.TM_CCOEFF_NORMED).max()) >= 自比阈值
+
+
+def 还在(图像: np.ndarray, 项: 防御, 模板目录, 开战=None) -> bool:
+    """同一位置还认不认得出这座防御（被打掉后只剩废墟）。``开战``：开战那张画面，没有模板的拿它比。"""
     if not isinstance(图像, np.ndarray) or 图像.shape != (600, 800, 3):
         return False
+    if 项.款 == 整村款:
+        return _跟开战时一样(图像, 开战, 项)
     for _, 款, 组, _, (宽, 高), 脚 in _加载(str(模板目录)):
         if 款 == 项.款:
             左, 上 = max(0, int(项.x) - 脚[0] - 4), max(0, int(项.y) - 脚[1] - 4)
@@ -96,7 +125,7 @@ def 查找防御(图像: np.ndarray, 模板目录, 基地顶点=None) -> list[�
     for 名, 款, 组, 小组, (宽, 高), 脚 in 模板们:
         线 = 单独阈值.get(款, 默认阈值)
         得分 = _得分图(小, 小组).copy()
-        for _ in range(最多几座[名] + 2):
+        for _ in range(全部几座[名] + 2):
             _, 分, _, (左, 上) = cv2.minMaxLoc(得分)
             if 分 < 线 - 0.12:
                 break
@@ -115,6 +144,6 @@ def 查找防御(图像: np.ndarray, 模板目录, 基地顶点=None) -> list[�
     for 项 in 候选:
         if any(abs(项.x - 旧.x) < 16 and abs(项.y - 旧.y) < 16 for 旧 in 果):
             continue
-        if sum(旧.名称 == 项.名称 for 旧 in 果) < 最多几座[项.名称]:
+        if sum(旧.名称 == 项.名称 for 旧 in 果) < 全部几座[项.名称]:
             果.append(项)
-    return sorted(果, key=lambda 项: (list(最多几座).index(项.名称), -项.分))
+    return sorted(果, key=lambda 项: (list(全部几座).index(项.名称), -项.分))

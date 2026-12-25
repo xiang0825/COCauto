@@ -543,6 +543,12 @@ class 任务上下文(宝石护栏Mixin, 弹窗清理Mixin, 升级弹窗Mixin):
                 释放YOLO()
             except Exception:
                 pass
+        try:
+            from 模块.检测 import 建筑模型
+
+            建筑模型.释放()
+        except Exception:
+            记录当前异常()
         # 清除本次运行持有的截图引用；模板缓存本身有固定上限。
         self._点击识别截图 = None
         self._最近点击页面结果 = None

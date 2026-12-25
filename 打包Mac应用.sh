@@ -88,6 +88,7 @@ for required_rel in (
     "模块/检测/OCR识别器/rapidocr_onnxruntime/config.yaml",
     "模块/检测/OCR识别器/rapidocr_onnxruntime/models/PP-OCRv6_rec_small.onnx",
     "模块/检测/YOLO检测器/模型/best.onnx",
+    "模块/检测/建筑模型/home.onnx",
     "任务流程/战宠升级/模型/战宠小屋检测模块.onnx",
     "任务流程/战宠升级/img.png",
     "资源/工具/scrcpy-server.jar",

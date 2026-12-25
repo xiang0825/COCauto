@@ -166,7 +166,7 @@ def test_冰冻等兵进了射程_冻正在打兵的那座(场, monkeypatch):
 def test_打掉的不冻_太远的不白冻_冻兵面前那片(场, monkeypatch):
     废了, 远 = 防御识别.防御("地狱之塔", 260, 300, 0.9, "a"), 防御识别.防御("擎天巨柱", 640, 120, 0.9, "b")
     场.ctx._本场要紧防御 = [废了, 远]
-    monkeypatch.setattr(防御识别, "还在", lambda 图, 项, 目录: 项 is not 废了)
+    monkeypatch.setattr(防御识别, "还在", lambda 图, 项, 目录, 开战=None: 项 is not 废了)
     场.画 = lambda 秒: _战((250, 300), int(round(秒 / 0.8)))
     (秒, _, 点), = 场.跑([("冰冻法术", 1)])
     assert 秒 >= 跟.冰冻最迟秒 and 60 > 点[0] - 250 > 25 and "都离得远" in 场.ctx.日志[-1]
