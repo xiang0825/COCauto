@@ -51,7 +51,8 @@ def 局势(卡, 现在: float, 留一个刷墙: bool = False) -> dict[str, Any]:
     该刷墙 = bool(闲) and 没看 >= 刷墙隔多久去 and 仓满着(仓)
     return {
         "本": 卡.大本营, "主号": getattr(卡, "主号", False) is True, "没看过": 卡.没进去过 or not 卡.工人,
-        "闲工人": max(0, 闲 - (1 if 留一个刷墙 and not 卡.没进去过 and not 该刷墙 else 0)) if 闲 is not None else None,
+        # 两个工人的小号不留人刷墙（刷墙工人.只剩一个 也是三个以上才留），空几个就算几个
+        "闲工人": max(0, 闲 - (1 if 留一个刷墙 and 卡.工人[1] >= 3 and not 卡.没进去过 and not 该刷墙 else 0)) if 闲 is not None else None,
         "工人总数": 卡.工人[1] if 卡.工人 else None,
         "下个工人": 占[0] if 占 else None,
         "研究空": _研究空(卡, 研, 没看),

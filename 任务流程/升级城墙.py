@@ -39,6 +39,8 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
     墙体点击后等待毫秒 = 350
     # 批量刷墙里连续这么多轮一块都没刷成就停下这一批（2026-12-16 夜里空转 325 轮）。
     批量刷墙最多连续空转 = 3
+    # 1～3 级的墙一块 1000～1 万金币，只收金币（rc391）。
+    低级墙最高 = 3
     # 「升级更多」一次最多选几块（rc296）。
     加选最多块数 = 60
     墙体关键词 = ("城墙", "城牆", "围墙", "围牆", "wall", "walls")
@@ -2387,6 +2389,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         ocr结果 = self.执行OCR识别(上下文)
         if not any(len(项) >= 2 and self.文本是否城墙(项[1]) for 项 in ocr结果 or []):
             return None
+        self._选中墙等级 = None      # 上一块的不算
         墙体状态 = self.解析城墙状态(ocr结果, 当前金币, 当前圣水)
         # 标题里的「（14级）」有时读不出来，以前就当没确认、关掉不刷（12/23 副号 9 次里 3 次，钱和工人都空着）。
         for _ in range(2):
@@ -2406,6 +2409,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             f"建造菜单选中城墙：等级={墙体状态['等级'] or '未知'}，状态={墙体状态['状态']}，"
             f"费用 金币={墙体状态['金币费用']} 圣水={墙体状态['圣水费用']}"
         )
+        self._选中墙等级 = 墙体状态["等级"]
         # 用单块最低城墙费用自动校准刷墙起始门槛（切勿用整行总价）
         self._自动更新最低刷墙门槛(
             上下文,
@@ -2471,8 +2475,8 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         )
 
     @staticmethod
-    def OCR文本数字(文本) -> int | None:
-        """读取升级费用；兼容 OCR 把 5/0 识别成 S/o 的情况。"""
+    def OCR文本数字(文本, 最低: int = 10_000) -> int | None:
+        """读取升级费用；兼容 OCR 把 5/0 识别成 S/o 的情况。比「最低」还小的当成没读全。"""
         文本 = str(文本 or "").replace(" ", "").replace(",", "")
         if not 文本:
             return None
@@ -2495,10 +2499,44 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             数值 = int(数字)
         except ValueError:
             return None
-        return 数值 if 10_000 <= 数值 <= 100_000_000 else None
+        return 数值 if 最低 <= 数值 <= 100_000_000 else None
+
+    def _这面墙几级(self, ocr结果) -> int | None:
+        """标题上写的等级；「升级更多」那一页标题读不到，就用刚选中时读到的。"""
+        等级 = self.解析城墙等级(ocr结果)
+        return getattr(self, "_选中墙等级", None) if 等级 is None else 等级
+
+    def _墙价最低(self, ocr结果) -> int:
+        """1～3 级的墙一块只要 1000～1 万；再高的都是五位数以上，小于 1 万就是没读全。
+
+        12/25 新号 2 本：面板上写着 1000，被当成没读到价钱，钱满着、两个工人闲着也刷不了墙，卡着升不了 3 本。
+        """
+        等级 = self._这面墙几级(ocr结果)
+        return 1_000 if 等级 is not None and 等级 <= self.低级墙最高 else 10_000
+
+    def _只收金币(self, ocr结果) -> bool:
+        """低级墙只有一张「升级」卡，收的是金币，不管它在左边还是右边。4～8 级的要亲眼看到只有一张才算。"""
+        等级 = self._这面墙几级(ocr结果)
+        if 等级 is None or 等级 > 8:
+            return False
+        return 等级 <= self.低级墙最高 or len(self._升级卡们(ocr结果)) == 1
+
+    def _升级卡们(self, ocr结果) -> list[int]:
+        """操作条上写着「升级」的卡片在哪（中心 x）；「升级更多」「选择整行」不算。"""
+        果 = []
+        for 识别项 in ocr结果 or []:
+            try:
+                x1, y1, x2, _y2 = self.解析OCR坐标(识别项[0])
+                文 = self._规范OCR文本(识别项[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if y1 >= 470 and re.fullmatch(r"[升开][级級极極]", 文):
+                果.append((x1 + x2) // 2)
+        return 果
 
     def 解析城墙升级费用(self, ocr结果) -> tuple[int | None, int | None]:
         """按升级按钮的左右相对位置读取金币/圣水费用（同时兼容单块 5 按钮与「选择整行」3 按钮居中排版）。"""
+        最低 = self._墙价最低(ocr结果)
         候选费用: list[tuple[float, int]] = []
         for 识别项 in ocr结果 or []:
             if len(识别项) < 2:
@@ -2512,7 +2550,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             # 旧的 430 下限会漏掉真实的 10,000,000/5,000,000 费用。
             if y1 < 395 or y2 > 500:
                 continue
-            数值 = self.OCR文本数字(识别项[1])
+            数值 = self.OCR文本数字(识别项[1], 最低)
             if 数值 is None:
                 continue
             中心x = (x1 + x2) / 2.0
@@ -2544,7 +2582,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             return 金费, 水费
 
         单cx, 单值 = 去重费用[0]
-        if 单cx < 528.0:
+        if 单cx < 528.0 or self._只收金币(ocr结果):
             return 单值, None
         return None, 单值
 
@@ -2637,7 +2675,8 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         OCR圣水费用框 = None
         OCR升级文字候选: list[tuple[int, int]] = []
         费用框候选: list[tuple[float, tuple[int, int, int, int]]] = []
-        卡片分栏中线 = 528
+        最低 = self._墙价最低(OCR结果)
+        卡片分栏中线 = 660 if self._只收金币(OCR结果) else 528      # 只有一张金币卡时没有「右边是圣水」
         for 识别项 in OCR结果 or []:
             if len(识别项) < 2:
                 continue
@@ -2659,7 +2698,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                 OCR升级文字候选.append((中心x, min(520, max(460, (y1 + y2) // 2))))
                 continue
 
-            数值 = self.OCR文本数字(识别项[1])
+            数值 = self.OCR文本数字(识别项[1], 最低)
             if 数值 is None or not (395 <= y1 <= 475):
                 continue
             if 250 <= 中心x <= 680:
@@ -2815,7 +2854,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                 continue
             if x1 < 480 or y1 < 500 or y2 > 570:
                 continue
-            if self.OCR文本数字(识别项[1]) is None:
+            if self.OCR文本数字(识别项[1], self._墙价最低(ocr结果)) is None:
                 continue
             # 费用数字位于绿色确认按钮的下半部，点击其上方按钮主体。
             return ((x1 + x2) // 2, max(480, y1 - 18))
@@ -2939,7 +2978,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                     记录当前异常()
             return False
         是整行确认框 = (
-            "升级城墙" in 合并文本
+            ("升级城墙" in 合并文本 or "升级选中的城墙" in 合并文本)      # 标题偶尔读不出来，正文那句也算
             and any(词 in 合并文本 for 词 in ("升级选中的城墙", "您确定要花费", "确定要花费", "花费"))
             and ("金币" in 合并文本 or "圣水" in 合并文本 or "gold" in 合并文本 or "elixir" in 合并文本)
         )
@@ -3046,6 +3085,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                     or "将墙升至" in 验证文本
                     or "城墙升至" in 验证文本
                     or ("升级城墙" in 验证文本 and ("升级选中的城墙" in 验证文本 or "确定要花费" in 验证文本))
+                    or ("升级选中的城墙" in 验证文本 and "花费" in 验证文本)
                     or ("upgrade" in 验证文本 and "wall" in 验证文本)
                     # 标题偶发漏字时，底部“升级时间 + 费用”仍是确认页
                     # 的结构证据；不能只因标题一帧漏识别就触发宝石护栏。
@@ -3167,6 +3207,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
         比x = 图.shape[1] / 800.0
         比y = 图.shape[0] / 600.0
         候选: list[tuple[float, float]] = []
+        最低 = self._墙价最低(OCR结果)
         for 识别项 in OCR结果 or []:
             if len(识别项) < 2:
                 continue
@@ -3176,7 +3217,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                 continue
             if y1 < 395 or y2 > 500:
                 continue
-            if self.OCR文本数字(识别项[1]) is None:
+            if self.OCR文本数字(识别项[1], 最低) is None:
                 continue
             中心x = (x1 + x2) / 2.0
             if not (250.0 <= 中心x <= 680.0):
@@ -3203,7 +3244,7 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
             结果["圣水"] = 去重[-1][1] >= 0.15
         else:
             cx, 红比 = 去重[0]
-            结果["金币" if cx < 528.0 else "圣水"] = 红比 >= 0.15
+            结果["金币" if cx < 528.0 or self._只收金币(OCR结果) else "圣水"] = 红比 >= 0.15
         return 结果
 
     def 执行升级(
