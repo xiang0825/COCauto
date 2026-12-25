@@ -76,7 +76,7 @@ def test_部落战要留王就不去(境):
 def _跑(境, 王升成):
     叫过 = []
 
-    def 建筑类(c, 指定建筑覆盖=None, 启用建议覆盖=None, 只做短活=False, 先找="", 不留刷墙=False):
+    def 建筑类(c, 指定建筑覆盖=None, 启用建议覆盖=None, 只做短活=False, 先找="", 不留刷墙=False, **_):
         def 执行():
             叫过.append((list(指定建筑覆盖), bool(不留刷墙), bool(只做短活)))
             升 = ["弓箭女皇"] if 不留刷墙 and 王升成 else []

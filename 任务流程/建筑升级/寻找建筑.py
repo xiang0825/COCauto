@@ -411,6 +411,81 @@ class 寻找建筑(夜世界基础任务):
             记录当前异常()
             return self.执行OCR识别(区域)
 
+    def 第一屏能升的(self, ocr结果, 不要=()) -> list[str]:
+        """菜单刚打开的第一屏里现在就升得起的，从上到下；最上面就是游戏的「建议升级」。"""
+        from 模块.名称识别 import 名录
+
+        分界y = self._进行中分界y(ocr结果)
+        if 分界y is None:                      # 没看到「建议升级」：不在最上面，或者没认清
+            return []
+        不升 = {self._规范候选名称(名) for 名 in (*self.排除建筑名称, *不要, "城墙", "精制台")}
+        出: list[str] = []
+        for 项 in ocr结果 or ():
+            if not isinstance(项, (list, tuple)) or len(项) < 2:
+                continue
+            文 = str(项[1] or "")
+            名 = next((王 for 王 in self.英雄名称集合 if self._英雄文本匹配(王, 文)), "")
+            if not 名:
+                名 = self._规范候选名称(文)
+                if not any(村 == "主世界" and 类 in ("建筑", "陷阱") for _, 村, 类 in 名录().get(名, ())):
+                    continue
+            elif self.禁止英雄:
+                continue
+            if 名 in 出 or self._规范候选名称(名) in 不升:
+                continue
+            try:
+                框 = self.解析坐标(项[0])
+                if sum(float(点[1]) for 点 in 项[0]) / len(项[0]) <= 分界y or self._这一行是新卡(项[0]):
+                    continue
+            except (TypeError, ValueError, IndexError, ZeroDivisionError):
+                continue
+            if self.检查升级条件(*框):
+                出.append(名)
+            elif isinstance(红价 := getattr(self.上下文, "_菜单红价建筑", None), set):
+                红价.add(名)
+        return 出
+
+    def 从推荐里选(self, 挑, 不要=()) -> bool:
+        """打开菜单，就在第一屏升得起的里面挑一个点下去；没得挑就把菜单关上、返回 False，由调用的人照列表往下翻。
+
+        用户 12/25：「根据推荐升级来升更快，因为推荐都是在最上面，内置（AI）自己来分配」。以前先定好升哪个，
+        再一页页翻整张菜单去找，一次一两分钟（13:52 找攻城机器工坊翻了 80 秒，还没升成）。
+        ``挑``：给它名字们，返回要升的那个；返回 None＝这一屏的都先别升。
+        """
+        if not self.打开建筑页面(划到底部=False):
+            return False
+        原来 = self.建筑列表
+        if self._点推荐里的(挑, 不要):
+            return True
+        self.建筑列表 = 原来
+        if not getattr(self.上下文, "页面恢复失败", False):
+            self.关闭建筑页面()                  # 不关的话，接着找英雄那条路会再点一次入口
+        return False
+
+    def _点推荐里的(self, 挑, 不要) -> bool:
+        self.上下文.脚本延时(600)
+        ocr结果 = self._识别建造面板OCR(锚定(self.建造面板OCR区域))
+        self._同步进行中账本(ocr结果)
+        能升 = self.第一屏能升的(ocr结果, 不要)
+        if not 能升:
+            return False
+        from 模块.资源分配 import 记录建筑价格
+
+        记录建筑价格(self.上下文, 能升, ocr结果, lambda 名, 文: self._英雄文本匹配(名, 文) if 名 in self.英雄名称集合
+                 else self._建筑候选命中(self._规范候选名称(名), 名, self._规范候选名称(文)))
+        从 = time.monotonic()
+        名 = 挑(能升)
+        if 名 is None:
+            return False
+        名 = 名 if 名 in 能升 else 能升[0]
+        self.上下文.置脚本状态(f"从最上面的推荐里升：{名}（升得起的有 {'、'.join(能升)}）")
+        if time.monotonic() - 从 > 3:           # 问 AI 要几秒到二十几秒，刚好有升级完工的话，下面几行会往上挪
+            ocr结果 = self._识别建造面板OCR(锚定(self.建造面板OCR区域))
+        if 名 in self.英雄名称集合:
+            return bool(self._尝试选中指定英雄(ocr结果, [名]))
+        self.建筑列表 = [名]
+        return bool(self.尝试选中指定建筑(ocr结果))
+
     def _英雄都在升级(self, 英雄列表: list[str]) -> bool:
         """rc340：账本记着目标英雄都还在升级，就不用翻英雄殿堂了（12/22 每次白花约 40 秒）。"""
         try:

@@ -37,7 +37,7 @@ def 环境(tmp_path):
     收到 = {}
 
     class 假建筑:
-        def __init__(self, 上下文, 指定建筑覆盖=None, 启用建议覆盖=None, 先找=""):
+        def __init__(self, 上下文, 指定建筑覆盖=None, 启用建议覆盖=None, 先找="", **_):
             收到.update(指定=list(指定建筑覆盖), 建议=启用建议覆盖)
 
         def 执行(self):

@@ -740,6 +740,28 @@ class 保持不闲任务(基础任务):
             记录当前异常()
             return 队列
 
+    def _推荐里挑(self, 优先级: list[str]):
+        """给 ``寻找建筑.从推荐里选`` 用：第一屏升得起的几个里挑哪个。大脑定，没开 AI 就照排好的先后。"""
+        from 模块 import 吩咐
+
+        排 = {名: 序 for 序, 名 in enumerate(优先级)}
+
+        def 挑(名们: list[str]) -> str | None:
+            点 = (吩咐.点名("建筑") or {}).get("名")
+            if 点 and 点 in 排 and 点 not in 名们 and self._买得起点名的(点):
+                return None                        # 你点了名要先升的，钱也够：往下翻去找它
+            能 = [名 for 名 in self._照吩咐排("建筑", sorted(名们, key=lambda 名: 排.get(名, len(排)))) if 名 in 名们]
+            return (self._先找哪个("建筑", 能) or 能[0]) if 能 else None
+
+        return 挑
+
+    def _买得起点名的(self, 名: str) -> bool:
+        from 模块 import 账号档案, 预告
+
+        状态 = self._库里状态(self.数据库)
+        币, 价 = 预告.要花多少(名, 账号档案.读取最新(), 状态, time.time())
+        return bool(币 and 价) and int(self._当前资源快照().get(币) or 0) >= 价
+
     def _先找哪个(self, 类: str, 队列: list[str]) -> str:
         """大脑挑的下一个（没开 AI 就是买得起里排最前的）；买得起的不到两样就不专门找。"""
         try:
@@ -776,7 +798,7 @@ class 保持不闲任务(基础任务):
                 self.上下文.置脚本状态(
                     "工人不闲：跟随账号识别方案自动升级（" + " → ".join(优先级[:5]) + "）"
                 )
-        建议兜底, 只接短活 = bool(getattr(设置, "不闲建筑使用建议兜底", True)), False
+        建议兜底, 只接短活, 跳过列表 = bool(getattr(设置, "不闲建筑使用建议兜底", True)), False, []
         if self._托管自救启用() and 优先级:
             from 模块 import 托管守护
 
@@ -868,10 +890,16 @@ class 保持不闲任务(基础任务):
         # 长活全买不起、只剩一个工人（rc371）：不翻长活了，直接去找短活
         先找 = (lambda: self._先找哪个("建筑", 优先级)) if self._托管自救启用() and 优先级 else ""
         王们 = self._黑油满先升王(优先级) if self._托管自救启用() else []
+        from 模块 import 账号模式
+        from 模块.名称识别 import 英雄名称别名
+
+        # 冷却中的、不归程序升的王，推荐里看到也不升
+        推荐不要 = [*跳过列表, *(() if 账号模式.可以升王(getattr(self.上下文, "账号模式", None)) else 英雄名称别名)]
         结果 = self._最后一个工人去升王(建筑类, 王们) if 王们 else None
         if 结果 is None:
             结果 = True if 只接短活 and not 优先级 else 建筑类(
-                self.上下文, 指定建筑覆盖=优先级, 启用建议覆盖=建议兜底, **({"先找": 先找} if 先找 else {})).执行()
+                self.上下文, 指定建筑覆盖=优先级, 启用建议覆盖=建议兜底, **({"先找": 先找} if 先找 else {}),
+                **({"从推荐挑": self._推荐里挑(优先级), "推荐不要": 推荐不要} if self._托管自救启用() else {})).执行()
         if 结果 and self._托管自救启用():
             结果 = self._最后一个工人接短活(建筑类)
         if self._托管自救启用():
