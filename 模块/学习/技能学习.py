@@ -276,6 +276,16 @@ def 选择本场策略(
     }
 
 
+def 试够了(数据库: Any, 世界: str) -> bool:
+    """这个世界的几套技能时机都打够了（明显差的不用陪）；一场没打过的不算。"""
+    世态 = 读取学习状态(数据库).get(世界)
+    if not isinstance(世态, dict) or not 世态.get("统计"):
+        return False
+    分 = 近期成绩(世态, 世界)
+    差 = 对照.明显差的(分)
+    return bool(分) and all(len(值们) >= 默认试打场次 for 名, 值们 in 分.items() if 名 not in 差)
+
+
 def 记录技能战果(
     数据库: Any,
     世界: str,

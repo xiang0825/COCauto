@@ -89,9 +89,9 @@ def test_一直读不到就收手_不拖累挂机(monkeypatch):
     设备 = NS(执行=lambda 参数, timeout=0: 真机列表.encode(),       # 真机返回字节
             构造设备命令=lambda 路, 号, 参: ["adb", "-s", 号, *参], adb路径="adb",
             设备序列号="x", _ADB子进程环境=lambda: {}, 自己动作起止=(0.0, 0.0))
-    件 = 触.真人触摸监听(设备, None, None, None, 开进程=lambda 令, **k: 开过.append(令) or NS(stdout=io.BufferedReader(io.BytesIO(b""))))
+    件 = 触.真人触摸监听(设备, None, None, None, 开进程=lambda 令, **k: 开过.append(令) or NS(stdout=io.BufferedReader(io.BytesIO(b"")), kill=lambda: None))
     件._听()
-    assert len(开过) == 触.最多连着失败 and 开过[0][-1] == "cat /dev/input/event2"
+    assert len(开过) == 触.最多连着失败 and 开过[0][-1].startswith("(cat /dev/input/event2;") and "kill" in 开过[0][-1]
     设备.执行 = lambda 参数, timeout=0: ""
     开过.clear()
     件._听()

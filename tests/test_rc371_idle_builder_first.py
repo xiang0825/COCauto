@@ -61,3 +61,13 @@ def test_派不出去也不来回空转_重新派过才再看(跑):
 def test_看工人出错_不挡住打仗(跑, monkeypatch):
     monkeypatch.setattr(保持不闲任务, "_现场多出空闲工人", lambda 自, 记: 1 / 0)
     assert "night_resource" in 跑.一轮()
+
+
+def test_小村子还没开打就看_活几十秒就完(跑, monkeypatch):
+    """rc399：12/25 15:22 新号派完两个工人，40 秒后又都空了，却去打了一场才回来。"""
+    from 模块 import 账号档案
+
+    monkeypatch.setattr(账号档案, "是小村子", lambda: True)
+    跑.空出 = "现在 2/2 空闲，上次检查完是 0 个"
+    assert 跑.一轮() == [] and 跑.ctx._内层让出外层调度
+    assert "main_resource" in 跑.一轮()           # 派不出去：同一次检查只回去一次，接着打

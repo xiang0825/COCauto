@@ -1291,7 +1291,9 @@ class 城墙升级任务(建造菜单公共Mixin, 基础任务):
                 return False
             from 模块 import 刷墙工人
 
-            if 刷墙工人.该留(上下文):
+            # rc398：菜单里没有短活的，这个工人接着就去升大的，照升建筑的留三成
+            # 还没翻过菜单、不知道有没有短活时也先留三成，不然刷到剩一成，翻完没有短活就升不起大的
+            if 刷墙工人.该留(上下文) and not 刷墙工人.刚翻过没短活(上下文.数据库) and getattr(上下文, "_先别刷光", False) is not True:
                 return 刷墙工人.短活时留底比例      # rc303：这个工人接下来只做便宜的短活
             return not 日常公共.读取任务记录(上下文.数据库, "keep_busy").get("工人没得升")
         except Exception:

@@ -113,6 +113,24 @@ def 写入(更改: list[tuple[str, str, str | None]], 路径: Path = 默认配�
     return 备份
 
 
+def 换帧率(省电: bool, 记着: str = "", 路径: Path = 默认配置路径, *, 检查运行=True) -> str | None:
+    """BlueStacks 关着的时候调用。``省电``：降到每秒 30 帧；不省电：改回 ``记着`` 的那个。改了就返回原来的值，没动返回 None。
+
+    程序每秒只看三张左右，录屏流最多也只有 30 张；60 帧画出来的一半没人看，白白多用大半个核。
+    """
+    文本 = Path(路径).read_text(encoding="utf-8")
+    实例们 = re.findall(r'^bst\.instance\.([^.]+)\.max_fps="', 文本, re.M)
+    实例 = 默认实例 if 默认实例 in 实例们 else 实例们[0] if len(实例们) == 1 else None
+    现 = 读取值(文本, "max_fps", 实例) if 实例 else None
+    要 = "30" if 省电 else 记着
+    if 现 is None or 现 == 要 or 要 not in 允许的实例键["max_fps"] or (省电 and 现 not in 允许的实例键["max_fps"]):
+        return None
+    if not 省电 and 现 != "30":                      # 已经不是程序降的 30：你自己改过了，听你的
+        return None
+    写入([("max_fps", 要, 实例)], 路径, 检查运行=检查运行)
+    return 现
+
+
 def 静音更改(实例: str = 默认实例) -> list[tuple[str, str, str | None]]:
     return [("mute_all_instances", "1", None), ("android_sound_while_tapping", "0", 实例)]
 

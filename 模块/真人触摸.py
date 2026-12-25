@@ -32,6 +32,11 @@ def 找触摸屏(列表: str | bytes) -> str | None:
     return None
 
 
+# 手机那头守着我们的 stdin：程序一退出（被强杀也算）它就自己结束。以前用 exec-out，每重开一次挂机就留下一个没人管的
+# adb，12/25 攒了 16 个。反过来，念触摸的 cat 自己断了（触摸屏换了编号），就把守 stdin 的那个也收掉，这边才知道要重连。
+守着念 = "(cat {0}; sleep 1; pkill -P $$ cat) & B=$!; cat >/dev/null 2>&1; pkill -P $B; kill $B"
+
+
 class 真人触摸监听:
     """``让开``/``接着跑``：什么时候叫由这里定；``忙``：战斗中返回 True，这时不打断。"""
 
@@ -100,12 +105,17 @@ class 真人触摸监听:
                 路径 = 找触摸屏(self.设备.执行(["shell", "getevent -p"], timeout=8))
                 if 路径 is None:
                     return                                   # 认不出触摸屏就不管，照旧跑
-                命令 = self.设备.构造设备命令(self.设备.adb路径, self.设备.设备序列号, ["exec-out", f"cat {路径}"])
-                self._进程 = 进程 = self.开进程(命令, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                命令 = self.设备.构造设备命令(self.设备.adb路径, self.设备.设备序列号, ["shell", "-T", 守着念.format(路径)])
+                if self._停.is_set():
+                    return                                   # 认触摸屏那几秒里已经叫停：别再开一个没人收的
+                self._进程 = 进程 = self.开进程(命令, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                           env=self.设备._ADB子进程环境(), **({"creationflags": 0x08000000} if hasattr(subprocess, "STARTUPINFO") else {}))
                 起 = self.时钟()
-                while not self._停.is_set() and 进程.stdout.read1(4096):
-                    self.有动静()
+                try:
+                    while not self._停.is_set() and 进程.stdout.read1(4096):
+                        self.有动静()
+                finally:
+                    进程.kill()                               # 停在开进程和读之间也要收掉
                 失败 = 0 if self.时钟() - 起 > 60 else 失败 + 1
             except Exception:
                 记录当前异常()
