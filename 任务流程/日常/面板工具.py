@@ -192,7 +192,7 @@ def 关到主页(上下文, 最多: int = 3, *, 允许夜世界: bool = False) -
                 识 = 获取识() if callable(获取识) else None
                 if 识 is not None:
                     res = 识.识别(图像, 战斗中=False)
-                    if getattr(res, "页面", "") == "夜世界主页" or getattr(res, "世界", "") == "夜世界":
+                    if getattr(res, "页面", "") == "夜世界主页":      # 圣水车窗、战斗过渡的世界也写夜世界，不算主页
                         return True
             except Exception:
                 记录当前异常()

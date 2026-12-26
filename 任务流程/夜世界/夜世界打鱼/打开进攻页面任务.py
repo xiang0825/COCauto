@@ -225,6 +225,7 @@ class 打开进攻页面(夜世界基础任务):
         except Exception:
             记录当前异常()
             return True                       # 看不清就照旧去找对手，跟以前一样；这时候还没点过别的
+        补满兵营.不知道是什么兵(self.上下文)              # 补进去的不一定是选中的那套，这几场不拿去比阵容，下次来重新换
         try:
             if 补满兵营.补满(self) and self.上下文.点击(58, 536, 700) is not False and self.是否出现开始进攻():
                 return True
