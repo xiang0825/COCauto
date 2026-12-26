@@ -885,6 +885,8 @@ class 部落竞赛任务(基础任务):
             self._日志(f"保存检查记录失败：{异常}")
 
     def _冷却分钟(self, 结果: str) -> float:
+        if 结果 == "已满分" and (剩 := self._距结束秒()) > 0:
+            return 剩 / 60 + 1            # 打满了就等到结束再来（用户 12/26），资源里的值只在日历读不到时用
         设置间隔 = float(getattr(self.上下文.设置, "部落竞赛检查间隔分钟", 30) or 30)
         配置值 = self.配置.get("冷却分钟", {}).get(结果)
         try:
@@ -909,6 +911,14 @@ class 部落竞赛任务(基础任务):
         if 进攻前:
             记录["进攻计数"] = int(记录.get("进攻计数", 0) or 0) + 1
         现在 = time.time()
+        if 打满到 := self._本期打满到(记录, 现在):
+            if 进攻前:
+                self._写状态(记录)
+            self._清除竞赛配兵("竞赛任务已结束")
+            if getattr(self.上下文, "_竞赛打满说过", None) != 打满到:
+                self.上下文._竞赛打满说过 = 打满到
+                self._日志(f"这一期已经拿满分，不再去看；{datetime.fromtimestamp(打满到):%m-%d %H:%M} 结束后再回来看领奖")
+            return True
         到检查时机 = self._已到检查时机(记录, 现在, 进攻前=进攻前)
         最后一轮 = self._最后一轮(记录, 现在)
         if 最后一轮 and not 到检查时机:
@@ -1049,14 +1059,22 @@ class 部落竞赛任务(基础任务):
         self._记录结果(记录, 结果, self._冷却分钟(结果))
         return True
 
-    def _最后一轮(self, 记录: dict, 现在: float) -> float:
-        """最后半小时还没回来看过：返回这一期几点结束；不用看返回 0。"""
+    def _距结束秒(self) -> float:
+        """这一期还有几秒结束；不在进行中、读不到日历返回 0。"""
         try:
             果 = 查询活动日历状态("部落竞赛", self._现在().astimezone(), 日历=self._活动日历)
-            剩 = float(getattr(果, "距结束秒", None) or 0) if 果 is not None and 果.状态 == "进行中" else 0.0
+            return float(getattr(果, "距结束秒", None) or 0) if 果 is not None and 果.状态 == "进行中" else 0.0
         except Exception:
             记录当前异常()
             return 0.0
+
+    def _本期打满到(self, 记录: dict, 现在: float) -> float:
+        剩 = self._距结束秒()
+        return 收尾排班.竞赛打满到(记录, 现在, float(round((现在 + 剩) / 60) * 60)) if 剩 > 0 else 0.0
+
+    def _最后一轮(self, 记录: dict, 现在: float) -> float:
+        """最后半小时还没回来看过：返回这一期几点结束；不用看返回 0。"""
+        剩 = self._距结束秒()
         return 现在 + 剩 if 0 < 剩 <= 最后半小时 and not 收尾排班.竞赛最后一轮看过(记录, 现在 + 剩) else 0.0
 
     def _当前页面描述(self) -> str:

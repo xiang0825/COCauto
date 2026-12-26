@@ -795,6 +795,9 @@ class 宝石护栏Mixin:
             if isinstance(项, (list, tuple)) and len(项) >= 2
             and not 是否右侧常驻商店HUD项(项)
         ]
+        if any("重建部落城堡" in str(项[1]).replace(" ", "") for 项 in 有效项):
+            # 新号重建城堡的窗写着「获取免费军队增援！」，不是礼包（12/26 一直被拦，城堡建不成）；别的字照查
+            有效项 = [项 for 项 in 有效项 if "免费军队" not in str(项[1]).replace(" ", "")]
         购买页面 = 识别宝石购买页面([项[1] for 项 in 有效项])
         if 购买页面:
             判定结果 = (True, f"宝石购买页面:{购买页面}")

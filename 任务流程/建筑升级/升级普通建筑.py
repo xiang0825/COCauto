@@ -305,6 +305,10 @@ class 升级普通建筑任务(基础任务):
 
         全文 = "".join(全文片段)
         if not 顶部有升至:
+            if "部落城堡" in str(getattr(self, "要升级的建筑", "") or ""):
+                from 任务流程.建筑升级.重建城堡 import 重建按钮
+
+                return 重建按钮(图, 项列表)
             return False, None, ""
         期望名称 = getattr(self, "要升级的建筑", None)
         from 模块.名称识别 import 标题相符
@@ -816,7 +820,8 @@ def 看起来像建筑(文本: str) -> bool:
         return False
 
     # 2. 纯数字（价格、数量），包括空格、逗号、点；宝石图标常粘成一个字（「500 电」）
-    if re.fullmatch(r"\d[\d\s.,]*\D?", 文本) or re.fullmatch(r"[\d\s.,]+", 文本):
+    #    底下的工人数「1/2」也不是（12/26 菜单只剩要宝石的工人小屋时，点了「1/2」）
+    if re.fullmatch(r"\d[\d\s.,]*\D?", 文本) or re.fullmatch(r"[\d\s.,/／]+", 文本):
         return False
 
     # 3. 时间描述

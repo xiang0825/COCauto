@@ -27,6 +27,7 @@ class ADB屏幕:
         self.是否已绑定 = True
         self._原始截图缓存 = None
         self._原始截图缓存时间 = 0.0
+        self.上次截到时间 = 0.0            # 截到才更新，失败不清零：看有多久没截到了
         self._参考帧缓存 = None
         self._帧序号 = 0
         self.截图中断 = False
@@ -173,7 +174,7 @@ class ADB屏幕:
                 # 的连续读取永远命中不了缓存，每步都重新截全屏（实测一个下兵点
                 # 约 10 秒）。模拟器截图约 0.1 秒，行为几乎不变；需要新帧的读取
                 # （点击后反馈）仍显式强制刷新。
-                self._原始截图缓存时间 = time.monotonic()
+                self._原始截图缓存时间 = self.上次截到时间 = time.monotonic()
                 self._帧序号 = int(getattr(self, "_帧序号", 0) or 0) + 1
                 录像 = getattr(self, "_战斗录像", None)
                 if 录像 is not None:
@@ -245,6 +246,7 @@ class ADB屏幕:
         self.是否已绑定 = True
         self._原始截图缓存 = None
         self._原始截图缓存时间 = 0.0
+        self.上次截到时间 = 0.0            # 截到才更新，失败不清零：看有多久没截到了
         self._参考帧缓存 = None
         if self._日志回调 is not None:
             设置回调 = getattr(设备, "设置日志回调", None)

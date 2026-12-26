@@ -16,6 +16,7 @@ from 模块.部落战排班 import 提前回来秒, 最后半小时
 战地图键 = "clan_war_map"      # 任务流程/日常/部落战.py 看战争地图的记录
 竞赛来不及秒 = 300
 竞赛打完手上的秒 = 900          # 手上的竞赛任务还没做完：留到这时候，再去看别的号
+一期秒 = 10 * 86400      # 一期六、七天，两期的结束隔一个月；记录比这更早就是上一期的
 看过算数 = ("已接任务", "已有任务", "无可接任务", "已满分")
 
 
@@ -46,6 +47,24 @@ def 竞赛最后一轮看过(记录: dict, 截止: float) -> bool:
     return abs(float(记录.get("最后一轮") or 0) - 截止) < 3600
 
 
+def 竞赛打满到(记录, 现在: float | None = None, 竞赛到: float | None = None) -> float:
+    """这一期已经拿满分：返回几点结束，结束前都不用再去看；没满、不在这一期返回 0。
+
+    用户 12/26：「活动打满了就不用再去看了，除非结束领奖的时候才看」。以前每 6 小时打开一次面板，
+    副号还先去军队页翻一遍能不能换兵。
+    """
+    记录, 现在 = 记录 if isinstance(记录, dict) else {}, time.time() if 现在 is None else 现在
+    if not _竞赛满了(记录):
+        return 0.0
+    到 = 竞赛截止(现在) if 竞赛到 is None else 竞赛到
+    几时满 = _几时满(记录)
+    return 到 if 到 > 现在 and 到 - 一期秒 <= 几时满 <= 现在 + 60 else 0.0
+
+
+def _几时满(记录: dict) -> float:
+    return float((记录.get("时间") if 记录.get("结果") == "已满分" else 记录.get("个人积分时间")) or 0)
+
+
 def 竞赛现在有得做(记录, 现在: float | None = None) -> bool:
     """满分了、或者手上没单又还没到再看的时候，就是没得做。没看过、记录是上个月的，当有得做。
 
@@ -54,13 +73,16 @@ def 竞赛现在有得做(记录, 现在: float | None = None) -> bool:
     记录, 现在 = 记录 if isinstance(记录, dict) else {}, time.time() if 现在 is None else 现在
     if 现在 - float(记录.get("时间") or 0) > 7 * 86400:
         return True
-    if _竞赛满了(记录):
+    if _竞赛满了(记录, 竞赛截止(现在)):
         return False
     return 记录.get("结果") != "无可接任务" or float(记录.get("下次检查时间") or 0) <= 现在
 
 
-def _竞赛满了(记录: dict) -> bool:
+def _竞赛满了(记录: dict, 到: float = 0.0) -> bool:
+    """``到``：这一期几点结束。分数会一直留在记录里，是上一期的就不算。"""
     分 = 记录.get("个人积分")
+    if 到 and 0 < _几时满(记录) < 到 - 一期秒:
+        return False
     return 记录.get("结果") == "已满分" or bool(isinstance(分, (list, tuple)) and len(分) == 2 and 分[1] and 分[0] >= 分[1])
 
 
@@ -84,7 +106,7 @@ def 事们(状态: dict[str, Any], 现在: float, *, 打部落战: bool, 做竞�
     到 = 竞赛截止(现在) if 竞赛到 is None else 竞赛到
     if 到 > 现在 and 赛:
         分 = 赛.get("个人积分") if isinstance(赛.get("个人积分"), (list, tuple)) else None
-        满 = _竞赛满了(赛)
+        满 = _竞赛满了(赛, 到)
         在窗口 = 到 - 最后半小时 - 提前回来秒 <= 现在 < 到 - 竞赛来不及秒
         手上有 = bool(赛.get("当前任务")) and 现在 < 到 - 竞赛打完手上的秒
         果.append(事("部落竞赛", 到, "" if 满 else f"积分 {分[0]}/{分[1]}" if 分 and len(分) == 2 else "还没读到积分",
@@ -114,4 +136,4 @@ def 约好的(槽们: list[dict[str, Any]], 读事们, 现在: float | None = No
     return 槽, f"{件.名}还有 {(件.截止 - 现在) / 60:.0f} 分钟结束，那边{件.还能做}，回去看一轮"
 
 
-__all__ = ["事", "事们", "竞赛截止", "竞赛最后一轮看过", "没参战", "约好的"]
+__all__ = ["事", "事们", "竞赛截止", "竞赛打满到", "竞赛最后一轮看过", "没参战", "约好的"]

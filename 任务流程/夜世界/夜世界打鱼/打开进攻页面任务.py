@@ -169,6 +169,9 @@ class 打开进攻页面(夜世界基础任务):
                 self.上下文.置脚本状态("出现进攻需要等待页面,等待倒计时结束中……")
                 self.上下文.脚本延时(self.进攻等待轮询毫秒)
 
+            if not self._兵营有空位就补():
+                return False
+
             # 夜世界按钮在不同语言包/缩放下文字和中心都会变化。先从
             # OCR 找按钮中心，找不到时才使用经过实机确认的参考坐标。
             # 这里不能直接复用旧的固定 y=380：繁体客户端的按钮中心约
@@ -210,6 +213,27 @@ class 打开进攻页面(夜世界基础任务):
         except RuntimeError as e:
             self.异常处理(e)
             return False
+
+    def _兵营有空位就补(self) -> bool:
+        """有空营位时游戏不让出战：补满再重新打开面板。返回 False＝这一场打不了（画面已收回主页）。"""
+        from 任务流程.日常.面板工具 import 关到主页
+        from 任务流程.夜世界 import 补满兵营
+
+        try:
+            if not 补满兵营.缺兵(self):
+                return True
+        except Exception:
+            记录当前异常()
+            return True                       # 看不清就照旧去找对手，跟以前一样；这时候还没点过别的
+        try:
+            if 补满兵营.补满(self) and self.上下文.点击(58, 536, 700) is not False and self.是否出现开始进攻():
+                return True
+        except Exception:
+            记录当前异常()
+        if 关到主页(self.上下文, 最多=2, 允许夜世界=True):
+            self.上下文._夜世界没匹配到 = True          # 人好好的在主页：先做别的，十分钟后再来，不进待命
+        return False
+
     def 是否出现开始进攻(self):
         """确认夜世界的开始进攻面板。
 
