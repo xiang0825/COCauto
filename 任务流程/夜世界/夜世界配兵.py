@@ -107,6 +107,10 @@ def 换成(任务, 阵容名: str, 档=None) -> bool | None:
     if 上.点击已确认安全按钮(*装着兵的营位(图)[-1], 延时=550) is False or (图 := 新图()) is None:
         return False
     暗 = sorted({名 for 名 in 单 if 兵在哪[名] not in 补满兵营.能点的兵(图)}) if len(装着兵的营位(图)) < 几个 else []
+    有了 = {项.名称 for 项 in 档.某类("兵种", "夜世界") if 项.等级 > 0} if 档 is not None else set()
+    if 暗 and set(暗) <= 有了:
+        上.置脚本状态(f"夜世界换阵容：{'、'.join(暗)}的卡是灰的，可账号档案里早就解锁了，像是看错；这次不换，下次再试")
+        return False
     if 暗:
         上.置脚本状态(f"夜世界换阵容：{'、'.join(暗)}点不动（还没解锁），换别的阵容")
         return None
