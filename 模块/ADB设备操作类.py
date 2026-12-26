@@ -1145,6 +1145,8 @@ class ADB设备操作类:
         if "shell" not in 参数:
             return
         shell参数 = 参数[参数.index("shell") + 1:]
+        if shell参数 == ["am", "force-stop", ADB设备操作类.谷歌商店包名]:
+            return      # 只有「关掉谷歌付款页」会用；关的是谷歌商店，不是游戏
         危险序列 = (("am", "force-stop"), ("am", "kill"), ("pm", "clear"), ("reboot",))
         for 序列 in 危险序列:
             if all(项 in shell参数 for 项 in 序列):
@@ -4185,6 +4187,25 @@ class ADB设备操作类:
             raise ADB错误("军队分享链接只有国际服能开")
         # 网址里有 &，要整条加引号交给设备上的 shell
         self.执行(["shell", f"am start -a android.intent.action.VIEW -d '{链接}' com.supercell.clashofclans"], timeout=15)
+
+    谷歌商店包名 = "com.android.vending"
+
+    def 谷歌付款页开着(self) -> bool:
+        """盖在最前面的是不是谷歌的付款单（只是在逛谷歌商店、更新游戏的不算）。"""
+        出 = self.执行(["shell", "dumpsys", "activity", "top-resumed"], timeout=8)
+        文 = 出.decode("utf-8", errors="replace") if isinstance(出, bytes) else str(出 or "")
+        return any(
+            f"{self.谷歌商店包名}/" in 行 and re.search(r"billing|acquire|purchase", 行, re.I)
+            for 行 in 文.splitlines() if re.search(r"ResumedActivity|mActivityComponent=|cmp=", 行))
+
+    def 关掉谷歌付款页(self) -> bool:
+        """不碰屏幕：直接结束谷歌商店，付款单跟着消失，等于没买。"""
+        if not self.谷歌付款页开着():
+            return False
+        self.执行(["shell", "am", "force-stop", self.谷歌商店包名], timeout=8)
+        time.sleep(1.5)
+        self._前台包名缓存 = ""
+        return not self.谷歌付款页开着()
 
     def 获取当前前台包名(self, *, 强制刷新: bool = False) -> str:
         """读取当前前台 Activity 所属包名，不执行任何切换操作。"""

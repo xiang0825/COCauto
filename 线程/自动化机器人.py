@@ -7086,6 +7086,8 @@ class 自动化机器人:
             self._重新打开游戏时间 = [*记录, 现在]
             状态.pop("起", None)
             return bool(上下文.切出去再切回来())
+        if 前台 == "com.android.vending" and self._关掉谷歌付款页(上下文, 设备, 状态):
+            return False
         进程在 = 在不在(目标)
         桌面等 = self.没人碰时停在桌面几秒就打开 if self._确定没人在用() else self.停在桌面几秒就打开
         类 = "闪退" if 进程在 is False else "桌面" if re.search(r"launcher|\.home$|bluestacks\.gamecenter", 前台.lower()) else (
@@ -7114,6 +7116,21 @@ class 自动化机器人:
         上下文._战斗中 = False
         self.记录日志(f"游戏不在前台（{类}），已重新打开，等它回到主页再接着做", 120)
         return True
+
+    def _关掉谷歌付款页(self, 上下文, 设备, 状态: dict) -> bool:
+        """盖着谷歌的付款单、两分钟没有真人碰过：不是用户自己要买，直接关掉，一个字都不点（12/26 19:14）。"""
+        关 = getattr(设备, "关掉谷歌付款页", None)
+        if not callable(关) or not self._确定没人在用():
+            return False
+        try:
+            关了 = bool(关())
+        except Exception:
+            记录当前异常()
+            return False
+        if 关了:
+            状态.pop("起", None)
+            self.记录日志("弹出了谷歌付款页，没有人在用，已经关掉，没有付钱", 120, "警告")
+        return 关了
 
     def _确定没人在用(self) -> bool:
         """触摸监听开着、两分钟内没有真人碰过。没在听就不敢说没人，照旧等满 2 分钟。"""
@@ -8549,6 +8566,7 @@ class 自动化机器人:
             设置, 上下文 = self._初始化任务上下文()
             self._当前上下文 = 上下文
             上下文.检查会话输入 = self._检查会话输入
+            上下文.卡死重开 = lambda 怎么了, 图=None: self._卡死重开(上下文.设备, 怎么了, 图, 上下文)
         except Exception as 异常:
             # 单独识别失败时不能留下“初始化失败”，否则自动重启会去跑整个任务计划。
             self.停止原因 = (
@@ -8730,6 +8748,8 @@ class 自动化机器人:
                     return False, 说明
                 elif self._画面没人动(图像, 页面):
                     self._复核旧图 = None
+                    if self._又停在同一处(图像) and self._卡死重开(设备, "重新启动过一次，又停在同一个画面", 图像):
+                        return False, "模拟器关掉重开了，等它开好再看"
                     return True, f"{说明}；画面 {self.没动几次就启动 * 2} 分钟没动过，没人在用"
                 else:
                     return False, 说明
@@ -8771,6 +8791,38 @@ class 自动化机器人:
         没动 = 页面 not in ("战斗中", "搜索对手中", "系统维护") and 旧 is not None and float(np.abs(小 - 旧).mean()) < 2.0
         self._复核旧图 = (小, 次 + 1 if 没动 else 0)
         return self._复核旧图[1] >= self.没动几次就启动
+
+    @staticmethod
+    def _一样的画面(旧, 图像, 几秒内: float) -> tuple[bool, tuple]:
+        import cv2
+        import numpy as np
+
+        小, 现在 = cv2.resize(图像, (40, 30), interpolation=cv2.INTER_AREA).astype(np.int16), time.monotonic()
+        return 旧 is not None and 现在 - 旧[1] < 几秒内 and float(np.abs(小 - 旧[0]).mean()) < 2.0, (小, 现在)
+
+    def _又停在同一处(self, 图像) -> bool:
+        """没人动才重新启动，跑一下又停在一模一样的画面：再启动几次都一样，要换个办法（12/26 这样空转了 77 分钟）。"""
+        一样, self._没人动时的图 = self._一样的画面(getattr(self, "_没人动时的图", None), 图像, 3600.0)
+        return 一样
+
+    def _卡死重开(self, 设备, 怎么了: str, 图像=None, 上下文=None) -> bool:
+        """重开模拟器（只有这台 Mac 上的 BlueStacks 能）。给了 ``图像`` 的：三小时内为同一个画面重开过就不再开，
+
+        要更新、要登录的，重开几次都是那一页。
+        """
+        from 工具包 import 模拟器重开
+
+        if 模拟器重开.开了多久秒(getattr(设备, "adb路径", "")) is None:
+            return False
+        图 = None
+        if 图像 is not None:
+            一样, 图 = self._一样的画面(getattr(self, "_重开时的图", None), 图像, 3 * 3600.0)
+            if 一样:
+                return False
+        if not self._强行重开模拟器(设备, 怎么了, time.monotonic(), 上下文):
+            return False
+        self._重开时的图 = 图 or getattr(self, "_重开时的图", None)
+        return True
 
     人工停止原因 = frozenset({"控制台关闭", "手动终止", "界面停止按钮", "未启动"})
 
